@@ -10,7 +10,8 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "tui": "node packages/devtui/src/main.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

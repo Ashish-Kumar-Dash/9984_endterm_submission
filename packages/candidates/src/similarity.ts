@@ -41,3 +41,8 @@ export function bestWindowSimilarity(line: string, label: string): number {
   for (let i = 0; i + n <= words.length; i++) best = Math.max(best, jaroWinkler(words.slice(i, i + n).join(' '), target));
   return best;
 }
+
+/** Drop a leading vendor cue such as "From:", "Vendor -" or "Issued by:" so only the name is left. */
+export function stripVendorCue(line: string): string {
+  return line.replace(/^\s*(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\s*[:\-]\s*/i, '');
+}

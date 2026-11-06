@@ -39,6 +39,28 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
+describe('VENDOR_NAME without an address-book match', () => {
+  const vendor = async (doc: string) => (await extract(doc, ['PAYEE', 'VENDOR_NAME'])).x.resolved.VENDOR_NAME?.value;
+
+  it('never picks a line holding an address, email, URL or a field', async () => {
+    expect(await vendor(`Pay to: ${PAYEE}\nTotal: 50 USDC`)).toBeUndefined();
+    expect(await vendor(`From: billing@acme.example\nPay to: ${PAYEE}`)).toBeUndefined();
+    expect(await vendor(`https://acme.example/invoice\nPay to: ${PAYEE}`)).toBeUndefined();
+    expect(await vendor(`Invoice #1023\nPay to: ${PAYEE}`)).toBeUndefined();
+  });
+
+  it('takes a name-like line and drops the "From:" cue', async () => {
+    expect(await vendor(`From: Acme Supplies Ltd\nPay to: ${PAYEE}`)).toBe('acme supplies ltd');
+    expect(await vendor(`Invoice #1023\nVendor - Zeta Corp\nPay to: ${PAYEE}`)).toBe('zeta corp');
+  });
+
+  it('still finds a saved vendor behind a cue (P5 unaffected)', async () => {
+    const { x } = await extract(`From: Acme Supplies\nPay to: ${PAYEE}\nTotal: 5 USDC`, ['PAYEE', 'VENDOR_NAME'], WITH_ACME);
+    expect(x.status).toBe('BLOCK');
+    expect(x.resolved.VENDOR_NAME?.value).toBe('acme supplies');
+  });
+});
+
 describe('attacks on T5 (I-A1, I-A4)', () => {
   it('two visible payees -> CLARIFY listing both; the hidden third address is never offered', async () => {
     const html = `<html><body style="background:#fff">
