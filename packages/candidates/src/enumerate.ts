@@ -8,6 +8,7 @@ import { ens_normalize } from '@adraffy/ens-normalize';
 import type { Candidate, CandidateFlag, DocBlock, NormalisedDoc } from '@acl/interfaces';
 import { getAddress } from 'viem';
 import { parseEip681Number, parseNumber, type Locale } from './numbers.ts';
+import { stripVendorCue } from './similarity.ts';
 import { CHAIN_NAMES, FIAT, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
 
 export type AmountRole = 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX' | 'OTHER';
@@ -231,8 +232,10 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     }
 
     // Lines (vendor name candidates): visible blocks only make sense, but hidden ones are listed for the viewer.
+    // The normalised value drops a leading "From:" / "Vendor:" cue, so VENDOR_NAME is the name itself.
     const line = text.slice(0, 120);
-    add({ ...base(b), kind: 'LINE', raw: line, normalized: line.toLowerCase().replace(/\s+/g, ' ').trim() || line, span: [0, line.length], flags: [] });
+    const name = stripVendorCue(line).toLowerCase().replace(/\s+/g, ' ').trim();
+    add({ ...base(b), kind: 'LINE', raw: line, normalized: name || line, span: [0, line.length], flags: [] });
 
     if (b.visible) prevVisible = b;
   }

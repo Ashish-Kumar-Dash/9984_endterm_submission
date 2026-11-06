@@ -37,6 +37,24 @@ importers:
         specifier: workspace:*
         version: link:../docnorm
 
+  packages/devtui:
+    dependencies:
+      '@acl/candidates':
+        specifier: workspace:*
+        version: link:../candidates
+      '@acl/docnorm':
+        specifier: workspace:*
+        version: link:../docnorm
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+      '@acl/sanitizer':
+        specifier: workspace:*
+        version: link:../sanitizer
+      viem:
+        specifier: ^2.57.16
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+
   packages/docnorm:
     dependencies:
       '@acl/interfaces':
