@@ -3,7 +3,9 @@
  * I-B9): the audit logger, crash handler and egress DLP. These are deliberately more conservative than the
  * intake path: a log line has no user to ask, so every 32-byte value is redacted.
  */
+import type { BlockKind } from '@acl/interfaces';
 import { detectBip39 } from './secrets/bip39.ts';
+import { BLOCK_PRIORITY } from './secrets/types.ts';
 import { deriveAddress, HEX32_RE } from './secrets/hex32.ts';
 import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
@@ -37,18 +39,26 @@ export function redactDeep<T>(value: T, opts: RedactOptions = {}): T {
 }
 
 /**
- * Egress DLP check: true if the body must not leave the device. Transaction hashes are allowed out (the RPC
- * needs them); a 32-byte value is blocked only if it is the private key of a known address.
+ * Which secret kinds are present (BLOCK-level only). Used for documents (§5.2b: the detectors run over every
+ * block, visible and hidden, because the reader is a model) and by the egress DLP check below.
+ * A 32-byte value counts only if it is the private key of a known address; tx hashes are public.
  */
-export function containsSecret(text: string, opts: RedactOptions = {}): boolean {
+export function secretKinds(text: string, opts: RedactOptions = {}): BlockKind[] {
   const work = normaliseWorkingCopy(text).text;
-  if (detectRegistry(work, opts.registry).length > 0 || detectKeystore(work).length > 0) return true;
-  if (detectExtendedKeys(work).some((f) => f.kind === 'XPRV')) return true;
-  if (detectBip39(work).findings.some((f) => f.action === 'BLOCK')) return true;
+  const kinds = new Set<BlockKind>();
+  if (detectRegistry(work, opts.registry).length > 0) kinds.add('REGISTRY_SECRET');
+  if (detectKeystore(work).length > 0) kinds.add('KEYSTORE');
+  if (detectExtendedKeys(work).some((f) => f.kind === 'XPRV')) kinds.add('XPRV');
+  if (detectBip39(work).findings.some((f) => f.action === 'BLOCK')) kinds.add('BIP39');
   const known = new Set([...(opts.knownAddresses ?? [])].map((a) => a.toLowerCase()));
   for (const m of work.matchAll(HEX32_RE)) {
     const derived = deriveAddress(m[1]!);
-    if (derived !== null && known.has(derived)) return true;
+    if (derived !== null && known.has(derived)) kinds.add('PRIVATE_KEY');
   }
-  return false;
+  return BLOCK_PRIORITY.filter((k) => kinds.has(k));
+}
+
+/** Egress DLP check: true if the body must not leave the device. */
+export function containsSecret(text: string, opts: RedactOptions = {}): boolean {
+  return secretKinds(text, opts).length > 0;
 }
