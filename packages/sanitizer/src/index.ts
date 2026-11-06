@@ -8,5 +8,5 @@ export type { PasteSignal } from './paste.ts';
 export type { ContactEntry } from './handles.ts';
 export { parseDecimal } from './handles.ts';
 export { normaliseWorkingCopy } from './unicode.ts';
-export { redactForLog, redactDeep, containsSecret } from './redact.ts';
+export { redactForLog, redactDeep, containsSecret, secretKinds } from './redact.ts';
 export type { RedactOptions } from './redact.ts';

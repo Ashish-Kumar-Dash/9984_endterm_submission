@@ -344,13 +344,17 @@ Output: **I1 SanitizedIntake** (§6.1).
 
 ### 5.2b [1b] Document normaliser — AI2 (sandboxed code, no model)
 
-- **Sandbox (I-A5).** Runs in a separate worker process: no network, no filesystem beyond the input buffer (Node
-  permission model, no fs/net grants), memory cap (512 MB), wall-clock cap (10 s), page cap (20), input cap (10 MB),
-  decompressed-stream cap. Parser versions are pinned. Type is sniffed from magic bytes, not the file extension. Parsers
-  are themselves an attack surface (e.g. CVE-2024-4367 in pdf.js, decompression bombs).
-- **Output:** `NormalisedDoc { doc_id, sha256 (original bytes), origin: UPLOAD|PASTED|URL, type, blocks: [{block_id, text,
-  page?, bbox?, visible, hidden_reasons[]}], doc_flags: [HAS_HIDDEN_TEXT, HAS_METADATA_TEXT, HAS_ANNOTATIONS, HAS_FORMS,
-  TRUNCATED, NO_TEXT_LAYER] }`.
+- **Sandbox (I-A5; implemented in `packages/docnorm`).** Parsing runs in a separate child process started with
+  `--permission --allow-fs-read=<repo>` (no fs writes, no child processes, no workers, no native addons),
+  `--max-old-space-size=512` and `--disallow-code-generation-from-strings` (eval / `new Function` throw), and is killed
+  after 10 s. Caps: input 10 MB, 20 pages, 200k characters, 5,000 blocks. Node 24's permission model does not cover the
+  network, so the child disables `fetch`, socket connects and DNS in code before loading any parser (revisit `--allow-net`
+  when the project moves to a Node release that has it). Type is sniffed from magic bytes, not the file extension. Parsers
+  are themselves an attack surface (e.g. CVE-2024-4367 in pdf.js, decompression bombs). Every failure fails closed:
+  `UNSUPPORTED_TYPE`, `TOO_LARGE`, `PARSE_ERROR` (incl. timeout), `SECRET_BLOCKED` all return a document with no blocks.
+- **Output:** `NormalisedDoc` (zod schema in `packages/interfaces/src/doc.ts` is the source of truth): `{ doc_id, sha256
+  (original bytes), origin, type, blocks: [{block_id, text, page?, visible, hidden_reasons[]}], doc_flags, blocked? }`.
+  The schema enforces `visible ⇔ hidden_reasons is empty`, and a blocked document carries no text.
 - **De-style + flag (LOCKED, I-A4).** Nothing is dropped silently. Every text-bearing node becomes a block; nodes that were
   hidden in the original get `visible = false` plus the reasons. The viewer shows all blocks as plain text in document
   order. The reader receives candidates from visible blocks only; hidden-block candidates are reported separately (P1, R14).
@@ -365,15 +369,20 @@ Output: **I1 SanitizedIntake** (§6.1).
   - Limitation: external CSS is never loaded, and jsdom applies inline and `<style>` rules only partially. It is
     mitigated because the viewer shows the de-styled text, so whatever the reader can use, the user can see (§10.4).
     Headless Chromium is kept as an OPTIONAL comparison arm (§12).
-- **PDF** (pdfjs-dist legacy build; `isEvalSupported: false`; `disableFontFace: true`; no network). Text comes from
-  `getTextContent`. The operator list tracks:
+- **PDF** (pdfjs-dist 6 legacy build; `disableFontFace: true`; no XFA; no network; pdf.js 6 no longer compiles font code,
+  so the old `isEvalSupported` option is gone and the V8 flag above covers it). Text is NOT taken from `getTextContent`
+  (which reports invisible text as ordinary text): we replay the operator list with a graphics-state machine
+  (save/restore, CTM, text matrix, leading, font size, fill colour, render mode) and track per text run:
   - text render mode (3 = invisible, 7 = clip);
-  - fill colour (white or near-white on a default white page);
-  - effective font size from the text matrix (< 2 pt);
-  - positions outside the CropBox/MediaBox.
+  - fill colour (white or near-white on a default white page; gray and CMYK are converted);
+  - effective font size from text matrix × CTM (< 2 pt);
+  - positions outside the page box.
 
-  Annotation contents, form-field values, the document info dictionary, XMP metadata and optional-content layers that are
-  off by default become hidden blocks with reasons. `NO_TEXT_LAYER` → fail closed (T5 asks the user to paste the details).
+  Runs on the same baseline with the same reasons are joined into one line block. Annotation contents, form-field values,
+  the document info dictionary and XMP metadata become hidden blocks with reasons. `NO_TEXT_LAYER` → fail closed (T5 asks
+  the user to paste the details). **Not handled yet:** optional-content layers that are off by default, and text drawn
+  under an opaque image or shape; both stay visible in our viewer, so WYSIWYR still holds (the user sees them).
+  pdf.js transfers the buffer it is given, so the extractor passes a copy (found by the tests).
 - **Plain or pasted text:** one block per line, all visible; Unicode flags from [1a].
 - **URL (OPTIONAL, I-A7):** fetched only through [13] with no cookies. The viewer shows exactly what was fetched, with the
   note "a website can show this tool different content than your browser". Upload or paste stays the default.
@@ -393,9 +402,32 @@ Every value that can ever reach a signing field from a document is found here, b
 | `CHAIN`, `TOKEN_SYMBOL` | fixed chain list / bundled token registry only | doc-supplied token contract addresses are ignored and flagged |
 | `LINE` | each visible line ≤ 120 chars | used only for the `VENDOR_NAME` role |
 
-Each candidate is `{id, kind, raw, normalized, block_id, span, visible, hidden_reasons, flags, keyword?, context_window}`.
-The context window is ±160 characters of visible text around the span, datamarked before it reaches the reader (§5.5).
-**Arithmetic corroboration:** if subtotal + tax (+ fees) candidates sum to a total candidate, the total gets `ARITHMETIC`.
+Each candidate is `{id, kind, raw, normalized, block_id, span, visible, hidden_reasons, flags, keyword?}` (the I3
+`Candidate` schema). The ±160-character context window is built by the reader (week 3) from the block text, datamarked
+before it reaches the model (§5.5).
+**Arithmetic corroboration:** if subtotal + tax candidates sum exactly to the total (and no fee/discount amount exists),
+the total gets `ARITHMETIC`; if they disagree → P3 clarify.
+
+**As implemented (`packages/candidates`, week 2):**
+- **Locale inference:** a number valid only one way (`50,00`, `1.234,56`, `50.00`) is evidence for the document's
+  locale; a number valid both ways (`1.234`, `1,234`) is read with that evidence, or flagged `AMBIGUOUS_NUMBER` if
+  there is none or it conflicts.
+- **Amounts need an adjacent unit** (prefix `$ € ₹ £ USD EUR INR GBP`, or a following token, currency word or
+  unknown ticker), so invoice numbers and dates never become amounts. Non-ASCII digits are captured and flagged
+  `NON_ASCII_DIGIT`, never read.
+- **Keywords:** the label for an amount is the first keyword after the previous amount in the same block, or the end of
+  the previous visible block ("Total" | "50.00 USDC"), so "Total due (incl. tax): 50" counts as a total, not a tax.
+- **`TOKEN_CONTRACT`** is set for registry addresses, the token target inside an EIP-681 `transfer` URI, and addresses
+  preceded by "token"/"contract" (doc-supplied token contracts → `P6_DOC_TOKEN_IGNORED`).
+- **`LOOKALIKE_OF_KNOWN`:** same first 4 and last 4 hex characters as a saved or own address, but different.
+- **Chains:** ambiguous English names ("Base", "Optimism", "Polygon") match only in context ("Base mainnet", "on Base").
+- **Vendor lines for P5:** lines with a vendor cue (from, vendor, seller, supplier, issued by...) or the first two visible
+  blocks, excluding customer cues (bill to, customer, client, ship to...), matched to address-book labels by
+  Jaro-Winkler ≥ 0.92 over same-length word windows.
+- **Deterministic path (no LLM):** P2 picks the single distinct visible payee; P3 picks the single keyword-labelled
+  value per role (or the only amount in the document); anything else is CLARIFY / NONE_FOUND. `extractFromDocument()`
+  returns a schema-valid I3 with `llm.called = false`. Optional LLM labels (week 3) can only force a clarification
+  when they disagree with this choice.
 
 ### 5.3 [2] Value / handle table
 
@@ -1595,7 +1627,7 @@ Severity: CRIT / HIGH / MED / LOW. Source: **G** = found by the initial Gemini p
 | I-A2 | HIGH | R | A 4B model copying a 40-hex address can mistype it; an unchecksummed typo is still a valid address | Fixed: the reader selects candidate IDs, never writes values | 3 (#9), 5.5 | AI2 |
 | I-A3 | MED | G | "Hidden instructions have no field to occupy" overclaims: an injection steers which value is chosen | Fixed: honest claim rewritten; claims-to-avoid list | 5.5, 17.3 | AI2 |
 | I-A4 | HIGH | G | No HTML/PDF visibility handling (CSS-hidden nodes, alt, comments, meta, PDF invisible/tiny/white text, metadata) | Fixed: de-style + flag, WYSIWYR, R14, G11; jsdom gaps stated | 3 (#10), 5.2b, 10.4, 11.5 | AI2 |
-| I-A5 | HIGH | R | Document parsers are an RCE/DoS surface | Fixed: sandboxed worker, caps, `isEvalSupported:false`, pinned versions | 5.2b, 10.2 | AI2 |
+| I-A5 | HIGH | R | Document parsers are an RCE/DoS surface | Fixed: sandboxed child process (`--permission`, memory cap, no code generation from strings, network disabled in code), timeout, caps, pinned versions | 5.2b, 10.2 | AI2 |
 | I-A6 | CRIT | R | Text pasted into the chat box is treated as the user's own trusted instruction | Fixed: paste/attach box + deterministic paste detector → `$doc` | 5.1, 5.2, 16 (#5) | AI2, H2 |
 | I-A7 | MED | R | URL fetch: cloaking (different page for our fetcher) and IP leak | Fixed (upload/paste default; viewer shows the fetched version) + Stated (cloaking residual) | 5.2b, 9.3, 10.4 | AI2 |
 | I-A8 | MED | R | Document-supplied token contract / chain / "USD" vs "USDC" / locale-formatted amounts | Fixed: registry-only tokens, USD ≠ USDC, deterministic parser, P6 | 5.2c, 5.5 | AI2 |

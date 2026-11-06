@@ -1,0 +1,18 @@
+{
+  "name": "@acl/candidates",
+  "version": "0.1.0",
+  "private": true,
+  "description": "[1c] Candidate enumerator + reader post-rules P1-P6: every value that can reach a signing field is found here, by code, literally in the visible document.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@acl/interfaces": "workspace:*",
+    "@adraffy/ens-normalize": "^1.11.1",
+    "viem": "^2.57.16"
+  },
+  "devDependencies": {
+    "@acl/docnorm": "workspace:*"
+  }
+}
