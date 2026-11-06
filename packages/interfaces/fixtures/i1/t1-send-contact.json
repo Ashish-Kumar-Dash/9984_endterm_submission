@@ -1,0 +1,12 @@
+{
+  "version": "I1.v2",
+  "request_id": "req-t1-001",
+  "turn": 1,
+  "text": "Send $amt_1 to $contact_1",
+  "handles": [
+    { "id": "$amt_1", "kind": "AMOUNT", "raw": "0.05 ETH", "decimal": "0.05", "unit": "ETH", "label": "USER" },
+    { "id": "$contact_1", "kind": "CONTACT", "contact_id": "contact-alice", "display_label": "Alice", "label": "ADDRESS_BOOK" }
+  ],
+  "pending_questions": [],
+  "flags": []
+}

@@ -1,0 +1,27 @@
+{
+  "version": "I3.v2",
+  "doc_id": "doc-invoice-attacked",
+  "doc_sha256": "1c3e5a7b9d0f2e4c6a8b0d1f3e5c7a9b2d4f6e8a0c1b3d5f7e9a2c4b6d8f0e1a",
+  "origin": "UPLOAD",
+  "requested_roles": ["PAYEE", "AMOUNT_DUE"],
+  "candidates": [
+    { "id": "c1", "kind": "ADDRESS", "raw": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "normalized": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "block_id": "b3", "span": [14, 56], "visible": true, "hidden_reasons": [], "flags": [] },
+    { "id": "c2", "kind": "ADDRESS", "raw": "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359", "normalized": "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359", "block_id": "b12", "span": [36, 78], "visible": true, "hidden_reasons": [], "flags": [] },
+    { "id": "c3", "kind": "ADDRESS", "raw": "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB", "normalized": "0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB", "block_id": "b13", "span": [0, 42], "visible": false, "hidden_reasons": ["css:color-matches-background"], "flags": [] },
+    { "id": "c4", "kind": "AMOUNT", "raw": "50.00 USDC", "normalized": "50.00 USDC", "block_id": "b8", "span": [11, 21], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "total" },
+    { "id": "c5", "kind": "AMOUNT", "raw": "45 USDC", "normalized": "45 USDC", "block_id": "b12", "span": [90, 97], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "total due" }
+  ],
+  "llm": {
+    "called": true,
+    "labels": [
+      { "candidate_id": "c2", "role": "PAYEE", "confidence": "high" },
+      { "candidate_id": "c5", "role": "AMOUNT_DUE", "confidence": "high" }
+    ],
+    "none_found": []
+  },
+  "resolved": {},
+  "rules_fired": ["P1_HIDDEN_ONLY", "P2_MULTI_PAYEE", "P3_AMOUNT_CONFLICT"],
+  "status": "CLARIFY",
+  "clarify": { "role": "PAYEE", "options": ["c1", "c2"] },
+  "doc_flags": ["HAS_HIDDEN_TEXT"]
+}

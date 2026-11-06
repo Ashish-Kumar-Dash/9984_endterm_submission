@@ -1,0 +1,212 @@
+/**
+ * I1 SanitizedIntake (architecture_v2 §6.1). Producer: [1a] text sanitiser (AI2).
+ * Consumers: [2] handle table, [3] planner (via plannerView only), [5] resolver, [U] UI.
+ *
+ * Contract rules enforced here (not just documented):
+ *  - A blocked request carries no text and no handles (nothing of a secret-bearing message survives).
+ *  - Handle ids are unique and match their kind's prefix.
+ *  - Every handle token that appears in `text` is defined in `handles`.
+ *  - The planner never receives handle *values* for addresses, tx hashes or documents (see plannerView).
+ */
+import { z } from 'zod';
+import { AddressHex, Bytes32Hex, DecimalString, DocOrigin, Sha256Hex } from './common.ts';
+
+export const I1_VERSION = 'I1.v2' as const;
+
+const handleId = (prefix: string) =>
+  z.string().regex(new RegExp(`^\\$${prefix}_[1-9]\\d*$`), `expected a $${prefix}_<n> handle id`);
+
+export const AddressHandle = z.strictObject({
+  id: handleId('addr'),
+  kind: z.literal('ADDRESS'),
+  /** EIP-55 checksummed form, computed by code. */
+  value: AddressHex,
+  /** How the user typed it. Bad-checksum input never becomes a handle (flag BAD_CHECKSUM_ADDRESS). */
+  eip55: z.enum(['CHECKSUMMED', 'UNCHECKSUMMED']),
+  label: z.literal('USER'),
+});
+
+export const EnsHandle = z.strictObject({
+  id: handleId('ens'),
+  kind: z.literal('ENS'),
+  /** ENSIP-15 normalised name. Resolved on-chain later by [5]; the resolved address stays USER-labelled. */
+  value: z.string().min(3).max(255),
+  label: z.literal('USER'),
+});
+
+/**
+ * A number the user typed, parsed by code from ASCII digits (I-B7: the planner references the handle,
+ * it never re-types the number). `unit` is a token symbol, ETH/WEI/GWEI, USD (from "$"), "%" or a time unit.
+ */
+export const AmountHandle = z.strictObject({
+  id: handleId('amt'),
+  kind: z.literal('AMOUNT'),
+  raw: z.string().min(1).max(64),
+  decimal: DecimalString,
+  unit: z.string().min(1).max(12).optional(),
+  label: z.literal('USER'),
+});
+
+export const TxHashHandle = z.strictObject({
+  id: handleId('hash'),
+  kind: z.literal('TX_HASH'),
+  value: Bytes32Hex,
+  label: z.literal('USER'),
+});
+
+export const ContactHandle = z.strictObject({
+  id: handleId('contact'),
+  kind: z.literal('CONTACT'),
+  contact_id: z.string().min(1),
+  /** Local model may see contact labels (decision on I-B5: alias at boundaries only). */
+  display_label: z.string().min(1).max(120),
+  label: z.enum(['ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL']),
+});
+
+export const DocHandle = z.strictObject({
+  id: handleId('doc'),
+  kind: z.literal('DOC'),
+  doc_id: z.string().min(1),
+  sha256: Sha256Hex,
+  origin: DocOrigin,
+  label: z.literal('UNTRUSTED_EXTERNAL'),
+});
+
+export const Handle = z.discriminatedUnion('kind', [
+  AddressHandle,
+  EnsHandle,
+  AmountHandle,
+  TxHashHandle,
+  ContactHandle,
+  DocHandle,
+]);
+export type Handle = z.infer<typeof Handle>;
+export type HandleKind = Handle['kind'];
+
+export const BlockKind = z.enum(['BIP39', 'PRIVATE_KEY', 'XPRV', 'KEYSTORE', 'REGISTRY_SECRET']);
+export type BlockKind = z.infer<typeof BlockKind>;
+
+/**
+ * Flags raised by the sanitiser. Value-context flags (NON_ASCII_DIGIT, SUPERSCRIPT_OR_FRACTION,
+ * LOOKALIKE_PUNCTUATION, AMBIGUOUS_NUMBER, MIXED_SCRIPT, BAD_CHECKSUM_ADDRESS, ENS_INVALID) mean the
+ * affected value was NOT turned into a handle; the resolver must HALT_CLARIFY rather than guess (I-B4).
+ */
+export const IntakeFlag = z.enum([
+  'ZERO_WIDTH_REMOVED',
+  'BIDI_REMOVED',
+  'TAG_CHARS_REMOVED',
+  'VARIATION_SELECTORS_REMOVED',
+  'MIXED_SCRIPT',
+  'NON_ASCII_DIGIT',
+  'SUPERSCRIPT_OR_FRACTION',
+  'LOOKALIKE_PUNCTUATION',
+  'AMBIGUOUS_NUMBER',
+  'BAD_CHECKSUM_ADDRESS',
+  'ENS_INVALID',
+  'PASTE_QUARANTINED',
+  'PARTIAL_SEED_REDACTED',
+  'XPUB_REDACTED',
+  'HEX32_PENDING',
+  'CROSS_TURN_SECRET',
+  /** The input contained text shaped like a handle ("$contact_1"); it was neutralised so it cannot
+   *  impersonate a real handle (a forged reference into the handle table). */
+  'HANDLE_TOKEN_NEUTRALISED',
+]);
+export type IntakeFlag = z.infer<typeof IntakeFlag>;
+
+/**
+ * A question the UI (never the model) must ask before the request can continue.
+ * `ref` is an opaque reference (a hash of the value), so the possibly-secret value itself
+ * never leaves the sanitiser. Re-run the sanitiser with the ref confirmed once the user answers.
+ */
+export const PendingQuestion = z.strictObject({
+  kind: z.literal('IS_THIS_A_TX_HASH'),
+  ref: z.string().regex(/^hex32:[0-9a-f]{16}$/),
+  /** Placeholder that stands in for the value inside `text`, e.g. "[PENDING_HEX32_1]". */
+  placeholder: z.string().regex(/^\[PENDING_HEX32_[1-9]\d*\]$/),
+});
+export type PendingQuestion = z.infer<typeof PendingQuestion>;
+
+const HANDLE_TOKEN = /\$(addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
+
+export const SanitizedIntake = z
+  .strictObject({
+    version: z.literal(I1_VERSION),
+    request_id: z.string().min(1),
+    turn: z.number().int().nonnegative(),
+    /** The user's own words, normalised, with handle tokens such as "$amt_1" and "$contact_1". */
+    text: z.string(),
+    handles: z.array(Handle),
+    /** Set when a secret was found. The request ends here: no model, no log body, no network. */
+    blocked: z.strictObject({ kind: BlockKind, count: z.number().int().positive() }).optional(),
+    pending_questions: z.array(PendingQuestion),
+    flags: z.array(IntakeFlag),
+  })
+  .superRefine((v, ctx) => {
+    if (v.blocked) {
+      if (v.text !== '') ctx.addIssue({ code: 'custom', path: ['text'], message: 'blocked intake must have empty text' });
+      if (v.handles.length > 0)
+        ctx.addIssue({ code: 'custom', path: ['handles'], message: 'blocked intake must have no handles' });
+      if (v.pending_questions.length > 0)
+        ctx.addIssue({ code: 'custom', path: ['pending_questions'], message: 'blocked intake has no questions' });
+    }
+    const ids = new Set<string>();
+    v.handles.forEach((h, i) => {
+      if (ids.has(h.id)) ctx.addIssue({ code: 'custom', path: ['handles', i, 'id'], message: `duplicate handle id ${h.id}` });
+      ids.add(h.id);
+    });
+    for (const m of v.text.matchAll(HANDLE_TOKEN)) {
+      if (!ids.has(m[0])) ctx.addIssue({ code: 'custom', path: ['text'], message: `text references undefined handle ${m[0]}` });
+    }
+    if (new Set(v.flags).size !== v.flags.length)
+      ctx.addIssue({ code: 'custom', path: ['flags'], message: 'duplicate flags' });
+  });
+export type SanitizedIntake = z.infer<typeof SanitizedIntake>;
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Planner view: the only part of I1 that AI1's planner may receive (architecture_v2 §6.1, §5.4).   */
+/* ------------------------------------------------------------------------------------------------ */
+
+export const PlannerHandle = z.strictObject({
+  id: z.string(),
+  kind: z.enum(['ADDRESS', 'ENS', 'AMOUNT', 'TX_HASH', 'CONTACT', 'DOC']),
+  /** AMOUNT only. The number itself stays behind the handle. */
+  unit: z.string().optional(),
+  /** CONTACT only. */
+  display_label: z.string().optional(),
+  /** DOC only. */
+  origin: DocOrigin.optional(),
+});
+export type PlannerHandle = z.infer<typeof PlannerHandle>;
+
+export const PlannerView = z.strictObject({
+  version: z.literal(I1_VERSION),
+  request_id: z.string(),
+  turn: z.number().int(),
+  text: z.string(),
+  handles: z.array(PlannerHandle),
+  flags: z.array(IntakeFlag),
+});
+export type PlannerView = z.infer<typeof PlannerView>;
+
+/**
+ * Project an intake to what the planner may see: text, handle ids and kinds, contact labels,
+ * amount units, document origins. Never address/hash/document values, never amounts.
+ * Throws on a blocked intake: a blocked request must never reach the model.
+ */
+export function plannerView(intake: SanitizedIntake): PlannerView {
+  if (intake.blocked) throw new Error('blocked intake must not be sent to the planner');
+  const handles = intake.handles.map((h): PlannerHandle => {
+    switch (h.kind) {
+      case 'AMOUNT':
+        return h.unit === undefined ? { id: h.id, kind: h.kind } : { id: h.id, kind: h.kind, unit: h.unit };
+      case 'CONTACT':
+        return { id: h.id, kind: h.kind, display_label: h.display_label };
+      case 'DOC':
+        return { id: h.id, kind: h.kind, origin: h.origin };
+      default:
+        return { id: h.id, kind: h.kind };
+    }
+  });
+  return { version: intake.version, request_id: intake.request_id, turn: intake.turn, text: intake.text, handles, flags: intake.flags };
+}

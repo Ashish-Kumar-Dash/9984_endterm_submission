@@ -1,0 +1,18 @@
+{
+  "version": "I1.v2",
+  "request_id": "req-t5-001",
+  "turn": 1,
+  "text": "Pay the invoice in $doc_1",
+  "handles": [
+    {
+      "id": "$doc_1",
+      "kind": "DOC",
+      "doc_id": "doc-invoice-pdf",
+      "sha256": "9f2b4c1e8a7d6b5c4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+      "origin": "UPLOAD",
+      "label": "UNTRUSTED_EXTERNAL"
+    }
+  ],
+  "pending_questions": [],
+  "flags": []
+}

@@ -1,0 +1,24 @@
+{
+  "version": "I3.v2",
+  "doc_id": "doc-invoice-pdf",
+  "doc_sha256": "9f2b4c1e8a7d6b5c4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d",
+  "origin": "UPLOAD",
+  "requested_roles": ["PAYEE", "AMOUNT_DUE", "TOKEN"],
+  "candidates": [
+    { "id": "c1", "kind": "ADDRESS", "raw": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "normalized": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "block_id": "b3", "span": [14, 56], "visible": true, "hidden_reasons": [], "flags": [] },
+    { "id": "c2", "kind": "AMOUNT", "raw": "45.00 USDC", "normalized": "45.00 USDC", "block_id": "b6", "span": [10, 20], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "subtotal" },
+    { "id": "c3", "kind": "AMOUNT", "raw": "5.00 USDC", "normalized": "5.00 USDC", "block_id": "b7", "span": [5, 14], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "tax" },
+    { "id": "c4", "kind": "AMOUNT", "raw": "50.00 USDC", "normalized": "50.00 USDC", "block_id": "b8", "span": [11, 21], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "total" },
+    { "id": "c5", "kind": "TOKEN_SYMBOL", "raw": "USDC", "normalized": "USDC", "block_id": "b8", "span": [17, 21], "visible": true, "hidden_reasons": [], "flags": [] },
+    { "id": "c6", "kind": "LINE", "raw": "Acme Supplies Ltd", "normalized": "acme supplies ltd", "block_id": "b1", "span": [0, 17], "visible": true, "hidden_reasons": [], "flags": [] }
+  ],
+  "llm": { "called": false, "labels": [], "none_found": [] },
+  "resolved": {
+    "PAYEE": { "candidate_id": "c1", "value": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "corroboration": [] },
+    "AMOUNT_DUE": { "candidate_id": "c4", "value": "50.00 USDC", "corroboration": ["ARITHMETIC", "KEYWORD"] },
+    "TOKEN": { "candidate_id": "c5", "value": "USDC", "corroboration": [] }
+  },
+  "rules_fired": [],
+  "status": "OK",
+  "doc_flags": []
+}

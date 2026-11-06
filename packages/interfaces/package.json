@@ -1,0 +1,14 @@
+{
+  "name": "@acl/interfaces",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Versioned zod schemas for the five access-layer interfaces (I1-I5). This package currently holds I1 and I3.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures/*": "./fixtures/*"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

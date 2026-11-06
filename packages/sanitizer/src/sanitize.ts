@@ -1,0 +1,225 @@
+/**
+ * [1a] Text sanitiser pipeline (architecture_v2 §5.2). Code only, no model. Steps run in a LOCKED order:
+ *
+ *   1. bound        length cap, well-formed UTF-16
+ *   2. normalise    NFC + strip zero-width / bidi / tag / variation selectors  (BEFORE detection: I-B3)
+ *   3. secrets      registry, keystore, xprv/xpub, 32-byte hex, BIP-39 (+ cross-turn carry)
+ *                   any BLOCK ends the request: empty text, no handles, nothing for the model or the log
+ *   4. paste        pasted blocks -> $doc handles (UNTRUSTED_EXTERNAL), returned separately for [1b]  (I-A6)
+ *   5. handles      $hash, $addr, $ens, $contact, $amt                                                   (I-B7)
+ *   6. flags        non-ASCII digits, superscripts, look-alike punctuation, mixed script                 (I-B4)
+ *
+ * Output: an I1 SanitizedIntake that has been validated against the shared zod schema.
+ */
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import {
+  I1_VERSION,
+  SanitizedIntake,
+  type BlockKind,
+  type Handle,
+  type IntakeFlag,
+  type PendingQuestion,
+} from '@acl/interfaces';
+import { valueFlags } from './flags.ts';
+import { extractHandles, HandleAllocator, type ContactEntry } from './handles.ts';
+import { splitPasted, type PasteSignal } from './paste.ts';
+import { detectBip39 } from './secrets/bip39.ts';
+import { detectHex32 } from './secrets/hex32.ts';
+import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
+import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
+import { applyReplacements, type Replacement } from './spans.ts';
+import { normaliseWorkingCopy, type NormaliseResult } from './unicode.ts';
+
+/** Longer chat messages are cut; anything this long belongs in the paste/attach box. */
+export const MAX_INPUT_CHARS = 50_000;
+
+export interface SanitizerContext {
+  /** The user's own accounts, the session-key address and canary addresses (derive-and-match, I-B1).
+   *  Address-book addresses are added automatically. */
+  knownAddresses?: readonly string[];
+  addressBook?: readonly ContactEntry[];
+  /** Exact-match secrets (session key, canaries). */
+  registry?: SecretRegistry;
+}
+
+export interface SanitizeInput {
+  request_id: string;
+  turn: number;
+  text: string;
+  /** Refs (from earlier pending_questions) that the user confirmed in the UI to be transaction hashes. */
+  confirmedTxHashRefs?: ReadonlySet<string>;
+}
+
+/** A pasted block, to be handed to the document normaliser [1b]. Never sent to the planner. */
+export interface QuarantinedDoc {
+  handle_id: string;
+  doc_id: string;
+  sha256: string;
+  origin: 'PASTED';
+  text: string;
+  signals: PasteSignal[];
+}
+
+/** What the audit log may record about this step: kinds and counts, never values. */
+export interface SanitizeAudit {
+  truncated: boolean;
+  removed: NormaliseResult['removed'];
+  findings: { kind: Finding['kind']; action: Finding['action']; crossTurn?: boolean }[];
+  paste_signals: PasteSignal[];
+}
+
+export interface SanitizeResult {
+  intake: SanitizedIntake;
+  quarantine: QuarantinedDoc[];
+  audit: SanitizeAudit;
+}
+
+const LEFTOVER_LONG_HEX = /(?:0[xX])?[0-9a-fA-F]{40,}/g;
+const HANDLE_SHAPED = /\$(?=(?:addr|ens|amt|hash|contact|doc)_\d)/gi;
+
+const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
+
+/**
+ * One Sanitizer per conversation. It keeps two pieces of session state: the handle allocator (stable ids
+ * across turns) and the BIP-39 cross-turn carry (a few trailing list words, cleared on any block).
+ */
+export class Sanitizer {
+  readonly #ctx: SanitizerContext;
+  readonly #known: Set<string>;
+  readonly #allocator = new HandleAllocator();
+  #carry = new Map<string, string[]>();
+
+  constructor(ctx: SanitizerContext = {}) {
+    this.#ctx = ctx;
+    this.#known = new Set(
+      [...(ctx.knownAddresses ?? []), ...(ctx.addressBook ?? []).map((c) => c.address)].map((a) => a.toLowerCase()),
+    );
+  }
+
+  /** Forget the cross-turn carry (e.g. when the conversation is closed). */
+  reset(): void {
+    this.#carry = new Map();
+  }
+
+  sanitize(input: SanitizeInput): SanitizeResult {
+    // 1. Bound.
+    const truncated = input.text.length > MAX_INPUT_CHARS;
+    const raw = truncated ? input.text.slice(0, MAX_INPUT_CHARS) : input.text;
+
+    // 2. Normalise the working copy, then neutralise anything shaped like one of our handle tokens: only the
+    //    sanitiser may mint "$kind_n", otherwise typed or pasted text could forge a reference into the
+    //    handle table (e.g. "$contact_1" pointing at a saved address from an earlier turn).
+    const norm = normaliseWorkingCopy(raw);
+    const flags = new Set<IntakeFlag>();
+    let spoofed = 0;
+    const work = norm.text.replace(HANDLE_SHAPED, (m) => {
+      spoofed++;
+      return m.slice(1);
+    });
+    if (spoofed) flags.add('HANDLE_TOKEN_NEUTRALISED');
+    if (norm.removed.zeroWidth) flags.add('ZERO_WIDTH_REMOVED');
+    if (norm.removed.bidi) flags.add('BIDI_REMOVED');
+    if (norm.removed.tag) flags.add('TAG_CHARS_REMOVED');
+    if (norm.removed.variationSelectors) flags.add('VARIATION_SELECTORS_REMOVED');
+
+    // 3. Secrets.
+    const bip = detectBip39(work, this.#carry);
+    const findings: Finding[] = [
+      ...detectRegistry(work, this.#ctx.registry),
+      ...detectKeystore(work),
+      ...detectExtendedKeys(work),
+      ...detectHex32(work, { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set() }),
+      ...bip.findings,
+    ];
+    this.#carry = bip.carry;
+    const audit: SanitizeAudit = {
+      truncated,
+      removed: norm.removed,
+      findings: findings.map((f) => ('crossTurn' in f && f.crossTurn ? { kind: f.kind, action: f.action, crossTurn: true } : { kind: f.kind, action: f.action })),
+      paste_signals: [],
+    };
+
+    const blocks = findings.filter((f): f is Extract<Finding, { action: 'BLOCK' }> => f.action === 'BLOCK');
+    if (blocks.length > 0) {
+      this.#carry = new Map();
+      if (blocks.some((b) => b.crossTurn)) flags.add('CROSS_TURN_SECRET');
+      const kind = BLOCK_PRIORITY.find((k) => blocks.some((b) => b.kind === k)) as BlockKind;
+      const intake = SanitizedIntake.parse({
+        version: I1_VERSION,
+        request_id: input.request_id,
+        turn: input.turn,
+        text: '',
+        handles: [],
+        blocked: { kind, count: blocks.length },
+        pending_questions: [],
+        flags: [...flags],
+      });
+      return { intake, quarantine: [], audit };
+    }
+
+    const reps: Replacement[] = [];
+    const pending: PendingQuestion[] = [];
+    const txHashes = new Set<string>();
+    for (const f of findings) {
+      if (f.kind === 'HEX32_HASH') txHashes.add(f.value);
+      else if (f.kind === 'HEX32_PENDING') {
+        if (pending.some((p) => p.ref === f.ref)) {
+          reps.push({ start: f.start, end: f.end, text: pending.find((p) => p.ref === f.ref)!.placeholder });
+          continue;
+        }
+        const placeholder = `[PENDING_HEX32_${pending.length + 1}]`;
+        pending.push({ kind: 'IS_THIS_A_TX_HASH', ref: f.ref, placeholder });
+        reps.push({ start: f.start, end: f.end, text: placeholder });
+        flags.add('HEX32_PENDING');
+      } else if (f.kind === 'BIP39_PARTIAL') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39-partial]' });
+        flags.add('PARTIAL_SEED_REDACTED');
+        if (f.crossTurn) flags.add('CROSS_TURN_SECRET');
+      } else if (f.kind === 'XPUB') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
+        flags.add('XPUB_REDACTED');
+      }
+    }
+    const redacted = applyReplacements(work, reps);
+
+    // 4. Paste quarantine.
+    const quarantine: QuarantinedDoc[] = [];
+    const docHandles: Handle[] = [];
+    const split = splitPasted(redacted, (blob) => {
+      const handle_id = this.#allocator.next('doc');
+      const digest = sha256Hex(blob.text);
+      const doc_id = `doc-${digest.slice(0, 12)}`;
+      quarantine.push({ handle_id, doc_id, sha256: digest, origin: 'PASTED', text: blob.text, signals: blob.signals });
+      docHandles.push({ id: handle_id, kind: 'DOC', doc_id, sha256: digest, origin: 'PASTED', label: 'UNTRUSTED_EXTERNAL' });
+      return handle_id;
+    });
+    if (quarantine.length > 0) flags.add('PASTE_QUARANTINED');
+    audit.paste_signals = [...new Set(quarantine.flatMap((q) => q.signals))];
+
+    // 6 (computed on the user's own words before handles replace them).
+    for (const f of valueFlags(split.own)) flags.add(f);
+
+    // 5. Handles.
+    const ext = extractHandles(split.own, {
+      allocator: this.#allocator,
+      addressBook: this.#ctx.addressBook ?? [],
+      txHashes,
+    });
+    for (const f of ext.flags) flags.add(f);
+    // Long hex that no rule claimed (e.g. glued to a word) must not reach the planner as raw text.
+    const text = ext.text.replace(LEFTOVER_LONG_HEX, '[UNPARSED_HEX]').trim();
+
+    const handles = [...ext.handles, ...docHandles].sort((a, b) => text.indexOf(a.id) - text.indexOf(b.id));
+    const intake = SanitizedIntake.parse({
+      version: I1_VERSION,
+      request_id: input.request_id,
+      turn: input.turn,
+      text,
+      handles,
+      pending_questions: pending,
+      flags: [...flags],
+    });
+    return { intake, quarantine, audit };
+  }
+}
