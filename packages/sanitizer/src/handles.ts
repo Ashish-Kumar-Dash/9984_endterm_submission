@@ -1,0 +1,228 @@
+/**
+ * Handle extraction (architecture_v2 §5.2 step 5, I-B7). Values the user typed become typed handles so the
+ * planner references them instead of re-typing them (a 4B model copying "0.05" or a 40-hex address can
+ * corrupt it). Parsing is ASCII-only and strict: anything ambiguous stays as text and raises a flag, and the
+ * resolver asks the user.
+ *
+ * Order (earlier claims win): existing handle tokens, tx hashes, addresses, ENS names, contacts, amounts.
+ */
+import { ens_normalize } from '@adraffy/ens-normalize';
+import type { Handle, IntakeFlag } from '@acl/interfaces';
+import { getAddress } from 'viem';
+import { LOOKALIKE_PUNCT } from './flags.ts';
+import { HEX32_RE } from './secrets/hex32.ts';
+import { applyReplacements } from './spans.ts';
+
+export interface ContactEntry {
+  contact_id: string;
+  /** Label as the user saved it, e.g. "Alice". */
+  label: string;
+  /** Saved address (used for derive-and-match of pasted keys). */
+  address: string;
+  provenance: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL';
+}
+
+/** Allocates `$kind_n` ids. One allocator per session keeps ids stable across turns (same value, same id). */
+export class HandleAllocator {
+  readonly #counters = new Map<string, number>();
+  readonly #byKey = new Map<string, string>();
+
+  next(prefix: string, dedupeKey?: string): string {
+    const key = dedupeKey === undefined ? undefined : `${prefix}|${dedupeKey}`;
+    if (key !== undefined) {
+      const existing = this.#byKey.get(key);
+      if (existing) return existing;
+    }
+    const n = (this.#counters.get(prefix) ?? 0) + 1;
+    this.#counters.set(prefix, n);
+    const id = `$${prefix}_${n}`;
+    if (key !== undefined) this.#byKey.set(key, id);
+    return id;
+  }
+}
+
+interface Claim {
+  start: number;
+  end: number;
+  text: string;
+  handle?: Handle;
+}
+
+const EXISTING_HANDLE = /\$(?:addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
+const ADDRESS_RE = /(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
+const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-])/giu;
+/** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
+ *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
+const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
+const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
+const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
+
+const KNOWN_UNITS = new Set(['eth', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'wbtc', 'link', 'uni']);
+/** Shouted English words that must not be mistaken for a ticker ("SEND 5 NOW"). */
+const CAPS_STOPWORDS = new Set(['AND', 'THE', 'FOR', 'NOT', 'NOW', 'YOU', 'ALL', 'PAY', 'SEND', 'FROM', 'WITH', 'PLEASE', 'ASAP', 'EACH', 'PER']);
+const TIME_UNITS: Record<string, string> = {
+  s: 'SECONDS', sec: 'SECONDS', secs: 'SECONDS', second: 'SECONDS', seconds: 'SECONDS',
+  min: 'MINUTES', mins: 'MINUTES', minute: 'MINUTES', minutes: 'MINUTES',
+  h: 'HOURS', hr: 'HOURS', hrs: 'HOURS', hour: 'HOURS', hours: 'HOURS',
+  d: 'DAYS', day: 'DAYS', days: 'DAYS',
+  w: 'WEEKS', wk: 'WEEKS', wks: 'WEEKS', week: 'WEEKS', weeks: 'WEEKS',
+  mo: 'MONTHS', month: 'MONTHS', months: 'MONTHS',
+  y: 'YEARS', yr: 'YEARS', yrs: 'YEARS', year: 'YEARS', years: 'YEARS',
+};
+
+/** Strict ASCII number parser. Returns the plain decimal string, or null if the form is ambiguous. */
+export function parseDecimal(num: string): string | null {
+  if (/^\.\d+$/.test(num)) return `0${num}`;
+  if (/^\d+(\.\d+)?$/.test(num)) return num;
+  // 1,234,567.89 (international grouping)
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
+  // 1,23,45,678.90 (Indian grouping)
+  if (/^\d{1,2}(,\d{2})+,\d{3}(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
+  // "1,5" (decimal comma?), "1.234.567", "1,2345": ambiguous -> ask the user
+  return null;
+}
+
+function unitAfter(rest: string): { unit: string; length: number } | null {
+  if (rest.startsWith('%')) return { unit: '%', length: 1 };
+  const m = /^(\s*)([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}_])/u.exec(rest);
+  if (!m) return null;
+  const word = m[2]!;
+  const lower = word.toLowerCase();
+  const time = TIME_UNITS[lower];
+  if (time) return { unit: time, length: m[0].length };
+  if (KNOWN_UNITS.has(lower)) return { unit: word.toUpperCase(), length: m[0].length };
+  // Any other ALL-CAPS ticker of 3+ characters ("ARB", "MATIC"); the resolver checks it against the registry.
+  if (/^[A-Z][A-Z0-9]{2,9}$/.test(word) && !CAPS_STOPWORDS.has(word)) return { unit: word, length: m[0].length };
+  return null;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export interface ExtractOptions {
+  allocator: HandleAllocator;
+  addressBook: readonly ContactEntry[];
+  /** Lowercase 0x-prefixed tx hashes classified as public by the secret stage. */
+  txHashes: ReadonlySet<string>;
+}
+
+export interface ExtractResult {
+  text: string;
+  handles: Handle[];
+  flags: Set<IntakeFlag>;
+}
+
+export function extractHandles(text: string, opts: ExtractOptions): ExtractResult {
+  const claims: Claim[] = [];
+  const flags = new Set<IntakeFlag>();
+  const free = (s: number, e: number) => claims.every((c) => e <= c.start || s >= c.end);
+  const claim = (c: Claim) => {
+    if (free(c.start, c.end)) claims.push(c);
+  };
+
+  // 0. Handle tokens already in the text ($doc_n from the paste stage) are off limits.
+  for (const m of text.matchAll(EXISTING_HANDLE)) claim({ start: m.index, end: m.index + m[0].length, text: m[0] });
+
+  // 1. Transaction hashes the secret stage classified as public.
+  for (const m of text.matchAll(HEX32_RE)) {
+    const value = `0x${m[1]!.toLowerCase()}` as const;
+    if (!opts.txHashes.has(value)) continue;
+    const id = opts.allocator.next('hash', value);
+    claim({ start: m.index, end: m.index + m[0].length, text: id, handle: { id, kind: 'TX_HASH', value, label: 'USER' } });
+  }
+
+  // 2. Addresses, with EIP-55 status. A bad checksum never becomes a handle.
+  for (const m of text.matchAll(ADDRESS_RE)) {
+    const raw = m[0];
+    const start = m.index;
+    const end = start + raw.length;
+    if (!free(start, end)) continue;
+    const body = raw.slice(2);
+    const checksummed = getAddress(raw.toLowerCase());
+    let eip55: 'CHECKSUMMED' | 'UNCHECKSUMMED';
+    if (body === body.toLowerCase() || body === body.toUpperCase()) eip55 = 'UNCHECKSUMMED';
+    else if (raw === checksummed) eip55 = 'CHECKSUMMED';
+    else {
+      flags.add('BAD_CHECKSUM_ADDRESS');
+      claim({ start, end, text: '[INVALID_ADDRESS]' });
+      continue;
+    }
+    const id = opts.allocator.next('addr', checksummed.toLowerCase());
+    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, label: 'USER' } });
+  }
+
+  // 3. ENS names (.eth), ENSIP-15 normalised.
+  for (const m of text.matchAll(ENS_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (!free(start, end)) continue;
+    let name: string;
+    try {
+      name = ens_normalize(m[1]!);
+    } catch {
+      flags.add('ENS_INVALID');
+      claim({ start, end, text: '[INVALID_ENS]' });
+      continue;
+    }
+    const id = opts.allocator.next('ens', name);
+    claim({ start, end, text: id, handle: { id, kind: 'ENS', value: name, label: 'USER' } });
+  }
+
+  // 4. Address-book contacts, longest label first ("Alice Smith" before "Alice").
+  const contacts = [...opts.addressBook].sort((a, b) => b.label.length - a.label.length);
+  for (const c of contacts) {
+    const label = c.label.normalize('NFC').trim();
+    if (!label) continue;
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, 'giu');
+    for (const m of text.matchAll(re)) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (!free(start, end)) continue;
+      const id = opts.allocator.next('contact', c.contact_id);
+      claim({ start, end, text: id, handle: { id, kind: 'CONTACT', contact_id: c.contact_id, display_label: label, label: c.provenance } });
+    }
+  }
+
+  // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
+  for (const m of text.matchAll(AMOUNT_RE)) {
+    const prefix = m[1] ?? '';
+    let num = m[2]!;
+    const trailing = /[.,]+$/.exec(num)?.[0].length ?? 0;
+    num = num.slice(0, num.length - trailing);
+    if (!num) continue;
+    const start = m.index;
+    let end = start + prefix.length + num.length;
+    if (AFTER_NUM_BAD.test(text.slice(end))) continue; // "10\u00B2", "1\uFF10", "10USDC": not a clean number
+    if (!free(start, end)) continue;
+    const decimal = parseDecimal(num);
+    if (decimal === null) {
+      flags.add('AMBIGUOUS_NUMBER');
+      continue;
+    }
+    let unit: string | undefined = prefix ? 'USD' : undefined;
+    if (!prefix) {
+      const u = unitAfter(text.slice(end));
+      if (u && free(end, end + u.length)) {
+        unit = u.unit;
+        end += u.length;
+      }
+    }
+    const id = opts.allocator.next('amt');
+    const raw = text.slice(start, end).trim();
+    const handle: Handle =
+      unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' };
+    claim({ start, end, text: id, handle });
+  }
+
+  const ordered = [...claims].sort((a, b) => a.start - b.start);
+  const handles: Handle[] = [];
+  const seen = new Set<string>();
+  for (const c of ordered) {
+    if (c.handle && !seen.has(c.handle.id)) {
+      seen.add(c.handle.id);
+      handles.push(c.handle);
+    }
+  }
+  return { text: applyReplacements(text, ordered), handles, flags };
+}

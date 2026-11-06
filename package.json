@@ -1,0 +1,21 @@
+{
+  "name": "acl",
+  "private": true,
+  "description": "User-controlled AI access layer for Ethereum wallets (Inter IIT 15.0, Ethereum Foundation PS)",
+  "type": "module",
+  "packageManager": "pnpm@10.18.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "fast-check": "^4.10.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}

@@ -1,0 +1,114 @@
+/**
+ * [1b] Document normaliser entry point (architecture_v2 §5.2b).
+ *
+ *   bytes ─▶ size cap ─▶ sha256 ─▶ sandboxed extract (sniffed type) ─▶ Unicode clean per block
+ *         ─▶ secret scan over ALL blocks (visible + hidden; the reader is a model) ─▶ char cap ─▶ NormalisedDoc
+ *
+ * Failures fail closed: an unsupported type, a parser error, a timeout or a secret yields a document with no
+ * blocks and a flag explaining why, never a partial guess.
+ */
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { DOC_VERSION, NormalisedDoc, type DocFlag, type DocOrigin, type DocType } from '@acl/interfaces';
+import { normaliseWorkingCopy, secretKinds, type RedactOptions } from '@acl/sanitizer';
+import { extract, type ExtractOutcome } from './extract.ts';
+import type { RawBlock } from './raw.ts';
+import { extractInSandbox, type SandboxLimits } from './sandbox.ts';
+
+export interface DocLimits extends SandboxLimits {
+  maxBytes: number;
+  maxChars: number;
+  maxBlocks: number;
+}
+
+export const DEFAULT_LIMITS: DocLimits = {
+  maxBytes: 10 * 1024 * 1024,
+  maxPages: 20,
+  timeoutMs: 10_000,
+  memoryMb: 512,
+  maxChars: 200_000,
+  maxBlocks: 5_000,
+};
+
+export interface NormaliseOptions {
+  origin: DocOrigin;
+  /** Default true. Set false only in tests: parsing then runs in this process without the sandbox. */
+  sandbox?: boolean;
+  limits?: Partial<DocLimits>;
+  /** Registry and known addresses for the secret scan (same as the text sanitiser). */
+  secrets?: RedactOptions;
+}
+
+export function docIdFor(sha: string): string {
+  return `doc-${sha.slice(0, 12)}`;
+}
+
+export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOptions): Promise<NormalisedDoc> {
+  const limits = { ...DEFAULT_LIMITS, ...opts.limits };
+  const sha = bytesToHex(sha256(bytes));
+  const base = { version: DOC_VERSION, doc_id: docIdFor(sha), sha256: sha, origin: opts.origin };
+  const failed = (flags: DocFlag[], type?: DocType) =>
+    NormalisedDoc.parse({ ...base, ...(type ? { type } : {}), blocks: [], doc_flags: flags });
+
+  if (bytes.length > limits.maxBytes) return failed(['TOO_LARGE']);
+
+  let outcome: ExtractOutcome;
+  try {
+    outcome = opts.sandbox === false ? await extract(bytes, limits) : await extractInSandbox(bytes, limits);
+  } catch {
+    return failed(['PARSE_ERROR']);
+  }
+  if ('unsupported' in outcome) return failed(outcome.unsupported === 'image' ? ['UNSUPPORTED_TYPE', 'NO_TEXT_LAYER'] : ['UNSUPPORTED_TYPE']);
+
+  const flags = new Set<DocFlag>(outcome.flags);
+  // Unicode clean each block, exactly as the text sanitiser does (zero-width, bidi, tag characters...).
+  let blocks: RawBlock[] = [];
+  for (const b of outcome.blocks) {
+    const n = normaliseWorkingCopy(b.text);
+    const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
+    if (removed > 0) flags.add('HAS_INVISIBLE_CHARS');
+    const text = n.text.replace(/[ \t]+/g, ' ').trim();
+    if (text) blocks.push({ ...b, text });
+  }
+
+  // Secrets anywhere (visible or hidden) block the whole document before it can reach the reader.
+  const kinds = secretKinds(blocks.map((b) => b.text).join('\n'), opts.secrets);
+  if (kinds.length > 0) {
+    return NormalisedDoc.parse({ ...base, type: outcome.type, blocks: [], doc_flags: [...flags, 'SECRET_BLOCKED'], blocked: { kind: kinds[0] } });
+  }
+
+  // Caps.
+  if (blocks.length > limits.maxBlocks) {
+    blocks = blocks.slice(0, limits.maxBlocks);
+    flags.add('TRUNCATED');
+  }
+  let chars = 0;
+  const kept: RawBlock[] = [];
+  for (const b of blocks) {
+    if (chars + b.text.length > limits.maxChars) {
+      flags.add('TRUNCATED');
+      break;
+    }
+    chars += b.text.length;
+    kept.push(b);
+  }
+
+  if (kept.some((b) => b.reasons.length > 0)) flags.add('HAS_HIDDEN_TEXT');
+  return NormalisedDoc.parse({
+    ...base,
+    type: outcome.type,
+    blocks: kept.map((b, i) => ({
+      block_id: `b${i + 1}`,
+      text: b.text,
+      ...(b.page !== undefined ? { page: b.page } : {}),
+      visible: b.reasons.length === 0,
+      hidden_reasons: [...new Set(b.reasons)],
+    })),
+    doc_flags: [...flags],
+  });
+}
+
+/** Convenience for pasted text from the sanitiser's quarantine (origin PASTED). */
+export function normalisePastedText(text: string, opts: Omit<NormaliseOptions, 'origin'> = {}): Promise<NormalisedDoc> {
+  return normaliseDocument(new TextEncoder().encode(text), { ...opts, origin: 'PASTED' });
+}

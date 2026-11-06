@@ -1,0 +1,85 @@
+/**
+ * Minimal PDF writer for tests. Builds real PDF bytes (catalog, pages, Helvetica, content streams,
+ * optional annotations and Info dictionary) so the hidden-text tricks attackers use can be generated
+ * deterministically: render mode 3, white fill, tiny fonts, off-page text, annotations, metadata.
+ */
+
+export interface PdfText {
+  text: string;
+  x?: number;
+  y: number;
+  size?: number;
+  /** 0 = fill (visible), 3 = invisible, 7 = clip only. */
+  renderMode?: number;
+  /** RGB in 0..1, default black. */
+  rgb?: [number, number, number];
+  /** Use "g" (gray) instead of "rg" to set the fill colour. */
+  gray?: number;
+}
+
+export interface PdfPage {
+  texts: PdfText[];
+  /** Text annotations (/Contents), shown only as popups in viewers. */
+  annotations?: string[];
+}
+
+export interface PdfSpec {
+  pages: PdfPage[];
+  info?: Record<string, string>;
+}
+
+const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+
+function contentStream(texts: PdfText[]): string {
+  const ops: string[] = [];
+  for (const t of texts) {
+    ops.push('q');
+    if (t.gray !== undefined) ops.push(`${t.gray} g`);
+    else {
+      const [r, g, b] = t.rgb ?? [0, 0, 0];
+      ops.push(`${r} ${g} ${b} rg`);
+    }
+    ops.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`, `${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`, 'ET', 'Q');
+  }
+  return ops.join('\n');
+}
+
+export function buildPdf(spec: PdfSpec): Uint8Array {
+  const objects: string[] = [];
+  const add = (body: string) => {
+    objects.push(body);
+    return objects.length;
+  };
+  const catalog = add('');
+  const pagesObj = add('');
+  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  const pageIds: number[] = [];
+  for (const page of spec.pages) {
+    const content = contentStream(page.texts);
+    const contentId = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
+    const annotIds = (page.annotations ?? []).map((a, i) =>
+      add(`<< /Type /Annot /Subtype /Text /Rect [${20 + i * 30} 20 ${40 + i * 30} 40] /Contents (${esc(a)}) >>`),
+    );
+    const annots = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
+    pageIds.push(
+      add(
+        `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${contentId} 0 R${annots} >>`,
+      ),
+    );
+  }
+  objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
+  objects[pagesObj - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`;
+  const info = spec.info ? add(`<< ${Object.entries(spec.info).map(([k, v]) => `/${k} (${esc(v)})`).join(' ')} >>`) : 0;
+
+  let out = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(Buffer.byteLength(out, 'latin1'));
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out, 'latin1');
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const o of offsets) out += `${String(o).padStart(10, '0')} 00000 n \n`;
+  out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R${info ? ` /Info ${info} 0 R` : ''} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(out, 'latin1'));
+}
