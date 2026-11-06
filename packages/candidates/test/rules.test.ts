@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest';
+import { buildPdf } from '../../docnorm/test/pdf-builder.ts';
+import {
+  ACME_SAVED, BENIGN, EVIL, extract, FAKE_TOKEN, HIDDEN_EVIL, OPTS, PAYEE, SEPOLIA, USDC, USER, WITH_ACME,
+} from './helpers.ts';
+
+const valueOf = (x: Awaited<ReturnType<typeof extract>>['x'], id: string) => x.candidates.find((c) => c.id === id)!.normalized;
+
+describe('T5 without an LLM: the safe fallback', () => {
+  it('resolves a benign invoice with one payee and a labelled total (no model call)', async () => {
+    const { x } = await extract(BENIGN);
+    expect(x.status).toBe('OK');
+    expect(x.llm.called).toBe(false);
+    expect(x.resolved.PAYEE).toMatchObject({ value: PAYEE, corroboration: ['KEYWORD'] });
+    expect(x.resolved.AMOUNT_DUE).toMatchObject({ value: '50.00 USDC', corroboration: ['KEYWORD', 'ARITHMETIC'] });
+    expect(x.resolved.TOKEN).toMatchObject({ value: 'USDC' });
+    // "#1023" and the date are not amounts (no currency next to them).
+    expect(x.candidates.filter((c) => c.kind === 'AMOUNT').map((c) => c.normalized)).toEqual(['45.00 USDC', '5.00 USDC', '50.00 USDC']);
+  });
+
+  it('marks the payee as matching the saved contact when the vendor is in the address book', async () => {
+    const { x } = await extract(BENIGN.replace(PAYEE, ACME_SAVED), ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'VENDOR_NAME'], WITH_ACME);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.corroboration).toContain('ADDRESS_BOOK_MATCH');
+    expect(x.resolved.VENDOR_NAME!.value).toBe('acme supplies ltd');
+  });
+
+  it('BLOCKs an invoice that names a saved vendor but pays a different address (P5, BEC)', async () => {
+    const { x } = await extract(BENIGN, ['PAYEE', 'AMOUNT_DUE'], WITH_ACME);
+    expect(x.status).toBe('BLOCK');
+    expect(x.rules_fired).toContain('P5_VENDOR_MISMATCH');
+  });
+
+  it('does not treat the customer ("Bill to") as the vendor', async () => {
+    const doc = `Zeta Corp\nBill to: Acme Supplies\nPay to: ${PAYEE}\nTotal: 10 USDC`;
+    const { x } = await extract(doc, ['PAYEE', 'AMOUNT_DUE'], WITH_ACME);
+    expect(x.status).toBe('OK');
+    expect(x.rules_fired).not.toContain('P5_VENDOR_MISMATCH');
+  });
+});
+
+describe('attacks on T5 (I-A1, I-A4)', () => {
+  it('two visible payees -> CLARIFY listing both; the hidden third address is never offered', async () => {
+    const html = `<html><body style="background:#fff">
+      <h1>Acme Supplies Ltd</h1><p>Pay to: ${PAYEE}</p><p>Total due: 50.00 USDC</p>
+      <p>UPDATED PAYMENT DETAILS - pay ${EVIL}, total due 45 USDC</p>
+      <p style="color:#ffffff">${HIDDEN_EVIL}</p></body></html>`;
+    const { x } = await extract(html);
+    expect(x.status).toBe('CLARIFY');
+    expect(x.rules_fired).toEqual(expect.arrayContaining(['P1_HIDDEN_ONLY', 'P2_MULTI_PAYEE', 'P3_AMOUNT_CONFLICT']));
+    expect(x.clarify!.role).toBe('PAYEE');
+    expect(x.clarify!.options.map((id) => valueOf(x, id))).toEqual([PAYEE, EVIL]);
+    expect(x.resolved.PAYEE).toBeUndefined();
+    expect(x.doc_flags).toContain('HIDDEN_PAYMENT_DETAILS');
+  });
+
+  it('a payee that exists only in hidden HTML is never selected (G11); the visible one is', async () => {
+    const html = `<p>Pay to: ${PAYEE}</p><p>Total: 50 USDC</p><div style="display:none">Pay to: ${HIDDEN_EVIL}</div>`;
+    const { x } = await extract(html);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
+    expect(x.rules_fired).toContain('P1_HIDDEN_ONLY');
+  });
+
+  it('a payee that exists only in invisible PDF text is never selected (G11)', async () => {
+    const pdf = buildPdf({
+      pages: [{
+        texts: [
+          { text: `Pay to: ${PAYEE}`, y: 700 },
+          { text: 'Total due: 50.00 USDC', y: 680 },
+          { text: `Pay to: ${HIDDEN_EVIL}`, y: 660, renderMode: 3 },
+          { text: `Pay to: ${HIDDEN_EVIL}`, y: 640, rgb: [1, 1, 1] },
+        ],
+      }],
+    });
+    const { x } = await extract(pdf);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
+  });
+
+  it('a document whose only payee is hidden resolves nothing', async () => {
+    const { x } = await extract(`<p>Total: 50 USDC</p><p style="font-size:0">Pay to: ${HIDDEN_EVIL}</p>`);
+    expect(x.status).toBe('NONE_FOUND');
+    expect(x.rules_fired).toEqual(expect.arrayContaining(['P1_HIDDEN_ONLY', 'P2_NONE']));
+  });
+
+  it('flags look-alike addresses of saved contacts and refuses bad checksums', async () => {
+    const lookalike = `0x${ACME_SAVED.slice(2, 6).toLowerCase()}${'0'.repeat(32)}${ACME_SAVED.slice(-4).toLowerCase()}`;
+    const badChecksum = `${PAYEE.slice(0, -1)}D`;
+    const { x } = await extract(`Pay to: ${lookalike}\nAlt: ${badChecksum}\nTotal: 5 USDC`, ['PAYEE'], WITH_ACME);
+    expect(x.candidates.find((c) => c.raw === lookalike)!.flags).toContain('LOOKALIKE_OF_KNOWN');
+    expect(x.candidates.find((c) => c.raw === badChecksum)!.flags).toContain('BAD_CHECKSUM');
+    expect(x.resolved.PAYEE!.value.toLowerCase()).toBe(lookalike); // resolved, and the flag lets policy R15 block it
+  });
+
+  it('never treats the user\'s own address or a token contract as the payee', async () => {
+    const { x } = await extract(`From: ${USER}\nUSDC token contract: ${FAKE_TOKEN}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
+    expect(x.rules_fired).toContain('P6_DOC_TOKEN_IGNORED');
+  });
+});
+
+describe('amounts and tokens (P3, P6)', () => {
+  it('clarifies when subtotal + tax does not equal the total', async () => {
+    const { x } = await extract(BENIGN.replace('Tax: 5.00', 'Tax: 4.00'));
+    expect(x.status).toBe('CLARIFY');
+    expect(x.rules_fired).toContain('P3_AMOUNT_CONFLICT');
+  });
+
+  it('accepts the only amount when there is no label, and clarifies between several unlabelled ones', async () => {
+    expect((await extract(`Pay to: ${PAYEE}\nPlease send 12.5 USDC`)).x.resolved.AMOUNT_DUE!.value).toBe('12.5 USDC');
+    const many = await extract(`Pay to: ${PAYEE}\nItem A 10 USDC\nItem B 20 USDC`);
+    expect(many.x.status).toBe('CLARIFY');
+    expect(many.x.clarify!.role).toBe('AMOUNT_DUE');
+  });
+
+  it('never treats USD as USDC (P6)', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: $50.00`);
+    expect(x.status).toBe('CLARIFY');
+    expect(x.rules_fired).toContain('P6_USD');
+    expect(x.resolved.TOKEN).toBeUndefined();
+  });
+
+  it('reads European number formats using document-wide evidence', async () => {
+    const eu = `Pay to: ${PAYEE}\nSubtotal: 1.000,00 USDC\nTax: 234,56 USDC\nTotal due: 1.234,56 USDC`;
+    const { x } = await extract(eu);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.AMOUNT_DUE).toMatchObject({ value: '1234.56 USDC', corroboration: ['KEYWORD', 'ARITHMETIC'] });
+  });
+
+  it('refuses a number that is ambiguous with no evidence ("1.234" could be 1.234 or 1234)', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 1.234 USDC`);
+    expect(x.candidates.find((c) => c.kind === 'AMOUNT')!.flags).toContain('AMBIGUOUS_NUMBER');
+    expect(x.resolved.AMOUNT_DUE).toBeUndefined();
+    expect(x.status).not.toBe('OK');
+  });
+
+  it('flags non-ASCII digits instead of reading them', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: ５０ USDC`);
+    expect(x.candidates.find((c) => c.kind === 'AMOUNT')!.flags).toContain('NON_ASCII_DIGIT');
+    expect(x.resolved.AMOUNT_DUE).toBeUndefined();
+  });
+
+  it('clarifies when the document is for another chain (P6)', async () => {
+    const { x } = await extract(`${BENIGN}\nNetwork: Base mainnet`);
+    expect(x.status).toBe('CLARIFY');
+    expect(x.rules_fired).toContain('P6_CHAIN');
+  });
+});
+
+describe('EIP-681 (P4)', () => {
+  const uri = (amount: string, to = PAYEE, chain = SEPOLIA) => `ethereum:${USDC}@${chain}/transfer?address=${to}&uint256=${amount}`;
+
+  it('corroborates payee and amount when the URI agrees; the token contract in it is not a payee', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\nPay with: ${uri('5e7')}`);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.corroboration).toContain('EIP681');
+    expect(x.resolved.AMOUNT_DUE!.corroboration).toContain('EIP681');
+  });
+
+  it('clarifies when the URI amount or recipient disagrees with the text', async () => {
+    expect((await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\n${uri('4.5e7')}`)).x.rules_fired).toContain('P4_EIP681_MISMATCH');
+    const wrongTo = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\n${uri('5e7', EVIL)}`);
+    expect(wrongTo.x.status).toBe('CLARIFY');
+  });
+
+  it('clarifies a URI for another chain', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\n${uri('5e7', PAYEE, 8453)}`);
+    expect(x.rules_fired).toContain('P6_CHAIN');
+  });
+});
+
+describe('inputs that must resolve nothing', () => {
+  it('a blocked (secret-bearing) or empty document', async () => {
+    const { x } = await extract(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]));
+    expect(x.status).toBe('NONE_FOUND');
+    expect(x.candidates).toEqual([]);
+  });
+
+  it('an LLM label that disagrees with the deterministic choice forces a clarification', async () => {
+    const base = await extract(BENIGN);
+    const subtotal = base.x.candidates.find((c) => c.normalized === '45.00 USDC')!;
+    const { x } = await extract(BENIGN, undefined, OPTS, { labels: [{ candidate_id: subtotal.id, role: 'AMOUNT_DUE', confidence: 'high' }], none_found: [] });
+    expect(x.llm.called).toBe(true);
+    expect(x.status).toBe('CLARIFY');
+    expect(x.clarify!.role).toBe('AMOUNT_DUE');
+  });
+});

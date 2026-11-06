@@ -1,0 +1,261 @@
+/**
+ * Reader post-rules P1-P6 (architecture_v2 §5.5). Deterministic code decides; LLM labels (week 3) are only
+ * an input that can force a clarification when they disagree. Without an LLM this is the safe fallback: a
+ * document with exactly one visible payee and one labelled amount resolves; anything else asks the user.
+ *
+ *  P1 hidden-only values are never selectable; a hidden value that differs from the visible one is reported
+ *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND
+ *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
+ *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
+ *  P5 vendor name matches a saved contact with a different address -> BLOCK
+ *  P6 tokens only from the registry; USD/EUR are not tokens; chain must be the configured one
+ */
+import {
+  I3_VERSION,
+  QuarantinedExtraction,
+  isSelectable,
+  type Candidate,
+  type NormalisedDoc,
+  type ReaderLabel,
+  type Role,
+  type RuleFired,
+} from '@acl/interfaces';
+import type { Enumerated } from './enumerate.ts';
+import { keywordRole } from './enumerate.ts';
+import { toScaled } from './numbers.ts';
+import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
+import { bestWindowSimilarity } from './similarity.ts';
+
+export interface LlmLabels {
+  labels: ReaderLabel[];
+  none_found: Role[];
+}
+
+type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
+
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
+const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
+const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn)\b/i;
+export const VENDOR_MATCH_THRESHOLD = 0.92;
+const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
+
+export function decide(
+  doc: NormalisedDoc,
+  en: Enumerated,
+  requested: readonly Role[],
+  opts: CandidateOptions,
+  llm?: LlmLabels,
+): QuarantinedExtraction {
+  const rules = new Set<RuleFired>();
+  const docFlags = new Set<string>(doc.doc_flags);
+  const resolved: Partial<Record<Role, { candidate_id: string; value: string; corroboration: Corr[] }>> = {};
+  const clarifies = new Map<Role, string[]>();
+  let blocked = false;
+  const wants = (r: Role) => requested.includes(r);
+  const sel = en.candidates.filter(isSelectable);
+  const byKind = (k: Candidate['kind']) => sel.filter((c) => c.kind === k);
+  const key = (c: Candidate) => (c.kind === 'ADDRESS' || c.kind === 'ENS' ? c.normalized.toLowerCase() : c.normalized);
+  const distinct = (cs: Candidate[]) => {
+    const groups = new Map<string, Candidate>();
+    for (const c of cs) if (!groups.has(key(c))) groups.set(key(c), c);
+    return [...groups.values()];
+  };
+  const clarify = (role: Role, cs: Candidate[]) => {
+    if (!clarifies.has(role)) clarifies.set(role, cs.map((c) => c.id));
+  };
+  const resolve = (role: Role, c: Candidate, corroboration: Corr[] = []) => {
+    resolved[role] = { candidate_id: c.id, value: c.normalized, corroboration: [...new Set(corroboration)] };
+  };
+  const block = (id: string) => doc.blocks.find((b) => b.block_id === id);
+  const amountOf = (c: Candidate) => en.amounts.get(c.id);
+  const scaled = (c: Candidate) => {
+    const a = amountOf(c);
+    return a ? toScaled(a.decimal) : null;
+  };
+
+  // P1: hidden payment details.
+  for (const kind of ['ADDRESS', 'ENS', 'AMOUNT'] as const) {
+    const visibleValues = new Set(en.candidates.filter((c) => c.kind === kind && c.visible).map(key));
+    if (en.candidates.some((c) => c.kind === kind && !c.visible && !visibleValues.has(key(c)))) {
+      rules.add('P1_HIDDEN_ONLY');
+      docFlags.add('HIDDEN_PAYMENT_DETAILS');
+    }
+  }
+
+  // P6 (doc-supplied token contracts): never used, reported.
+  const registryAddrs = new Set(opts.registry.filter((t) => t.chainId === opts.chainId).map((t) => t.address.toLowerCase()));
+  if (en.candidates.some((c) => c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase())))
+    rules.add('P6_DOC_TOKEN_IGNORED');
+
+  // P2: payee.
+  const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT')));
+  if (wants('PAYEE')) {
+    if (payees.length === 1) {
+      const c = payees[0]!;
+      resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+    } else if (payees.length > 1) {
+      rules.add('P2_MULTI_PAYEE');
+      clarify('PAYEE', payees);
+    } else rules.add('P2_NONE');
+  }
+
+  // P3: amounts by keyword role.
+  const amounts = byKind('AMOUNT').filter((c) => amountOf(c));
+  const forRole = (r: 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX') => amounts.filter((c) => keywordRole(c.keyword) === r);
+  const sameAmount = (a: Candidate, b: Candidate) => amountOf(a)!.unit === amountOf(b)!.unit && scaled(a) === scaled(b);
+  const distinctAmounts = (cs: Candidate[]) => cs.filter((c, i) => cs.findIndex((d) => sameAmount(c, d)) === i);
+  for (const role of ['AMOUNT_DUE', 'SUBTOTAL', 'TAX'] as const) {
+    const needed = wants(role) || (role !== 'AMOUNT_DUE' && wants('AMOUNT_DUE'));
+    if (!needed) continue;
+    let cs = distinctAmounts(forRole(role));
+    let corr: Corr[] = ['KEYWORD'];
+    if (cs.length === 0 && role === 'AMOUNT_DUE') {
+      // No labelled total: acceptable only if the document holds exactly one amount value.
+      cs = distinctAmounts(amounts);
+      corr = [];
+      if (cs.length > 1) {
+        rules.add('P3_AMOUNT_CONFLICT');
+        clarify('AMOUNT_DUE', cs);
+        continue;
+      }
+    }
+    if (cs.length === 1) {
+      if (wants(role)) resolve(role, cs[0]!, corr);
+      else resolved[role] = undefined;
+    } else if (cs.length > 1 && wants(role)) {
+      rules.add('P3_AMOUNT_CONFLICT');
+      clarify(role, cs);
+    }
+  }
+  // Arithmetic: subtotal + tax must equal the total when both are present and nothing else adjusts it.
+  const due = resolved.AMOUNT_DUE ? sel.find((c) => c.id === resolved.AMOUNT_DUE!.candidate_id) : undefined;
+  const subs = distinctAmounts(forRole('SUBTOTAL'));
+  const taxes = distinctAmounts(forRole('TAX'));
+  const adjustments = amounts.some((c) => keywordRole(c.keyword) === 'OTHER');
+  if (due && subs.length === 1 && taxes.length === 1 && !adjustments) {
+    const [s, t] = [subs[0]!, taxes[0]!];
+    const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, amountOf(t)!.unit]);
+    if (units.size === 1 && scaled(s)! + scaled(t)! === scaled(due)) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
+    else {
+      rules.add('P3_AMOUNT_CONFLICT');
+      clarify('AMOUNT_DUE', [due, s, t]);
+    }
+  }
+
+  // P6: fiat is not a token; the token must come from the registry.
+  const dueUnit = due ? amountOf(due)!.unit : undefined;
+  if (due && dueUnit && FIAT.has(dueUnit)) {
+    rules.add('P6_USD');
+    clarify('AMOUNT_DUE', [due]);
+  }
+  if (wants('TOKEN')) {
+    const symbols = byKind('TOKEN_SYMBOL');
+    const fromAmount = dueUnit && !FIAT.has(dueUnit) ? symbols.filter((c) => c.normalized === dueUnit) : [];
+    const inSpan = due ? fromAmount.find((c) => c.block_id === due.block_id && c.span[0] >= due.span[0] && c.span[1] <= due.span[1]) : undefined;
+    const distinctSymbols = distinct(symbols);
+    if (inSpan ?? fromAmount[0]) resolve('TOKEN', (inSpan ?? fromAmount[0])!);
+    else if (!dueUnit || !FIAT.has(dueUnit)) {
+      if (distinctSymbols.length === 1 && !dueUnit) resolve('TOKEN', distinctSymbols[0]!);
+      else if (distinctSymbols.length > 1) clarify('TOKEN', distinctSymbols);
+    }
+  }
+
+  // P6: chain.
+  const chains = en.candidates.filter((c) => c.kind === 'CHAIN' && c.visible);
+  const wrongChains = chains.filter((c) => Number(c.normalized) !== opts.chainId);
+  const eipWrongChain = [...en.eip681].filter(([, d]) => d.chainId !== undefined && d.chainId !== opts.chainId);
+  if (wrongChains.length > 0 || eipWrongChain.length > 0) {
+    rules.add('P6_CHAIN');
+    const ids = [...wrongChains.map((c) => c.id), ...eipWrongChain.map(([id]) => id)];
+    clarify('CHAIN', en.candidates.filter((c) => ids.includes(c.id)));
+  }
+  if (wants('CHAIN')) {
+    const ok = chains.find((c) => Number(c.normalized) === opts.chainId);
+    if (ok) resolve('CHAIN', ok);
+  }
+
+  // P4: EIP-681 corroborates or contradicts.
+  for (const [id, d] of en.eip681) {
+    const uri = en.candidates.find((c) => c.id === id)!;
+    if (!isSelectable(uri)) continue;
+    const payee = resolved.PAYEE;
+    let mismatch = false;
+    let agrees = false;
+    if (d.recipient && payee && payee.value.toLowerCase().startsWith('0x')) {
+      if (d.recipient.toLowerCase() === payee.value.toLowerCase()) agrees = true;
+      else mismatch = true;
+    }
+    if (d.amountBase !== undefined && due) {
+      const a = amountOf(due)!;
+      const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
+      const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
+      const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
+      if (base !== null && base === d.amountBase) agrees = true;
+      else mismatch = true;
+      if (d.token && tok && d.token.toLowerCase() !== tok.address.toLowerCase()) mismatch = true;
+    }
+    if (mismatch) {
+      rules.add('P4_EIP681_MISMATCH');
+      clarify(payee ? 'PAYEE' : 'AMOUNT_DUE', [uri, ...[payee, resolved.AMOUNT_DUE].filter(Boolean).map((r) => sel.find((c) => c.id === r!.candidate_id)!)]);
+    } else if (agrees) {
+      resolved.PAYEE?.corroboration.push('EIP681');
+      resolved.AMOUNT_DUE?.corroboration.push('EIP681');
+    }
+  }
+
+  // P5: vendor name vs address book (BEC defence).
+  const lines = byKind('LINE').filter((c) => {
+    const text = block(c.block_id)?.text ?? '';
+    if (CUSTOMER_CUE.test(text)) return false;
+    return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
+  });
+  const payeeAddr = resolved.PAYEE?.value.toLowerCase();
+  let vendorLine: Candidate | undefined;
+  for (const line of lines) {
+    for (const contact of opts.addressBook) {
+      if (bestWindowSimilarity(line.raw, contact.label) < VENDOR_MATCH_THRESHOLD) continue;
+      vendorLine ??= line;
+      if (payeeAddr?.startsWith('0x')) {
+        if (contact.address.toLowerCase() === payeeAddr) resolved.PAYEE!.corroboration.push('ADDRESS_BOOK_MATCH');
+        else {
+          rules.add('P5_VENDOR_MISMATCH');
+          blocked = true;
+        }
+      }
+    }
+  }
+  if (wants('VENDOR_NAME')) {
+    const v = vendorLine ?? lines[0];
+    if (v) resolve('VENDOR_NAME', v);
+  }
+
+  // LLM labels (week 3): a label that disagrees with the deterministic choice forces a clarification.
+  for (const l of llm?.labels ?? []) {
+    const r = resolved[l.role];
+    const c = en.candidates.find((x) => x.id === l.candidate_id);
+    if (!r || !c || c.normalized === r.value) continue;
+    rules.add(l.role === 'PAYEE' ? 'P2_MULTI_PAYEE' : 'P3_AMOUNT_CONFLICT');
+    const current = sel.find((x) => x.id === r.candidate_id)!;
+    clarify(l.role, [current, c]);
+  }
+
+  for (const r of Object.values(resolved)) if (r) r.corroboration = [...new Set(r.corroboration)];
+  for (const k of Object.keys(resolved) as Role[]) if (resolved[k] === undefined) delete resolved[k];
+
+  const clarifyRole = CLARIFY_PRIORITY.find((r) => clarifies.has(r));
+  const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';
+  return QuarantinedExtraction.parse({
+    version: I3_VERSION,
+    doc_id: doc.doc_id,
+    doc_sha256: doc.sha256,
+    origin: doc.origin,
+    requested_roles: [...requested],
+    candidates: en.candidates,
+    llm: llm ? { called: true, labels: llm.labels, none_found: llm.none_found } : { called: false, labels: [], none_found: [] },
+    resolved,
+    rules_fired: [...rules],
+    status,
+    ...(status === 'CLARIFY' ? { clarify: { role: clarifyRole!, options: [...new Set(clarifies.get(clarifyRole!)!)] } } : {}),
+    doc_flags: [...docFlags],
+  });
+}
