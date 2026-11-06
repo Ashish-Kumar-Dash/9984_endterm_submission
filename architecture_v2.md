@@ -284,8 +284,10 @@ word evaded it.
 
 1. **Decode and bound.** Strict UTF-8; length cap.
 2. **Normalise a working copy.** NFC; remove tag characters (U+E0000–E007F), zero-width characters (U+200B–U+200D, U+2060,
-   U+FEFF), bidi controls (U+202A–U+202E, U+2066–U+2069) and soft hyphens (U+00AD); record each removal as a flag. Only the
-   working copy continues; the raw input is never sent anywhere.
+   U+FEFF), bidi controls (U+202A–U+202E, U+2066–U+2069), variation selectors and soft hyphens (U+00AD); record each
+   removal as a flag. Only the working copy continues; the raw input is never sent anywhere. Then **neutralise
+   handle-shaped text**: a typed or pasted `$contact_1` loses its `$` (flag `HANDLE_TOKEN_NEUTRALISED`). Only the sanitiser
+   may mint handles; otherwise input could forge a reference into the handle table (found by the property tests).
 3. **Secret detection** on the working copy and on an aggressive *skeleton* copy (case-folded, NFKC, punctuation and
    numbering removed). The skeleton copy is used only for detection, never for parsing values.
    - **BIP-39 (I-B2).** Tokenise on whitespace, commas, newlines and numbering (`1.`, `1)`, `#1`); match against all ten
@@ -728,16 +730,28 @@ interface SanitizedIntake {
   text: string;                 // the user's own words, normalised, with handle tokens such as "$amt_1" and "$contact_1"
   handles: Handle[];
   blocked?: { kind: 'BIP39' | 'PRIVATE_KEY' | 'XPRV' | 'KEYSTORE' | 'REGISTRY_SECRET'; count: number }; // request ends
-  pending_question?: { kind: 'IS_THIS_A_TX_HASH'; span_ref: string };  // asked by the UI, never via the model
-  flags: Array<'ZERO_WIDTH_REMOVED' | 'BIDI_REMOVED' | 'TAG_CHARS_REMOVED' | 'MIXED_SCRIPT' | 'NON_ASCII_DIGIT'
-             | 'SUPERSCRIPT_OR_FRACTION' | 'PASTE_QUARANTINED' | 'PARTIAL_SEED_REDACTED'>;
+  // Asked by the UI, never via the model. `ref` is an opaque hash, so the value never leaves the sanitiser.
+  pending_questions: Array<{ kind: 'IS_THIS_A_TX_HASH'; ref: `hex32:${string}`; placeholder: `[PENDING_HEX32_${number}]` }>;
+  flags: Array<'ZERO_WIDTH_REMOVED' | 'BIDI_REMOVED' | 'TAG_CHARS_REMOVED' | 'VARIATION_SELECTORS_REMOVED'
+             | 'MIXED_SCRIPT' | 'NON_ASCII_DIGIT' | 'SUPERSCRIPT_OR_FRACTION' | 'LOOKALIKE_PUNCTUATION'
+             | 'AMBIGUOUS_NUMBER' | 'BAD_CHECKSUM_ADDRESS' | 'ENS_INVALID' | 'PASTE_QUARANTINED'
+             | 'PARTIAL_SEED_REDACTED' | 'XPUB_REDACTED' | 'HEX32_PENDING' | 'CROSS_TURN_SECRET'
+             | 'HANDLE_TOKEN_NEUTRALISED'>;
 }
 ```
+
+**Source of truth:** the zod schema in `packages/interfaces/src/i1.ts` (this sketch is a summary). The schema also
+enforces: a blocked intake has empty text and no handles; every handle token in `text` is defined; handle ids are unique.
 
 **What the planner may see:** `text`, handle ids and kinds, contact display labels, and amount units. Never the
 values of `ADDRESS`, `TX_HASH` or `DOC` handles, and never `blocked` content.
 
 ### 6.2 I3 QuarantinedExtraction (TypeScript sketch)
+
+**Source of truth:** the zod schema in `packages/interfaces/src/i3.ts`. It enforces "select, don't generate" at the
+interface: a resolved value must equal the `normalized` text of a visible, selectable candidate whose kind fits the role
+(G11 at the contract level); LLM labels may only name existing candidates; status OK is impossible after a conflict rule.
+`readerOutputSchema()` / `readerGrammar()` build the reader's per-call output grammar with a closed `candidate_id` enum.
 
 ```ts
 type Role = 'PAYEE' | 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX' | 'TOKEN' | 'CHAIN' | 'VENDOR_NAME';

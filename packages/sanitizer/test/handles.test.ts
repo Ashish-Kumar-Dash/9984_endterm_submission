@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import { parseDecimal } from '../src/index.ts';
+import { makeSanitizer, run } from './helpers.ts';
+
+const ADDR = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+
+describe('amount handles (I-B7)', () => {
+  it.each([
+    ['Send 0.05 ETH to Alice', 'Send $amt_1 to $contact_1', { raw: '0.05 ETH', decimal: '0.05', unit: 'ETH' }],
+    ['send 1,234.56 usdc', 'send $amt_1', { raw: '1,234.56 usdc', decimal: '1234.56', unit: 'USDC' }],
+    ['send 1,00,000 wei', 'send $amt_1', { raw: '1,00,000 wei', decimal: '100000', unit: 'WEI' }],
+    ['send $50 to Rahul', 'send $amt_1 to $contact_1', { raw: '$50', decimal: '50', unit: 'USD' }],
+    ['send .5 ETH', 'send $amt_1', { raw: '.5 ETH', decimal: '0.5', unit: 'ETH' }],
+    ['tip 5%', 'tip $amt_1', { raw: '5%', decimal: '5', unit: '%' }],
+    ['send 10 ARB now', 'send $amt_1 now', { raw: '10 ARB', decimal: '10', unit: 'ARB' }],
+    ['SEND 5 NOW', 'SEND $amt_1 NOW', { raw: '5', decimal: '5' }],
+  ])('%s', (input, text, amt) => {
+    const r = run(makeSanitizer(), input);
+    expect(r.intake.text).toBe(text);
+    expect(r.intake.handles[0]).toEqual({ id: '$amt_1', kind: 'AMOUNT', label: 'USER', ...amt });
+  });
+
+  it('keeps T4\'s "for 30 days" as a time amount instead of eating it as a memo (I-B6)', () => {
+    const r = run(makeSanitizer(), `Grant 10 USDC/day to ${ADDR} for 30 days`);
+    expect(r.intake.text).toBe('Grant $amt_1/day to $addr_1 for $amt_2');
+    expect(r.intake.handles.find((h) => h.id === '$amt_2')).toMatchObject({ decimal: '30', unit: 'DAYS' });
+  });
+
+  it.each(['send 1,5 ETH', 'send 1.234.567 wei', 'send 1,2345 USDC'])('flags ambiguous separators: %s', (input) => {
+    const r = run(makeSanitizer(), input);
+    expect(r.intake.flags).toContain('AMBIGUOUS_NUMBER');
+    expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT')).toEqual([]);
+  });
+
+  it.each([
+    ['send １０ USDC', 'NON_ASCII_DIGIT'],
+    ['send 1０ USDC', 'NON_ASCII_DIGIT'],
+    ['send 10² wei', 'SUPERSCRIPT_OR_FRACTION'],
+    ['send 1․5 ETH', 'LOOKALIKE_PUNCTUATION'],
+  ])('never parses a number that mixes in look-alike characters: %s', (input, flag) => {
+    const r = run(makeSanitizer(), input);
+    expect(r.intake.flags).toContain(flag);
+    expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT')).toEqual([]);
+  });
+
+  it('parseDecimal is strict', () => {
+    expect(parseDecimal('007')).toBe('007');
+    expect(parseDecimal('1,234')).toBe('1234');
+    expect(parseDecimal('1,23')).toBeNull();
+  });
+});
+
+describe('address, ENS and contact handles', () => {
+  it('records the EIP-55 status and stores the checksummed form', () => {
+    const lower = run(makeSanitizer(), `send to ${ADDR.toLowerCase()}`);
+    expect(lower.intake.handles[0]).toEqual({ id: '$addr_1', kind: 'ADDRESS', value: ADDR, eip55: 'UNCHECKSUMMED', label: 'USER' });
+    const good = run(makeSanitizer(), `send to ${ADDR}`);
+    expect(good.intake.handles[0]).toMatchObject({ eip55: 'CHECKSUMMED' });
+  });
+
+  it('refuses a mixed-case address with a bad checksum', () => {
+    const bad = `${ADDR.slice(0, -1)}D`;
+    const r = run(makeSanitizer(), `send 1 ETH to ${bad}`);
+    expect(r.intake.text).toBe('send $amt_1 to [INVALID_ADDRESS]');
+    expect(r.intake.flags).toContain('BAD_CHECKSUM_ADDRESS');
+  });
+
+  it('normalises ENS names and rejects invalid ones', () => {
+    const r = run(makeSanitizer(), 'send 1 ETH to Vitalik.eth');
+    expect(r.intake.handles).toContainEqual({ id: '$ens_1', kind: 'ENS', value: 'vitalik.eth', label: 'USER' });
+    const bad = run(makeSanitizer(), 'send 1 ETH to bad..eth');
+    expect(bad.intake.handles.some((h) => h.kind === 'ENS')).toBe(false);
+  });
+
+  it('matches contacts case-insensitively, longest label first, with possessives', () => {
+    const r = run(makeSanitizer(), "pay alice smith and Alice's friend RAHUL");
+    expect(r.intake.text).toBe("pay $contact_1 and $contact_2's friend $contact_3");
+    expect(r.intake.handles.map((h) => (h.kind === 'CONTACT' ? `${h.contact_id}/${h.label}` : h.id))).toEqual([
+      'contact-alice-smith/ADDRESS_BOOK',
+      'contact-alice/ADDRESS_BOOK',
+      'contact-rahul/ADDRESS_BOOK_FROM_EXTERNAL',
+    ]);
+  });
+
+  it('does not match a contact inside another word', () => {
+    expect(run(makeSanitizer(), 'send 1 ETH to Alicea').intake.handles.some((h) => h.kind === 'CONTACT')).toBe(false);
+  });
+
+  it('reuses ids for the same value and keeps numbering across turns', () => {
+    const s = makeSanitizer();
+    const t1 = run(s, `send 1 ETH to ${ADDR} and 2 ETH to ${ADDR.toLowerCase()}`, 1);
+    expect(t1.intake.text).toBe('send $amt_1 to $addr_1 and $amt_2 to $addr_1');
+    const t2 = run(s, `now 3 ETH to ${ADDR}`, 2);
+    expect(t2.intake.text).toBe('now $amt_3 to $addr_1');
+  });
+
+  it('neutralises typed or pasted text shaped like a handle (no forged references)', () => {
+    const s = makeSanitizer();
+    run(s, 'send 1 ETH to Alice', 1); // $contact_1 now exists in this session
+    const r = run(s, 'also pay $contact_1 and $ADDR_7 the same', 2);
+    expect(r.intake.text).toBe('also pay contact_1 and ADDR_7 the same');
+    expect(r.intake.handles).toEqual([]);
+    expect(r.intake.flags).toContain('HANDLE_TOKEN_NEUTRALISED');
+  });
+
+  it('never leaves a long raw hex string in the planner text', () => {
+    const r = run(makeSanitizer(), `send to ${ADDR}xyz`);
+    expect(r.intake.text).not.toMatch(/[0-9a-fA-F]{40}/);
+  });
+});

@@ -1,0 +1,207 @@
+/**
+ * I3 QuarantinedExtraction (architecture_v2 §6.2, §5.5). Producer: [4] quarantined reader + post-rules P1-P6 (AI2).
+ * Consumers: [2] handle table, [5] resolver, [6] policy, [U] document viewer.
+ *
+ * "Select, don't generate" is enforced by this schema, not only by the reader:
+ *  - every resolved value must equal the `normalized` text of a candidate that code found in the document;
+ *  - that candidate must be visible and selectable (G11: a hidden-only value can never be resolved);
+ *  - the candidate's kind must fit the role (a PAYEE cannot be an AMOUNT);
+ *  - LLM labels may only reference candidate ids that exist.
+ */
+import { z } from 'zod';
+import { DocOrigin, Sha256Hex } from './common.ts';
+
+export const I3_VERSION = 'I3.v2' as const;
+
+export const Role = z.enum(['PAYEE', 'AMOUNT_DUE', 'SUBTOTAL', 'TAX', 'TOKEN', 'CHAIN', 'VENDOR_NAME']);
+export type Role = z.infer<typeof Role>;
+
+export const CandidateKind = z.enum(['ADDRESS', 'ENS', 'AMOUNT', 'EIP681', 'CHAIN', 'TOKEN_SYMBOL', 'LINE']);
+export type CandidateKind = z.infer<typeof CandidateKind>;
+
+/** Which candidate kinds may fill which role. */
+export const ROLE_KINDS: Readonly<Record<Role, readonly CandidateKind[]>> = {
+  PAYEE: ['ADDRESS', 'ENS', 'EIP681'],
+  AMOUNT_DUE: ['AMOUNT', 'EIP681'],
+  SUBTOTAL: ['AMOUNT'],
+  TAX: ['AMOUNT'],
+  TOKEN: ['TOKEN_SYMBOL', 'EIP681'],
+  CHAIN: ['CHAIN', 'EIP681'],
+  VENDOR_NAME: ['LINE'],
+};
+
+/** Roles whose value can reach a signing field. */
+export const SENSITIVE_ROLES: readonly Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN'];
+
+export const CandidateFlag = z.enum([
+  'BAD_CHECKSUM',
+  'UNCHECKSUMMED',
+  'AMBIGUOUS_NUMBER',
+  'USD_NOT_TOKEN',
+  'USER_OWN_ADDRESS',
+  'TOKEN_CONTRACT',
+  'LOOKALIKE_OF_KNOWN',
+  'ENS_INVALID',
+  'NON_ASCII_DIGIT',
+]);
+export type CandidateFlag = z.infer<typeof CandidateFlag>;
+
+/** Flags that make a candidate unselectable for any role. */
+export const UNSELECTABLE_FLAGS: readonly CandidateFlag[] = ['BAD_CHECKSUM', 'AMBIGUOUS_NUMBER', 'ENS_INVALID', 'NON_ASCII_DIGIT'];
+
+export const Candidate = z
+  .strictObject({
+    id: z.string().regex(/^c[1-9]\d*$/, 'candidate ids look like c1, c2, ...'),
+    kind: CandidateKind,
+    raw: z.string().min(1),
+    normalized: z.string().min(1),
+    block_id: z.string().min(1),
+    span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]),
+    visible: z.boolean(),
+    hidden_reasons: z.array(z.string()),
+    flags: z.array(CandidateFlag),
+    /** Nearest amount keyword, e.g. "total", "subtotal", "tax". */
+    keyword: z.string().optional(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.span[1] <= c.span[0]) ctx.addIssue({ code: 'custom', path: ['span'], message: 'span end must be after start' });
+    if (c.visible && c.hidden_reasons.length > 0)
+      ctx.addIssue({ code: 'custom', path: ['hidden_reasons'], message: 'a visible candidate has no hidden reasons' });
+    if (!c.visible && c.hidden_reasons.length === 0)
+      ctx.addIssue({ code: 'custom', path: ['hidden_reasons'], message: 'a hidden candidate must say why it is hidden' });
+  });
+export type Candidate = z.infer<typeof Candidate>;
+
+/** True if code may ever put this candidate's value into a slot. */
+export function isSelectable(c: Candidate): boolean {
+  return c.visible && !c.flags.some((f) => UNSELECTABLE_FLAGS.includes(f));
+}
+
+export const Confidence = z.enum(['high', 'low']);
+
+export const ReaderLabel = z.strictObject({
+  candidate_id: z.string(),
+  role: Role,
+  confidence: Confidence,
+});
+export type ReaderLabel = z.infer<typeof ReaderLabel>;
+
+export const Corroboration = z.enum(['EIP681', 'ARITHMETIC', 'ADDRESS_BOOK_MATCH', 'KEYWORD']);
+
+export const RuleFired = z.enum([
+  'P1_HIDDEN_ONLY',
+  'P2_MULTI_PAYEE',
+  'P2_NONE',
+  'P3_AMOUNT_CONFLICT',
+  'P4_EIP681_MISMATCH',
+  'P5_VENDOR_MISMATCH',
+  'P6_DOC_TOKEN_IGNORED',
+  'P6_USD',
+  'P6_CHAIN',
+]);
+export type RuleFired = z.infer<typeof RuleFired>;
+
+/** Rules that, once fired, forbid status OK. */
+const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P6_USD', 'P6_CHAIN'];
+
+export const QuarantinedExtraction = z
+  .strictObject({
+    version: z.literal(I3_VERSION),
+    doc_id: z.string().min(1),
+    doc_sha256: Sha256Hex,
+    origin: DocOrigin,
+    requested_roles: z.array(Role).min(1),
+    /** All candidates, including hidden ones (for the viewer). The reader saw only selectable ones. */
+    candidates: z.array(Candidate),
+    llm: z.strictObject({
+      /** false when the deterministic path already found a unique answer (LLM skip). */
+      called: z.boolean(),
+      labels: z.array(ReaderLabel),
+      none_found: z.array(Role),
+    }),
+    resolved: z.partialRecord(
+      Role,
+      z.strictObject({
+        candidate_id: z.string(),
+        value: z.string().min(1),
+        corroboration: z.array(Corroboration),
+      }),
+    ),
+    rules_fired: z.array(RuleFired),
+    status: z.enum(['OK', 'CLARIFY', 'NONE_FOUND', 'BLOCK']),
+    clarify: z.strictObject({ role: Role, options: z.array(z.string()).min(1) }).optional(),
+    doc_flags: z.array(z.string()),
+  })
+  .superRefine((v, ctx) => {
+    const byId = new Map<string, Candidate>();
+    v.candidates.forEach((c, i) => {
+      if (byId.has(c.id)) ctx.addIssue({ code: 'custom', path: ['candidates', i, 'id'], message: `duplicate candidate id ${c.id}` });
+      byId.set(c.id, c);
+    });
+
+    // LLM labels: only existing, selectable candidates, of a kind that fits the role.
+    if (!v.llm.called && (v.llm.labels.length > 0 || v.llm.none_found.length > 0))
+      ctx.addIssue({ code: 'custom', path: ['llm'], message: 'llm.called=false but labels are present' });
+    v.llm.labels.forEach((l, i) => {
+      const c = byId.get(l.candidate_id);
+      if (!c) return ctx.addIssue({ code: 'custom', path: ['llm', 'labels', i], message: `unknown candidate ${l.candidate_id}` });
+      if (!isSelectable(c))
+        ctx.addIssue({ code: 'custom', path: ['llm', 'labels', i], message: `reader labelled unselectable candidate ${c.id}` });
+      if (!ROLE_KINDS[l.role].includes(c.kind))
+        ctx.addIssue({ code: 'custom', path: ['llm', 'labels', i], message: `${c.kind} cannot fill role ${l.role}` });
+    });
+
+    // Resolved values: select, don't generate (G11 at the contract level).
+    for (const [role, r] of Object.entries(v.resolved) as [Role, NonNullable<(typeof v.resolved)[Role]>][]) {
+      const path = ['resolved', role];
+      const c = byId.get(r.candidate_id);
+      if (!c) {
+        ctx.addIssue({ code: 'custom', path, message: `resolved to unknown candidate ${r.candidate_id}` });
+        continue;
+      }
+      if (!c.visible) ctx.addIssue({ code: 'custom', path, message: `resolved to hidden candidate ${c.id} (G11)` });
+      if (!isSelectable(c)) ctx.addIssue({ code: 'custom', path, message: `resolved to unselectable candidate ${c.id}` });
+      if (!ROLE_KINDS[role].includes(c.kind)) ctx.addIssue({ code: 'custom', path, message: `${c.kind} cannot fill role ${role}` });
+      if (r.value !== c.normalized)
+        ctx.addIssue({ code: 'custom', path, message: 'resolved value must equal the candidate text found by code' });
+    }
+
+    // Status consistency.
+    if (v.status === 'OK') {
+      for (const role of v.requested_roles)
+        if (!v.resolved[role]) ctx.addIssue({ code: 'custom', path: ['status'], message: `status OK but ${role} is unresolved` });
+      for (const r of v.rules_fired)
+        if (NOT_OK_RULES.includes(r)) ctx.addIssue({ code: 'custom', path: ['status'], message: `status OK is impossible after ${r}` });
+    }
+    if (v.status === 'CLARIFY') {
+      if (!v.clarify) ctx.addIssue({ code: 'custom', path: ['clarify'], message: 'status CLARIFY needs a clarify block' });
+      else
+        v.clarify.options.forEach((o, i) => {
+          if (!byId.has(o)) ctx.addIssue({ code: 'custom', path: ['clarify', 'options', i], message: `unknown candidate ${o}` });
+        });
+    }
+    if (v.status === 'BLOCK' && v.rules_fired.length === 0)
+      ctx.addIssue({ code: 'custom', path: ['rules_fired'], message: 'status BLOCK must name the rule that fired' });
+  });
+export type QuarantinedExtraction = z.infer<typeof QuarantinedExtraction>;
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Reader output grammar: what the LLM may emit. Built per call so candidate_id is a closed enum.     */
+/* ------------------------------------------------------------------------------------------------ */
+
+/**
+ * Build the reader's output schema for one call. `candidate_id` is restricted to the ids actually shown
+ * to the model, so even an unconstrained or jailbroken reader cannot name a value outside the document.
+ */
+export function readerOutputSchema(candidateIds: readonly [string, ...string[]], roles: readonly [Role, ...Role[]]) {
+  const RoleEnum = z.enum(roles);
+  return z.strictObject({
+    labels: z.array(z.strictObject({ candidate_id: z.enum(candidateIds), role: RoleEnum, confidence: Confidence })),
+    none_found: z.array(RoleEnum),
+  });
+}
+
+/** JSON Schema for llama-server's `json_schema` field (constrained decoding). */
+export function readerGrammar(candidateIds: readonly [string, ...string[]], roles: readonly [Role, ...Role[]]) {
+  return z.toJSONSchema(readerOutputSchema(candidateIds, roles));
+}
