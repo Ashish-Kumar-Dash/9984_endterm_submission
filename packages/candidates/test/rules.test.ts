@@ -115,13 +115,16 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
     expect(x.resolved.PAYEE!.value.toLowerCase()).toBe(lookalike); // resolved, and the flag lets policy R15 block it
   });
 
-  it('never treats the user\'s own address or a token contract as the payee', async () => {
+  it('never treats the user\'s own address as the payee; a doc-supplied "token contract" is listed, never picked', async () => {
+    // P2: S excludes only the user's own addresses and *registry* token contracts. The document's own claim that
+    // an address is a token contract is a cue, not evidence, so the user chooses between the two.
     const { x } = await extract(`From: ${USER}\nUSDC token contract: ${FAKE_TOKEN}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
-    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
-    expect(x.rules_fired).toContain('P6_DOC_TOKEN_IGNORED');
-    // A document naming a different contract for a registry token is never OK: the user confirms the token (audit GAP-03).
+    // Never OK, for two reasons: the payee set has two members (P2), and a document naming a different contract for
+    // a registry token makes the user confirm the token (audit GAP-03). PAYEE is asked first (CLARIFY_PRIORITY).
     expect(x.status).toBe('CLARIFY');
-    expect(x.clarify!.role).toBe('TOKEN');
+    expect(x.rules_fired).toEqual(expect.arrayContaining(['P2_MULTI_PAYEE', 'P6_DOC_TOKEN_IGNORED']));
+    expect(x.clarify!.role).toBe('PAYEE');
+    expect(x.clarify!.options.map((id) => valueOf(x, id))).toEqual([FAKE_TOKEN, PAYEE]);
   });
 
   it('a document that names the registry contract itself stays OK', async () => {

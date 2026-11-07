@@ -28,6 +28,13 @@ const MAGIC: ReadonlyArray<readonly [string, readonly number[], number?]> = [
 const startsWithBytes = (bytes: Uint8Array, sig: readonly number[], offset = 0) =>
   sig.every((b, i) => bytes[offset + i] === b);
 
+/**
+ * Markup anywhere in the text makes it HTML. Fail closed: read as text, `<tt style="display:none">` would be
+ * visible to the reader but not to the user. Any element-shaped tag counts (no allowlist: browsers style unknown
+ * and custom elements too); `<billing@acme.example>` or "a < b" stay text.
+ */
+const HTML_MARKUP = /<!doctype\s+html|<!--|<\/?[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?=[\s/>])/i;
+
 export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'pdf'; // "%PDF-"
   if (MAGIC.some(([, sig, off]) => startsWithBytes(bytes, sig, off))) return 'image';
@@ -38,6 +45,6 @@ export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
     return 'binary';
   }
   if (/[\u0000-\u0008\u000E-\u001F]/.test(text.slice(0, 4096))) return 'binary';
-  if (/^\s*(?:<!doctype html|<html|<head|<body|<div|<p[\s>]|<table|<span|<meta)/i.test(text)) return 'html';
+  if (HTML_MARKUP.test(text)) return 'html';
   return 'text';
 }
