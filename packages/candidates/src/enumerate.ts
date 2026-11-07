@@ -32,10 +32,9 @@ export const keywordRole =(kw: string | undefined): AmountRole | undefined => KE
 export interface Eip681Details {
   chainId?: number;
   recipient?: string;
-  /** Base units (wei / token smallest unit). */
-  amountBase?: bigint;
-  /** The URI carries an amount (`value` / `uint256`) that is not a valid uint256: it can only contradict. */
-  amountInvalid?: true;
+  /** Base units (wei / token smallest unit), or 'invalid' when the URI carries an amount (`value` / `uint256`)
+   *  that is not a valid uint256: such a URI can only contradict. */
+  amountBase?: bigint | 'invalid';
   /** Token contract for ERC-20 `transfer`, undefined for native ETH. */
   token?: string;
 }
@@ -174,11 +173,7 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
         if (to) det.recipient = to;
       } else det.recipient = m[1]!;
       const amt = params.get(fn === 'transfer' ? 'uint256' : 'value');
-      if (amt !== null) {
-        const v = parseEip681Number(amt);
-        if (v === null) det.amountInvalid = true;
-        else det.amountBase = v;
-      }
+      if (amt !== null) det.amountBase = parseEip681Number(amt) ?? 'invalid';
       const end = m.index + m[0].length;
       uriSpans.push({ start: m.index, end, ...(det.token ? { token: det.token.toLowerCase() } : {}) });
       add({ ...base(b), kind: 'EIP681', raw: m[0], normalized: m[0], span: [m.index, end], flags: [], extra: { eip: det } });

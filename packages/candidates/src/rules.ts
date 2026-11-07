@@ -20,10 +20,10 @@ import {
   type Role,
   type RuleFired,
 } from '@acl/interfaces';
-import type { Enumerated } from './enumerate.ts';
+import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
 import { toScaled } from './numbers.ts';
-import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
+import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions, type TokenInfo } from './options.ts';
 import { bestWindowSimilarity } from './similarity.ts';
 
 export interface LlmLabels {
@@ -38,6 +38,17 @@ const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn)\b/i;
 export const VENDOR_MATCH_THRESHOLD = 0.92;
 const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
+
+/**
+ * Whether an EIP-681 URI pays in the same asset as a document amount in `unit`. An ERC-20 `transfer` is not a
+ * payment in native ETH, and a native `value` (wei) is not token base units even when the numbers match. A bare
+ * `ethereum:<address>` names no asset, so it never contradicts.
+ */
+function uriAssetMatches(d: Eip681Details, unit: string, tok: TokenInfo | undefined): boolean {
+  if (d.token) return unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase());
+  if (d.amountBase !== undefined) return unit === NATIVE_SYMBOL;
+  return true;
+}
 
 export function decide(
   doc: NormalisedDoc,
@@ -113,6 +124,10 @@ export function decide(
   // still on the user's screen: they must force a clarification, never silently drop out of the comparison.
   const unreadable = en.candidates.filter((c) => c.kind === 'AMOUNT' && c.visible && !amountOf(c));
   const inDocOrder = (cs: Candidate[]) => [...cs].sort((a, b) => en.candidates.indexOf(a) - en.candidates.indexOf(b));
+  const amountConflict = (role: Role, cs: Candidate[]) => {
+    rules.add('P3_AMOUNT_CONFLICT');
+    clarify(role, inDocOrder(cs));
+  };
   for (const role of ['AMOUNT_DUE', 'SUBTOTAL', 'TAX'] as const) {
     const needed = wants(role) || (role !== 'AMOUNT_DUE' && wants('AMOUNT_DUE'));
     if (!needed) continue;
@@ -125,23 +140,16 @@ export function decide(
       unread = unreadable;
       corr = [];
       if (cs.length > 1) {
-        rules.add('P3_AMOUNT_CONFLICT');
-        clarify('AMOUNT_DUE', inDocOrder([...cs, ...unread]));
+        amountConflict('AMOUNT_DUE', [...cs, ...unread]);
         continue;
       }
     }
     if (unread.length > 0) {
-      if (wants(role)) {
-        rules.add('P3_AMOUNT_CONFLICT');
-        clarify(role, inDocOrder([...cs, ...unread]));
-      }
+      if (wants(role)) amountConflict(role, [...cs, ...unread]);
     } else if (cs.length === 1) {
       if (wants(role)) resolve(role, cs[0]!, corr);
       else resolved[role] = undefined;
-    } else if (cs.length > 1 && wants(role)) {
-      rules.add('P3_AMOUNT_CONFLICT');
-      clarify(role, cs);
-    }
+    } else if (cs.length > 1 && wants(role)) amountConflict(role, cs);
   }
   // Arithmetic: subtotal + tax must equal the total when both are present and nothing else adjusts it.
   const due = resolved.AMOUNT_DUE ? sel.find((c) => c.id === resolved.AMOUNT_DUE!.candidate_id) : undefined;
@@ -201,20 +209,12 @@ export function decide(
       if (d.recipient.toLowerCase() === payee.value.toLowerCase()) agrees = true;
       else mismatch = true;
     }
-    if (d.amountInvalid) mismatch = true;
+    if (d.amountBase === 'invalid') mismatch = true;
     if (due) {
       const a = amountOf(due)!;
       const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
-      // The URI's asset must be the amount's asset whenever the URI names one (an ERC-20 `transfer`, or a native
-      // `value`): an ERC-20 transfer is not a payment in native ETH, and wei are not token base units even when
-      // the numbers happen to match. A bare `ethereum:<address>` names no asset.
-      if (d.token || d.amountBase !== undefined) {
-        const sameAsset = d.token
-          ? a.unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase())
-          : a.unit === NATIVE_SYMBOL;
-        if (!sameAsset) mismatch = true;
-      }
-      if (d.amountBase !== undefined) {
+      if (!uriAssetMatches(d, a.unit, tok)) mismatch = true;
+      if (typeof d.amountBase === 'bigint') {
         const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
         const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
         if (base !== null && base === d.amountBase) agrees = true;
@@ -236,22 +236,24 @@ export function decide(
     if (CUSTOMER_CUE.test(text)) return false;
     return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
   });
-  const payeeAddr = resolved.PAYEE?.value.toLowerCase();
+  const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
   for (const line of lines) {
     for (const contact of opts.addressBook) {
       if (bestWindowSimilarity(line.raw, contact.label) < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
-      if (payeeAddr?.startsWith('0x')) {
-        if (contact.address.toLowerCase() === payeeAddr) resolved.PAYEE!.corroboration.push('ADDRESS_BOOK_MATCH');
+      if (!resolvedPayee) continue;
+      const payeeValue = resolvedPayee.value.toLowerCase();
+      if (payeeValue.startsWith('0x')) {
+        if (contact.address.toLowerCase() === payeeValue) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
         else {
           rules.add('P5_VENDOR_MISMATCH');
           blocked = true;
         }
-      } else if (payeeAddr !== undefined) {
+      } else {
         // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
         rules.add('P5_VENDOR_UNVERIFIED');
-        const payee = sel.find((c) => c.id === resolved.PAYEE!.candidate_id);
+        const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
         if (payee) clarify('PAYEE', [payee]);
       }
     }
