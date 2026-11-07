@@ -18,7 +18,12 @@ describe('type sniffing (never trust the file name)', () => {
     ['%PDF-1.4 ...', 'pdf'],
     ['<!doctype html><p>x</p>', 'html'],
     ['  <div>x</div>', 'html'],
+    // HTML that opens with any other tag, or puts its markup after plain text, is still HTML (hidden styles apply).
+    ['<h1>Invoice</h1><span style="display:none">x</span>', 'html'],
+    ['Invoice 7\nTotal 50 USDC\n<font color="#fff">x</font>', 'html'],
+    ['<!-- note -->Invoice', 'html'],
     ['Invoice 7\nTotal 50 USDC', 'text'],
+    ['Contact: <billing@acme.example>\nPrice < 5 and > 3', 'text'],
   ])('%s -> %s', (s, t) => expect(sniffType(enc(s))).toBe(t));
 
   it('recognises images and binary', () => {

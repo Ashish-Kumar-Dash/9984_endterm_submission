@@ -38,6 +38,18 @@ export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
     return 'binary';
   }
   if (/[\u0000-\u0008\u000E-\u001F]/.test(text.slice(0, 4096))) return 'binary';
-  if (/^\s*(?:<!doctype html|<html|<head|<body|<div|<p[\s>]|<table|<span|<meta)/i.test(text)) return 'html';
+  if (HTML_MARKUP.test(text)) return 'html';
   return 'text';
 }
+
+/**
+ * Markup anywhere in the text makes it HTML. Fail closed: read as text, `<span style="display:none">` would be
+ * visible to the reader but not to the user. Only real element names count, so `<billing@acme.example>` or
+ * "a < b" stay text.
+ */
+const HTML_TAGS =
+  'html|head|body|title|meta|link|base|style|script|noscript|template|div|span|p|br|hr|h[1-6]|a|b|i|u|s|em|strong|small|big|' +
+  'font|center|mark|del|ins|sub|sup|q|cite|abbr|code|pre|blockquote|address|section|article|header|footer|main|nav|aside|' +
+  'figure|figcaption|details|summary|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|ul|ol|li|dl|dt|dd|img|picture|' +
+  'source|svg|math|canvas|video|audio|iframe|object|embed|form|label|input|button|select|option|textarea';
+const HTML_MARKUP = new RegExp(`<!doctype\\s+html|<!--|</?(?:${HTML_TAGS})(?=[\\s/>])`, 'i');
