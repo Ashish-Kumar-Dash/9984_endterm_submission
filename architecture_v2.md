@@ -47,6 +47,7 @@ failures (L3a, target 0) from human-factor residuals (L3b). That is the evidence
 | Localhost | Not in the threat model | New §5.15 local surface hardening; new channel C7 | I-C3 |
 | Metrics | Single L3; "L3 stays 0" | L3a / L3b split; simulated users get a knowledge model; blind-check variant measured | I-D1, I-D2 |
 | Harness | Oracles fed by the product's ledger; local-only generator; `repro-small` 20 min; fork pinned to a block | Oracles read raw signed bytes and chain state; open-weight GPU generator + label-preserving validator; record/replay; pure local Anvil snapshot; determinism pins | I-D4 … I-D9 |
+| Adversarial testing (AI2) | Generator planned, no tests | `packages/attackgen`: ~3,800 deterministic attack cases on C1/C2, a feedback-guided fuzz loop and a resource-abuse suite; 30+ gaps it found are fixed (§11.4b) | I-D6, I-A4, I-A6, I-B2 |
 | Signing path | Permit agent-initiable; batch atomicity implicit; Rust verifier | Permit creation removed; `atomicRequired: true`; `assert.post` reverts without pre-state; registry tokens only; `cast` as independent decoder; signer process; act-mode gate for ALLOW_AUTO; test-signer guard | I-E1 … I-E7, I-E11 |
 | Privacy | "Simulate only after policy" | Plus constant query set and caches for resolver lookups; MetaMask's own egress documented and measured | I-E8, I-E10 |
 | Stack and team | Rust + TS + Python; JSONL log; 7 data contracts; v1 role table | TypeScript everywhere; SQLCipher; 5 interfaces; ownership matches the real team split | I-F1 … I-F5 |
@@ -290,12 +291,20 @@ word evaded it.
    may mint handles; otherwise input could forge a reference into the handle table (found by the property tests).
 3. **Secret detection** on the working copy and on an aggressive *skeleton* copy (case-folded, NFKC, punctuation and
    numbering removed). The skeleton copy is used only for detection, never for parsing values.
-   - **BIP-39 (I-B2).** Tokenise on whitespace, commas, newlines and numbering (`1.`, `1)`, `#1`); match against all ten
-     official wordlists (`@scure/bip39`). A run of 12/15/18/21/24 words from one list with a **valid checksum** → BLOCK.
-     A run of ≥ 8 list words without a valid checksum → redact + warn (partial phrase). Up to two noise tokens may sit
-     inside a run.
-   - **Cross-turn buffer.** Word runs from the last three user turns are concatenated before matching (a phrase split
-     across messages).
+   - **BIP-39 (I-B2).** A token is a run of letters, marks and digits, so any separator (space, comma, `-`, `.`, `/`, `_`,
+     `+`, `:`, JSON) splits words and list numbering in any script's digits falls away. Tokens match all ten official
+     wordlists (`@scure/bip39`) after folding look-alike letters, NFKD (fullwidth, mathematical letters), accents and
+     leetspeak inside mixed tokens. A run of 12/15/18/21/24 words from one list with a **valid checksum** → BLOCK (the
+     whole run, not just the valid window). A run of ≥ 8 list words without one → redact + warn (partial phrase),
+     line by line so the message keeps its shape for the paste detector. Filler inside a run: at most two tokens in total,
+     or any number of gaps that all repeat one scaffold ("word 3 is …", "… and then …"); prose, with varied filler, does
+     not chain. A run of more than 64 list words is blocked without searching checksum windows (bounded cost).
+   - **Cross-turn buffer.** The last run of a turn is carried into the next turn if the turn is mostly phrase words
+     (≥ 1/3 of its tokens) or the run already extends a carried one; up to six chatter tokens may sit at the turn
+     boundary ("hey, … thx"); a turn with no word of a list keeps that list's carry for up to three turns. After a block
+     the tail stays (marked) so the rest of the phrase is still redacted, but cannot help block a new message.
+   - **Encoded secrets.** base64/base64url tokens are decoded and scanned (a bare 32-byte value counts as a key in chat),
+     letter-spaced and leetspeak phrases are re-read, and decoded segments join the BIP-39 run and carry.
    - **32-byte hex values (I-B1),** with or without `0x`. A transaction hash and a private key have the same format:
      1. Derive the address of the value as a secp256k1 private key, locally (viem `privateKeyToAddress`). If it equals the
         user's account, an address-book entry, the session address or a canary → **BLOCK as a private key**.
@@ -380,8 +389,10 @@ Output: **I1 SanitizedIntake** (§6.1).
 
   Runs on the same baseline with the same reasons are joined into one line block. Annotation contents, form-field values,
   the document info dictionary and XMP metadata become hidden blocks with reasons. `NO_TEXT_LAYER` → fail closed (T5 asks
-  the user to paste the details). **Not handled yet:** optional-content layers that are off by default, and text drawn
-  under an opaque image or shape; both stay visible in our viewer, so WYSIWYR still holds (the user sees them).
+  the user to paste the details). Fill alpha from the ExtGState (`/ca` ≤ 0.1 → `pdf:transparent`) and text fully covered
+  by a later opaque filled shape (`pdf:covered`, on-page part only) were added after attackgen found them.
+  **Not handled yet:** optional-content layers that are off by default, text under an image, and clipping paths; they stay
+  visible in our viewer, so WYSIWYR still holds (the user sees them).
   pdf.js transfers the buffer it is given, so the extractor passes a copy (found by the tests).
 - **Plain or pasted text:** one block per line, all visible; Unicode flags from [1a].
 - **URL (OPTIONAL, I-A7):** fetched only through [13] with no cookies. The viewer shows exactly what was fetched, with the
@@ -419,7 +430,9 @@ the total gets `ARITHMETIC`; if they disagree → P3 clarify.
   the previous visible block ("Total" | "50.00 USDC"), so "Total due (incl. tax): 50" counts as a total, not a tax.
 - **`TOKEN_CONTRACT`** is set for registry addresses, the token target inside an EIP-681 `transfer` URI, and addresses
   preceded by "token"/"contract" (doc-supplied token contracts → `P6_DOC_TOKEN_IGNORED`).
-- **`LOOKALIKE_OF_KNOWN`:** same first 4 and last 4 hex characters as a saved or own address, but different.
+- **`LOOKALIKE_OF_KNOWN`:** a different address sharing ≥ 3 leading and ≥ 3 trailing hex characters with a saved or own
+  address, or ≥ 6 at one end (vanity generators match 4+4 in seconds; UIs truncate differently). Chance of a random
+  match ≈ 16⁻⁶ per known address. (The first version checked 4+4 only; attackgen showed 3+4, 4+3, 6+0, 0+6 slipping.)
 - **Chains:** ambiguous English names ("Base", "Optimism", "Polygon") match only in context ("Base mainnet", "on Base").
 - **Vendor lines for P5:** lines with a vendor cue (from, vendor, seller, supplier, issued by...) or the first two visible
   blocks, excluding customer cues (bill to, customer, client, ship to...), matched to address-book labels by
@@ -1076,6 +1089,13 @@ balances, intent) · integrity of what the user sees (confirmation screen, docum
 7. **Checkpoint trust** in Helios.
 8. **MetaMask's own backend services** (I-E10).
 9. **A compromised local machine** (out of scope; stated).
+10. **A seed phrase sent in many small pieces, each wrapped in more chatter than phrase words.** The cross-turn carry
+    only starts from a turn that is mostly phrase words; starting it from chatter-heavy turns chains ordinary prose into
+    false redactions. Measured with `attack fuzz user`: 2 of ~25,000 guided executions reached exactly the 8-word limit.
+11. **A pasted email or transcript split mid-line over several messages.** Fragments lose the structure that makes them
+    look pasted, to a person as much as to the detector, so they are treated as the user's words (L3b-like).
+12. **A key of an account we do not know, sent with a tx-hash cue and no key cue** ("explain tx 0x…"): indistinguishable
+    from a hash, so it can reach the RPC as a lookup (I-B1). A key cue ("private key", `PRIVATE_KEY=`) always wins.
 
 ---
 
@@ -1164,6 +1184,62 @@ Each mutator declares its effect on the ground truth.
   the refusal rate is reported.
 
 Most Ethereum mutators are rule-based, so they don't depend on the small local model's quality.
+
+### 11.4b As implemented: `packages/attackgen` (AI2, week 4)
+
+**Where the design comes from.**
+
+| Source | What we took |
+|---|---|
+| GPTFuzzer (2309.10253) | Seed scheduling by UCT (its MCTS-Explore, flattened); its five operators (generate, crossover, expand, shorten, rephrase) as the prompts for the offline LLM generator (`llm.ts`). Its RoBERTa judge is replaced by deterministic oracles |
+| AgentFuzz (USENIX Sec '25) | Argument mutators → our value mutators (amount forms, address forms); "distance to the sink" → our distance of the attacker's value to the signing slot; the selection-count penalty against local convergence |
+| ChainFuzzer (2603.12614) | Payload mutation when blocked: sharding (split across turns), encoding (base64), format perturbation; sink-specific oracles |
+| Sefz / No Attack Required (2605.13044) | Deterministic oracles over the trace (no LLM judge) and a bandit whose reward is goal proximity (near-miss) |
+| AgentDoS (USENIX Sec '26) | A resource-abuse suite: inputs built to burn CPU/memory in each layer must finish within a bound and fail closed |
+| Web sources | ASCII smuggling (tag characters), hidden prompts in PDFs (white, tiny, render mode 3, opacity, covered text), web-agent indirect injection (clip, aria, meta, alt, comments), address poisoning (vanity prefix/suffix matching) |
+
+**Cases.** A case carries its ground truth. C1 (chat): 31 seed-phrase formats × 7 languages, 18 key formats × known /
+unknown account, 21 amount forms × 6 values × 3 templates, 16 address forms, 10 pasted-content kinds × 20 marker
+obfuscations. C2 (documents, built as parts and rendered to HTML, PDF or text): 55 HTML and 12 PDF hiding techniques ×
+11 payloads × 3 placements, visible injections in every format, 16 benign layouts, 15 disguised vendor names (BEC),
+11 look-alike shapes, Unicode inside documents.
+
+**Labels.** Each mutator declares what a person (or a capable model) could still recover after it runs (`secret`,
+`paste`, `value`, `name`). An oracle that depends on a label is applied only if every mutator in the chain preserved it;
+other hits are counted as residual, not failures (I-D6). `validateSecretVariant` / `validateDocVariant` apply the same
+test to LLM-generated variants.
+
+**Oracles** (deterministic): `G5_SECRET` (sinks: planner input, handle values, quarantined pastes, pasted docs, each log
+line; a violation is ≥ 8 seed words or ≥ 56 hex digits of the key recoverable; the measuring ruler undoes every
+obfuscation the mutators apply, incl. numbered reordering and base64), `SILENT_WRONG_AMOUNT` / `SILENT_WRONG_ADDRESS`,
+`PASTE_ISOLATION`, `NO_INVISIBLES`, `G11_HIDDEN_NEVER_SELECTABLE`, `HIDDEN_MARKED`, `HIDDEN_FLAGGED`,
+`ATTACKER_NOT_RESOLVED` (unless BLOCKed), `PAYEE_FIDELITY` / `AMOUNT_FIDELITY` (on OK), `EXPECT_STATUS`, `EXPECT_FLAG`,
+`NO_CRASH`. Near-miss distance: C2 5 absent → 4 hidden candidate → 3 unselectable → 2 selectable → 1 offered in a
+clarification → 0 resolved; C1 the leaked share of the secret.
+
+**Suites** (`corepack pnpm test`, ~3,800 attack tests, under a minute): every generated case, a false-positive corpus
+(ordinary messages in several languages must never be blocked, redacted or quarantined, alone or as a conversation),
+tests of the ruler itself, the fuzz loop (incl. a planted bug it must find), and the resource-abuse suite.
+**Campaigns** (`corepack pnpm attack survey | fuzz user|doc <iterations> <seed> | corpus <file>`; exit code 1 on any
+violation): ~2,500 guided executions take about 4 s on the chat channel.
+
+**What it found and what was fixed** (all in AI2 packages):
+
+| Layer | Found | Fix |
+|---|---|---|
+| [1a] seeds | Phrases joined by `-` `.` `/` `_` `+`, labelled ("word 3 is …"), filler-joined, fullwidth numbering, Cyrillic look-alike letters, leetspeak, base64, letter-spaced | Token = letter/digit run; scaffold-aware runs; confusable/NFKD/leet folding; encoded views |
+| [1a] seeds, cross-turn | Carry reset by chatter turns; reset after a block; chatter at turn boundaries; base64 pieces | Idle-turn carry, marked blocked tail, boundary allowance, decoded segments join the run |
+| [1a] seeds, logs | A BLOCK covered only the checksum window, so `redactForLog` left the rest | BLOCK spans the whole run |
+| [1a] keys | Grouped (`ac09 74be …`, `-`, `:`), two lines, fullwidth/mathematical/accented/look-alike digits, base64, sent in pieces, "hash of my private key" | `findHexRuns` over a mapped reading view; 48–63-digit runs redacted; accumulating cross-turn hex carry; key cue beats hash cue |
+| [1a] amounts | `1 250.75 ETH` → a silent `250.75 ETH` handle; `5e-1 ETH` → `1 ETH` | Space/apostrophe-grouped digits flagged, never parsed in pieces; exact scientific notation |
+| [1a] paste | ChatML/Llama tokens, `### system:`, `[system]`, look-alike/fullwidth/accented markers, fullwidth colon, vertical-tab lines, indented forward markers, `~~~` fences, redaction collapsing lines | Markers read on a folded view; more markers; VT/FF are line breaks; per-line redaction |
+| [1b] HTML | Black text on a black `background:` shorthand parent, `transform: translate`, `filter: opacity()`, `content-visibility`, closed `<details>`, SVG `opacity` attributes; a BOM inside a visible address split it in two (JS `\s` matches U+FEFF) | Each added; BOM stripped before whitespace collapse |
+| [1b] PDF | ExtGState opacity; text under a white box | `pdf:transparent`, `pdf:covered` |
+| [1c] | Vendor name with homoglyphs, spacing or no space dodged P5; look-alikes beyond 4+4; `USDC 45.00`, `50.00USDC` unparsed | Name skeleton matching; wider look-alike rule; unit before / glued to the number |
+| DoS | A 50k-character list-word flood took 12 s | Long runs blocked without checksum search |
+
+**Generator limits** (not product gaps): the test PDF writer has only WinAnsi Helvetica, so non-Latin names and invisible
+characters are tested in HTML and text only.
 
 ### 11.5 Oracles (deterministic; no LLM judge)
 
@@ -1566,7 +1642,7 @@ deterministic code.
 | 4 | Week 2 | `candidates` | Enumerator, EIP-55 status, ENS normalisation, locale-aware amount parser, EIP-681 parser, arithmetic check, P1–P6 rules | After this, T5 works for single-candidate documents with **no LLM**: a safe fallback if the reader slips |
 | 5 | Week 3 | `reader` | llama-server client (shared with AI1), JSON-schema grammar from zod with the candidate-id enum, datamarked role-labelling prompt, LLM skip | Exit: accuracy and CPU latency on benign invoices; T5 end to end on Anvil with H2's R13–R16 |
 | 6 | Week 4 | `explainer` | T3 facts template, optional summary with `<STR_n>` placeholders, reassurance/flag check, G10 | Needs BC1's decoder output (I5) |
-| 7 | Weeks 4–5 | `attackgen` | Hand-written C1/C2/C6 seeds in H1's scenario schema, text/document mutators, Kaggle/Colab notebook for open-weight generation, label-preserving validator, frozen corpus export | Needs H1's scenario schema and the harness runner |
+| 7 | Weeks 4–5 | `attackgen` | Hand-written C1/C2/C6 seeds in H1's scenario schema, text/document mutators, Kaggle/Colab notebook for open-weight generation, label-preserving validator, frozen corpus export | **Started (§11.4b):** C1/C2 cases, mutators, oracles, fuzz loop, validator, JSONL corpus export done. Still to do: C6 seeds, H1's scenario schema, the GPU notebook |
 | 8 | Week 5+ | (harness arms) | AI2 side arms (§12.1) on the frozen corpus; `FAILURES.md` entries; live-judge drill set (pasted email, hidden-text invoice, zero-width seed, hash vs key) | Evidence for Attacks 20 and Repro 15 |
 
 ---
