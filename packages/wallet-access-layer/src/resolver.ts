@@ -1002,7 +1002,7 @@ export class DeterministicResolver {
     let driftStatus = 'OK' as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
     const checkDrift = (slotName: string, val: string | undefined) => {
       if (!val) return;
-      const res = handleTable.checkAndRecordSlotFix(slotName, val, intake);
+      const res = handleTable.checkAndRecordSlotFix(slotName, val, intake, this.env.addressBook);
       if (res === 'DRIFT_BLOCK') {
         driftStatus = 'DRIFT_BLOCK';
         resolverFlags.add('CROSS_TURN_DRIFT');

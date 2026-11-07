@@ -12,6 +12,7 @@ import {
   type Role,
   type SanitizedIntake,
 } from './types.js';
+import { parseWordsToNumber } from './words.ts';
 
 export type ProvenanceLabel = Label;
 export type Confidentiality = 'SECRET' | 'PRIVATE' | 'PUBLIC';
@@ -320,6 +321,7 @@ export class HandleTable {
     slotName: string,
     normalizedValue: string,
     intake: SanitizedIntake,
+    addressBook?: Array<{ contact_id: string; label: string; address: string }>,
   ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
     const prev = this.fixedSlots.get(slotName);
     if (!prev || prev.turn >= intake.turn) {
@@ -332,20 +334,54 @@ export class HandleTable {
     }
 
     const normNew = normalizedValue.toLowerCase();
+
+    // 1. Check handle match against intake.handles
     const handleMatch = intake.handles.some((h: Handle) => {
       if (h.kind === 'AMOUNT') return h.decimal.toLowerCase() === normNew;
-      if (h.kind === 'CONTACT') return h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew;
+      if (h.kind === 'CONTACT') {
+        if (h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew) return true;
+        if (addressBook) {
+          const c = addressBook.find(
+            (contact) =>
+              contact.contact_id.toLowerCase() === h.contact_id.toLowerCase() ||
+              contact.label.toLowerCase() === h.display_label.toLowerCase(),
+          );
+          if (c && c.address.toLowerCase() === normNew) return true;
+        }
+        return false;
+      }
       if (h.kind === 'ADDRESS' || h.kind === 'ENS') return h.value.toLowerCase() === normNew;
       if ('value' in h && typeof h.value === 'string') return h.value.toLowerCase() === normNew;
       return false;
     });
 
-    const userProvidedInTurn =
-      handleMatch ||
-      (slotName === 'asset' &&
-        new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
-          intake.text,
-        ));
+    // 2. Check if amount was provided in user text via number words
+    let amountTextMatch = false;
+    if (slotName === 'amount') {
+      // Strip handle references ($amt_1, $addr_1, etc.) so handle IDs do not get mistaken for numbers
+      const textWithoutHandles = intake.text.replace(/\$[a-zA-Z0-9_]+/g, ' ').toLowerCase();
+      const words = textWithoutHandles.replace(/[^a-z0-9\s.-]/g, ' ').split(/\s+/).filter(Boolean);
+      for (let i = 0; i < words.length; i++) {
+        for (let len = 1; len <= Math.min(8, words.length - i); len++) {
+          const phrase = words.slice(i, i + len).join(' ');
+          const parsed = parseWordsToNumber(phrase);
+          if (parsed !== null && String(parsed) === normNew) {
+            amountTextMatch = true;
+            break;
+          }
+        }
+        if (amountTextMatch) break;
+      }
+    }
+
+    // 3. Check asset symbol in user text
+    const assetMatch =
+      slotName === 'asset' &&
+      new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
+        intake.text,
+      );
+
+    const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch;
 
     if (userProvidedInTurn) {
       this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
