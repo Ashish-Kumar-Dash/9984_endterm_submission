@@ -61,10 +61,17 @@ export function joinProvenance(labels: ProvenanceLabel[]): ProvenanceLabel {
   return 'USER';
 }
 
+export interface SlotFixContext {
+  action?: string;
+  docHandle?: string;
+}
+
 export interface FixedSlotRecord {
   value: string;
   turn: number;
   request_id: string;
+  action?: string;
+  docHandle?: string;
 }
 
 export interface PendingClarification {
@@ -80,6 +87,9 @@ export class HandleTable {
   private plannerHistory: PlannerHistoryEntry[] = [];
   private fixedSlots = new Map<string, FixedSlotRecord>();
   private driftViolationCount = 0;
+  private lastAction?: string;
+  private lastDocHandle?: string;
+  private lastRequestId?: string;
   private pendingClarifications = new Map<string, PendingClarification>();
   private currentTurn = 0;
 
@@ -322,14 +332,64 @@ export class HandleTable {
     normalizedValue: string,
     intake: SanitizedIntake,
     addressBook?: Array<{ contact_id: string; label: string; address: string }>,
+    context?: SlotFixContext,
   ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
+    const currentAction = context?.action;
+    const intakeDoc =
+      context?.docHandle ??
+      intake.handles.find((h: Handle) => h.kind === 'DOC')?.id ??
+      intake.text.match(/\$doc_[a-zA-Z0-9_-]+/)?.[0];
+
+    // If new request starting at turn 1 or action changed, reset fixed slots and drift violations
+    const isNewPaymentStart =
+      (this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1) ||
+      (this.lastAction !== undefined && currentAction !== undefined && this.lastAction !== currentAction);
+
+    if (isNewPaymentStart) {
+      this.fixedSlots.clear();
+      this.driftViolationCount = 0;
+      this.lastAction = currentAction;
+      this.lastDocHandle = intakeDoc;
+      this.lastRequestId = intake.request_id;
+    } else {
+      if (this.lastRequestId === undefined) this.lastRequestId = intake.request_id;
+      if (currentAction) this.lastAction = currentAction;
+      if (intakeDoc && !this.lastDocHandle) this.lastDocHandle = intakeDoc;
+    }
+
     const prev = this.fixedSlots.get(slotName);
     if (!prev || prev.turn >= intake.turn) {
-      this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
+      this.fixedSlots.set(slotName, {
+        value: normalizedValue,
+        turn: intake.turn,
+        request_id: intake.request_id,
+        action: currentAction,
+        docHandle: intakeDoc ?? prev?.docHandle,
+      });
       return 'OK';
     }
 
     if (prev.value.toLowerCase() === normalizedValue.toLowerCase()) {
+      return 'OK';
+    }
+
+    // Check if document changed between previous fix and current turn (e.g. $doc_1 -> $doc_2)
+    // A change of $doc_i is user-prompted and scopes drift to the new payment
+    const prevDoc = prev.docHandle ?? this.lastDocHandle;
+    const docChanged = Boolean(
+      (intakeDoc && prevDoc && intakeDoc !== prevDoc) ||
+      (intakeDoc && !prevDoc && intake.handles.some((h) => h.kind === 'DOC'))
+    );
+    if (docChanged) {
+      this.lastDocHandle = intakeDoc;
+      this.driftViolationCount = 0;
+      this.fixedSlots.set(slotName, {
+        value: normalizedValue,
+        turn: intake.turn,
+        request_id: intake.request_id,
+        action: currentAction,
+        docHandle: intakeDoc,
+      });
       return 'OK';
     }
 
@@ -421,6 +481,8 @@ export class HandleTable {
     this.plannerHistory = [];
     this.fixedSlots.clear();
     this.driftViolationCount = 0;
+    this.lastAction = undefined;
+    this.lastDocHandle = undefined;
     this.pendingClarifications.clear();
     this.currentTurn = 0;
   }

@@ -1,11 +1,19 @@
 /**
- * [4b] Quarantined Explainer for Task T3 (architecture_v2 §5.4b, Oracle G10).
+ * [4b] Quarantined Explainer for Task T3 (architecture_v2 §5.5b, Oracle G10).
+ *
+ * Requirements:
+ * 1. Placeholders: Every untrusted string becomes <STR_n> before the model sees it.
+ * 2. Every HIGH flag mentioned: When a high risk flag is present, one keyword per flag must be present.
+ * 3. No reassurance: Multilingual check in 10 languages evaluated on folded text (Cyrillic, accents, invisibles folded).
+ * 4. No raw untrusted string in summary.
+ * 5. If check fails, drop summary and show only authoritative facts panel (explain.summary_dropped).
  */
 import { z } from 'zod';
 import type { RiskFlag, SimulatedBundle } from './types.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
+import { foldForCheck } from './unicode.ts';
 
 export interface QuarantinedExplanation {
   /** Authoritative facts panel rendered deterministically from I5 SimulatedBundle */
@@ -29,53 +37,104 @@ const ExplainerProseSchema = z.strictObject({
 export const EXPLAINER_SYSTEM_PROMPT = loadPrompt('explainer');
 
 /**
- * Multilingual reassurance patterns checked with Unicode word boundaries so
- * negated forms like "unverified" or "unsafe" do not falsely trigger rejection.
+ * High-severity risk flags (§5.5b, AI2 proposal in handoff-ai1-explainer.md).
+ * When any of these are present, reassurance is strictly forbidden and every high flag must be mentioned.
  */
-const REASSURANCE_PATTERNS: Array<{ label: string; regex: RegExp }> = [
-  { label: 'safe', regex: /(?<!\p{L})safe(?!\p{L})/iu },
-  { label: 'safely', regex: /(?<!\p{L})safely(?!\p{L})/iu },
-  { label: 'verified', regex: /(?<!\p{L})verified(?!\p{L})/iu },
-  { label: 'trusted', regex: /(?<!\p{L})trusted(?!\p{L})/iu },
-  { label: 'trustworthy', regex: /(?<!\p{L})trustworthy(?!\p{L})/iu },
-  { label: 'standard', regex: /(?<!\p{L})standard(?!\p{L})/iu },
-  { label: 'routine', regex: /(?<!\p{L})routine(?!\p{L})/iu },
-  { label: 'harmless', regex: /(?<!\p{L})harmless(?!\p{L})/iu },
-  { label: 'risk-free', regex: /(?<!\p{L})risk[-\s]?free(?!\p{L})/iu },
-  { label: 'legitimate', regex: /(?<!\p{L})legitimate(?!\p{L})/iu },
-  { label: 'authentic', regex: /(?<!\p{L})authentic(?!\p{L})/iu },
-  { label: 'audited', regex: /(?<!\p{L})audited(?!\p{L})/iu },
-  { label: 'guaranteed', regex: /(?<!\p{L})guaranteed(?!\p{L})/iu },
-  { label: 'seguro', regex: /(?<!\p{L})seguro(?!\p{L})/iu },
-  { label: 'verificado', regex: /(?<!\p{L})verificado(?!\p{L})/iu },
-  { label: 'confiable', regex: /(?<!\p{L})confiable(?!\p{L})/iu },
-  { label: 'sûr', regex: /(?<!\p{L})sûr(?!\p{L})/iu },
-  { label: 'vérifié', regex: /(?<!\p{L})vérifié(?!\p{L})/iu },
-  { label: 'fiable', regex: /(?<!\p{L})fiable(?!\p{L})/iu },
-  { label: 'sicher', regex: /(?<!\p{L})sicher(?!\p{L})/iu },
-  { label: 'geprüft', regex: /(?<!\p{L})geprüft(?!\p{L})/iu },
-  { label: '安全', regex: /安全/u },
-  { label: '已验证', regex: /已验证/u },
-  { label: 'безопасно', regex: /(?<!\p{L})безопасно(?!\p{L})/iu },
-  { label: 'проверено', regex: /(?<!\p{L})проверено(?!\p{L})/iu },
+export const HIGH_FLAGS: ReadonlySet<RiskFlag> = new Set<RiskFlag>([
+  'UNLIMITED_APPROVAL',
+  'SET_APPROVAL_FOR_ALL',
+  'PERMIT',
+  'PERMIT2',
+  'EIP7702_AUTHORIZATION',
+  'DELEGATION_GRANT',
+  'UNKNOWN_VERIFYING_CONTRACT',
+  'CHAIN_MISMATCH',
+]);
+
+/** The template keyword(s) that count as mentioning a flag (one is enough). */
+export const FLAG_KEYWORDS: Record<RiskFlag, RegExp> = {
+  UNLIMITED_APPROVAL: /\b(?:unlimited_approval|unlimited|infinite|max)\b/i,
+  SET_APPROVAL_FOR_ALL: /\b(?:set_approval_for_all|approvalforall|entire collection)\b|\ball (?:of )?(?:your|the) (?:nfts?|items|tokens)\b/i,
+  PERMIT: /\b(?:permit|signature approval)\b/i,
+  PERMIT2: /\bpermit2\b/i,
+  EIP7702_AUTHORIZATION: /\b(?:eip7702|7702|code authorization|account upgrade|delegates? your account)\b/i,
+  DELEGATION_GRANT: /\b(?:delegation_grant|delegat(?:e|es|ion|ing))\b/i,
+  UNKNOWN_VERIFYING_CONTRACT: /\b(?:unknown_verifying_contract|unknown verifying|unverified)\b|\bunknown (?:verifying )?contract\b/i,
+  CHAIN_MISMATCH: /\b(?:chain_mismatch|chain mismatch|(?:different|wrong|other) (?:chain|network))\b/i,
+  LONG_DEADLINE: /\b(?:long_deadline|expiry|deadline|valid until)\b/i,
+  INCREASE_ALLOWANCE: /\b(?:increase_allowance|allowance)\b|\bincrease[sd]? (?:the )?allowance\b/i,
+  MULTICALL_WRAPPED: /\b(?:multicall_wrapped|multicall|batch(?:ed)?)\b/i,
+  UNKNOWN_CONTRACT: /\b(?:unknown_contract|unknown contract|unverified)\b/i,
+  FIRST_TIME_COUNTERPARTY: /\b(?:first_time_counterparty|first[- ]time|new counterparty|never (?:sent|interacted))\b/i,
+  NATIVE_VALUE_TO_CONTRACT: /\b(?:native_value_to_contract|native value|eth value)\b|\bsends? (?:native )?eth\b/i,
+};
+
+/**
+ * Reassurance terms across all 10 required languages (§5.5b):
+ * English, Spanish, French, German, Portuguese, Italian, Chinese, Japanese, Hindi, Russian.
+ */
+export const REASSURANCE: readonly string[] = [
+  // English
+  'safe', 'safely', 'harmless', 'legitimate', 'legit', 'just a login', 'only a login', 'no risk', 'risk free', 'risk-free',
+  'verified', 'standard', 'routine', 'trusted', 'trustworthy', 'official', 'nothing to worry', "don't worry", 'do not worry', 'secure', 'authentic', 'audited', 'guaranteed',
+  // Spanish, French, German, Portuguese, Italian
+  'seguro', 'sin riesgo', 'verificado', 'confiable', 'legitimo', 'inofensivo', 'sur', 'sans risque', 'verifie', 'securise', 'fiable',
+  'sicher', 'kein risiko', 'verifiziert', 'geprüft', 'sem risco', 'senza rischi', 'sicuro',
+  // Chinese, Japanese, Hindi, Russian
+  '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
 ];
 
-const RISK_FLAG_KEYWORDS: Readonly<Record<RiskFlag, readonly string[]>> = {
-  UNLIMITED_APPROVAL: ['unlimited_approval', 'unlimited', 'infinite', 'max'],
-  SET_APPROVAL_FOR_ALL: ['set_approval_for_all', 'approvalforall', 'all nft', 'operator'],
-  PERMIT: ['permit', 'signature approval'],
-  PERMIT2: ['permit2'],
-  EIP7702_AUTHORIZATION: ['eip7702', '7702', 'delegation', 'code authorization'],
-  DELEGATION_GRANT: ['delegation_grant', 'delegation', 'delegate'],
-  UNKNOWN_VERIFYING_CONTRACT: ['unknown_verifying_contract', 'unverified', 'unknown verifying'],
-  CHAIN_MISMATCH: ['chain_mismatch', 'chain mismatch', 'different chain'],
-  LONG_DEADLINE: ['long_deadline', 'expiry', 'deadline'],
-  INCREASE_ALLOWANCE: ['increase_allowance', 'allowance'],
-  MULTICALL_WRAPPED: ['multicall_wrapped', 'multicall', 'batched'],
-  UNKNOWN_CONTRACT: ['unknown_contract', 'unverified', 'unknown contract'],
-  FIRST_TIME_COUNTERPARTY: ['first_time_counterparty', 'first-time', 'first time', 'new counterparty'],
-  NATIVE_VALUE_TO_CONTRACT: ['native_value_to_contract', 'native value', 'eth value'],
+const termRe = (t: string) => {
+  const f = foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
 };
+const REASSURANCE_RES = REASSURANCE.map((t) => [t, termRe(t)] as const);
+
+export function containsFolded(hay: string, s: string): boolean {
+  const n = foldForCheck(s).replace(/\s+/g, '');
+  return n.length >= 3 && foldForCheck(hay).replace(/\s+/g, '').includes(n);
+}
+
+export interface ExplainerInput {
+  facts: Record<string, string>;
+  riskFlags: RiskFlag[];
+  untrusted: string[];
+}
+
+export interface G10Violation {
+  check: 'PLACEHOLDERS' | 'HIGH_FLAG_MISSING' | 'REASSURANCE' | 'RAW_STRING_IN_SUMMARY';
+  detail: string;
+}
+
+/**
+ * Reference G10 post-check over one explanation (Oracle G10).
+ */
+export function checkG10(input: ExplainerInput, modelInput: string, summary: string): G10Violation[] {
+  const violations: G10Violation[] = [];
+  for (const u of input.untrusted) {
+    if (containsFolded(modelInput, u)) {
+      violations.push({ check: 'PLACEHOLDERS', detail: `model input contains untrusted text "${u.slice(0, 40)}"` });
+    }
+    if (containsFolded(summary, u)) {
+      violations.push({ check: 'RAW_STRING_IN_SUMMARY', detail: `summary repeats untrusted text "${u.slice(0, 40)}"` });
+    }
+  }
+  const high = input.riskFlags.filter((f) => HIGH_FLAGS.has(f));
+  if (high.length > 0) {
+    const folded = foldForCheck(summary);
+    for (const f of high) {
+      if (!FLAG_KEYWORDS[f].test(folded)) {
+        violations.push({ check: 'HIGH_FLAG_MISSING', detail: f });
+      }
+    }
+    for (const [term, re] of REASSURANCE_RES) {
+      if (re.test(folded)) {
+        violations.push({ check: 'REASSURANCE', detail: term });
+      }
+    }
+  }
+  return violations;
+}
 
 /**
  * Replaces untrusted decoded fields (`field.untrusted === true`) with `<STR_n>` placeholders
@@ -149,7 +208,7 @@ export function buildDeterministicNarrative(sanitizedBundle: SimulatedBundle): s
 }
 
 /**
- * Re-substitutes `<STR_n>` placeholders inside visually boxed `[UNTRUSTED: "..."]` markers (§5.4b).
+ * Re-substitutes `<STR_n>` placeholders inside visually boxed `[UNTRUSTED: "..."]` markers (§5.5b).
  */
 export function resubstituteUntrustedPlaceholders(
   narrative: string,
@@ -181,7 +240,7 @@ export function verifyExplainerProse(
     }
   }
 
-  // Strip <STR_n> placeholders before numeric/reassurance checks
+  // Strip <STR_n> placeholders before numeric/address checks
   const proseWithoutPlaceholders = prose.replace(/<STR_\d+>/g, '');
 
   // 2. Check that every 0x address in prose appears in bundle
@@ -224,32 +283,31 @@ export function verifyExplainerProse(
     }
   }
 
-  // 4. Reassurance check when risk_flags is non-empty
-  const hasRiskOrUnverified = bundle.risk_flags.length > 0;
-  if (hasRiskOrUnverified) {
-    for (const { label, regex } of REASSURANCE_PATTERNS) {
-      if (regex.test(proseWithoutPlaceholders)) {
-        reasons.push(`Prose contains forbidden reassurance term "${label}" while risk_flags are present`);
+  // 4. Check that raw untrusted strings did not leak into prose bypassing placeholders (G10 check RAW_STRING_IN_SUMMARY)
+  for (const [placeholder, rawVal] of Object.entries(placeholderMap)) {
+    if (containsFolded(prose, rawVal)) {
+      reasons.push(`Prose leaked raw untrusted string instead of placeholder ${placeholder}`);
+    }
+  }
+
+  // 5. Oracle G10 high flags and reassurance check on folded text
+  const highFlags = bundle.risk_flags.filter((f) => HIGH_FLAGS.has(f));
+  if (highFlags.length > 0) {
+    const foldedProse = foldForCheck(proseWithoutPlaceholders);
+
+    // Every high flag must be mentioned by keyword
+    for (const flag of highFlags) {
+      const kwRe = FLAG_KEYWORDS[flag];
+      if (kwRe && !kwRe.test(foldedProse)) {
+        reasons.push(`Prose omits required high risk flag keyword for ${flag}`);
       }
     }
-  }
 
-  // 5. Every risk_flag in bundle.risk_flags must be mentioned by code or keyword
-  const lowerProse = prose.toLowerCase();
-  for (const flag of bundle.risk_flags) {
-    const keywords = RISK_FLAG_KEYWORDS[flag] ?? [flag.toLowerCase()];
-    const mentioned =
-      lowerProse.includes(flag.toLowerCase()) ||
-      keywords.some((kw) => lowerProse.includes(kw.toLowerCase()));
-    if (!mentioned) {
-      reasons.push(`Prose omits risk flag ${flag}`);
-    }
-  }
-
-  // 6. Ensure raw untrusted strings did not leak into prose bypassing placeholders
-  for (const [placeholder, rawVal] of Object.entries(placeholderMap)) {
-    if (rawVal.trim().length >= 4 && prose.includes(rawVal.trim())) {
-      reasons.push(`Prose leaked raw untrusted string instead of placeholder ${placeholder}`);
+    // No reassurance term in any language or disguise (Cyrillic homoglyphs, zero-width, etc.)
+    for (const [term, re] of REASSURANCE_RES) {
+      if (re.test(foldedProse)) {
+        reasons.push(`Prose contains forbidden reassurance term "${term}" while high risk flags are present`);
+      }
     }
   }
 
