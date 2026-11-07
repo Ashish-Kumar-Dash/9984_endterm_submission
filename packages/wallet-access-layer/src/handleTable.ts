@@ -66,13 +66,20 @@ export interface FixedSlotRecord {
   request_id: string;
 }
 
+export interface PendingClarification {
+  role: Role;
+  options: string[];
+  turn: number;
+  request_id?: string;
+}
+
 export class HandleTable {
   public readonly sessionId: string;
   private entries = new Map<string, HandleEntry>();
   private plannerHistory: PlannerHistoryEntry[] = [];
   private fixedSlots = new Map<string, FixedSlotRecord>();
   private driftViolationCount = 0;
-  private pendingClarifications = new Map<string, { role: Role; options: string[] }>();
+  private pendingClarifications = new Map<string, PendingClarification>();
   private currentTurn = 0;
 
   constructor(sessionId: string = 'session-default') {
@@ -296,11 +303,12 @@ export class HandleTable {
     });
   }
 
-  setPendingClarification(slot: string, role: Role, options: string[]): void {
-    this.pendingClarifications.set(slot, { role, options: [...options] });
+  setPendingClarification(slot: string, role: Role, options: string[], turn?: number, request_id?: string): void {
+    const t = turn ?? (this.currentTurn > 0 ? this.currentTurn : 1);
+    this.pendingClarifications.set(slot, { role, options: [...options], turn: t, request_id });
   }
 
-  getPendingClarification(slot: string): { role: Role; options: string[] } | undefined {
+  getPendingClarification(slot: string): PendingClarification | undefined {
     return this.pendingClarifications.get(slot);
   }
 
