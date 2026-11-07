@@ -4,11 +4,13 @@
  * colour, effective size and position.
  *
  * Hidden reasons: pdf:render-mode-3 (invisible), pdf:render-mode-7 (clip only), pdf:white-text,
- * pdf:tiny-text (< 2 pt effective), pdf:off-page. Annotations, form fields, the Info dictionary and XMP
- * metadata become hidden blocks too.
+ * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
+ * pdf:covered (an opaque filled shape drawn later covers the text), pdf:color-matches-background (text in the
+ * colour of the opaque shape it is drawn on). Annotations, form fields, the Info
+ * dictionary and XMP metadata become hidden blocks too.
  *
- * Not handled yet (stated limitation): optional-content layers that are off by default, and text drawn
- * under an opaque image or shape. Both stay visible in our viewer (de-styled), so WYSIWYR still holds.
+ * Not handled yet (stated limitation): optional-content layers that are off by default, text under an
+ * image, and clipping paths. They stay visible in our viewer (de-styled), so WYSIWYR still holds.
  */
 import type { DocFlag } from '@acl/interfaces';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -32,6 +34,19 @@ interface GState {
   renderMode: number;
   fontSize: number;
   leading: number;
+  /** Fill alpha from the ExtGState (/ca). */
+  alpha: number;
+}
+
+/** A filled shape's bounding box in device space, and when it was drawn. */
+interface FilledBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  order: number;
+  /** Fill colour (RGB 0..1) of the shape. */
+  fill: [number, number, number];
 }
 
 function parseFill(args: unknown[]): [number, number, number] | null {
@@ -50,6 +65,7 @@ function parseFill(args: unknown[]): [number, number, number] | null {
 }
 
 const OP = OPS as Record<string, number>;
+const FILL_OPS = new Set([OP.fill, OP.eoFill, OP.fillStroke, OP.eoFillStroke, OP.closeFillStroke, OP.closeEOFillStroke].filter((x): x is number => typeof x === 'number'));
 
 interface Run {
   text: string;
@@ -58,6 +74,8 @@ interface Run {
   endX: number;
   size: number;
   reasons: string[];
+  /** Operator index (drawing order), for the covered-text check. */
+  order: number;
 }
 
 function glyphText(glyphs: unknown[], fontSize: number): { text: string; advance: number } {
@@ -105,7 +123,9 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const [vx0, vy0, vx1, vy1] = page.view as [number, number, number, number];
       const ol = await page.getOperatorList();
       const stack: GState[] = [];
-      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0 };
+      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1 };
+      const boxes: FilledBox[] = [];
+      let opIndex = 0;
       let tm: M = [...IDENTITY];
       let tlm: M = [...IDENTITY];
       const runs: Run[] = [];
@@ -126,17 +146,53 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         const reasons: string[] = [];
         if (gs.renderMode === 3) reasons.push('pdf:render-mode-3');
         if (gs.renderMode === 7) reasons.push('pdf:render-mode-7');
-        const luminance = 0.2126 * gs.fill[0] + 0.7152 * gs.fill[1] + 0.0722 * gs.fill[2];
-        if ([0, 2, 4, 6].includes(gs.renderMode) && luminance >= 0.95) reasons.push('pdf:white-text');
+        // What the text is drawn on: the last opaque shape drawn before it that contains it, else the white page.
+        // Text in (nearly) the colour of its background is invisible: white on the page, or dark text on a dark box
+        // (audit ARCH-01); white text on a dark box is visible and no longer marked hidden.
+        const top = y + size * 0.75;
+        const bottom = y - size * 0.25;
+        const left = Math.max(x, vx0);
+        const right = Math.min(endX, vx1);
+        const bg = [...boxes].reverse().find((b) => b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5);
+        if ([0, 2, 4, 6].includes(gs.renderMode)) {
+          if (!bg) {
+            const luminance = 0.2126 * gs.fill[0] + 0.7152 * gs.fill[1] + 0.0722 * gs.fill[2];
+            if (luminance >= 0.95) reasons.push('pdf:white-text');
+          } else if (Math.hypot(gs.fill[0] - bg.fill[0], gs.fill[1] - bg.fill[1], gs.fill[2] - bg.fill[2]) < 0.12) {
+            reasons.push('pdf:color-matches-background');
+          }
+        }
         if (size < 2) reasons.push('pdf:tiny-text');
         if (x < vx0 || x > vx1 || y < vy0 || y > vy1) reasons.push('pdf:off-page');
-        runs.push({ text, x, y, endX, size, reasons });
+        if (gs.alpha <= 0.1) reasons.push('pdf:transparent');
+        runs.push({ text, x, y, endX, size, reasons, order: opIndex });
       };
 
       for (let i = 0; i < ol.fnArray.length; i++) {
         const fn = ol.fnArray[i];
         const args = (ol.argsArray[i] ?? []) as unknown[];
+        opIndex = i;
         switch (fn) {
+          case OP.setGState:
+            for (const pair of (args[0] ?? []) as [string, unknown][]) {
+              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = pair[1];
+            }
+            break;
+          case OP.constructPath: {
+            // pdf.js 6: [paintOp, [path data], [minX, minY, maxX, maxY]] in user space.
+            const paint = args[0];
+            const mm = args[2] as ArrayLike<number> | undefined;
+            if (typeof paint === 'number' && FILL_OPS.has(paint) && mm && mm.length === 4 && gs.alpha >= 0.9) {
+              const pts = [[mm[0]!, mm[1]!], [mm[2]!, mm[1]!], [mm[0]!, mm[3]!], [mm[2]!, mm[3]!]].map(([px, py]) => [
+                px! * gs.ctm[0] + py! * gs.ctm[2] + gs.ctm[4],
+                px! * gs.ctm[1] + py! * gs.ctm[3] + gs.ctm[5],
+              ]);
+              const xs = pts.map((p) => p[0]!);
+              const ys = pts.map((p) => p[1]!);
+              boxes.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), order: i, fill: [...gs.fill] });
+            }
+            break;
+          }
           case OP.save:
             stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
             break;
@@ -193,6 +249,18 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             break;
           default:
             break;
+        }
+      }
+
+      // Text that a later opaque shape fully covers is not visible (a white box over an injected line).
+      for (const r of runs) {
+        const top = r.y + r.size * 0.75;
+        const bottom = r.y - r.size * 0.25;
+        // Only the on-page part of the run can be seen, so that is the part that must be covered.
+        const left = Math.max(r.x, vx0);
+        const right = Math.min(r.endX, vx1);
+        if (boxes.some((b) => b.order > r.order && b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5)) {
+          r.reasons.push('pdf:covered');
         }
       }
 

@@ -12,6 +12,8 @@ import { getAddress } from 'viem';
 import { LOOKALIKE_PUNCT } from './flags.ts';
 import { HEX32_RE } from './secrets/hex32.ts';
 import { applyReplacements } from './spans.ts';
+import { normaliseWorkingCopy } from './unicode.ts';
+import { parseDecimalWith, type Locale } from './numbers.ts';
 
 export interface ContactEntry {
   contact_id: string;
@@ -56,6 +58,22 @@ const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
 const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
+const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
+const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
+
+/** Exact decimal string for mantissa x 10^exp, or null if the exponent is out of any sensible range. */
+export function sciToDecimal(mantissa: string, exp: number): string | null {
+  if (!Number.isInteger(exp) || Math.abs(exp) > 36) return null;
+  const [int, frac = ''] = mantissa.split('.');
+  const digits = int! + frac;
+  const point = int!.length + exp;
+  let out: string;
+  if (point <= 0) out = `0.${'0'.repeat(-point)}${digits}`;
+  else if (point >= digits.length) out = digits + '0'.repeat(point - digits.length);
+  else out = `${digits.slice(0, point)}.${digits.slice(point)}`;
+  out = out.includes('.') ? out.replace(/\.?0+$/, '') : out;
+  return out.replace(/^0+(?=\d)/, '') || '0';
+}
 
 const KNOWN_UNITS = new Set(['eth', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'wbtc', 'link', 'uni']);
 /** Shouted English words that must not be mistaken for a ticker ("SEND 5 NOW"). */
@@ -70,16 +88,20 @@ const TIME_UNITS: Record<string, string> = {
   y: 'YEARS', yr: 'YEARS', yrs: 'YEARS', year: 'YEARS', years: 'YEARS',
 };
 
-/** Strict ASCII number parser. Returns the plain decimal string, or null if the form is ambiguous. */
-export function parseDecimal(num: string): string | null {
-  if (/^\.\d+$/.test(num)) return `0${num}`;
-  if (/^\d+(\.\d+)?$/.test(num)) return num;
-  // 1,234,567.89 (international grouping)
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
-  // 1,23,45,678.90 (Indian grouping)
-  if (/^\d{1,2}(,\d{2})+,\d{3}(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
-  // "1,5" (decimal comma?), "1.234.567", "1,2345": ambiguous -> ask the user
-  return null;
+/**
+ * Strict ASCII number parser for chat: the shared parseNumber (same rules as documents, audit BUG-01).
+ * "1.234" and "1,234" are ambiguous unless the user's number format is set; null means flag and ask.
+ */
+export function parseDecimal(num: string, locale?: Locale): string | null {
+  return parseDecimalWith(num, locale);
+}
+
+/** A unit glued to the number ("10USDC", "5ETH", "30days"): only known units and tickers, never "1st" or "10x". */
+function gluedUnit(rest: string): boolean {
+  const m = /^([A-Za-z][A-Za-z0-9]{1,9})(?![\p{L}\p{N}_])/u.exec(rest);
+  if (!m) return false;
+  const w = m[1]!;
+  return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w));
 }
 
 function unitAfter(rest: string): { unit: string; length: number } | null {
@@ -105,6 +127,30 @@ export interface ExtractOptions {
   addressBook: readonly ContactEntry[];
   /** Lowercase 0x-prefixed tx hashes classified as public by the secret stage. */
   txHashes: ReadonlySet<string>;
+  /** Lowercase addresses and normalised ENS names found in the message's pasted segments (pastedValues). */
+  pasted?: ReadonlySet<string>;
+  /** The user's number format, if known (resolves "1.234" / "1,234"). */
+  locale?: Locale;
+}
+
+/**
+ * Addresses (lowercase) and ENSIP-15 names that occur in a pasted segment, found with the same normalisation
+ * and the same patterns as the handle stage, so "pasted" can be decided by value instead of by offsets
+ * (offsets do not survive normalisation and redaction). Conservative: a value typed and also pasted in the
+ * same message counts as pasted.
+ */
+export function pastedValues(segment: string): Set<string> {
+  const text = normaliseWorkingCopy(segment).text;
+  const out = new Set<string>();
+  for (const m of text.matchAll(ADDRESS_RE)) out.add(m[0].toLowerCase());
+  for (const m of text.matchAll(ENS_RE)) {
+    try {
+      out.add(ens_normalize(m[1]!));
+    } catch {
+      // not a valid name: never a handle either
+    }
+  }
+  return out;
 }
 
 export interface ExtractResult {
@@ -149,7 +195,8 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('addr', checksummed.toLowerCase());
-    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, label: 'USER' } });
+    const pasted = opts.pasted?.has(checksummed.toLowerCase()) ?? false;
+    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, pasted, label: 'USER' } });
   }
 
   // 3. ENS names (.eth), ENSIP-15 normalised.
@@ -166,7 +213,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('ens', name);
-    claim({ start, end, text: id, handle: { id, kind: 'ENS', value: name, label: 'USER' } });
+    claim({ start, end, text: id, handle: { id, kind: 'ENS', value: name, pasted: opts.pasted?.has(name) ?? false, label: 'USER' } });
   }
 
   // 4. Address-book contacts, longest label first ("Alice Smith" before "Alice").
@@ -184,6 +231,37 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
   }
 
+  // 5a. Digits grouped with spaces or apostrophes ("1 250.75", "1'000'000"; thin and no-break spaces are
+  //     plain spaces by now). "1 250" may be one number or two, so it is never parsed in pieces: flag it,
+  //     keep the text, mint no handle. (attackgen found "1 250.75 ETH" becoming a 250.75 ETH handle.)
+  for (const m of text.matchAll(GROUPED_DIGITS)) {
+    if (!free(m.index, m.index + m[0].length)) continue;
+    flags.add('AMBIGUOUS_NUMBER');
+    claim({ start: m.index, end: m.index + m[0].length, text: m[0] });
+  }
+
+  // 5b. Scientific notation ("5e-1 ETH", "1e18 wei") is exact, so parse it whole; never as "-1 ETH" or "18 wei".
+  for (const m of text.matchAll(SCIENTIFIC)) {
+    const start = m.index;
+    let end = start + m[0].length;
+    if (!free(start, end)) continue;
+    const decimal = sciToDecimal(m[1]!, Number(m[2]));
+    if (decimal === null) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: m[0] });
+      continue;
+    }
+    const u = unitAfter(text.slice(end));
+    let unit: string | undefined;
+    if (u && free(end, end + u.length)) {
+      unit = u.unit;
+      end += u.length;
+    }
+    const id = opts.allocator.next('amt');
+    const raw = text.slice(start, end).trim();
+    claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
+  }
+
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
   for (const m of text.matchAll(AMOUNT_RE)) {
     const prefix = m[1] ?? '';
@@ -193,9 +271,10 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     if (!num) continue;
     const start = m.index;
     let end = start + prefix.length + num.length;
-    if (AFTER_NUM_BAD.test(text.slice(end))) continue; // "10\u00B2", "1\uFF10", "10USDC": not a clean number
+    // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
+    if (AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
-    const decimal = parseDecimal(num);
+    const decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
       continue;

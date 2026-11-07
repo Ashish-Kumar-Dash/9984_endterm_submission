@@ -9,7 +9,7 @@ export { decide, VENDOR_MATCH_THRESHOLD } from './rules.ts';
 export type { LlmLabels } from './rules.ts';
 export type { CandidateOptions, TokenInfo, ContactRef } from './options.ts';
 export { parseNumber, toScaled, parseEip681Number } from './numbers.ts';
-export { jaroWinkler, bestWindowSimilarity } from './similarity.ts';
+export { jaroWinkler, bestWindowSimilarity, stripVendorCue } from './similarity.ts';
 
 /**
  * Document -> I3 without any model (the week-2 safe fallback, and the deterministic half of the reader).
