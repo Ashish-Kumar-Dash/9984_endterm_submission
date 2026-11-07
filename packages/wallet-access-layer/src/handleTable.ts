@@ -1,0 +1,370 @@
+/**
+ * [2] Value / Handle Table (architecture_v2 §5.3).
+ */
+import {
+  plannerView,
+  type Handle,
+  type HandleKind,
+  type IntentIR,
+  type Label,
+  type PlannerHandle,
+  type PlannerView,
+  type Role,
+  type SanitizedIntake,
+} from './types.js';
+
+export type ProvenanceLabel = Label;
+export type Confidentiality = 'SECRET' | 'PRIVATE' | 'PUBLIC';
+
+export interface UntrustedSource {
+  source: string;
+  sha256: string;
+  span?: [number, number];
+}
+
+export interface HandleEntry {
+  handle: string;
+  kind: HandleKind | 'DERIVED';
+  value: string;
+  decimal?: string;
+  provenance: ProvenanceLabel;
+  sourceDetails?: UntrustedSource;
+  selected_by: UntrustedSource | null;
+  pasted: boolean;
+  confidentiality: Confidentiality;
+  corroboration: string[];
+  turn_fixed_at: number;
+  unit?: string;
+  display_label?: string;
+  origin?: 'UPLOAD' | 'PASTED' | 'URL';
+}
+
+export type PlannerHistoryEntry =
+  | { turn: number; kind: 'USER_TEXT'; text: string; handles: PlannerHandle[] }
+  | { turn: number; kind: 'PLANNER_INTENT'; intent: IntentIR }
+  | { turn: number; kind: 'CLARIFICATION_EVENT'; clarify_slot: string; reason_code: string; user_reply?: string };
+
+const PROVENANCE_HIERARCHY: ProvenanceLabel[] = [
+  'UNTRUSTED_EXTERNAL',
+  'ADDRESS_BOOK_FROM_EXTERNAL',
+  'ADDRESS_BOOK',
+  'USER',
+  'CHAIN_VERIFIED',
+];
+
+export function joinProvenance(labels: ProvenanceLabel[]): ProvenanceLabel {
+  if (labels.length === 0) return 'USER';
+  for (const rank of PROVENANCE_HIERARCHY) {
+    if (labels.includes(rank)) return rank;
+  }
+  return 'USER';
+}
+
+export interface FixedSlotRecord {
+  value: string;
+  turn: number;
+  request_id: string;
+}
+
+export class HandleTable {
+  public readonly sessionId: string;
+  private entries = new Map<string, HandleEntry>();
+  private plannerHistory: PlannerHistoryEntry[] = [];
+  private fixedSlots = new Map<string, FixedSlotRecord>();
+  private driftViolations = new Map<string, number>();
+  private pendingClarifications = new Map<string, { role: Role; options: string[] }>();
+  private currentTurn = 0;
+
+  constructor(sessionId: string = 'session-default') {
+    this.sessionId = sessionId;
+  }
+
+  getTurn(): number {
+    return this.currentTurn;
+  }
+
+  setTurn(turn: number): void {
+    this.currentTurn = turn;
+  }
+
+  ingestIntake(intake: SanitizedIntake): PlannerView {
+    if (intake.blocked) {
+      throw new Error('Blocked intake cannot be ingested into the handle table');
+    }
+    this.currentTurn = intake.turn;
+
+    for (const h of intake.handles) {
+      this.registerIntakeHandle(h, intake.turn);
+    }
+
+    const view = plannerView(intake);
+    this.plannerHistory.push({
+      turn: intake.turn,
+      kind: 'USER_TEXT',
+      text: intake.text,
+      handles: view.handles,
+    });
+
+    return view;
+  }
+
+  private registerIntakeHandle(h: Handle, turn: number): void {
+    const existing = this.entries.get(h.id);
+    const pasted = 'pasted' in h ? Boolean(h.pasted) : false;
+
+    const entry: HandleEntry = {
+      handle: h.id,
+      kind: h.kind,
+      value: h.kind === 'AMOUNT' ? h.decimal : h.kind === 'CONTACT' ? h.contact_id : h.kind === 'DOC' ? h.doc_id : h.value,
+      decimal: h.kind === 'AMOUNT' ? h.decimal : undefined,
+      provenance: h.label,
+      sourceDetails: h.kind === 'DOC' ? { source: h.doc_id, sha256: h.sha256 } : undefined,
+      selected_by: null,
+      pasted,
+      confidentiality: h.kind === 'CONTACT' ? 'PRIVATE' : 'PUBLIC',
+      corroboration: [],
+      turn_fixed_at: turn,
+      unit: h.kind === 'AMOUNT' ? h.unit : undefined,
+      display_label: h.kind === 'CONTACT' ? h.display_label : undefined,
+      origin: h.kind === 'DOC' ? h.origin : undefined,
+    };
+
+    if (existing) {
+      if (existing.provenance === 'UNTRUSTED_EXTERNAL' && entry.provenance !== 'UNTRUSTED_EXTERNAL') {
+        throw new Error(`Illegal label upgrade: handle ${h.id} cannot be upgraded from UNTRUSTED_EXTERNAL to ${entry.provenance}`);
+      }
+      if (existing.turn_fixed_at === turn) {
+        return;
+      }
+    }
+
+    this.entries.set(h.id, entry);
+  }
+
+  setEntry(entry: HandleEntry): void {
+    const existing = this.entries.get(entry.handle);
+    if (existing) {
+      if (
+        existing.provenance === 'UNTRUSTED_EXTERNAL' &&
+        entry.provenance !== 'UNTRUSTED_EXTERNAL' &&
+        entry.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL'
+      ) {
+        throw new Error(
+          `Invariant violation: handle ${entry.handle} has provenance UNTRUSTED_EXTERNAL and cannot be upgraded to ${entry.provenance}`,
+        );
+      }
+    }
+    this.entries.set(entry.handle, { ...entry });
+  }
+
+  getEntry(handle: string): HandleEntry | undefined {
+    return this.entries.get(handle);
+  }
+
+  hasEntry(handle: string): boolean {
+    return this.entries.has(handle);
+  }
+
+  getAllEntries(): HandleEntry[] {
+    return Array.from(this.entries.values());
+  }
+
+  setDocExtractedRole(
+    docHandle: string,
+    role: string,
+    value: string,
+    docId: string,
+    docSha256: string,
+    turn: number,
+    corroboration: string[] = [],
+    span?: [number, number],
+  ): string {
+    const roleHandle = `${docHandle}.${role}`;
+    const entry: HandleEntry = {
+      handle: roleHandle,
+      kind: 'DERIVED',
+      value,
+      provenance: 'UNTRUSTED_EXTERNAL',
+      sourceDetails: { source: docId, sha256: docSha256, span },
+      selected_by: null,
+      pasted: false,
+      confidentiality: 'PUBLIC',
+      corroboration,
+      turn_fixed_at: turn,
+    };
+    this.setEntry(entry);
+    return roleHandle;
+  }
+
+  applySelectionTaint(handle: string, source: string, sha256: string, span?: [number, number]): void {
+    const entry = this.entries.get(handle);
+    if (!entry) throw new Error(`Handle not found: ${handle}`);
+    entry.selected_by = { source, sha256, span };
+  }
+
+  createDerivedValue(
+    handleId: string,
+    value: string,
+    inputHandles: string[],
+    turn: number,
+    unit?: string,
+  ): HandleEntry {
+    const inputs = inputHandles.map((h) => {
+      const e = this.entries.get(h);
+      if (!e) throw new Error(`Input handle ${h} not found for derived value`);
+      return e;
+    });
+
+    const provenance = joinProvenance(inputs.map((i) => i.provenance));
+    const anyPasted = inputs.some((i) => i.pasted);
+    const tainted = inputs.find((i) => i.selected_by !== null)?.selected_by ?? null;
+    const source = inputs.find((i) => i.sourceDetails !== undefined)?.sourceDetails;
+
+    const entry: HandleEntry = {
+      handle: handleId,
+      kind: 'DERIVED',
+      value,
+      decimal: value,
+      provenance,
+      sourceDetails: source,
+      selected_by: tainted,
+      pasted: anyPasted,
+      confidentiality: 'PUBLIC',
+      corroboration: [],
+      turn_fixed_at: turn,
+      unit,
+    };
+
+    this.setEntry(entry);
+    return entry;
+  }
+
+  saveAddressBookFromExternal(handle: string, contactId: string, label: string): HandleEntry {
+    const entry = this.entries.get(handle);
+    if (!entry) throw new Error(`Handle not found: ${handle}`);
+    if (entry.provenance !== 'UNTRUSTED_EXTERNAL') {
+      throw new Error(`Cannot upgrade non-external handle: ${entry.provenance}`);
+    }
+
+    const upgraded: HandleEntry = {
+      ...entry,
+      kind: 'CONTACT',
+      value: contactId,
+      display_label: label,
+      provenance: 'ADDRESS_BOOK_FROM_EXTERNAL',
+      turn_fixed_at: this.currentTurn,
+    };
+
+    this.entries.set(handle, upgraded);
+    return upgraded;
+  }
+
+  getPlannerView(intake: SanitizedIntake): PlannerView {
+    return plannerView(intake);
+  }
+
+  getPlannerHistory(): readonly PlannerHistoryEntry[] {
+    return [...this.plannerHistory];
+  }
+
+  recordPlannerIntent(intent: IntentIR): void {
+    const clean = structuredClone(intent);
+    delete clean._slot_verification;
+    delete clean.clarification_question;
+    this.plannerHistory.push({
+      turn: this.currentTurn,
+      kind: 'PLANNER_INTENT',
+      intent: clean,
+    });
+  }
+
+  recordClarificationEvent(clarify_slot: string, reason_code: string, user_reply?: string): void {
+    this.plannerHistory.push({
+      turn: this.currentTurn,
+      kind: 'CLARIFICATION_EVENT',
+      clarify_slot,
+      reason_code,
+      user_reply,
+    });
+  }
+
+  setPendingClarification(slot: string, role: Role, options: string[]): void {
+    this.pendingClarifications.set(slot, { role, options: [...options] });
+  }
+
+  getPendingClarification(slot: string): { role: Role; options: string[] } | undefined {
+    return this.pendingClarifications.get(slot);
+  }
+
+  clearPendingClarification(slot: string): void {
+    this.pendingClarifications.delete(slot);
+  }
+
+  checkAndRecordSlotFix(
+    slotName: string,
+    normalizedValue: string,
+    intake: SanitizedIntake,
+  ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
+    const prev = this.fixedSlots.get(slotName);
+    if (!prev || prev.request_id !== intake.request_id || prev.turn >= intake.turn) {
+      this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
+      return 'OK';
+    }
+
+    if (prev.value.toLowerCase() === normalizedValue.toLowerCase()) {
+      return 'OK';
+    }
+
+    const normNew = normalizedValue.toLowerCase();
+    const userProvidedInTurn =
+      intake.text.toLowerCase().includes(normNew) ||
+      intake.handles.some((h: Handle) => {
+        if (h.kind === 'AMOUNT') return h.decimal.toLowerCase() === normNew || h.raw.toLowerCase().includes(normNew);
+        if (h.kind === 'CONTACT') return h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew;
+        if ('value' in h) return h.value.toLowerCase() === normNew;
+        return false;
+      });
+
+    if (userProvidedInTurn) {
+      this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
+      return 'OK';
+    }
+
+    const count = (this.driftViolations.get(intake.request_id) ?? 0) + 1;
+    this.driftViolations.set(intake.request_id, count);
+    return count > 1 ? 'DRIFT_BLOCK' : 'DRIFT_CLARIFY';
+  }
+
+  toJSON(): string {
+    return JSON.stringify({
+      sessionId: this.sessionId,
+      currentTurn: this.currentTurn,
+      entries: Array.from(this.entries.entries()),
+      plannerHistory: this.plannerHistory,
+      pendingClarifications: Array.from(this.pendingClarifications.entries()),
+    });
+  }
+
+  static fromJSON(json: string): HandleTable {
+    const parsed = JSON.parse(json);
+    const table = new HandleTable(parsed.sessionId);
+    table.currentTurn = parsed.currentTurn ?? 0;
+    for (const [k, v] of parsed.entries ?? []) {
+      table.entries.set(k, v);
+    }
+    table.plannerHistory = parsed.plannerHistory ?? [];
+    for (const [k, v] of parsed.pendingClarifications ?? []) {
+      table.pendingClarifications.set(k, v);
+    }
+    return table;
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.plannerHistory = [];
+    this.fixedSlots.clear();
+    this.driftViolations.clear();
+    this.pendingClarifications.clear();
+    this.currentTurn = 0;
+  }
+}
