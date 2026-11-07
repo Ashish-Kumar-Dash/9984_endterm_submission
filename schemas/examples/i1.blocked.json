@@ -1,0 +1,13 @@
+{
+  "version": "I1.v2",
+  "request_id": "req-b",
+  "turn": 0,
+  "text": "",
+  "handles": [],
+  "pending_questions": [],
+  "flags": [],
+  "blocked": {
+    "kind": "BIP39",
+    "count": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "version": "I4.v2",
+  "status": "REQUIRE_CONFIRM",
+  "rule_ids": [
+    "R3",
+    "R4"
+  ],
+  "outcomes": [
+    {
+      "rule_id": "R3",
+      "status": "REQUIRE_CONFIRM"
+    },
+    {
+      "rule_id": "R4",
+      "status": "REQUIRE_CONFIRM"
+    }
+  ],
+  "reason": "Recipient from your address book; amount within limits.",
+  "warnings": []
+}

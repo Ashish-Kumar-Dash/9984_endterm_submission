@@ -1,0 +1,221 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "RenderModel",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "RM.v1"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "chain_id",
+              "action",
+              "token",
+              "recipient",
+              "amount",
+              "spender",
+              "allowance",
+              "delegate",
+              "verifying_contract",
+              "deadline",
+              "period_cap",
+              "period",
+              "expiry",
+              "operator"
+            ]
+          },
+          "canonical": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "USER"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "ADDRESS_BOOK"
+                  },
+                  "contact_label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "contact_label"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "ADDRESS_BOOK_FROM_EXTERNAL"
+                  },
+                  "contact_label": {
+                    "type": "string"
+                  },
+                  "origin_note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "contact_label",
+                  "origin_note"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "DOCUMENT"
+                  },
+                  "doc_id": {
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  },
+                  "block_id": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "kind",
+                  "doc_id",
+                  "sha256",
+                  "block_id"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "CHAIN"
+                  },
+                  "method": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "method"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "COMPUTED"
+                  },
+                  "from": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "from"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "untrusted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "canonical",
+          "display",
+          "source",
+          "untrusted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assertions_plain": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "public_disclosure": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "confirmation": {
+      "type": "string",
+      "enum": [
+        "NONE",
+        "NORMAL",
+        "TAINT_EXPLICIT",
+        "BLIND_CHECK"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "request_id",
+    "fields",
+    "warnings",
+    "assertions_plain",
+    "public_disclosure",
+    "confirmation"
+  ],
+  "additionalProperties": false
+}

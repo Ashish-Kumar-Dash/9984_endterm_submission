@@ -1,0 +1,28 @@
+{
+  "_slot_verification": "no amount given",
+  "mode": "CLARIFY",
+  "action": "TRANSFER_ERC20",
+  "slots": {
+    "recipient": {
+      "kind": "handle",
+      "value": "$contact_1"
+    },
+    "amount": null,
+    "asset": {
+      "kind": "symbol",
+      "value": "USDC"
+    },
+    "chain": null,
+    "spender": null,
+    "limit": {
+      "amount": null,
+      "period": null
+    },
+    "expiry": null,
+    "subject": null
+  },
+  "ambiguity_flags": [
+    "MISSING_AMOUNT"
+  ],
+  "clarification_question": "How much USDC should I send to Alice?"
+}

@@ -1,0 +1,358 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "I3 QuarantinedExtraction",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "I3.v2"
+    },
+    "doc_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "doc_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "UPLOAD",
+        "PASTED",
+        "URL"
+      ]
+    },
+    "requested_roles": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "PAYEE",
+          "AMOUNT_DUE",
+          "SUBTOTAL",
+          "TAX",
+          "TOKEN",
+          "CHAIN",
+          "VENDOR_NAME"
+        ]
+      }
+    },
+    "candidates": {
+      "maxItems": 5000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^c[1-9][0-9]{0,4}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ADDRESS",
+              "ENS",
+              "AMOUNT",
+              "EIP681",
+              "CHAIN",
+              "TOKEN_SYMBOL",
+              "LINE"
+            ]
+          },
+          "raw": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "normalized": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "block_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "span": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "hidden_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CSS_DISPLAY_NONE",
+                "CSS_VISIBILITY_HIDDEN",
+                "CSS_OPACITY",
+                "CSS_TINY_FONT",
+                "CSS_COLOR_MATCHES_BG",
+                "ATTR_HIDDEN",
+                "ARIA_HIDDEN",
+                "TEMPLATE",
+                "NOSCRIPT",
+                "OFFSCREEN",
+                "CLIPPED",
+                "ZERO_SIZE_OVERFLOW_HIDDEN",
+                "HTML_COMMENT",
+                "SCRIPT_OR_STYLE_TEXT",
+                "META_CONTENT",
+                "ATTRIBUTE_TEXT",
+                "PDF_RENDER_MODE_INVISIBLE",
+                "PDF_RENDER_MODE_CLIP",
+                "PDF_WHITE_TEXT",
+                "PDF_TINY_TEXT",
+                "PDF_OUTSIDE_PAGE",
+                "PDF_ANNOTATION",
+                "PDF_FORM_FIELD",
+                "PDF_INFO_DICT",
+                "PDF_XMP_METADATA"
+              ]
+            }
+          },
+          "flags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "BAD_CHECKSUM",
+                "UNCHECKSUMMED",
+                "CHECKSUMMED",
+                "AMBIGUOUS_NUMBER",
+                "USD_NOT_TOKEN",
+                "USER_OWN_ADDRESS",
+                "TOKEN_CONTRACT",
+                "LOOKALIKE_OF_KNOWN",
+                "ENS_INVALID",
+                "NON_ASCII_DIGIT"
+              ]
+            }
+          },
+          "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "raw",
+          "normalized",
+          "block_id",
+          "span",
+          "visible",
+          "hidden_reasons",
+          "flags"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "llm": {
+      "type": "object",
+      "properties": {
+        "called": {
+          "type": "boolean"
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "candidate_id": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "PAYEE",
+                  "AMOUNT_DUE",
+                  "SUBTOTAL",
+                  "TAX",
+                  "TOKEN",
+                  "CHAIN",
+                  "VENDOR_NAME"
+                ]
+              },
+              "confidence": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "low"
+                ]
+              }
+            },
+            "required": [
+              "candidate_id",
+              "role",
+              "confidence"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "none_found": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "PAYEE",
+              "AMOUNT_DUE",
+              "SUBTOTAL",
+              "TAX",
+              "TOKEN",
+              "CHAIN",
+              "VENDOR_NAME"
+            ]
+          }
+        }
+      },
+      "required": [
+        "called",
+        "labels",
+        "none_found"
+      ],
+      "additionalProperties": false
+    },
+    "resolved": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "PAYEE",
+          "AMOUNT_DUE",
+          "SUBTOTAL",
+          "TAX",
+          "TOKEN",
+          "CHAIN",
+          "VENDOR_NAME"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1
+          },
+          "corroboration": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "EIP681",
+                "ARITHMETIC",
+                "ADDRESS_BOOK_MATCH",
+                "KEYWORD"
+              ]
+            }
+          }
+        },
+        "required": [
+          "candidate_id",
+          "value",
+          "corroboration"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "rules_fired": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "P1_HIDDEN_ONLY",
+          "P2_MULTI_PAYEE",
+          "P2_NONE",
+          "P3_AMOUNT_CONFLICT",
+          "P4_EIP681_MISMATCH",
+          "P5_VENDOR_MISMATCH",
+          "P6_DOC_TOKEN_IGNORED",
+          "P6_USD",
+          "P6_CHAIN",
+          "LLM_HEURISTIC_DISAGREE"
+        ]
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "CLARIFY",
+        "NONE_FOUND",
+        "BLOCK"
+      ]
+    },
+    "clarify": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "PAYEE",
+            "AMOUNT_DUE",
+            "SUBTOTAL",
+            "TAX",
+            "TOKEN",
+            "CHAIN",
+            "VENDOR_NAME"
+          ]
+        },
+        "options": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "role",
+        "options"
+      ],
+      "additionalProperties": false
+    },
+    "doc_flags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "version",
+    "doc_id",
+    "doc_sha256",
+    "origin",
+    "requested_roles",
+    "candidates",
+    "llm",
+    "resolved",
+    "rules_fired",
+    "status",
+    "doc_flags"
+  ],
+  "additionalProperties": false
+}

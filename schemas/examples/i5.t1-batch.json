@@ -1,0 +1,121 @@
+{
+  "version": "I5.v2",
+  "request_id": "req-1",
+  "payload": {
+    "kind": "BATCH",
+    "chain_id": 11155111,
+    "from": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+    "atomic_required": true,
+    "calls": [
+      {
+        "to": "0x0000000000000000000000000000000000000a55",
+        "value": "0",
+        "data": "0x01"
+      },
+      {
+        "to": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        "value": "0",
+        "data": "0xa9059cbb0000000000000000000000003c44cdddb6a900fa2b585dd299e03d12fa4293bc0000000000000000000000000000000000000000000000000000000002faf080"
+      },
+      {
+        "to": "0x0000000000000000000000000000000000000a55",
+        "value": "0",
+        "data": "0x02"
+      }
+    ]
+  },
+  "decoded": [
+    {
+      "key": "action",
+      "canonical": "TRANSFER_ERC20",
+      "display": "Send token"
+    },
+    {
+      "key": "token",
+      "canonical": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+      "display": "USDC"
+    },
+    {
+      "key": "recipient",
+      "canonical": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+      "display": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"
+    },
+    {
+      "key": "amount",
+      "canonical": "50000000",
+      "display": "50.00 USDC"
+    },
+    {
+      "key": "chain_id",
+      "canonical": "11155111",
+      "display": "Sepolia"
+    }
+  ],
+  "state_diff": [
+    {
+      "account": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+      "asset": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "before": "80000000",
+      "after": "30000000",
+      "delta": "-50000000"
+    },
+    {
+      "account": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "asset": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "before": "0",
+      "after": "50000000",
+      "delta": "50000000"
+    }
+  ],
+  "allowance_diff": [],
+  "events": [
+    {
+      "address": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+      "name": "Transfer",
+      "args": {
+        "from": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        "to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        "value": "50000000"
+      }
+    }
+  ],
+  "assertion_spec": {
+    "version": "AS.v1",
+    "postconditions": [
+      {
+        "kind": "BALANCE_DELTA_EQ",
+        "asset": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        "account": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        "delta": "50000000"
+      },
+      {
+        "kind": "BALANCE_DELTA_EQ",
+        "asset": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+        "account": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+        "delta": "-50000000"
+      },
+      {
+        "kind": "CODE_UNCHANGED",
+        "account": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+      }
+    ]
+  },
+  "public_disclosure": [
+    "from",
+    "to",
+    "calldata"
+  ],
+  "approval_digest": "0x0000000000000000000000000000000000000000000000000000000000000000",
+  "cast_decode_match": true,
+  "atomic_capability": "supported",
+  "risk_flags": [],
+  "simulation_mode": "local",
+  "checks": {
+    "K1": "PASS",
+    "K2": "PASS",
+    "K3": "PASS",
+    "K4": "PASS",
+    "K5": "PASS"
+  },
+  "verified": true
+}
