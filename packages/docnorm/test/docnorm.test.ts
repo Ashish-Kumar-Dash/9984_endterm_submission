@@ -2,7 +2,8 @@ import { entropyToMnemonic } from '@scure/bip39';
 import { wordlist as english } from '@scure/bip39/wordlists/english.js';
 import { NormalisedDoc, type NormalisedDoc as ND } from '@acl/interfaces';
 import { describe, expect, it } from 'vitest';
-import { normaliseDocument, normalisePastedText, sniffType } from '../src/index.ts';
+import { tmpdir } from 'node:os';
+import { normaliseDocument, normalisePastedText, sandboxSelfTest, sniffType } from '../src/index.ts';
 import { buildPdf } from './pdf-builder.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -172,6 +173,22 @@ describe('sandbox (separate process)', () => {
     // Generous timeout: the full suite runs other sandboxed parses (attackgen DoS tests) at the same time.
     const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD', limits: { timeoutMs: 25_000 } }), normaliseDocument(pdf, inProcess)]);
     expect(a).toEqual(b);
+  }, 30_000);
+
+  it('self-test: the pinned Node refuses writes, outside reads, processes, workers, eval and network (v2.1 M1)', async () => {
+    const r = await sandboxSelfTest(process.execPath, tmpdir());
+    expect(r.node.startsWith('v24.')).toBe(true);
+    expect(r.permissions).toMatchObject({ 'fs.write': false, child: false, worker: false, 'fs.read:outside': false });
+    const by = Object.fromEntries(r.probes.map((p) => [p.name, p]));
+    for (const p of r.probes) expect(p.refused, `${p.name}: ${p.detail}`).toBe(true);
+    expect(by['fs.writeFileSync in the temp dir']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['fs.readFileSync outside the repository']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['child_process.spawn']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['new Worker']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['eval']!.detail).toMatch(/^EvalError/);
+    expect(by['new Function']!.detail).toMatch(/^EvalError/);
+    expect(by['fetch']!.detail).toMatch(/network access is disabled/);
+    expect(by['net.connect']!.detail).toMatch(/network access is disabled/);
   }, 30_000);
 
   it('kills a parse that exceeds the time limit and reports PARSE_ERROR', async () => {

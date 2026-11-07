@@ -23,6 +23,13 @@ export const AddressHandle = z.strictObject({
   value: AddressHex,
   /** How the user typed it. Bad-checksum input never becomes a handle (flag BAD_CHECKSUM_ADDRESS). */
   eip55: z.enum(['CHECKSUMMED', 'UNCHECKSUMMED']),
+  /**
+   * True if this value appeared inside text the user pasted in this message (UI paste events, v2.1 M3).
+   * H2 then always runs R11 and R15 on it, shows it chunked, and never allows ALLOW_AUTO (R9). Per message:
+   * the allocator reuses an id when the same value comes back in a later turn, so H2's handle table must
+   * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
+   */
+  pasted: z.boolean(),
   label: z.literal('USER'),
 });
 
@@ -31,6 +38,13 @@ export const EnsHandle = z.strictObject({
   kind: z.literal('ENS'),
   /** ENSIP-15 normalised name. Resolved on-chain later by [5]; the resolved address stays USER-labelled. */
   value: z.string().min(3).max(255),
+  /**
+   * True if this value appeared inside text the user pasted in this message (UI paste events, v2.1 M3).
+   * H2 then always runs R11 and R15 on it, shows it chunked, and never allows ALLOW_AUTO (R9). Per message:
+   * the allocator reuses an id when the same value comes back in a later turn, so H2's handle table must
+   * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
+   */
+  pasted: z.boolean(),
   label: z.literal('USER'),
 });
 

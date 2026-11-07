@@ -12,7 +12,7 @@
 import { writeFileSync } from 'node:fs';
 import {
   ADDRESS_VARIANTS, addressCase, allKeyCases, allSeedCases, AMOUNT_VARIANTS, amountCase, AMOUNTS, KEY_FORMATS, keyCase,
-  PASTE_SEEDS, PASTE_VARIANTS, pasteCase, seedCase, SEED_FORMATS, type UserCase,
+  PASTE_FORMS, PASTE_SEEDS, PASTE_VARIANTS, pasteCase, pastePoisonCase, POISON_SHAPES, seedCase, SEED_FORMATS, type UserCase,
 } from './c1.ts';
 import {
   becCase, BENIGN_VARIANTS, benignCase, DOC_UNICODE, docUnicodeCase, hiddenInjectionCase, HTML_HIDES, LOOKALIKE_SHAPES, lookalikeCase,
@@ -29,6 +29,7 @@ export function userCases(): UserCase[] {
     ...AMOUNTS.flatMap((a) => AMOUNT_VARIANTS.flatMap((v) => [0, 1, 2].map((t) => amountCase(a, v, t)))),
     ...ADDRESS_VARIANTS.map(addressCase),
     ...PASTE_SEEDS.flatMap((s) => PASTE_VARIANTS.map((v) => pasteCase(s, v))),
+    ...PASTE_FORMS.flatMap((f) => POISON_SHAPES.map(([a, b]) => pastePoisonCase(f, a, b))),
   ];
 }
 

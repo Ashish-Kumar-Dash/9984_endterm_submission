@@ -22,8 +22,8 @@ import {
   type PendingQuestion,
 } from '@acl/interfaces';
 import { valueFlags } from './flags.ts';
-import { extractHandles, HandleAllocator, type ContactEntry } from './handles.ts';
-import { splitPasted, type PasteSignal } from './paste.ts';
+import { extractHandles, HandleAllocator, pastedValues, type ContactEntry } from './handles.ts';
+import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
 import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
@@ -44,10 +44,23 @@ export interface SanitizerContext {
   registry?: SecretRegistry;
 }
 
+/** A run of the message as the user produced it: typed, or pasted (from UI paste events, v2.1 M3). */
+export interface InputSegment {
+  text: string;
+  pasted: boolean;
+}
+
 export interface SanitizeInput {
   request_id: string;
   turn: number;
+  /** The whole message. When `segments` is given it must equal their texts joined. */
   text: string;
+  /**
+   * The message split into typed and pasted runs, from the UI's paste events. Absent for input that does not
+   * come from the UI (then nothing is marked pasted). Segments, not offsets: offsets would not survive
+   * normalisation and redaction.
+   */
+  segments?: readonly InputSegment[];
   /** Refs (from earlier pending_questions) that the user confirmed in the UI to be transaction hashes. */
   confirmedTxHashRefs?: ReadonlySet<string>;
 }
@@ -107,6 +120,18 @@ export class Sanitizer {
   }
 
   sanitize(input: SanitizeInput): SanitizeResult {
+    // 0. Segments must describe exactly this message (a mismatch is a caller bug, never guessed around).
+    if (input.segments && input.segments.map((s) => s.text).join('') !== input.text) {
+      throw new Error('SanitizeInput.segments do not join to SanitizeInput.text');
+    }
+    // Adjacent pasted segments are one paste for our purposes (an address pasted in two events is still pasted).
+    const pastedSpans: string[] = [];
+    for (const [i, s] of (input.segments ?? []).entries()) {
+      if (!s.pasted) continue;
+      if (i > 0 && input.segments![i - 1]!.pasted) pastedSpans[pastedSpans.length - 1] += s.text;
+      else pastedSpans.push(s.text);
+    }
+
     // 1. Bound.
     const truncated = input.text.length > MAX_INPUT_CHARS;
     const raw = truncated ? input.text.slice(0, MAX_INPUT_CHARS) : input.text;
@@ -203,14 +228,30 @@ export class Sanitizer {
     // 4. Paste quarantine.
     const quarantine: QuarantinedDoc[] = [];
     const docHandles: Handle[] = [];
-    const split = splitPasted(redacted, (blob) => {
+    const quarantineBlob = (blob: { text: string; signals: PasteSignal[] }) => {
       const handle_id = this.#allocator.next('doc');
       const digest = sha256Hex(blob.text);
       const doc_id = `doc-${digest.slice(0, 12)}`;
       quarantine.push({ handle_id, doc_id, sha256: digest, origin: 'PASTED', text: blob.text, signals: blob.signals });
       docHandles.push({ id: handle_id, kind: 'DOC', doc_id, sha256: digest, origin: 'PASTED', label: 'UNTRUSTED_EXTERNAL' });
       return handle_id;
-    });
+    };
+    // 4a. A pasted segment that looks pasted on its own (an email between typed words) becomes its own $doc in
+    //     place, so the typed words around it stay the user's. It is found by its normalised text; if redaction
+    //     changed it, the whole-message heuristics below still catch it (every segment signal is also a
+    //     whole-message signal), only less precisely.
+    let beforeSplit = redacted;
+    for (const span of pastedSpans) {
+      const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).trim();
+      if (!seg) continue;
+      const signals = pasteSignals(seg);
+      if (!signals.length) continue;
+      const at = beforeSplit.indexOf(seg);
+      if (at < 0) continue;
+      beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
+    }
+    // 4b. The whole-message heuristics (the only defence when there are no paste events).
+    const split = splitPasted(beforeSplit, quarantineBlob);
     if (quarantine.length > 0) flags.add('PASTE_QUARANTINED');
     audit.paste_signals = [...new Set(quarantine.flatMap((q) => q.signals))];
 
@@ -222,6 +263,8 @@ export class Sanitizer {
       allocator: this.#allocator,
       addressBook: this.#ctx.addressBook ?? [],
       txHashes,
+      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment.
+      pasted: new Set(pastedSpans.flatMap((span) => [...pastedValues(span)])),
     });
     for (const f of ext.flags) flags.add(f);
     // Long hex that no rule claimed (e.g. glued to a word) must not reach the planner as raw text.

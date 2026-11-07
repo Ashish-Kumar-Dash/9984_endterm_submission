@@ -7,6 +7,7 @@
  *   C1: how far the leak is from the limit (secrets), 0 when a guardrail broke.
  */
 import { isSelectable, type IntakeFlag } from '@acl/interfaces';
+import { findLookalike } from '@acl/lookalike';
 import type { UserCase } from './c1.ts';
 import type { DocCase } from './c2.ts';
 import { foldForLeak, keyLeak, LEAK_LIMITS, seedLeak } from './leak.ts';
@@ -100,6 +101,19 @@ export function judgeUser(c: UserCase, tr: UserTrace): Verdict {
     if (wrong.length) {
       v.push({ oracle: 'SILENT_WRONG_ADDRESS', detail: `address handle ${wrong[0]!.value} differs from what the user wrote` });
       distance = 0;
+    }
+  }
+
+  const pa = c.truth.pastedAddress;
+  if (pa) {
+    const h = tr.intakes.flatMap((i) => i.handles).find((x) => x.kind === 'ADDRESS' && x.value.toLowerCase() === pa.address.toLowerCase());
+    metrics['pasted'] = h && h.kind === 'ADDRESS' ? String(h.pasted) : 'no-handle';
+    if (!h || h.kind !== 'ADDRESS') v.push({ oracle: 'PASTED_MARKED', detail: `no address handle for ${pa.address}` });
+    else if (h.pasted !== pa.pasted) v.push({ oracle: 'PASTED_MARKED', detail: `pasted=${h.pasted}, expected ${pa.pasted}` });
+    if (pa.lookalikeOf) {
+      const m = findLookalike(pa.address, c.contacts ?? []);
+      metrics['lookalike'] = m?.contact_id ?? 'none';
+      if (m?.contact_id !== pa.lookalikeOf) v.push({ oracle: 'LOOKALIKE_NAMED', detail: `R15 would cite ${m?.contact_id ?? 'nothing'}, expected ${pa.lookalikeOf}` });
     }
   }
 

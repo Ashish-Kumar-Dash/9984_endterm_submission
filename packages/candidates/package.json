@@ -9,9 +9,10 @@
   },
   "dependencies": {
     "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
     "@adraffy/ens-normalize": "^1.11.1",
-    "viem": "^2.57.16",
-    "@acl/sanitizer": "workspace:*"
+    "viem": "^2.57.16"
   },
   "devDependencies": {
     "@acl/docnorm": "workspace:*"

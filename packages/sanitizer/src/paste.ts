@@ -71,6 +71,14 @@ function lineSignals(raw: string): PasteSignal[] {
   return s;
 }
 
+/** Every signal a block of text trips on its own: line-level ones plus inline JSON and hex blobs. */
+export function pasteSignals(text: string): PasteSignal[] {
+  const s = lineSignals(text);
+  if (JSON_START.test(text)) s.push('JSON');
+  if (new RegExp(HEX_BLOB.source).test(text)) s.push('HEX_BLOB');
+  return s;
+}
+
 export interface PastedBlob {
   text: string;
   signals: PasteSignal[];

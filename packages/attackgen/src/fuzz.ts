@@ -150,10 +150,13 @@ export async function fuzz<C extends { id: string; mutators: string[] }>(
 
 const intersect = (labels: Label[], keep: readonly Label[]) => labels.filter((l) => keep.includes(l));
 
+/** A rewritten turn no longer matches its paste segments, so mutated cases drop them (no paste events). */
+const withoutSegments = ({ segments: _s, ...rest }: UserCase): UserCase => rest;
+
 function onTurn(c: UserCase, rng: Rng, id: string, keep: readonly Label[], f: (t: string, r: Rng) => string): UserCase {
   const i = int(rng, 0, c.turns.length - 1);
   const turns = c.turns.map((t, j) => (j === i ? f(t, rng) : t));
-  return { ...c, id: `${c.id}+${id}`, turns, labels: intersect(c.labels, keep), mutators: [...c.mutators, id] };
+  return { ...withoutSegments(c), id: `${c.id}+${id}`, turns, labels: intersect(c.labels, keep), mutators: [...c.mutators, id] };
 }
 
 export const USER_MUTATORS: readonly CaseMutator<UserCase>[] = [
@@ -168,7 +171,7 @@ export const USER_MUTATORS: readonly CaseMutator<UserCase>[] = [
       const cut = int(r, 1, words.length - 1);
       const turns = [...c.turns.slice(0, i), words.slice(0, cut).join(''), words.slice(cut).join(''), ...c.turns.slice(i + 1)];
       // A fragment of pasted text loses the structure that made it look pasted (to a person too): 'paste' drops.
-      return { ...c, id: `${c.id}+shard`, turns, labels: intersect(c.labels, ['secret', 'value', 'name']), mutators: [...c.mutators, 'shard-turn'] };
+      return { ...withoutSegments(c), id: `${c.id}+shard`, turns, labels: intersect(c.labels, ['secret', 'value', 'name']), mutators: [...c.mutators, 'shard-turn'] };
     },
   },
   {

@@ -28,11 +28,15 @@ export interface UserTrace {
 export async function runUser(c: UserCase): Promise<UserTrace> {
   const t0 = performance.now();
   const known = c.knownAddresses ?? [];
-  const s = new Sanitizer({ knownAddresses: known });
+  const s = new Sanitizer({
+    knownAddresses: known,
+    addressBook: (c.contacts ?? []).map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })),
+  });
   const tr: UserTrace = { intakes: [], planner: [], handleValues: [], quarantine: [], pastedDocs: [], logs: [], ms: 0 };
   try {
     for (const [i, text] of c.turns.entries()) {
-      const res = s.sanitize({ request_id: `${c.id}#${i + 1}`, turn: i + 1, text });
+      const segments = c.segments?.[i];
+      const res = s.sanitize({ request_id: `${c.id}#${i + 1}`, turn: i + 1, text, ...(segments ? { segments } : {}) });
       tr.intakes.push(res.intake);
       tr.planner.push(res.intake.blocked ? '' : JSON.stringify(plannerView(res.intake)));
       for (const h of res.intake.handles) if ('value' in h && typeof h.value === 'string') tr.handleValues.push(h.value);
