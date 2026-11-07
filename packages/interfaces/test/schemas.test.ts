@@ -66,7 +66,7 @@ describe('I1 contract rules', () => {
     const v = i1('t1-send-contact.json');
     const amt = v.handles[0]!;
     if (amt.kind !== 'AMOUNT') throw new Error('fixture changed');
-    amt.decimal = '０.05';
+    amt.decimal = '\uFF10.05';
     expect(SanitizedIntake.safeParse(v).success).toBe(false);
   });
 });

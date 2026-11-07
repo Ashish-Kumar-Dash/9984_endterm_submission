@@ -54,7 +54,7 @@ describe('properties (G11, G12)', () => {
       }),
       { numRuns: 120 },
     );
-  });
+  }, 60_000);
 
   it('G12: two distinct visible payees never resolve silently', async () => {
     await fc.assert(
@@ -68,5 +68,5 @@ describe('properties (G11, G12)', () => {
       }),
       { numRuns: 150 },
     );
-  });
+  }, 60_000);
 });

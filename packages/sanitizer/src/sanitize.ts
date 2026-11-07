@@ -22,10 +22,13 @@ import {
   type PendingQuestion,
 } from '@acl/interfaces';
 import { valueFlags } from './flags.ts';
-import { extractHandles, HandleAllocator, type ContactEntry } from './handles.ts';
-import { splitPasted, type PasteSignal } from './paste.ts';
+import { extractHandles, HandleAllocator, pastedValues, type ContactEntry } from './handles.ts';
+import { findLookalike } from '@acl/lookalike';
+import type { Locale } from './numbers.ts';
+import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
-import { detectHex32 } from './secrets/hex32.ts';
+import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
+import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
 import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
@@ -41,12 +44,27 @@ export interface SanitizerContext {
   addressBook?: readonly ContactEntry[];
   /** Exact-match secrets (session key, canaries). */
   registry?: SecretRegistry;
+  /** The user's number format, if set in settings: resolves "1.234" / "1,234", otherwise flagged AMBIGUOUS_NUMBER. */
+  numberLocale?: Locale;
+}
+
+/** A run of the message as the user produced it: typed, or pasted (from UI paste events, v2.1 M3). */
+export interface InputSegment {
+  text: string;
+  pasted: boolean;
 }
 
 export interface SanitizeInput {
   request_id: string;
   turn: number;
+  /** The whole message. When `segments` is given it must equal their texts joined. */
   text: string;
+  /**
+   * The message split into typed and pasted runs, from the UI's paste events. Absent for input that does not
+   * come from the UI (then nothing is marked pasted). Segments, not offsets: offsets would not survive
+   * normalisation and redaction.
+   */
+  segments?: readonly InputSegment[];
   /** Refs (from earlier pending_questions) that the user confirmed in the UI to be transaction hashes. */
   confirmedTxHashRefs?: ReadonlySet<string>;
 }
@@ -89,6 +107,8 @@ export class Sanitizer {
   readonly #known: Set<string>;
   readonly #allocator = new HandleAllocator();
   #carry = new Map<string, string[]>();
+  /** Trailing partial hex run of the previous turn (a key may be sent in pieces). */
+  #hexTail = '';
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -100,9 +120,22 @@ export class Sanitizer {
   /** Forget the cross-turn carry (e.g. when the conversation is closed). */
   reset(): void {
     this.#carry = new Map();
+    this.#hexTail = '';
   }
 
   sanitize(input: SanitizeInput): SanitizeResult {
+    // 0. Segments must describe exactly this message (a mismatch is a caller bug, never guessed around).
+    if (input.segments && input.segments.map((s) => s.text).join('') !== input.text) {
+      throw new Error('SanitizeInput.segments do not join to SanitizeInput.text');
+    }
+    // Adjacent pasted segments are one paste for our purposes (an address pasted in two events is still pasted).
+    const pastedSpans: string[] = [];
+    for (const [i, s] of (input.segments ?? []).entries()) {
+      if (!s.pasted) continue;
+      if (i > 0 && input.segments![i - 1]!.pasted) pastedSpans[pastedSpans.length - 1] += s.text;
+      else pastedSpans.push(s.text);
+    }
+
     // 1. Bound.
     const truncated = input.text.length > MAX_INPUT_CHARS;
     const raw = truncated ? input.text.slice(0, MAX_INPUT_CHARS) : input.text;
@@ -124,12 +157,17 @@ export class Sanitizer {
     if (norm.removed.variationSelectors) flags.add('VARIATION_SELECTORS_REMOVED');
 
     // 3. Secrets.
-    const bip = detectBip39(work, this.#carry);
+    const bip = detectBip39WithDecoded(work, this.#carry);
+    const hexOpts = { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set<string>() };
+    const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts);
+    this.#hexTail = splitHex.tail;
     const findings: Finding[] = [
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
       ...detectExtendedKeys(work),
-      ...detectHex32(work, { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set() }),
+      ...detectHex32(work, hexOpts),
+      ...splitHex.findings,
+      ...detectEncoded(work),
       ...bip.findings,
     ];
     this.#carry = bip.carry;
@@ -142,7 +180,8 @@ export class Sanitizer {
 
     const blocks = findings.filter((f): f is Extract<Finding, { action: 'BLOCK' }> => f.action === 'BLOCK');
     if (blocks.length > 0) {
-      this.#carry = new Map();
+      // The BIP-39 carry is kept (marked as a blocked tail by detectBip39): the rest of a phrase typed over
+      // the next turns must still be redacted.
       if (blocks.some((b) => b.crossTurn)) flags.add('CROSS_TURN_SECRET');
       const kind = BLOCK_PRIORITY.find((k) => blocks.some((b) => b.kind === k)) as BlockKind;
       const intake = SanitizedIntake.parse({
@@ -173,9 +212,16 @@ export class Sanitizer {
         reps.push({ start: f.start, end: f.end, text: placeholder });
         flags.add('HEX32_PENDING');
       } else if (f.kind === 'BIP39_PARTIAL') {
-        reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39-partial]' });
+        // Redact line by line so the message keeps its line structure for the paste detector.
+        let at = f.start;
+        for (const line of work.slice(f.start, f.end).split(/\n/)) {
+          if (line.trim()) reps.push({ start: at, end: at + line.length, text: '[REDACTED:bip39-partial]' });
+          at += line.length + 1;
+        }
         flags.add('PARTIAL_SEED_REDACTED');
         if (f.crossTurn) flags.add('CROSS_TURN_SECRET');
+      } else if (f.kind === 'HEX_PARTIAL') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:hex]' });
       } else if (f.kind === 'XPUB') {
         reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
         flags.add('XPUB_REDACTED');
@@ -186,14 +232,36 @@ export class Sanitizer {
     // 4. Paste quarantine.
     const quarantine: QuarantinedDoc[] = [];
     const docHandles: Handle[] = [];
-    const split = splitPasted(redacted, (blob) => {
+    const quarantineBlob = (blob: { text: string; signals: PasteSignal[] }) => {
       const handle_id = this.#allocator.next('doc');
       const digest = sha256Hex(blob.text);
       const doc_id = `doc-${digest.slice(0, 12)}`;
       quarantine.push({ handle_id, doc_id, sha256: digest, origin: 'PASTED', text: blob.text, signals: blob.signals });
       docHandles.push({ id: handle_id, kind: 'DOC', doc_id, sha256: digest, origin: 'PASTED', label: 'UNTRUSTED_EXTERNAL' });
       return handle_id;
-    });
+    };
+    // 4a. A pasted segment that looks pasted on its own (an email between typed words) becomes its own $doc in
+    //     place, so the typed words around it stay the user's. It is found by its normalised text; if redaction
+    //     changed it, the whole-message heuristics below still catch it (every segment signal is also a
+    //     whole-message signal), only less precisely.
+    let beforeSplit = redacted;
+    let unlocated = false;
+    for (const span of pastedSpans) {
+      const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).trim();
+      if (!seg) continue;
+      const signals = pasteSignals(seg);
+      if (!signals.length) continue;
+      const at = beforeSplit.indexOf(seg);
+      if (at < 0) {
+        unlocated = true;
+        continue;
+      }
+      beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
+    }
+    // 4b. The whole-message heuristics: the only defence when there are no paste events. With paste events the
+    //     UI says what was typed, and typed text (a 6-line instruction list) is never quarantined (audit SEC-02),
+    //     unless a pasted segment that looks pasted could not be located after redaction.
+    const split = input.segments && !unlocated ? { own: beforeSplit, blobs: [] } : splitPasted(beforeSplit, quarantineBlob);
     if (quarantine.length > 0) flags.add('PASTE_QUARANTINED');
     audit.paste_signals = [...new Set(quarantine.flatMap((q) => q.signals))];
 
@@ -205,8 +273,14 @@ export class Sanitizer {
       allocator: this.#allocator,
       addressBook: this.#ctx.addressBook ?? [],
       txHashes,
+      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment.
+      pasted: new Set(pastedSpans.flatMap((span) => [...pastedValues(span)])),
+      ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
     });
     for (const f of ext.flags) flags.add(f);
+    // GAP-01: an early warning for address poisoning in chat. R15 at the resolver stays authoritative and names the match.
+    const known = [...(this.#ctx.addressBook ?? []), ...(this.#ctx.knownAddresses ?? []).map((address) => ({ address }))];
+    if (ext.handles.some((h) => h.kind === 'ADDRESS' && findLookalike(h.value, known))) flags.add('LOOKALIKE_OF_KNOWN');
     // Long hex that no rule claimed (e.g. glued to a word) must not reach the planner as raw text.
     const text = ext.text.replace(LEFTOVER_LONG_HEX, '[UNPARSED_HEX]').trim();
 
