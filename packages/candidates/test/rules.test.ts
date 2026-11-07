@@ -93,10 +93,12 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
     expect(x.resolved.PAYEE!.value.toLowerCase()).toBe(lookalike); // resolved, and the flag lets policy R15 block it
   });
 
-  it('never treats the user\'s own address or a token contract as the payee', async () => {
+  it('never treats the user\'s own address as the payee; a doc-supplied "token contract" is listed, never picked', async () => {
+    // P2: S excludes only the user's own addresses and *registry* token contracts. The document's own claim that
+    // an address is a token contract is a cue, not evidence, so the user chooses between the two.
     const { x } = await extract(`From: ${USER}\nUSDC token contract: ${FAKE_TOKEN}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
-    expect(x.status).toBe('OK');
-    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
+    expect(x.status).toBe('CLARIFY');
+    expect(x.clarify!.options.map((id) => valueOf(x, id))).toEqual([FAKE_TOKEN, PAYEE]);
     expect(x.rules_fired).toContain('P6_DOC_TOKEN_IGNORED');
   });
 });

@@ -22,6 +22,8 @@ describe('type sniffing (never trust the file name)', () => {
     ['<h1>Invoice</h1><span style="display:none">x</span>', 'html'],
     ['Invoice 7\nTotal 50 USDC\n<font color="#fff">x</font>', 'html'],
     ['<!-- note -->Invoice', 'html'],
+    ['Note <tt style="display:none">x</tt>', 'html'],
+    ['<x-pay hidden>x</x-pay>', 'html'],
     ['Invoice 7\nTotal 50 USDC', 'text'],
     ['Contact: <billing@acme.example>\nPrice < 5 and > 3', 'text'],
   ])('%s -> %s', (s, t) => expect(sniffType(enc(s))).toBe(t));

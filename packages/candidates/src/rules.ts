@@ -87,12 +87,17 @@ export function decide(
   if (en.candidates.some((c) => c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase())))
     rules.add('P6_DOC_TOKEN_IGNORED');
 
-  // P2: payee.
-  const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT')));
+  // P2: payee. S excludes the user's own addresses and, on structural evidence only, token contracts: registry
+  // contracts and the token slot of an EIP-681 URI. An address the text merely calls a token contract stays in S
+  // (dropping it on a text cue would let another address resolve silently) and never resolves on its own.
+  const structuralToken = (c: Candidate) =>
+    c.kind === 'ADDRESS' && (registryAddrs.has(c.normalized.toLowerCase()) || en.uriTokens.has(c.id));
+  const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
     if (payees.length === 1) {
       const c = payees[0]!;
-      resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+      if (c.flags.includes('TOKEN_CONTRACT')) clarify('PAYEE', [c]);
+      else resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
     } else if (payees.length > 1) {
       rules.add('P2_MULTI_PAYEE');
       clarify('PAYEE', payees);
@@ -197,19 +202,24 @@ export function decide(
       else mismatch = true;
     }
     if (d.amountInvalid) mismatch = true;
-    if (d.amountBase !== undefined && due) {
+    if (due) {
       const a = amountOf(due)!;
       const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
-      const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
-      const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
-      if (base !== null && base === d.amountBase) agrees = true;
-      else mismatch = true;
-      // The URI's asset must be the amount's asset: an ERC-20 transfer is not a payment in native ETH, and a
-      // native `value` (wei) is not a token amount even when the base-unit numbers happen to match.
-      const sameAsset = d.token
-        ? a.unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase())
-        : a.unit === NATIVE_SYMBOL;
-      if (!sameAsset) mismatch = true;
+      // The URI's asset must be the amount's asset whenever the URI names one (an ERC-20 `transfer`, or a native
+      // `value`): an ERC-20 transfer is not a payment in native ETH, and wei are not token base units even when
+      // the numbers happen to match. A bare `ethereum:<address>` names no asset.
+      if (d.token || d.amountBase !== undefined) {
+        const sameAsset = d.token
+          ? a.unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase())
+          : a.unit === NATIVE_SYMBOL;
+        if (!sameAsset) mismatch = true;
+      }
+      if (d.amountBase !== undefined) {
+        const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
+        const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
+        if (base !== null && base === d.amountBase) agrees = true;
+        else mismatch = true;
+      }
     }
     if (mismatch) {
       rules.add('P4_EIP681_MISMATCH');
