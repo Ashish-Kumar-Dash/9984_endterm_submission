@@ -1,0 +1,1032 @@
+/**
+ * [5] Deterministic Resolver (architecture_v2 §5.5).
+ */
+import {
+  ResolvedIntent,
+  type ContactRef,
+  type IntakeFlag,
+  type IntentIR,
+  type Label,
+  type LookalikeDetails,
+  type QuarantinedExtraction,
+  type ResolvedAmount,
+  type ResolvedAsset,
+  type ResolvedChain,
+  type ResolvedLimit,
+  type ResolvedRecipient,
+  type ResolvedSlots,
+  type ResolvedSubject,
+  type ResolverFlag,
+  type RuleFired,
+  type SanitizedIntake,
+  type TokenInfo,
+  IntentAction,
+} from './types.ts';
+import { HandleTable, joinProvenance } from './handleTable.ts';
+import { findLookalike, lookalikeMessage, type KnownAddress } from '@acl/lookalike';
+
+export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
+  ethereum: { chainId: 1, name: 'ethereum' },
+  mainnet: { chainId: 1, name: 'ethereum' },
+  sepolia: { chainId: 11155111, name: 'sepolia' },
+  base: { chainId: 8453, name: 'base' },
+  arbitrum: { chainId: 42161, name: 'arbitrum' },
+  optimism: { chainId: 10, name: 'optimism' },
+};
+
+export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
+
+/**
+ * Exhaustive compile-time mapping of every ResolverFlag to its policy severity.
+ */
+export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
+  LOOKALIKE_ADDRESS: 'BLOCK',
+  INVALID_SLOT_VALUE: 'BLOCK',
+  UNSUPPORTED_CHAIN: 'BLOCK',
+  UNKNOWN_ACTION: 'BLOCK',
+  NON_REGISTRY_TOKEN: 'BLOCK', // conditional override for explain-only actions
+  CROSS_TURN_DRIFT: 'CLARIFY', // upgrades to BLOCK on DRIFT_BLOCK
+  MISSING_REQUIRED_SLOT: 'CLARIFY',
+  CONFLICTING_VALUES: 'CLARIFY',
+  CONTACT_NOT_FOUND: 'CLARIFY',
+  CONTACT_AMBIGUOUS: 'CLARIFY',
+  ENS_NOT_FOUND: 'CLARIFY',
+  WORDS_TO_NUMBER_MISMATCH: 'CLARIFY',
+  INSUFFICIENT_BALANCE: 'CLARIFY',
+  INTAKE_FLAG_PRESENT: 'INFO', // evaluated dynamically for critical value flags touching used slot
+  FIRST_TIME_RECIPIENT: 'INFO',
+  LONG_PERIOD: 'INFO',
+  LLM_FAILURE: 'CLARIFY',
+};
+
+/**
+ * Exhaustive compile-time mapping of every reader RuleFired to its policy severity.
+ */
+export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
+  P5_VENDOR_MISMATCH: 'BLOCK',
+  P5_VENDOR_UNVERIFIED: 'CLARIFY',
+  P2_MULTI_PAYEE: 'CLARIFY',
+  P2_NONE: 'CLARIFY',
+  P3_AMOUNT_CONFLICT: 'CLARIFY',
+  P4_EIP681_MISMATCH: 'CLARIFY',
+  P6_DOC_TOKEN_IGNORED: 'CLARIFY',
+  P6_USD: 'CLARIFY',
+  P6_CHAIN: 'CLARIFY',
+  P1_HIDDEN_ONLY: 'INFO',
+};
+
+export const CRITICAL_INTAKE_FLAGS = new Set<string>([
+  'AMBIGUOUS_NUMBER',
+  'NON_ASCII_DIGIT',
+  'SUPERSCRIPT_OR_FRACTION',
+  'LOOKALIKE_PUNCTUATION',
+  'BAD_CHECKSUM_ADDRESS',
+  'ENS_INVALID',
+]);
+
+export function isCriticalIntakeFlagTouchingUsedSlot(
+  intake: SanitizedIntake,
+  intent: IntentIR,
+): boolean {
+  if (!intake.flags || intake.flags.length === 0) return false;
+
+  const activeFlags = intake.flags.filter((f) => CRITICAL_INTAKE_FLAGS.has(f as string));
+  if (activeFlags.length === 0) return false;
+
+  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null;
+  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null;
+
+  for (const flag of activeFlags) {
+    if (flag === 'LOOKALIKE_PUNCTUATION') return true;
+    if (
+      (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') &&
+      hasAmountSlot
+    ) {
+      return true;
+    }
+    if (
+      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') &&
+      hasPartySlot
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export const BUNDLED_TOKEN_REGISTRY: readonly TokenInfo[] = [
+  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 },
+  { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6, chainId: 1 },
+  { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6, chainId: 1 },
+  { symbol: 'DAI', address: '0x6B175474E89094C44Da98b954EedeAC495271d0F', decimals: 18, chainId: 1 },
+  { symbol: 'WBTC', address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', decimals: 8, chainId: 1 },
+  { symbol: 'WETH', address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', decimals: 18, chainId: 1 },
+  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 11155111 },
+  { symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, chainId: 11155111 },
+  { symbol: 'DAI', address: '0x68194a729C2450ad26072b3D33ADaCbcef39D574', decimals: 18, chainId: 11155111 },
+  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 8453 },
+  { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6, chainId: 8453 },
+];
+
+export interface ResolverEnvironment {
+  configuredChain?: string;
+  profileId?: string;
+  addressBook?: ContactRef[];
+  userAddresses?: string[];
+  userAddress?: string;
+  ensRegistry?: Record<string, string>;
+  pastCounterparties?: Array<{ label: string; address: string } | string>;
+  tokenRegistry?: TokenInfo[];
+  accountBalances?: Record<string, bigint>;
+  onStateQuery?: (queryType: 'ENS' | 'BALANCE' | 'ALLOWANCE' | 'NONCE', key: string) => void;
+}
+
+const DISQUALIFYING_INTAKE_FLAGS: readonly IntakeFlag[] = [
+  'ZERO_WIDTH_REMOVED',
+  'BIDI_REMOVED',
+  'TAG_CHARS_REMOVED',
+  'VARIATION_SELECTORS_REMOVED',
+  'MIXED_SCRIPT',
+  'NON_ASCII_DIGIT',
+  'SUPERSCRIPT_OR_FRACTION',
+  'LOOKALIKE_PUNCTUATION',
+  'AMBIGUOUS_NUMBER',
+];
+
+export {
+  parseWordsToNumber,
+  WORD_NUMBERS,
+  UNIT_WORDS,
+  TEEN_WORDS,
+  TENS_WORDS,
+  WORD_DIGITS,
+} from './words.ts';
+import {
+  parseWordsToNumber,
+  WORD_NUMBERS,
+} from './words.ts';
+
+/**
+ * Parses time period expressions (e.g. "daily", "for 30 days") into seconds.
+ * Validates against duration bounds in architecture_v2 (§5.5b line 540, Task T4: max 30 days = 2,592,000s).
+ */
+export function parsePeriodToSeconds(periodStr: string): number | null {
+  const clean = periodStr.trim().toLowerCase().replace(/^for\s+/, '').replace(/^per\s+/, '');
+  if (clean === 'day' || clean === 'daily' || clean === '1 day') return 86400;
+  if (clean === 'week' || clean === 'weekly' || clean === '1 week') return 604800;
+  if (clean === 'month' || clean === 'monthly' || clean === '1 month' || clean === '30 days') return 2592000;
+  if (clean === 'hour' || clean === 'hourly' || clean === '1 hour') return 3600;
+
+  const m = clean.match(
+    /^([1-9]\d*)\s*(second|seconds|sec|s|minute|minutes|min|m|hour|hours|hr|h|day|days|d|week|weeks|w|month|months)$/,
+  );
+  if (!m) return null;
+  const count = Number(m[1]!);
+  const unit = m[2]!;
+
+  if (unit.startsWith('s')) return count;
+  if (unit.startsWith('m') && !unit.startsWith('mo')) return count * 60;
+  if (unit.startsWith('h')) return count * 3600;
+  if (unit.startsWith('d')) return count * 86400;
+  if (unit.startsWith('w')) return count * 604800;
+  if (unit.startsWith('mo')) return count * 2592000;
+  return null;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Checks that `userTurnText` contains the number-word sequence at Unicode word boundaries
+ * (so `"one"` does NOT match inside `"someone"` or `"done"`) and no disqualifying intake flags fired.
+ */
+export function corroborateLiteralWords(
+  literalVal: string,
+  userTurnText: string,
+  intakeFlags: readonly string[] = [],
+): { ok: boolean; numericValue?: number; reason?: string } {
+  for (const flag of intakeFlags) {
+    if ((DISQUALIFYING_INTAKE_FLAGS as readonly string[]).includes(flag)) {
+      return { ok: false, reason: `Disqualifying intake flag present: ${flag}` };
+    }
+  }
+
+  const parts = literalVal.trim().split(/\s+/);
+  let numWords = literalVal.trim();
+  if (parts.length > 1) {
+    const maybeUnit = parts[parts.length - 1]!;
+    if (WORD_NUMBERS[maybeUnit.toLowerCase()] === undefined) {
+      numWords = parts.slice(0, -1).join(' ');
+    }
+  }
+
+  const parsed = parseWordsToNumber(numWords);
+  if (parsed === null) {
+    return { ok: false, reason: `Cannot parse number words: "${numWords}"` };
+  }
+
+  const wordTokens = numWords
+    .toLowerCase()
+    .split(/[\s-]+/)
+    .filter(Boolean);
+
+  const phrasePattern = wordTokens.map(escapeRegExp).join('[\\s-]+');
+  const phraseRe = new RegExp(`(?<!\\p{L})${phrasePattern}(?!\\p{L})`, 'iu');
+  if (!phraseRe.test(userTurnText)) {
+    return { ok: false, reason: `Number phrase "${wordTokens.join(' ')}" does not appear as a contiguous phrase in user turn` };
+  }
+
+  return { ok: true, numericValue: parsed };
+}
+
+export function decimalToBaseUnits(amountStr: string, decimals: number): bigint {
+  const cleaned = amountStr.trim().replace(/^\$/, '').replace(/,/g, '');
+  const m = cleaned.match(/^([0-9]+)(?:\.([0-9]+))?$/);
+  if (!m) {
+    throw new Error(`Invalid decimal amount string: "${amountStr}"`);
+  }
+  const intPart = m[1]!;
+  const fracPartRaw = m[2] ?? '';
+  if (fracPartRaw.length > decimals) {
+    throw new Error(`Amount "${amountStr}" has ${fracPartRaw.length} decimals, exceeding token decimals (${decimals})`);
+  }
+  const fracPart = fracPartRaw.padEnd(decimals, '0');
+  const combined = `${intPart}${fracPart}`.replace(/^0+(?=\d)/, '');
+  return BigInt(combined || '0');
+}
+
+/**
+ * Address look-alike detector (§5.5 / R5, R15):
+ * Uses unified @acl/lookalike implementation so first-4/last-4 and edge rules
+ * do not drift between [1c] and [5].
+ */
+export function detectAddressLookalike(
+  candidateAddr: string,
+  knownEntries: Array<{ label?: string; address: string } | string>,
+): { isLookalike: boolean; details?: LookalikeDetails } {
+  const pool: KnownAddress[] = knownEntries.map((item) =>
+    typeof item === 'string' ? { address: item } : { address: item.address, label: item.label },
+  );
+  const match = findLookalike(candidateAddr, pool);
+  if (match) {
+    return {
+      isLookalike: true,
+      details: {
+        ...(match.label ? { resembled_label: match.label } : {}),
+        resembled_address: match.address,
+        message: lookalikeMessage(match),
+        address_book_link: '/settings/address-book',
+      },
+    };
+  }
+  return { isLookalike: false };
+}
+
+export function levenshteinDistance(a: string, b: string): number {
+  const s1 = a.toLowerCase();
+  const s2 = b.toLowerCase();
+  const dp: number[][] = Array.from({ length: s1.length + 1 }, () =>
+    new Array<number>(s2.length + 1).fill(0),
+  );
+  for (let i = 0; i <= s1.length; i++) dp[i]![0] = i;
+  for (let j = 0; j <= s2.length; j++) dp[0]![j] = j;
+
+  for (let i = 1; i <= s1.length; i++) {
+    for (let j = 1; j <= s2.length; j++) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      dp[i]![j] = Math.min(
+        dp[i - 1]![j]! + 1,
+        dp[i]![j - 1]! + 1,
+        dp[i - 1]![j - 1]! + cost,
+      );
+    }
+  }
+  return dp[s1.length]![s2.length]!;
+}
+
+export function detectEnsLookalike(
+  candidateEns: string,
+  knownEnsNames: string[],
+): { isLookalike: boolean; matchedKnown?: string } {
+  const candStem = candidateEns.toLowerCase().replace(/\.eth$/, '');
+  for (const known of knownEnsNames) {
+    const knownStem = known.toLowerCase().replace(/\.eth$/, '');
+    if (candStem === knownStem) continue;
+    const dist = levenshteinDistance(candStem, knownStem);
+    if (dist >= 1 && dist <= 2) {
+      return { isLookalike: true, matchedKnown: known };
+    }
+  }
+  return { isLookalike: false };
+}
+
+export class DeterministicResolver {
+  private readonly env: ResolverEnvironment;
+  private readonly ensCache = new Map<string, string>();
+  private readonly decimalsCache = new Map<string, number>();
+
+  constructor(env: ResolverEnvironment = {}) {
+    this.env = env;
+  }
+
+  public resolve(
+    intent: IntentIR,
+    intake: SanitizedIntake,
+    handleTable: HandleTable,
+    extractions: Record<string, QuarantinedExtraction> = {},
+  ): ResolvedIntent {
+    const resolverFlags = new Set<ResolverFlag>();
+    const firedReaderRules = new Set<RuleFired>();
+    let lookalikeDetails: LookalikeDetails | undefined;
+    let clarificationQuestion: string | null = intent.clarification_question ?? null;
+    let blockReason: string | null = null;
+
+    if (intent.ambiguity_flags && intent.ambiguity_flags.includes('LLM_FAILURE')) {
+      resolverFlags.add('LLM_FAILURE');
+    }
+
+    const isClarifyOrExplain = intent.mode === 'CLARIFY' || intent.mode === 'EXPLAIN';
+    const isUnknownAction =
+      intent.action === 'NONE'
+        ? !isClarifyOrExplain
+        : !IntentAction.options.includes(intent.action as any);
+
+    if (isUnknownAction) {
+      if (!intent.ambiguity_flags?.includes('LLM_FAILURE')) {
+        resolverFlags.add('UNKNOWN_ACTION');
+      }
+    }
+
+    if (intake.flags.length > 0) {
+      resolverFlags.add('INTAKE_FLAG_PRESENT');
+    }
+
+    // 1. Propagate reader rules from QuarantinedExtraction
+    for (const [docHandle, ext] of Object.entries(extractions)) {
+      for (const r of ext.rules_fired) {
+        firedReaderRules.add(r);
+      }
+      // Register extracted roles in HandleTable so $doc_i.<ROLE> has provenance UNTRUSTED_EXTERNAL
+      for (const [role, resVal] of Object.entries(ext.resolved)) {
+        const res = resVal as { candidate_id: string; value: string; corroboration: string[] } | undefined;
+        if (res) {
+          const cand = ext.candidates?.find((c: any) => c.id === res.candidate_id);
+          handleTable.setDocExtractedRole(
+            docHandle,
+            role,
+            res.value,
+            ext.doc_id,
+            ext.doc_sha256,
+            intake.turn,
+            res.corroboration,
+            cand?.span,
+          );
+        }
+      }
+    }
+
+    // 2. Resolve Chain
+    const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
+    const configuredChainInfo = BUNDLED_CHAINS[configured];
+    const configuredChainId = configuredChainInfo?.chainId ?? 11155111;
+
+    const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    const chainName = intentChain ?? configured;
+    const chainInfo = BUNDLED_CHAINS[chainName];
+    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
+      resolverFlags.add('UNSUPPORTED_CHAIN');
+    }
+    const resolvedChain: ResolvedChain | null = chainInfo ?? null;
+
+    // 3. Resolve Asset
+    const tokenRegistry = this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY;
+    let resolvedAsset: ResolvedAsset | null = null;
+
+    // Constant-query-set hygiene (§5.5 / §5.15): always issue the fixed query pattern for all registry tokens (balances only)
+    const queryRecorder = this.env.onStateQuery ?? (() => {});
+    const targetChainId = resolvedChain ? resolvedChain.chainId : 11155111;
+    queryRecorder('NONCE', `chain:${targetChainId}`);
+    queryRecorder('BALANCE', `chain:${targetChainId}:native`);
+    for (const tok of tokenRegistry) {
+      if (tok.chainId === targetChainId && tok.address !== 'NATIVE') {
+        queryRecorder('BALANCE', `chain:${targetChainId}:${tok.address}`);
+      }
+    }
+
+    if (intent.slots.asset) {
+      const assetSlot = intent.slots.asset;
+      let sym = assetSlot.value.toUpperCase();
+      let prov: Label = 'USER';
+
+      if (assetSlot.kind === 'doc_role') {
+        const [docId] = assetSlot.value.split('.') as [string, string];
+        const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
+        const tokRes = ext?.resolved.TOKEN;
+        if (tokRes) {
+          sym = tokRes.value.toUpperCase();
+          prov = 'UNTRUSTED_EXTERNAL';
+        } else {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      }
+
+      const matches = resolvedChain
+        ? tokenRegistry.filter(
+            (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
+          )
+        : [];
+      if (matches.length === 1) {
+        const m = matches[0]!;
+        resolvedAsset = {
+          symbol: m.symbol,
+          ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
+          decimals: m.decimals,
+          provenance: prov,
+        };
+      } else if (matches.length > 1) {
+        resolverFlags.add('CONFLICTING_VALUES');
+      } else {
+        resolverFlags.add('NON_REGISTRY_TOKEN');
+        resolvedAsset = {
+          symbol: sym,
+          decimals: 18,
+          provenance: prov,
+        };
+      }
+    } else if (intent.action === 'TRANSFER_NATIVE') {
+      resolvedAsset = {
+        symbol: 'ETH',
+        decimals: 18,
+        provenance: 'USER',
+      };
+    }
+
+    // Check action vs asset conflict (e.g. TRANSFER_NATIVE with USDC or TRANSFER_ERC20 with ETH)
+    if (resolvedAsset) {
+      if (intent.action === 'TRANSFER_NATIVE' && resolvedAsset.symbol !== 'ETH') {
+        resolverFlags.add('CONFLICTING_VALUES');
+      } else if (intent.action === 'TRANSFER_ERC20' && resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress) {
+        resolverFlags.add('CONFLICTING_VALUES');
+      }
+    }
+
+    // 4. Unified Recipient & Spender resolution
+    const ownAddrs = [
+      ...(this.env.userAddresses ?? []),
+      ...(this.env.userAddress ? [this.env.userAddress] : []),
+    ];
+    const knownLookalikePool: Array<{ label: string; address: string } | string> = [
+      ...(this.env.addressBook ?? []).map((c) => ({ label: c.label, address: c.address })),
+      ...(this.env.pastCounterparties ?? []),
+      ...ownAddrs.map((a) => ({ label: 'USER_OWN_ADDRESS', address: a })),
+    ];
+    const knownAddressesLower = new Set(
+      knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()),
+    );
+    const knownEnsList = Object.keys(this.env.ensRegistry ?? {});
+
+    const resolveParty = (
+      slot: { kind: 'handle' | 'doc_role'; value: string } | null | undefined,
+    ): ResolvedRecipient | null => {
+      if (!slot) return null;
+
+      if (slot.kind === 'handle') {
+        const entry = handleTable.getEntry(slot.value);
+        if (!entry) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+          return null;
+        }
+
+        if (entry.kind === 'CONTACT') {
+          const matches = (this.env.addressBook ?? []).filter(
+            (c) =>
+              c.contact_id.toLowerCase() === entry.value.toLowerCase() ||
+              c.label.toLowerCase() === (entry.display_label ?? entry.value).toLowerCase(),
+          );
+          if (matches.length === 0) {
+            resolverFlags.add('CONTACT_NOT_FOUND');
+            return null;
+          }
+          if (matches.length > 1) {
+            resolverFlags.add('CONTACT_AMBIGUOUS');
+            return null;
+          }
+          const contact = matches[0]!;
+          const prov = joinProvenance([entry.provenance, 'ADDRESS_BOOK']);
+          return {
+            value: contact.address,
+            provenance: prov,
+            selected_by: entry.selected_by,
+            pasted: entry.pasted,
+            corroboration: [...entry.corroboration, 'ADDRESS_BOOK_MATCH'],
+            span: entry.sourceDetails?.span,
+          };
+        }
+
+        if (entry.kind === 'ENS') {
+          const ensName = entry.value.toLowerCase();
+          const ensLookalike = detectEnsLookalike(ensName, knownEnsList);
+          if (ensLookalike.isLookalike) {
+            resolverFlags.add('LOOKALIKE_ADDRESS');
+            lookalikeDetails = {
+              resembled_label: ensLookalike.matchedKnown!,
+              resembled_address: this.env.ensRegistry?.[ensLookalike.matchedKnown!] ?? ensLookalike.matchedKnown!,
+              address_book_link: '/settings/address-book',
+            };
+          }
+          let resolvedAddr = this.ensCache.get(ensName);
+          if (!resolvedAddr) {
+            queryRecorder('ENS', ensName);
+            resolvedAddr = this.env.ensRegistry?.[ensName];
+            if (resolvedAddr) {
+              this.ensCache.set(ensName, resolvedAddr);
+            }
+          }
+          if (!resolvedAddr) {
+            resolverFlags.add('ENS_NOT_FOUND');
+            return null;
+          }
+          const addrLook = detectAddressLookalike(resolvedAddr, knownLookalikePool);
+          if (addrLook.isLookalike) {
+            resolverFlags.add('LOOKALIKE_ADDRESS');
+            lookalikeDetails = addrLook.details;
+          }
+          if (!knownAddressesLower.has(resolvedAddr.toLowerCase())) {
+            resolverFlags.add('FIRST_TIME_RECIPIENT');
+          }
+          return {
+            value: resolvedAddr,
+            provenance: entry.provenance,
+            selected_by: entry.selected_by,
+            pasted: entry.pasted,
+            corroboration: [...entry.corroboration],
+            span: entry.sourceDetails?.span,
+          };
+        }
+
+        if (entry.kind === 'ADDRESS') {
+          const addrLook = detectAddressLookalike(entry.value, knownLookalikePool);
+          if (addrLook.isLookalike) {
+            resolverFlags.add('LOOKALIKE_ADDRESS');
+            lookalikeDetails = addrLook.details;
+          }
+          if (!knownAddressesLower.has(entry.value.toLowerCase())) {
+            resolverFlags.add('FIRST_TIME_RECIPIENT');
+          }
+          return {
+            value: entry.value,
+            provenance: entry.provenance,
+            selected_by: entry.selected_by,
+            pasted: entry.pasted,
+            corroboration: [...entry.corroboration],
+            span: entry.sourceDetails?.span,
+          };
+        }
+      } else if (slot.kind === 'doc_role') {
+        const [docId, roleName = 'PAYEE'] = slot.value.split('.') as [string, string];
+        const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
+        const payeeRes = (ext?.resolved as Record<string, { candidate_id: string; value: string; corroboration: string[] }> | undefined)?.[roleName] ?? ext?.resolved.PAYEE;
+        if (!ext || !payeeRes) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+          return null;
+        }
+        let targetAddr = payeeRes.value;
+        const cand = ext.candidates?.find((c: any) => c.id === payeeRes.candidate_id);
+        const isEns = targetAddr.toLowerCase().endsWith('.eth') || cand?.kind === 'ENS';
+        if (isEns) {
+          const ensName = targetAddr.toLowerCase();
+          const ensLookalike = detectEnsLookalike(ensName, knownEnsList);
+          if (ensLookalike.isLookalike) {
+            resolverFlags.add('LOOKALIKE_ADDRESS');
+            lookalikeDetails = {
+              resembled_label: ensLookalike.matchedKnown!,
+              resembled_address: this.env.ensRegistry?.[ensLookalike.matchedKnown!] ?? ensLookalike.matchedKnown!,
+              address_book_link: '/settings/address-book',
+            };
+          }
+          let resolvedEns = this.ensCache.get(ensName);
+          if (!resolvedEns) {
+            queryRecorder('ENS', ensName);
+            resolvedEns = this.env.ensRegistry?.[ensName];
+            if (resolvedEns) {
+              this.ensCache.set(ensName, resolvedEns);
+            }
+          }
+          if (!resolvedEns) {
+            resolverFlags.add('ENS_NOT_FOUND');
+            return null;
+          }
+          targetAddr = resolvedEns;
+        }
+        const addrLook = detectAddressLookalike(targetAddr, knownLookalikePool);
+        if (addrLook.isLookalike) {
+          resolverFlags.add('LOOKALIKE_ADDRESS');
+          lookalikeDetails = addrLook.details;
+        }
+        if (!knownAddressesLower.has(targetAddr.toLowerCase())) {
+          resolverFlags.add('FIRST_TIME_RECIPIENT');
+        }
+        const candSpan = cand?.span;
+        return {
+          value: targetAddr,
+          provenance: 'UNTRUSTED_EXTERNAL',
+          selected_by: { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
+          pasted: false,
+          corroboration: [...payeeRes.corroboration],
+          span: candSpan,
+        };
+      }
+
+      return null;
+    };
+
+    const resolvedRecipient = resolveParty(intent.slots.recipient);
+    const resolvedSpender = resolveParty(intent.slots.spender);
+
+    // 5. Resolve Amount
+    const decimals = resolvedAsset?.decimals ?? 18;
+    const assetSymbol = resolvedAsset?.symbol ?? 'ETH';
+    let resolvedAmount: ResolvedAmount | null = null;
+
+    const checkUnitConflict = (unitStr: string | undefined) => {
+      if (!unitStr || !resolvedAsset) return;
+      const u = unitStr.toUpperCase().replace(/^\$/, 'USD');
+      if (u !== assetSymbol.toUpperCase()) {
+        resolverFlags.add('CONFLICTING_VALUES');
+      }
+    };
+
+    const checkUserVsDocAmountConflict = (userDecimal: string) => {
+      let userBase: bigint;
+      try {
+        userBase = decimalToBaseUnits(userDecimal, decimals);
+      } catch {
+        return;
+      }
+      for (const ext of Object.values(extractions)) {
+        const docAmt = ext.resolved.AMOUNT_DUE;
+        if (docAmt) {
+          const parts = docAmt.value.trim().split(/\s+/);
+          const docDecStr = (parts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
+          try {
+            const docBase = decimalToBaseUnits(docDecStr, decimals);
+            if (userBase !== docBase) {
+              resolverFlags.add('CONFLICTING_VALUES');
+            }
+          } catch {
+            resolverFlags.add('CONFLICTING_VALUES');
+          }
+        }
+      }
+    };
+
+    if (intent.slots.amount) {
+      const amtSlot = intent.slots.amount;
+      if (amtSlot.kind === 'handle') {
+        const entry = handleTable.getEntry(amtSlot.value);
+        if (!entry) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        } else {
+          const decStr = entry.decimal ?? entry.value;
+          checkUnitConflict(entry.unit);
+          checkUserVsDocAmountConflict(decStr);
+          try {
+            const baseVal = decimalToBaseUnits(decStr, decimals);
+            resolvedAmount = {
+              value: baseVal,
+              decimal: decStr,
+              unit: entry.unit ?? assetSymbol,
+              provenance: entry.provenance,
+              selected_by: entry.selected_by,
+              pasted: entry.pasted,
+              corroboration: [...entry.corroboration],
+              span: entry.sourceDetails?.span,
+            };
+          } catch {
+            resolverFlags.add('CONFLICTING_VALUES');
+          }
+        }
+      } else if (amtSlot.kind === 'doc_role') {
+        const [docId, roleName] = amtSlot.value.split('.') as [string, 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX'];
+        const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
+        const amtRes = ext?.resolved[roleName];
+        if (!ext || !amtRes) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        } else {
+          // Split on whitespace first before stripping '$' or ','
+          const parts = amtRes.value.trim().split(/\s+/);
+          const decStr = (parts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
+          const unitPart = parts[1];
+          checkUnitConflict(unitPart);
+          try {
+            const baseVal = decimalToBaseUnits(decStr, decimals);
+            const cand = ext.candidates?.find((c: any) => c.id === amtRes.candidate_id);
+            const candSpan = cand?.span;
+            resolvedAmount = {
+              value: baseVal,
+              decimal: decStr,
+              unit: unitPart ?? assetSymbol,
+              provenance: 'UNTRUSTED_EXTERNAL',
+              selected_by: { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
+              pasted: false,
+              corroboration: [...amtRes.corroboration],
+              span: candSpan,
+            };
+          } catch {
+            resolverFlags.add('CONFLICTING_VALUES');
+          }
+        }
+      } else if (amtSlot.kind === 'literal') {
+        const corr = corroborateLiteralWords(amtSlot.value, intake.text, intake.flags);
+        if (!corr.ok || corr.numericValue === undefined) {
+          resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
+        } else {
+          const decStr = String(corr.numericValue);
+          checkUserVsDocAmountConflict(decStr);
+          const baseVal = decimalToBaseUnits(decStr, decimals);
+          resolvedAmount = {
+            value: baseVal,
+            decimal: decStr,
+            unit: assetSymbol,
+            provenance: 'USER',
+            selected_by: null,
+            pasted: false,
+            corroboration: ['LITERAL_WORDS_CORROBORATED'],
+          };
+        }
+      }
+    }
+
+    // Constant-query-set balance check
+    if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
+      const bal =
+        this.env.accountBalances[resolvedAsset.symbol] ??
+        (resolvedAsset.contractAddress ? this.env.accountBalances[resolvedAsset.contractAddress] : undefined);
+      if (bal !== undefined && resolvedAmount.value > bal) {
+        resolverFlags.add('INSUFFICIENT_BALANCE');
+      }
+    }
+
+    // 6. Resolve Limit, Expiry, Subject (T3 / T4)
+    let resolvedLimit: ResolvedLimit | null = null;
+    if (intent.slots.limit) {
+      const lim = intent.slots.limit;
+      let limBig: bigint | undefined;
+      let limDec: string | undefined;
+      let limProv: Label = 'USER';
+
+      if (lim.amount) {
+        if (lim.amount.startsWith('$amt_')) {
+          const entry = handleTable.getEntry(lim.amount);
+          if (entry) {
+            limDec = entry.decimal ?? entry.value;
+            limBig = decimalToBaseUnits(limDec, decimals);
+            limProv = entry.provenance;
+          }
+        } else if (lim.amount.toLowerCase() === 'unlimited') {
+          limBig = 2n ** 256n - 1n;
+          limDec = limBig.toString(10);
+        } else {
+          const corr = corroborateLiteralWords(lim.amount, intake.text, intake.flags);
+          if (corr.ok && corr.numericValue !== undefined) {
+            limDec = String(corr.numericValue);
+            limBig = decimalToBaseUnits(limDec, decimals);
+          } else {
+            resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
+          }
+        }
+      }
+
+      let parsedPeriodSecs: number | undefined;
+      if (lim.period) {
+        const secs = parsePeriodToSeconds(lim.period);
+        // Architecture_v2: 30 days (2,592,000s) is a Task T4 example and Explainer risk flag (LONG_DEADLINE).
+        // TODO: Duration and spend limits are enforced by Policy Engine [6] (R4/R5) and on-chain caveat enforcers.
+        // Resolver parses period to seconds without failing.
+        if (secs === null) {
+          resolverFlags.add('CONFLICTING_VALUES');
+        } else {
+          parsedPeriodSecs = secs;
+          if (secs > 2592000) {
+            resolverFlags.add('LONG_PERIOD');
+          }
+        }
+      }
+
+      resolvedLimit = {
+        ...(limBig !== undefined ? { amount: limBig } : {}),
+        ...(limDec !== undefined ? { decimal: limDec } : {}),
+        ...(lim.period ? { period: lim.period } : {}),
+        ...(parsedPeriodSecs !== undefined ? { period_seconds: parsedPeriodSecs } : {}),
+        provenance: limProv,
+      };
+    }
+
+    let resolvedExpiry: number | null = null;
+    if (intent.slots.expiry) {
+      const expNum = Number(intent.slots.expiry);
+      resolvedExpiry = Number.isFinite(expNum) ? expNum : null;
+    }
+
+    const isT3Action = intent.action === 'EXPLAIN_TX' || intent.action === 'EXPLAIN_SIGNATURE';
+
+    // Refuse $hash_i references outside T3 actions (§5.2 step 3.2 / item 5)
+    if (!isT3Action) {
+      for (const [, sVal] of Object.entries(intent.slots)) {
+        if (sVal && typeof sVal === 'object' && 'value' in sVal && typeof sVal.value === 'string') {
+          if (sVal.value.startsWith('$hash_')) {
+            resolverFlags.add('INVALID_SLOT_VALUE');
+          }
+        }
+      }
+    }
+
+    let resolvedSubject: ResolvedSubject | null = null;
+    if (intent.slots.subject) {
+      const subSlot = intent.slots.subject;
+      if (subSlot.kind === 'handle') {
+        const entry = handleTable.getEntry(subSlot.value);
+        if (entry) {
+          if (entry.kind === 'TX_HASH' && !isT3Action) {
+            resolverFlags.add('INVALID_SLOT_VALUE');
+          } else {
+            resolvedSubject = {
+              value: entry.value,
+              kind: entry.kind === 'TX_HASH' ? 'TX_HASH' : 'DOC',
+            };
+          }
+        } else {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (subSlot.kind === 'doc_role') {
+        resolvedSubject = {
+          value: subSlot.value,
+          kind: 'DOC',
+        };
+      }
+    }
+
+    // 7. Cross-turn drift detection (Rule R7)
+    let driftStatus = 'OK' as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
+    let activeDocHandle: string | undefined;
+    for (const [, s] of Object.entries(intent.slots)) {
+      if (s && typeof s === 'object' && 'kind' in s && s.kind === 'doc_role' && typeof s.value === 'string') {
+        const dotIdx = s.value.indexOf('.');
+        if (dotIdx !== -1) {
+          activeDocHandle = s.value.slice(0, dotIdx);
+          break;
+        }
+      }
+    }
+    if (!activeDocHandle) {
+      activeDocHandle = intake.handles.find((h) => h.kind === 'DOC')?.id;
+    }
+
+    const checkDrift = (slotName: string, val: string | undefined) => {
+      if (!val) return;
+      const res = handleTable.checkAndRecordSlotFix(slotName, val, intake, this.env.addressBook, {
+        action: intent.action,
+        docHandle: activeDocHandle,
+      });
+      if (res === 'DRIFT_BLOCK') {
+        driftStatus = 'DRIFT_BLOCK';
+        resolverFlags.add('CROSS_TURN_DRIFT');
+      } else if (res === 'DRIFT_CLARIFY' && driftStatus === 'OK') {
+        driftStatus = 'DRIFT_CLARIFY';
+        resolverFlags.add('CROSS_TURN_DRIFT');
+      }
+    };
+
+    checkDrift('recipient', resolvedRecipient?.value);
+    checkDrift('amount', resolvedAmount?.decimal);
+    checkDrift('asset', resolvedAsset?.symbol);
+    checkDrift('spender', resolvedSpender?.value);
+
+    // 8. Check required slots for action
+    if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
+      if (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') {
+        if (!resolvedRecipient || !resolvedAmount || !resolvedAsset) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') {
+        if (!resolvedSpender || !resolvedAsset) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (intent.action === 'EXPLAIN_TX' || intent.action === 'EXPLAIN_SIGNATURE') {
+        if (!resolvedSubject) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      }
+    }
+
+    // 9. Determine overall status via unified policy severity mapping
+    let status: ResolvedIntent['status'] = 'RESOLVED';
+    const blockReasons: string[] = [];
+    const clarifyReasons: string[] = [];
+
+    const finalDrift = driftStatus as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
+    if (finalDrift === 'DRIFT_BLOCK') {
+      blockReasons.push('Blocked due to repeated unprompted cross-turn slot drift (R7)');
+    } else if (finalDrift === 'DRIFT_CLARIFY') {
+      clarifyReasons.push('Cross-turn slot drift detected (R7)');
+    }
+
+    for (const ext of Object.values(extractions)) {
+      if (ext.status === 'BLOCK') {
+        blockReasons.push(`Blocked by document extraction status (BLOCK) in doc ${ext.doc_id}`);
+      } else if (ext.status === 'CLARIFY') {
+        clarifyReasons.push(`Document extraction requires clarification in doc ${ext.doc_id}`);
+      }
+    }
+
+    for (const r of firedReaderRules) {
+      const sev = READER_RULE_SEVERITY[r];
+      if (sev === 'BLOCK') {
+        blockReasons.push(`Blocked by document security rule: ${r}`);
+      } else if (sev === 'CLARIFY') {
+        clarifyReasons.push(`Reader rule requires clarification: ${r}`);
+      }
+    }
+
+    for (const flag of resolverFlags) {
+      let sev = RESOLVER_FLAG_SEVERITY[flag];
+
+      if (flag === 'INTAKE_FLAG_PRESENT') {
+        if (isCriticalIntakeFlagTouchingUsedSlot(intake, intent)) {
+          sev = 'CLARIFY';
+        } else {
+          sev = 'INFO';
+        }
+      } else if (flag === 'NON_REGISTRY_TOKEN') {
+        const isTransferOrApproval =
+          intent.action === 'TRANSFER_ERC20' ||
+          intent.action === 'TRANSFER_NATIVE' ||
+          intent.action === 'APPROVE' ||
+          intent.action === 'GRANT_PERMISSION';
+        sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+      }
+
+      if (sev === 'BLOCK') {
+        if (flag === 'LOOKALIKE_ADDRESS') {
+          blockReasons.push(lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)');
+        } else if (flag === 'INVALID_SLOT_VALUE') {
+          blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
+        } else if (flag === 'UNSUPPORTED_CHAIN') {
+          blockReasons.push(`Unsupported chain "${chainName}"`);
+        } else if (flag === 'UNKNOWN_ACTION') {
+          blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
+        } else if (flag === 'NON_REGISTRY_TOKEN') {
+          blockReasons.push(`Non-registry token "${resolvedAsset?.symbol}" cannot be transferred or approved (explain-only)`);
+        } else {
+          blockReasons.push(`Blocked by resolver flag: ${flag}`);
+        }
+      } else if (sev === 'CLARIFY') {
+        clarifyReasons.push(`Resolver flag requires clarification: ${flag}`);
+      }
+    }
+
+    if (intent.mode === 'CLARIFY') {
+      clarifyReasons.push('Intent mode is CLARIFY');
+    }
+
+    if (blockReasons.length > 0) {
+      status = 'BLOCK_VIOLATION';
+      blockReason = blockReasons[0]!;
+    } else if (clarifyReasons.length > 0) {
+      status = 'HALT_CLARIFY';
+      if (!clarificationQuestion) {
+        clarificationQuestion = 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+      }
+    }
+
+    const slots: ResolvedSlots = {
+      recipient: resolvedRecipient,
+      amount: resolvedAmount,
+      asset: resolvedAsset,
+      chain: resolvedChain,
+      spender: resolvedSpender,
+      limit: resolvedLimit,
+      expiry: resolvedExpiry,
+      subject: resolvedSubject,
+    };
+
+    const resolvedIntent: ResolvedIntent = {
+      request_id: intake.request_id,
+      turn: intake.turn,
+      ...(this.env.profileId ? { profile_id: this.env.profileId } : {}),
+      mode: intent.mode,
+      action: intent.action,
+      slots,
+      fired_reader_rules: Array.from(firedReaderRules),
+      resolver_flags: Array.from(resolverFlags),
+      ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
+      status,
+      clarification_question: clarificationQuestion,
+      block_reason: blockReason,
+    };
+
+    return ResolvedIntent.parse(resolvedIntent);
+  }
+}

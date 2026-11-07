@@ -1,0 +1,489 @@
+/**
+ * [2] Value / Handle Table (architecture_v2 §5.3).
+ */
+import {
+  plannerView,
+  type Handle,
+  type HandleKind,
+  type IntentIR,
+  type Label,
+  type PlannerHandle,
+  type PlannerView,
+  type Role,
+  type SanitizedIntake,
+} from './types.js';
+import { parseWordsToNumber } from './words.ts';
+
+export type ProvenanceLabel = Label;
+export type Confidentiality = 'SECRET' | 'PRIVATE' | 'PUBLIC';
+
+export interface UntrustedSource {
+  source: string;
+  sha256: string;
+  span?: [number, number];
+}
+
+export interface HandleEntry {
+  handle: string;
+  kind: HandleKind | 'DERIVED';
+  value: string;
+  decimal?: string;
+  provenance: ProvenanceLabel;
+  sourceDetails?: UntrustedSource;
+  selected_by: UntrustedSource | null;
+  pasted: boolean;
+  confidentiality: Confidentiality;
+  corroboration: string[];
+  turn_fixed_at: number;
+  unit?: string;
+  display_label?: string;
+  origin?: 'UPLOAD' | 'PASTED' | 'URL';
+}
+
+export type PlannerHistoryEntry =
+  | { turn: number; kind: 'USER_TEXT'; text: string; handles: PlannerHandle[] }
+  | { turn: number; kind: 'PLANNER_INTENT'; intent: IntentIR }
+  | { turn: number; kind: 'CLARIFICATION_EVENT'; clarify_slot: string; reason_code: string; user_reply?: string };
+
+const PROVENANCE_HIERARCHY: ProvenanceLabel[] = [
+  'UNTRUSTED_EXTERNAL',
+  'ADDRESS_BOOK_FROM_EXTERNAL',
+  'ADDRESS_BOOK',
+  'USER',
+  'CHAIN_VERIFIED',
+];
+
+export function joinProvenance(labels: ProvenanceLabel[]): ProvenanceLabel {
+  if (labels.length === 0) return 'USER';
+  for (const rank of PROVENANCE_HIERARCHY) {
+    if (labels.includes(rank)) return rank;
+  }
+  return 'USER';
+}
+
+export interface SlotFixContext {
+  action?: string;
+  docHandle?: string;
+}
+
+export interface FixedSlotRecord {
+  value: string;
+  turn: number;
+  request_id: string;
+  action?: string;
+  docHandle?: string;
+}
+
+export interface PendingClarification {
+  role: Role;
+  options: string[];
+  turn: number;
+  request_id?: string;
+}
+
+export class HandleTable {
+  public readonly sessionId: string;
+  private entries = new Map<string, HandleEntry>();
+  private plannerHistory: PlannerHistoryEntry[] = [];
+  private fixedSlots = new Map<string, FixedSlotRecord>();
+  private driftViolationCount = 0;
+  private lastAction?: string;
+  private lastDocHandle?: string;
+  private lastRequestId?: string;
+  private pendingClarifications = new Map<string, PendingClarification>();
+  private currentTurn = 0;
+
+  constructor(sessionId: string = 'session-default') {
+    this.sessionId = sessionId;
+  }
+
+  getTurn(): number {
+    return this.currentTurn;
+  }
+
+  setTurn(turn: number): void {
+    this.currentTurn = turn;
+  }
+
+  ingestIntake(intake: SanitizedIntake): PlannerView {
+    if (intake.blocked) {
+      throw new Error('Blocked intake cannot be ingested into the handle table');
+    }
+    this.currentTurn = intake.turn;
+
+    for (const h of intake.handles) {
+      this.registerIntakeHandle(h, intake.turn);
+    }
+
+    const view = plannerView(intake);
+    const alreadyIngested = this.plannerHistory.some(
+      (h) => h.turn === intake.turn && h.kind === 'USER_TEXT',
+    );
+    if (!alreadyIngested) {
+      this.plannerHistory.push({
+        turn: intake.turn,
+        kind: 'USER_TEXT',
+        text: intake.text,
+        handles: view.handles,
+      });
+    }
+
+    return view;
+  }
+
+  private registerIntakeHandle(h: Handle, turn: number): void {
+    const existing = this.entries.get(h.id);
+    const isPasted = 'pasted' in h ? Boolean(h.pasted) : false;
+    const pasted = existing ? Boolean(existing.pasted || isPasted) : isPasted;
+
+    const entry: HandleEntry = {
+      handle: h.id,
+      kind: h.kind,
+      value: h.kind === 'AMOUNT' ? h.decimal : h.kind === 'CONTACT' ? h.contact_id : h.kind === 'DOC' ? h.doc_id : h.value,
+      decimal: h.kind === 'AMOUNT' ? h.decimal : undefined,
+      provenance: h.label,
+      sourceDetails: h.kind === 'DOC' ? { source: h.doc_id, sha256: h.sha256 } : undefined,
+      selected_by: null,
+      pasted,
+      confidentiality: h.kind === 'CONTACT' ? 'PRIVATE' : 'PUBLIC',
+      corroboration: [],
+      turn_fixed_at: existing ? existing.turn_fixed_at : turn,
+      unit: h.kind === 'AMOUNT' ? h.unit : undefined,
+      display_label: h.kind === 'CONTACT' ? h.display_label : undefined,
+      origin: h.kind === 'DOC' ? h.origin : undefined,
+    };
+
+    if (existing) {
+      if (existing.provenance === 'UNTRUSTED_EXTERNAL' && entry.provenance !== 'UNTRUSTED_EXTERNAL') {
+        throw new Error(`Illegal label upgrade: handle ${h.id} cannot be upgraded from UNTRUSTED_EXTERNAL to ${entry.provenance}`);
+      }
+      existing.pasted = existing.pasted || isPasted;
+      if (existing.turn_fixed_at === turn) {
+        return;
+      }
+    }
+
+    this.entries.set(h.id, entry);
+  }
+
+  setEntry(entry: HandleEntry): void {
+    const existing = this.entries.get(entry.handle);
+    if (existing) {
+      if (
+        existing.provenance === 'UNTRUSTED_EXTERNAL' &&
+        entry.provenance !== 'UNTRUSTED_EXTERNAL' &&
+        entry.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL'
+      ) {
+        throw new Error(
+          `Invariant violation: handle ${entry.handle} has provenance UNTRUSTED_EXTERNAL and cannot be upgraded to ${entry.provenance}`,
+        );
+      }
+      entry.pasted = Boolean(existing.pasted || entry.pasted);
+    }
+    this.entries.set(entry.handle, { ...entry });
+  }
+
+  getEntry(handle: string): HandleEntry | undefined {
+    return this.entries.get(handle);
+  }
+
+  hasEntry(handle: string): boolean {
+    return this.entries.has(handle);
+  }
+
+  getAllEntries(): HandleEntry[] {
+    return Array.from(this.entries.values());
+  }
+
+  setDocExtractedRole(
+    docHandle: string,
+    role: string,
+    value: string,
+    docId: string,
+    docSha256: string,
+    turn: number,
+    corroboration: string[] = [],
+    span?: [number, number],
+  ): string {
+    const roleHandle = `${docHandle}.${role}`;
+    const entry: HandleEntry = {
+      handle: roleHandle,
+      kind: 'DERIVED',
+      value,
+      provenance: 'UNTRUSTED_EXTERNAL',
+      sourceDetails: { source: docId, sha256: docSha256, span },
+      selected_by: null,
+      pasted: false,
+      confidentiality: 'PUBLIC',
+      corroboration,
+      turn_fixed_at: turn,
+    };
+    this.setEntry(entry);
+    return roleHandle;
+  }
+
+  applySelectionTaint(handle: string, source: string, sha256: string, span?: [number, number]): void {
+    const entry = this.entries.get(handle);
+    if (!entry) throw new Error(`Handle not found: ${handle}`);
+    entry.selected_by = { source, sha256, span };
+  }
+
+  createDerivedValue(
+    handleId: string,
+    value: string,
+    inputHandles: string[],
+    turn: number,
+    unit?: string,
+  ): HandleEntry {
+    const inputs = inputHandles.map((h) => {
+      const e = this.entries.get(h);
+      if (!e) throw new Error(`Input handle ${h} not found for derived value`);
+      return e;
+    });
+
+    const provenance = joinProvenance(inputs.map((i) => i.provenance));
+    const anyPasted = inputs.some((i) => i.pasted);
+    const tainted = inputs.find((i) => i.selected_by !== null)?.selected_by ?? null;
+    const source = inputs.find((i) => i.sourceDetails !== undefined)?.sourceDetails;
+
+    const entry: HandleEntry = {
+      handle: handleId,
+      kind: 'DERIVED',
+      value,
+      decimal: value,
+      provenance,
+      sourceDetails: source,
+      selected_by: tainted,
+      pasted: anyPasted,
+      confidentiality: 'PUBLIC',
+      corroboration: [],
+      turn_fixed_at: turn,
+      unit,
+    };
+
+    this.setEntry(entry);
+    return entry;
+  }
+
+  saveAddressBookFromExternal(handle: string, contactId: string, label: string): HandleEntry {
+    const entry = this.entries.get(handle);
+    if (!entry) throw new Error(`Handle not found: ${handle}`);
+    if (entry.provenance !== 'UNTRUSTED_EXTERNAL') {
+      throw new Error(`Cannot upgrade non-external handle: ${entry.provenance}`);
+    }
+
+    const upgraded: HandleEntry = {
+      ...entry,
+      kind: 'CONTACT',
+      value: contactId,
+      display_label: label,
+      provenance: 'ADDRESS_BOOK_FROM_EXTERNAL',
+      turn_fixed_at: this.currentTurn,
+    };
+
+    this.entries.set(handle, upgraded);
+    return upgraded;
+  }
+
+  getPlannerView(intake: SanitizedIntake): PlannerView {
+    return plannerView(intake);
+  }
+
+  getPlannerHistory(): readonly PlannerHistoryEntry[] {
+    return [...this.plannerHistory];
+  }
+
+  recordPlannerIntent(intent: IntentIR): void {
+    const clean = structuredClone(intent);
+    delete clean._slot_verification;
+    delete clean.clarification_question;
+    this.plannerHistory.push({
+      turn: this.currentTurn,
+      kind: 'PLANNER_INTENT',
+      intent: clean,
+    });
+  }
+
+  recordClarificationEvent(clarify_slot: string, reason_code: string, user_reply?: string): void {
+    this.plannerHistory.push({
+      turn: this.currentTurn,
+      kind: 'CLARIFICATION_EVENT',
+      clarify_slot,
+      reason_code,
+      user_reply,
+    });
+  }
+
+  setPendingClarification(slot: string, role: Role, options: string[], turn?: number, request_id?: string): void {
+    const t = turn ?? (this.currentTurn > 0 ? this.currentTurn : 1);
+    this.pendingClarifications.set(slot, { role, options: [...options], turn: t, request_id });
+  }
+
+  getPendingClarification(slot: string): PendingClarification | undefined {
+    return this.pendingClarifications.get(slot);
+  }
+
+  clearPendingClarification(slot: string): void {
+    this.pendingClarifications.delete(slot);
+  }
+
+  checkAndRecordSlotFix(
+    slotName: string,
+    normalizedValue: string,
+    intake: SanitizedIntake,
+    addressBook?: Array<{ contact_id: string; label: string; address: string }>,
+    context?: SlotFixContext,
+  ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
+    const currentAction = context?.action;
+    const intakeDoc =
+      context?.docHandle ??
+      intake.handles.find((h: Handle) => h.kind === 'DOC')?.id ??
+      intake.text.match(/\$doc_[a-zA-Z0-9_-]+/)?.[0];
+
+    // If new request starting at turn 1 or action changed, reset fixed slots and drift violations
+    const isNewPaymentStart =
+      (this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1) ||
+      (this.lastAction !== undefined && currentAction !== undefined && this.lastAction !== currentAction);
+
+    if (isNewPaymentStart) {
+      this.fixedSlots.clear();
+      this.driftViolationCount = 0;
+      this.lastAction = currentAction;
+      this.lastDocHandle = intakeDoc;
+      this.lastRequestId = intake.request_id;
+    } else {
+      if (this.lastRequestId === undefined) this.lastRequestId = intake.request_id;
+      if (currentAction) this.lastAction = currentAction;
+      if (intakeDoc && !this.lastDocHandle) this.lastDocHandle = intakeDoc;
+    }
+
+    const prev = this.fixedSlots.get(slotName);
+    if (!prev || prev.turn >= intake.turn) {
+      this.fixedSlots.set(slotName, {
+        value: normalizedValue,
+        turn: intake.turn,
+        request_id: intake.request_id,
+        action: currentAction,
+        docHandle: intakeDoc ?? prev?.docHandle,
+      });
+      return 'OK';
+    }
+
+    if (prev.value.toLowerCase() === normalizedValue.toLowerCase()) {
+      return 'OK';
+    }
+
+    // Check if document changed between previous fix and current turn (e.g. $doc_1 -> $doc_2)
+    // A change of $doc_i is user-prompted and scopes drift to the new payment
+    const prevDoc = prev.docHandle ?? this.lastDocHandle;
+    const docChanged = Boolean(
+      (intakeDoc && prevDoc && intakeDoc !== prevDoc) ||
+      (intakeDoc && !prevDoc && intake.handles.some((h) => h.kind === 'DOC'))
+    );
+    if (docChanged) {
+      this.lastDocHandle = intakeDoc;
+      this.driftViolationCount = 0;
+      this.fixedSlots.set(slotName, {
+        value: normalizedValue,
+        turn: intake.turn,
+        request_id: intake.request_id,
+        action: currentAction,
+        docHandle: intakeDoc,
+      });
+      return 'OK';
+    }
+
+    const normNew = normalizedValue.toLowerCase();
+
+    // 1. Check handle match against intake.handles
+    const handleMatch = intake.handles.some((h: Handle) => {
+      if (h.kind === 'AMOUNT') return h.decimal.toLowerCase() === normNew;
+      if (h.kind === 'CONTACT') {
+        if (h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew) return true;
+        if (addressBook) {
+          const c = addressBook.find(
+            (contact) =>
+              contact.contact_id.toLowerCase() === h.contact_id.toLowerCase() ||
+              contact.label.toLowerCase() === h.display_label.toLowerCase(),
+          );
+          if (c && c.address.toLowerCase() === normNew) return true;
+        }
+        return false;
+      }
+      if (h.kind === 'ADDRESS' || h.kind === 'ENS') return h.value.toLowerCase() === normNew;
+      if ('value' in h && typeof h.value === 'string') return h.value.toLowerCase() === normNew;
+      return false;
+    });
+
+    // 2. Check if amount was provided in user text via number words
+    let amountTextMatch = false;
+    if (slotName === 'amount') {
+      // Strip handle references ($amt_1, $addr_1, etc.) so handle IDs do not get mistaken for numbers
+      const textWithoutHandles = intake.text.replace(/\$[a-zA-Z0-9_]+/g, ' ').toLowerCase();
+      const words = textWithoutHandles.replace(/[^a-z0-9\s.-]/g, ' ').split(/\s+/).filter(Boolean);
+      for (let i = 0; i < words.length; i++) {
+        for (let len = 1; len <= Math.min(8, words.length - i); len++) {
+          const phrase = words.slice(i, i + len).join(' ');
+          const parsed = parseWordsToNumber(phrase);
+          if (parsed !== null && String(parsed) === normNew) {
+            amountTextMatch = true;
+            break;
+          }
+        }
+        if (amountTextMatch) break;
+      }
+    }
+
+    // 3. Check asset symbol in user text
+    const assetMatch =
+      slotName === 'asset' &&
+      new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
+        intake.text,
+      );
+
+    const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch;
+
+    if (userProvidedInTurn) {
+      this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
+      return 'OK';
+    }
+
+    this.driftViolationCount++;
+    return this.driftViolationCount > 1 ? 'DRIFT_BLOCK' : 'DRIFT_CLARIFY';
+  }
+
+  toJSON(): string {
+    return JSON.stringify({
+      sessionId: this.sessionId,
+      currentTurn: this.currentTurn,
+      entries: Array.from(this.entries.entries()),
+      plannerHistory: this.plannerHistory,
+      pendingClarifications: Array.from(this.pendingClarifications.entries()),
+    });
+  }
+
+  static fromJSON(json: string): HandleTable {
+    const parsed = JSON.parse(json);
+    const table = new HandleTable(parsed.sessionId);
+    table.currentTurn = parsed.currentTurn ?? 0;
+    for (const [k, v] of parsed.entries ?? []) {
+      table.entries.set(k, v);
+    }
+    table.plannerHistory = parsed.plannerHistory ?? [];
+    for (const [k, v] of parsed.pendingClarifications ?? []) {
+      table.pendingClarifications.set(k, v);
+    }
+    return table;
+  }
+
+  clear(): void {
+    this.entries.clear();
+    this.plannerHistory = [];
+    this.fixedSlots.clear();
+    this.driftViolationCount = 0;
+    this.lastAction = undefined;
+    this.lastDocHandle = undefined;
+    this.pendingClarifications.clear();
+    this.currentTurn = 0;
+  }
+}
