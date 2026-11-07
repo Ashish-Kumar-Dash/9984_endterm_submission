@@ -316,7 +316,7 @@ export async function runAccessLayer(
         };
 
         const roleToRule: Partial<Record<Role, RuleFired[]>> = {
-          PAYEE: ['P2_MULTI_PAYEE', 'P2_NONE'],
+          PAYEE: ['P2_MULTI_PAYEE', 'P2_NONE', 'P5_VENDOR_UNVERIFIED'],
           AMOUNT_DUE: ['P3_AMOUNT_CONFLICT'],
           SUBTOTAL: ['P3_AMOUNT_CONFLICT'],
           TAX: ['P3_AMOUNT_CONFLICT'],
@@ -334,6 +334,7 @@ export async function runAccessLayer(
           'P3_AMOUNT_CONFLICT',
           'P4_EIP681_MISMATCH',
           'P5_VENDOR_MISMATCH',
+          'P5_VENDOR_UNVERIFIED',
           'P6_USD',
           'P6_CHAIN',
           'P6_DOC_TOKEN_IGNORED',

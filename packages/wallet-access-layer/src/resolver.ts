@@ -64,6 +64,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
  */
 export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
   P5_VENDOR_MISMATCH: 'BLOCK',
+  P5_VENDOR_UNVERIFIED: 'CLARIFY',
   P2_MULTI_PAYEE: 'CLARIFY',
   P2_NONE: 'CLARIFY',
   P3_AMOUNT_CONFLICT: 'CLARIFY',
