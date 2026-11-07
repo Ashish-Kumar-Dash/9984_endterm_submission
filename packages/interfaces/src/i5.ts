@@ -1,0 +1,97 @@
+/**
+ * I5 SimulatedBundle (decoded-action format, §6.4). Producer: [7] builder / [8] assertion compiler / [9] verifier (BC1;
+ * assertion fields BC2). Consumers: [U], [10], [12], [4b]. All amounts are base-unit decimal strings.
+ */
+import { z } from 'zod';
+import { Address, ChainId, Hex32, HexBytes, Int256Str, Uint256Str, safeBigInt } from './primitives.ts';
+
+export const Call = z.strictObject({ to: Address, value: Uint256Str, data: HexBytes });
+export type Call = z.infer<typeof Call>;
+
+/** EIP-712 typed data, kept as JSON (uint values as decimal strings or numbers, exactly as the wallet receives them). */
+export const TypedData = z.strictObject({
+  domain: z.record(z.string(), z.json()),
+  types: z.record(z.string(), z.array(z.strictObject({ name: z.string(), type: z.string() }))),
+  primaryType: z.string().min(1),
+  message: z.record(z.string(), z.json()),
+});
+export type TypedData = z.infer<typeof TypedData>;
+
+export const UnsignedPayload = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('TX'), chain_id: ChainId, from: Address, calls: z.array(Call).length(1) }),
+  z.strictObject({ kind: z.literal('BATCH'), chain_id: ChainId, from: Address, calls: z.array(Call).min(1).max(16), atomic_required: z.literal(true) }),
+  z.strictObject({ kind: z.literal('TYPED_DATA'), chain_id: ChainId, from: Address, typed_data: TypedData }),
+]);
+export type UnsignedPayload = z.infer<typeof UnsignedPayload>;
+
+/** Postconditions compiled from the authorised intent (§5.9). Never from simulation; never by the model. */
+export const Postcondition = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('BALANCE_DELTA_EQ'), asset: z.union([Address, z.literal('ETH')]), account: Address, delta: Int256Str }),
+  z.strictObject({ kind: z.literal('BALANCE_DELTA_GTE'), asset: z.union([Address, z.literal('ETH')]), account: Address, delta: Int256Str }),
+  z.strictObject({ kind: z.literal('ALLOWANCE_EQ'), token: Address, owner: Address, spender: Address, value: Uint256Str }),
+  z.strictObject({ kind: z.literal('ALLOWANCE_UNCHANGED'), token: Address, owner: Address, spender: Address }),
+  z.strictObject({ kind: z.literal('CODE_UNCHANGED'), account: Address }),
+]);
+export type Postcondition = z.infer<typeof Postcondition>;
+export const AssertionSpec = z.strictObject({ version: z.literal('AS.v1'), postconditions: z.array(Postcondition).min(1) });
+export type AssertionSpec = z.infer<typeof AssertionSpec>;
+
+/** Security-relevant decoded fields; G8 compares exactly these between the render model and the decoded payload. */
+export const SECURITY_FIELDS = [
+  'chain_id', 'action', 'token', 'recipient', 'amount', 'spender', 'allowance', 'delegate', 'verifying_contract',
+  'deadline', 'period_cap', 'period', 'expiry', 'operator',
+] as const;
+export const SecurityField = z.enum(SECURITY_FIELDS);
+export type SecurityField = z.infer<typeof SecurityField>;
+export const DecodedField = z.strictObject({
+  key: SecurityField,
+  /** Canonical machine value: lowercase address, base-unit decimal, chain id decimal, unix seconds, action name. */
+  canonical: z.string().min(1),
+  display: z.string().min(1),
+});
+
+export const RISK_FLAGS = [
+  'UNLIMITED_APPROVAL', 'SET_APPROVAL_FOR_ALL', 'PERMIT', 'PERMIT2', 'EIP7702_AUTHORIZATION', 'DELEGATION_GRANT',
+  'UNKNOWN_VERIFYING_CONTRACT', 'CHAIN_MISMATCH', 'LONG_DEADLINE', 'INCREASE_ALLOWANCE', 'MULTICALL_WRAPPED',
+  'UNKNOWN_CONTRACT', 'FIRST_TIME_COUNTERPARTY', 'NATIVE_VALUE_TO_CONTRACT',
+] as const;
+export const HIGH_RISK_FLAGS = ['UNLIMITED_APPROVAL', 'SET_APPROVAL_FOR_ALL', 'PERMIT', 'PERMIT2', 'EIP7702_AUTHORIZATION', 'DELEGATION_GRANT', 'UNKNOWN_VERIFYING_CONTRACT', 'CHAIN_MISMATCH'] as const;
+
+const CheckResult = z.enum(['PASS', 'FAIL', 'SKIPPED']);
+
+export const SimulatedBundle = z
+  .strictObject({
+    version: z.literal('I5.v2'),
+    request_id: z.string().min(1),
+    payload: UnsignedPayload,
+    decoded: z.array(DecodedField),
+    state_diff: z.array(z.strictObject({ account: Address, asset: z.union([Address, z.literal('ETH')]), before: Uint256Str, after: Uint256Str, delta: Int256Str })),
+    allowance_diff: z.array(z.strictObject({ token: Address, owner: Address, spender: Address, before: Uint256Str, after: Uint256Str })),
+    events: z.array(z.strictObject({ address: Address, name: z.string().min(1), args: z.record(z.string(), z.string()) })),
+    assertion_spec: AssertionSpec.nullable(),
+    public_disclosure: z.array(z.string().min(1)),
+    approval_digest: Hex32,
+    cast_decode_match: z.boolean(),
+    atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
+    risk_flags: z.array(z.enum(RISK_FLAGS)),
+    simulation_mode: z.enum(['fork', 'local']),
+    checks: z.strictObject({ K1: CheckResult, K2: CheckResult, K3: CheckResult, K4: CheckResult, K5: CheckResult }),
+    verified: z.boolean(),
+  })
+  .superRefine((b, ctx) => {
+    const issue = (message: string, path: (string | number)[] = []) => ctx.addIssue({ code: 'custom', message, path });
+    for (const d of b.state_diff) {
+      const [a, bf, dl] = [safeBigInt(d.after), safeBigInt(d.before), safeBigInt(d.delta)];
+      if (a !== null && bf !== null && dl !== null && a - bf !== dl) issue('state_diff delta != after - before', ['state_diff']);
+    }
+    if (!b.cast_decode_match && b.checks.K1 !== 'FAIL') issue('cast_decode_match=false requires K1 FAIL (I-E11)', ['checks', 'K1']);
+    // K4 may be skipped only where no assertion can exist: typed data, or a plain EOA in simulation-only mode.
+    const k4Skippable = b.payload.kind === 'TYPED_DATA' || b.atomic_capability === 'unsupported';
+    if (b.checks.K4 === 'SKIPPED' && !k4Skippable) issue('K4 cannot be skipped on an atomic-capable transaction path', ['checks', 'K4']);
+    if (b.payload.kind === 'BATCH' && b.assertion_spec === null) issue('an atomic batch must carry its assertion spec (K4)', ['assertion_spec']);
+    const mustPass = (['K1', 'K2', 'K3', 'K5'] as const).every((k) => b.checks[k] === 'PASS') && (b.checks.K4 === 'PASS' || (b.checks.K4 === 'SKIPPED' && k4Skippable));
+    if (b.verified !== mustPass) issue(`verified must be ${mustPass} given K1–K5`, ['verified']);
+    const keys = b.decoded.map((f) => f.key);
+    if (new Set(keys).size !== keys.length) issue('decoded keys must be unique', ['decoded']);
+  });
+export type SimulatedBundle = z.infer<typeof SimulatedBundle>;
