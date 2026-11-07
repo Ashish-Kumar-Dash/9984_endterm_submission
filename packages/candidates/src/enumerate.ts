@@ -34,6 +34,8 @@ export interface Eip681Details {
   recipient?: string;
   /** Base units (wei / token smallest unit). */
   amountBase?: bigint;
+  /** The URI carries an amount (`value` / `uint256`) that is not a valid uint256: it can only contradict. */
+  amountInvalid?: true;
   /** Token contract for ERC-20 `transfer`, undefined for native ETH. */
   token?: string;
 }
@@ -59,7 +61,9 @@ const EIP681_RE = /ethereum:(?:pay-)?([^\s@/?#]+)(?:@(\d+))?(?:\/([A-Za-z0-9_]+)
  *  so that non-ASCII digits can be flagged instead of silently skipped. */
 const NUM_RE = /(?<![\p{L}\p{Nd}_.,])(\p{Nd}{1,3}(?:[ \u00A0\u202F]\p{Nd}{3})+(?:[.,]\p{Nd}+)?|\p{Nd}[\p{Nd},.]*\p{Nd}|\p{Nd})(?![\p{L}\p{Nd}_])/gu;
 const PREFIX_CURRENCY = /(\$|\u20AC|\u20B9|\u00A3|\bUSD|\bEUR|\bINR|\bGBP)\s?$/;
-const TOKEN_CUE = /\b(?:token|contract)\b[^\n]{0,40}$/i;
+/** A label directly in front of the address ("Token contract: 0x..", "contract address 0x.."). Not a sentence
+ *  that merely mentions a contract ("service contract to 0x.."): P2 drops TOKEN_CONTRACT addresses as payees. */
+const TOKEN_CUE = /\b(?:token|contract)(?:\s+address)?\s*[:=#-]?\s*$/i;
 
 interface Ctx {
   opts: CandidateOptions;
@@ -99,9 +103,18 @@ function unitFor(text: string, start: number, end: number, ctx: Ctx): { unit: st
   const word = post[1]!.toUpperCase();
   if (ctx.symbols.has(word) || FIAT.has(word) || word === 'WEI' || word === 'GWEI') return { unit: word, end: end + post[0].length };
   if (word === 'DOLLARS' || word === 'DOLLAR') return { unit: 'USD', end: end + post[0].length };
-  if (/^[A-Z]{3,10}$/.test(post[1]!)) return { unit: word, end: end + post[0].length }; // unknown ticker: kept, resolver refuses it
+  // Unknown ticker: kept, the resolver refuses it. Dates, durations and quantities are not tickers.
+  if (/^[A-Z]{3,10}$/.test(post[1]!) && !NOT_A_TICKER.has(word)) return { unit: word, end: end + post[0].length };
   return null;
 }
+
+/** All-caps words that follow numbers on invoices but are never a currency ("15 NOV 2026", "net 30 DAYS"). */
+const NOT_A_TICKER = new Set([
+  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'SEPT', 'OCT', 'NOV', 'DEC',
+  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+  'DAY', 'DAYS', 'WEEK', 'WEEKS', 'MONTH', 'MONTHS', 'YEAR', 'YEARS', 'HOUR', 'HOURS', 'HRS', 'MIN', 'MINS', 'MINUTES',
+  'PCS', 'QTY', 'UNIT', 'UNITS', 'ITEM', 'ITEMS', 'PAGE', 'PAGES',
+]);
 
 /** The label that belongs to an amount: the first keyword after the previous amount in the same block, or the
  *  end of the previous visible block when the amount opens its block ("Total" | "50.00 USDC"). */
@@ -150,14 +163,12 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
         det.token = m[1]!;
         const to = params.get('address');
         if (to) det.recipient = to;
-        const amt = params.get('uint256');
-        const v = amt ? parseEip681Number(amt) : null;
-        if (v !== null) det.amountBase = v;
-      } else {
-        det.recipient = m[1]!;
-        const val = params.get('value');
-        const v = val ? parseEip681Number(val) : null;
-        if (v !== null) det.amountBase = v;
+      } else det.recipient = m[1]!;
+      const amt = params.get(fn === 'transfer' ? 'uint256' : 'value');
+      if (amt !== null) {
+        const v = parseEip681Number(amt);
+        if (v === null) det.amountInvalid = true;
+        else det.amountBase = v;
       }
       const end = m.index + m[0].length;
       uriSpans.push({ start: m.index, end, ...(det.token ? { token: det.token.toLowerCase() } : {}) });
@@ -216,10 +227,17 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     }
 
     // Token symbols (registry + ETH), chains.
-    for (const sym of ctx.symbols) {
-      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])${sym}(?![\\p{L}\\p{N}_])`, 'giu'))) {
-        add({ ...base(b), kind: 'TOKEN_SYMBOL', raw: m[0], normalized: sym, span: [m.index, m.index + m[0].length], flags: [] });
+    // Longest symbol first, so "USDC.e" is one USDC.E hit and not also a USDC hit inside it.
+    const symbolHits: { sym: string; raw: string; start: number; end: number }[] = [];
+    for (const sym of [...ctx.symbols].sort((x, y) => y.length - x.length)) {
+      const literal = sym.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&'); // "USDC.e" must not match "USDCxe"
+      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])`, 'giu'))) {
+        const [start, end] = [m.index, m.index + m[0].length];
+        if (!symbolHits.some((h) => start < h.end && h.start < end)) symbolHits.push({ sym, raw: m[0], start, end });
       }
+    }
+    for (const h of symbolHits.sort((x, y) => x.start - y.start)) {
+      add({ ...base(b), kind: 'TOKEN_SYMBOL', raw: h.raw, normalized: h.sym, span: [h.start, h.end], flags: [] });
     }
     const chainHits: [number, number, number][] = [];
     for (const [re, id] of CHAIN_NAMES) {
@@ -237,10 +255,12 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     if (b.visible) prevVisible = b;
   }
 
-  // Locale inference over all amounts, then resolve ambiguous ones (I-A8).
+  // Locale inference over visible amounts only, then resolve ambiguous ones (I-A8). Hidden text must never
+  // change how a visible number is read (WYSIWYR): "1.234" next to a hidden "0,5" would otherwise become 1234.
   let us = 0;
   let eu = 0;
   for (const p of pending) {
+    if (!p.visible) continue;
     const parsed = p.extra?.amount?.parsed;
     if (parsed?.kind === 'ok' && parsed.evidence === 'US') us++;
     if (parsed?.kind === 'ok' && parsed.evidence === 'EU') eu++;

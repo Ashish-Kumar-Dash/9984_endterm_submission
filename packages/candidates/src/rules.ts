@@ -104,22 +104,33 @@ export function decide(
   const forRole = (r: 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX') => amounts.filter((c) => keywordRole(c.keyword) === r);
   const sameAmount = (a: Candidate, b: Candidate) => amountOf(a)!.unit === amountOf(b)!.unit && scaled(a) === scaled(b);
   const distinctAmounts = (cs: Candidate[]) => cs.filter((c, i) => cs.findIndex((d) => sameAmount(c, d)) === i);
+  // Visible amounts that cannot be read (AMBIGUOUS_NUMBER, NON_ASCII_DIGIT) are not selectable, but they are
+  // still on the user's screen: they must force a clarification, never silently drop out of the comparison.
+  const unreadable = en.candidates.filter((c) => c.kind === 'AMOUNT' && c.visible && !amountOf(c));
+  const inDocOrder = (cs: Candidate[]) => [...cs].sort((a, b) => en.candidates.indexOf(a) - en.candidates.indexOf(b));
   for (const role of ['AMOUNT_DUE', 'SUBTOTAL', 'TAX'] as const) {
     const needed = wants(role) || (role !== 'AMOUNT_DUE' && wants('AMOUNT_DUE'));
     if (!needed) continue;
     let cs = distinctAmounts(forRole(role));
+    let unread = unreadable.filter((c) => keywordRole(c.keyword) === role);
     let corr: Corr[] = ['KEYWORD'];
-    if (cs.length === 0 && role === 'AMOUNT_DUE') {
+    if (cs.length === 0 && unread.length === 0 && role === 'AMOUNT_DUE') {
       // No labelled total: acceptable only if the document holds exactly one amount value.
       cs = distinctAmounts(amounts);
+      unread = unreadable;
       corr = [];
       if (cs.length > 1) {
         rules.add('P3_AMOUNT_CONFLICT');
-        clarify('AMOUNT_DUE', cs);
+        clarify('AMOUNT_DUE', inDocOrder([...cs, ...unread]));
         continue;
       }
     }
-    if (cs.length === 1) {
+    if (unread.length > 0) {
+      if (wants(role)) {
+        rules.add('P3_AMOUNT_CONFLICT');
+        clarify(role, inDocOrder([...cs, ...unread]));
+      }
+    } else if (cs.length === 1) {
       if (wants(role)) resolve(role, cs[0]!, corr);
       else resolved[role] = undefined;
     } else if (cs.length > 1 && wants(role)) {
@@ -185,6 +196,7 @@ export function decide(
       if (d.recipient.toLowerCase() === payee.value.toLowerCase()) agrees = true;
       else mismatch = true;
     }
+    if (d.amountInvalid) mismatch = true;
     if (d.amountBase !== undefined && due) {
       const a = amountOf(due)!;
       const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
@@ -192,7 +204,12 @@ export function decide(
       const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
       if (base !== null && base === d.amountBase) agrees = true;
       else mismatch = true;
-      if (d.token && tok && d.token.toLowerCase() !== tok.address.toLowerCase()) mismatch = true;
+      // The URI's asset must be the amount's asset: an ERC-20 transfer is not a payment in native ETH, and a
+      // native `value` (wei) is not a token amount even when the base-unit numbers happen to match.
+      const sameAsset = d.token
+        ? a.unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase())
+        : a.unit === NATIVE_SYMBOL;
+      if (!sameAsset) mismatch = true;
     }
     if (mismatch) {
       rules.add('P4_EIP681_MISMATCH');
@@ -221,6 +238,11 @@ export function decide(
           rules.add('P5_VENDOR_MISMATCH');
           blocked = true;
         }
+      } else if (payeeAddr !== undefined) {
+        // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
+        rules.add('P5_VENDOR_UNVERIFIED');
+        const payee = sel.find((c) => c.id === resolved.PAYEE!.candidate_id);
+        if (payee) clarify('PAYEE', [payee]);
       }
     }
   }

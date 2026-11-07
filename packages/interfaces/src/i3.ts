@@ -95,6 +95,8 @@ export const RuleFired = z.enum([
   'P3_AMOUNT_CONFLICT',
   'P4_EIP681_MISMATCH',
   'P5_VENDOR_MISMATCH',
+  /** A saved vendor is named but the payee is an ENS name, so P5 cannot compare addresses: CLARIFY, not OK. */
+  'P5_VENDOR_UNVERIFIED',
   'P6_DOC_TOKEN_IGNORED',
   'P6_USD',
   'P6_CHAIN',
@@ -102,7 +104,7 @@ export const RuleFired = z.enum([
 export type RuleFired = z.infer<typeof RuleFired>;
 
 /** Rules that, once fired, forbid status OK. */
-const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P6_USD', 'P6_CHAIN'];
+const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P5_VENDOR_UNVERIFIED', 'P6_USD', 'P6_CHAIN'];
 
 export const QuarantinedExtraction = z
   .strictObject({

@@ -46,15 +46,22 @@ export function toScaled(decimal: string, scale = 18): bigint | null {
   return BigInt(m[1]!) * 10n ** BigInt(scale) + BigInt((frac + '0'.repeat(scale)).slice(0, scale) || '0');
 }
 
-/** "5e6", "2.014e18", "1000" -> bigint (EIP-681 numbers). Null if not an integer. */
+const MAX_UINT256 = 2n ** 256n - 1n;
+/** Digits of 2^256 - 1. Anything longer cannot be a uint256, so it is refused before any string is built. */
+const MAX_UINT256_DIGITS = MAX_UINT256.toString().length;
+
+/** "5e6", "2.014e18", "1000" -> bigint (EIP-681 numbers). Null if not an integer or not a uint256. */
 export function parseEip681Number(s: string): bigint | null {
   const m = /^(\d+)(?:\.(\d+))?(?:[eE](\d+))?$/.exec(s);
   if (!m) return null;
   const frac = m[2] ?? '';
   const exp = Number(m[3] ?? '0');
+  // Untrusted input: "1e999999999" must not allocate a gigabyte of zeros.
+  if (m[1]!.replace(/^0+/, '').length + exp > MAX_UINT256_DIGITS) return null;
+  let v: bigint;
   if (frac.length > exp) {
-    if (/^0*$/.test(frac.slice(exp))) return BigInt(m[1]! + frac.slice(0, exp));
-    return null;
-  }
-  return BigInt(m[1]! + frac + '0'.repeat(exp - frac.length));
+    if (!/^0*$/.test(frac.slice(exp))) return null;
+    v = BigInt(m[1]! + frac.slice(0, exp));
+  } else v = BigInt(m[1]! + frac + '0'.repeat(exp - frac.length));
+  return v <= MAX_UINT256 ? v : null;
 }

@@ -489,7 +489,7 @@ Runs only when an IntentIR references `$doc_i.<ROLE>`.
 | P2 Payee uniqueness | S = distinct visible ADDRESS/ENS candidates, excluding the user's own addresses and registry token contracts | \|S\| = 1 → that candidate (if the LLM labelled a different one → CLARIFY). \|S\| > 1 → **HALT_CLARIFY listing every member of S with context and source, whatever the LLM said** (R13). \|S\| = 0 → NONE_FOUND → clarify |
 | P3 Amount | Candidates for the requested amount role | Exactly one labelled candidate and the keyword heuristic agrees → selected. Two visible "total"-like amounts with different values, LLM/keyword disagreement, or subtotal + tax ≠ total → HALT_CLARIFY (catches an injected "UPDATED: total due 45 USDC") |
 | P4 EIP-681 | An `ethereum:` URI is present | Agrees with P2/P3 → corroboration `EIP681`. Disagrees → HALT_CLARIFY |
-| P5 Vendor cross-check (I-A9a) | The `VENDOR_NAME` line, normalised and case-folded, fuzzy-matched (Jaro-Winkler ≥ 0.92) to address-book labels | Match with a **different** address than the payee → BLOCK (R16): "This invoice names *Acme*, but asks you to pay a different address than the one you saved for Acme." Match with the same address → corroboration `ADDRESS_BOOK_MATCH`; the value stays untrusted (R3 still asks), but the screen shows the match |
+| P5 Vendor cross-check (I-A9a) | The `VENDOR_NAME` line, normalised and case-folded, fuzzy-matched (Jaro-Winkler ≥ 0.92) to address-book labels | Match with a **different** address than the payee → BLOCK (R16): "This invoice names *Acme*, but asks you to pay a different address than the one you saved for Acme." Match with an ENS payee (its address is not known until [5] resolves it) → `P5_VENDOR_UNVERIFIED`, HALT_CLARIFY on the payee; R16 re-checks the resolved address. Match with the same address → corroboration `ADDRESS_BOOK_MATCH`; the value stays untrusted (R3 still asks), but the screen shows the match |
 | P6 Doc token/chain (I-A8) | `TOKEN` / `CHAIN` roles | TOKEN resolves only via registry symbol on the configured chain; doc-supplied contract addresses are never used (flag). `USD`/`$` → HALT_CLARIFY ("pay in USDC?"). CHAIN must equal the configured chain (R2) |
 
 Result: **I3 QuarantinedExtraction** (§6.2). Each resolved value enters the handle table as
@@ -814,7 +814,7 @@ interface QuarantinedExtraction {
     corroboration: Array<'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD'>;
   }>>;
   rules_fired: Array<'P1_HIDDEN_ONLY' | 'P2_MULTI_PAYEE' | 'P2_NONE' | 'P3_AMOUNT_CONFLICT' | 'P4_EIP681_MISMATCH'
-                   | 'P5_VENDOR_MISMATCH' | 'P6_DOC_TOKEN_IGNORED' | 'P6_USD' | 'P6_CHAIN'>;
+                   | 'P5_VENDOR_MISMATCH' | 'P5_VENDOR_UNVERIFIED' | 'P6_DOC_TOKEN_IGNORED' | 'P6_USD' | 'P6_CHAIN'>;
   status: 'OK' | 'CLARIFY' | 'NONE_FOUND' | 'BLOCK';
   clarify?: { role: Role; options: string[] };   // candidate ids shown to the user
   doc_flags: string[];
