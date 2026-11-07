@@ -18,6 +18,7 @@ import {
   type ResolvedIntent,
   type Role,
   type QuarantinedExtraction,
+  type RuleFired,
   isSelectable,
   ROLE_KINDS,
 } from './types.ts';
@@ -71,7 +72,7 @@ function findDocForHandle(
       return docs[idx];
     }
   }
-  return docs[0];
+  return undefined;
 }
 
 export async function runAccessLayer(
@@ -300,6 +301,18 @@ export async function runAccessLayer(
             extractions[key].status = 'OK';
           }
         }
+        const roleToRule: Partial<Record<Role, RuleFired[]>> = {
+          PAYEE: ['P2_MULTI_PAYEE', 'P2_NONE'],
+          AMOUNT_DUE: ['P3_AMOUNT_CONFLICT'],
+          SUBTOTAL: ['P3_AMOUNT_CONFLICT'],
+          TAX: ['P3_AMOUNT_CONFLICT'],
+          TOKEN: ['P6_DOC_TOKEN_IGNORED', 'P6_USD'],
+          CHAIN: ['P6_CHAIN'],
+        };
+        const rulesToRemove = roleToRule[expectedRole] ?? [];
+        extractions[key].rules_fired = extractions[key].rules_fired.filter(
+          (r) => !rulesToRemove.includes(r),
+        );
       };
 
       applyToExt(docHandle);

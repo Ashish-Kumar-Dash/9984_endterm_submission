@@ -27,6 +27,7 @@ import {
 import type { HardenedLLMClient, LLMMessage } from './llm.js';
 import { loadPrompt } from './prompts.js';
 import { type ModelProfile, loadModelProfile } from './profile.js';
+import { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY } from './resolver.js';
 
 export const READER_SYSTEM_PROMPT = loadPrompt('reader');
 
@@ -103,13 +104,14 @@ export class QuarantinedReader {
 
     const chainId =
       options.chainId ??
-      (options.configuredChain === 'ethereum' || options.configuredChain === 'mainnet' ? 1 : 11155111);
+      BUNDLED_CHAINS[options.configuredChain?.toLowerCase() ?? 'sepolia']?.chainId ??
+      11155111;
 
     const candidateOpts: CandidateOptions = {
       chainId,
       userAddresses: options.userAddresses ?? [],
       addressBook,
-      registry: options.registry ?? [],
+      registry: options.registry ?? BUNDLED_TOKEN_REGISTRY,
     };
 
     const en: Enumerated = {

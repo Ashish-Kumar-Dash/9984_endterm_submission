@@ -2040,5 +2040,482 @@ prompts:
         expect(resolved.slots.amount?.value).toBe(50000000000000000n);
       });
     });
+
+    describe('Regression Probes & Review Findings Verification', () => {
+      it('High 1: transitions to status RESOLVED when clarification is provided on turn 2', async () => {
+        const PAYEE_1 = '0x1111111111111111111111111111111111111111';
+        const PAYEE_2 = '0x2222222222222222222222222222222222222222';
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-two-payees',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [
+            { block_id: 'b1', text: 'Invoice', visible: true, hidden_reasons: [] },
+            { block_id: 'b2', text: `Primary: ${PAYEE_1}`, visible: true, hidden_reasons: [] },
+            { block_id: 'b3', text: `Alternate: ${PAYEE_2}`, visible: true, hidden_reasons: [] },
+          ],
+          doc_flags: [],
+        };
+        const candidates: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE_1, normalized: PAYEE_1, block_id: 'b2', span: [17, 59], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c2', kind: 'ADDRESS', raw: PAYEE_2, normalized: PAYEE_2, block_id: 'b3', span: [63, 105], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const intakeT1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-clarif-1',
+          turn: 1,
+          text: 'Pay invoice $doc_1',
+          handles: [
+            { id: '$doc_1', kind: 'DOC', doc_id: 'doc-two-payees', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' },
+            { id: '$amt_1', kind: 'AMOUNT', raw: '10', decimal: '10', unit: 'USDC', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const table = new HandleTable('sess-clarif');
+
+        const plannerClient = new HardenedLLMClient({ apiKey: 'test-key' });
+        plannerClient.setC4Override(() => ({
+          version: 'I2.v2',
+          mode: 'PREPARE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+          },
+          ambiguity_flags: [],
+        }));
+
+        // Turn 1: Multi payee -> HALT_CLARIFY
+        const resTurn1 = await runAccessLayer(intakeT1, [doc], candidates, 1, {
+          handleTable: table,
+          plannerClient,
+        });
+        expect(resTurn1.status).toBe('HALT_CLARIFY');
+        expect(resTurn1.fired_reader_rules).toContain('P2_MULTI_PAYEE');
+
+        // Turn 2: User clarifies by selecting c1
+        const intakeT2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-clarif-2',
+          turn: 2,
+          text: 'Use the first one',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const resTurn2 = await runAccessLayer(intakeT2, [doc], candidates, 2, {
+          handleTable: table,
+          plannerClient,
+          clarifications: [{ slot: 'recipient', candidate_id: 'c1' }],
+        });
+
+        expect(resTurn2.status).toBe('RESOLVED');
+        expect(resTurn2.slots.recipient?.value).toBe(PAYEE_1);
+        expect(resTurn2.slots.recipient?.provenance).toBe('UNTRUSTED_EXTERNAL');
+        expect(resTurn2.fired_reader_rules).not.toContain('P2_MULTI_PAYEE');
+      });
+
+      it('High 2: corroborates literal words as a contiguous phrase and fixes fractions in parseWordsToNumber', () => {
+        // Non-contiguous phrase fails
+        const nonContig = corroborateLiteralWords('five hundred', 'send five USDC, not a hundred');
+        expect(nonContig.ok).toBe(false);
+
+        // Contiguous phrase succeeds
+        const contig = corroborateLiteralWords('five hundred', 'send five hundred USDC');
+        expect(contig.ok).toBe(true);
+        expect(contig.numericValue).toBe(500);
+
+        // Hyphenated contiguous phrase succeeds
+        const hyphenated = corroborateLiteralWords('five-hundred', 'send five-hundred USDC');
+        expect(hyphenated.ok).toBe(true);
+        expect(hyphenated.numericValue).toBe(500);
+
+        // Fractions: "a half" -> 0.5, "a quarter" -> 0.25, "one and a half" -> 1.5
+        expect(parseWordsToNumber('a half')).toBe(0.5);
+        expect(parseWordsToNumber('half')).toBe(0.5);
+        expect(parseWordsToNumber('a quarter')).toBe(0.25);
+        expect(parseWordsToNumber('quarter')).toBe(0.25);
+        expect(parseWordsToNumber('one and a half')).toBe(1.5);
+        expect(parseWordsToNumber('two and a quarter')).toBe(2.25);
+        expect(parseWordsToNumber('a hundred')).toBe(100);
+      });
+
+      it('High 3a: blocks on LOOKALIKE_ADDRESS (R15 BLOCK_VIOLATION)', () => {
+        const SAVED = '0x1111111111111111111111111111111111111111';
+        const LOOKALIKE = '0x1111222233334444555566667777888899991111';
+        const resolver = new DeterministicResolver({
+          addressBook: [{ contact_id: 'c1', label: 'Partner', address: SAVED }],
+        });
+        const table = new HandleTable('sess-lookalike');
+        table.setEntry({
+          handle: '$addr_1',
+          kind: 'ADDRESS',
+          value: LOOKALIKE,
+          provenance: 'USER',
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 1,
+          selected_by: null,
+        });
+        table.setEntry({
+          handle: '$amt_1',
+          kind: 'AMOUNT',
+          value: '1',
+          decimal: '1',
+          provenance: 'USER',
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 1,
+          selected_by: null,
+        });
+
+        const intent: IntentIR = {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$addr_1' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        };
+
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-lookalike',
+          turn: 1,
+          text: 'send 1 ETH',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const res = resolver.resolve(intent, intake, table);
+        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.resolver_flags).toContain('LOOKALIKE_ADDRESS');
+        expect(res.block_reason).toBeDefined();
+      });
+
+      it('High 3b: blocks when $hash_i is used outside T3 actions (INVALID_SLOT_VALUE -> BLOCK_VIOLATION)', () => {
+        const resolver = new DeterministicResolver();
+        const table = new HandleTable('sess-hash');
+        const TX_HASH = '0x' + 'ab'.repeat(32);
+        table.setEntry({
+          handle: '$hash_1',
+          kind: 'TX_HASH',
+          value: TX_HASH,
+          provenance: 'USER',
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 1,
+          selected_by: null,
+        });
+
+        const intent: IntentIR = {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$hash_1' },
+            amount: { kind: 'literal', value: '1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        };
+
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-hash',
+          turn: 1,
+          text: 'transfer to $hash_1',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const res = resolver.resolve(intent, intake, table);
+        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.resolver_flags).toContain('INVALID_SLOT_VALUE');
+      });
+
+      it('High 3c: blocks transfers of non-registry tokens (NON_REGISTRY_TOKEN -> BLOCK_VIOLATION)', () => {
+        const resolver = new DeterministicResolver();
+        const table = new HandleTable('sess-non-reg');
+        table.setEntry({
+          handle: '$addr_1',
+          kind: 'ADDRESS',
+          value: ALICE_ADDR,
+          provenance: 'USER',
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 1,
+          selected_by: null,
+        });
+
+        const intent: IntentIR = {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'handle', value: '$addr_1' },
+            amount: { kind: 'literal', value: '100' },
+            asset: { kind: 'symbol', value: 'PEPE' },
+          },
+          ambiguity_flags: [],
+        };
+
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-pepe',
+          turn: 1,
+          text: 'send 100 PEPE to Alice',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const res = resolver.resolve(intent, intake, table);
+        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.resolver_flags).toContain('NON_REGISTRY_TOKEN');
+      });
+
+      it('High 3d: blocks on unknown chain (UNSUPPORTED_CHAIN -> BLOCK_VIOLATION)', () => {
+        const resolver = new DeterministicResolver();
+        const table = new HandleTable('sess-chain');
+        table.setEntry({
+          handle: '$addr_1',
+          kind: 'ADDRESS',
+          value: ALICE_ADDR,
+          provenance: 'USER',
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 1,
+          selected_by: null,
+        });
+
+        const intent: IntentIR = {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$addr_1' },
+            amount: { kind: 'literal', value: '1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+            chain: 'polygon',
+          },
+          ambiguity_flags: [],
+        };
+
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-chain',
+          turn: 1,
+          text: 'send 1 ETH on polygon',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const res = resolver.resolve(intent, intake, table);
+        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.resolver_flags).toContain('UNSUPPORTED_CHAIN');
+      });
+
+      it('Medium 4: tracks cross-turn drift across different request_ids and blocks on second violation', () => {
+        const table = new HandleTable('sess-drift');
+        const intake1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-1',
+          turn: 1,
+          text: 'send 50 USDC to Alice using $amt_1',
+          handles: [
+            { id: '$amt_1', kind: 'AMOUNT', raw: '50', decimal: '50', unit: 'USDC', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        expect(table.checkAndRecordSlotFix('amount', '50', intake1)).toBe('OK');
+
+        // Turn 2: request_id changed to 'req-2'. Text contains '$amt_1' (which has '1').
+        // Amount drifted from 50 to 1 without user providing 1 in handles.
+        const intake2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-2',
+          turn: 2,
+          text: 'yes confirm $amt_1',
+          handles: [
+            { id: '$amt_1', kind: 'AMOUNT', raw: '50', decimal: '50', unit: 'USDC', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        expect(table.checkAndRecordSlotFix('amount', '1', intake2)).toBe('DRIFT_CLARIFY');
+
+        // Turn 3: request_id changed to 'req-3'. Amount drifts again to 5.
+        const intake3: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-3',
+          turn: 3,
+          text: 'continue please',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+        expect(table.checkAndRecordSlotFix('amount', '5', intake3)).toBe('DRIFT_BLOCK');
+      });
+
+      it('Medium 5: ensures pasted flag is sticky across turns for the same handle', () => {
+        const table = new HandleTable('sess-pasted');
+        const intake1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-1',
+          turn: 1,
+          text: 'send to $addr_1',
+          handles: [
+            { id: '$addr_1', kind: 'ADDRESS', value: ALICE_ADDR, eip55: 'CHECKSUMMED', pasted: true, label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        table.ingestIntake(intake1);
+        expect(table.getEntry('$addr_1')?.pasted).toBe(true);
+
+        // Turn 2: Same handle re-ingested with pasted: false
+        const intake2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-2',
+          turn: 2,
+          text: 'repeat send to $addr_1',
+          handles: [
+            { id: '$addr_1', kind: 'ADDRESS', value: ALICE_ADDR, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        table.ingestIntake(intake2);
+        // Must remain sticky true!
+        expect(table.getEntry('$addr_1')?.pasted).toBe(true);
+      });
+
+      it('Medium 6: does not duplicate current turn in planner history or prompt messages', async () => {
+        const table = new HandleTable('sess-prompt-dedup');
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-dedup',
+          turn: 1,
+          text: 'Send 10 USDC to Bob',
+          handles: [
+            { id: '$amt_1', kind: 'AMOUNT', raw: '10', decimal: '10', unit: 'USDC', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+
+        let capturedMessages: Array<{ role: string; content: string }> = [];
+        const client = new HardenedLLMClient({ apiKey: 'test-key' });
+        client.setC4Override((req) => {
+          capturedMessages = req.messages as any;
+          return {
+            version: 'I2.v2',
+            mode: 'PREPARE',
+            action: 'TRANSFER_ERC20',
+            slots: { amount: { kind: 'handle', value: '$amt_1' } },
+            ambiguity_flags: [],
+          };
+        });
+
+        await runAccessLayer(intake, [], [], 1, {
+          handleTable: table,
+          plannerClient: client,
+        });
+
+        // User text should appear only ONCE in the prompt messages
+        const userRoleMessages = capturedMessages.filter((m) => m.role === 'user');
+        expect(userRoleMessages.length).toBe(1);
+      });
+
+      it('Medium 7: flags MISSING_REQUIRED_SLOT when intent references non-existent doc handle $doc_7', async () => {
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-single',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [
+            { block_id: 'b1', text: `Pay to: ${ALICE_ADDR}`, visible: true, hidden_reasons: [] },
+          ],
+          doc_flags: [],
+        };
+        const candidates: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: ALICE_ADDR, normalized: ALICE_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-doc-7',
+          turn: 1,
+          text: 'pay invoice',
+          handles: [
+            { id: '$doc_1', kind: 'DOC', doc_id: 'doc-single', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' },
+            { id: '$amt_1', kind: 'AMOUNT', raw: '10', decimal: '10', unit: 'USDC', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const client = new HardenedLLMClient({ apiKey: 'test-key' });
+        client.setC4Override(() => ({
+          version: 'I2.v2',
+          mode: 'PREPARE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'doc_role', value: '$doc_7.PAYEE' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+          },
+          ambiguity_flags: [],
+        }));
+
+        const res = await runAccessLayer(intake, [doc], candidates, 1, {
+          plannerClient: client,
+        });
+
+        expect(res.status).toBe('HALT_CLARIFY');
+        expect(res.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
+        expect(res.slots.recipient).toBeNull();
+      });
+
+      it('Low 8: defaults to Sepolia and BUNDLED_TOKEN_REGISTRY so Sepolia USDC does not fire P6_DOC_TOKEN_IGNORED', async () => {
+        const SEPOLIA_USDC = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
+        const reader = new QuarantinedReader();
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-eip681',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [
+            { block_id: 'b1', text: `ethereum:${SEPOLIA_USDC}@11155111/transfer?address=${ALICE_ADDR}&uint256=1000000`, visible: true, hidden_reasons: [] },
+          ],
+          doc_flags: [],
+        };
+        const candidates: Candidate[] = [
+          { id: 'c1', kind: 'EIP681', raw: doc.blocks[0]!.text, normalized: doc.blocks[0]!.text, block_id: 'b1', span: [0, 80], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'TOKEN'], { configuredChain: 'sepolia' });
+        expect(ext.rules_fired).not.toContain('P6_DOC_TOKEN_IGNORED');
+      });
+    });
   });
 });
