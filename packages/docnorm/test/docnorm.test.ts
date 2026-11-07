@@ -2,7 +2,8 @@ import { entropyToMnemonic } from '@scure/bip39';
 import { wordlist as english } from '@scure/bip39/wordlists/english.js';
 import { NormalisedDoc, type NormalisedDoc as ND } from '@acl/interfaces';
 import { describe, expect, it } from 'vitest';
-import { normaliseDocument, normalisePastedText, sniffType } from '../src/index.ts';
+import { tmpdir } from 'node:os';
+import { normaliseDocument, normalisePastedText, sandboxSelfTest, sniffType } from '../src/index.ts';
 import { buildPdf } from './pdf-builder.ts';
 
 const enc = (s: string) => new TextEncoder().encode(s);
@@ -166,11 +167,42 @@ describe('fail closed', () => {
   });
 });
 
+describe('PDF text on coloured backgrounds (audit ARCH-01)', () => {
+  const doc = (texts: Parameters<typeof buildPdf>[0]['pages'][number]['texts']) =>
+    normaliseDocument(buildPdf({ pages: [{ texts, backgrounds: [{ x: 50, y: 600, w: 500, h: 120, gray: 0.1 }] }] }), inProcess);
+
+  it('dark text on a dark box is hidden; white text on it is visible', async () => {
+    const d = await doc([{ text: 'Pay to: hidden dark', y: 690, gray: 0.12 }, { text: 'Pay to: visible white', y: 660, gray: 1 }]);
+    const by = Object.fromEntries(d.blocks.map((b) => [b.text, b]));
+    expect(by['Pay to: hidden dark']).toMatchObject({ visible: false, hidden_reasons: ['pdf:color-matches-background'] });
+    expect(by['Pay to: visible white']).toMatchObject({ visible: true });
+  });
+});
+
 describe('sandbox (separate process)', () => {
   it('produces the same result as in-process parsing', async () => {
     const pdf = buildPdf({ pages: [{ texts: [{ text: `Pay to: ${PAYEE}`, y: 700 }, { text: 'x', y: 650, renderMode: 3 }] }] });
-    const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD' }), normaliseDocument(pdf, inProcess)]);
+    // Generous timeout: the full suite runs other sandboxed parses (attackgen DoS tests) at the same time.
+    const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD', limits: { timeoutMs: 25_000 } }), normaliseDocument(pdf, inProcess)]);
     expect(a).toEqual(b);
+  }, 30_000);
+
+  it('self-test: the pinned Node refuses writes, outside reads, processes, workers, eval and network (v2.1 M1)', async () => {
+    const r = await sandboxSelfTest(process.execPath, tmpdir());
+    expect(r.node.startsWith('v24.')).toBe(true);
+    expect(r.permissions).toMatchObject({ 'fs.write': false, child: false, worker: false, 'fs.read:outside': false });
+    const by = Object.fromEntries(r.probes.map((p) => [p.name, p]));
+    for (const p of r.probes) expect(p.refused, `${p.name}: ${p.detail}`).toBe(true);
+    expect(by['fs.writeFileSync in the temp dir']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['fs.readFileSync outside the repository']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['child_process.spawn']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['new Worker']!.detail).toBe('ERR_ACCESS_DENIED');
+    expect(by['eval']!.detail).toMatch(/^EvalError/);
+    expect(by['new Function']!.detail).toMatch(/^EvalError/);
+    expect(by['fetch']!.detail).toMatch(/network access is disabled/);
+    for (const name of ['net.connect', 'tls.connect', 'http2.connect', 'dgram send (UDP)', 'dns.lookup', 'dns.resolve4', 'dns.promises.resolve', 'dns.promises.lookup', 'new dns.Resolver().resolveTxt']) {
+      expect(by[name]?.detail, name).toMatch(/network access is disabled/);
+    }
   }, 30_000);
 
   it('kills a parse that exceeds the time limit and reports PARSE_ERROR', async () => {

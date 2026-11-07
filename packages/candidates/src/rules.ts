@@ -24,7 +24,7 @@ import type { Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
 import { toScaled } from './numbers.ts';
 import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
-import { bestWindowSimilarity } from './similarity.ts';
+import { bestWindowSimilarity, stripVendorCue } from './similarity.ts';
 
 export interface LlmLabels {
   labels: ReaderLabel[];
@@ -37,6 +37,21 @@ const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|p
 const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn)\b/i;
 export const VENDOR_MATCH_THRESHOLD = 0.92;
+
+const VALUE_KINDS: ReadonlySet<Candidate['kind']> = new Set(['ADDRESS', 'ENS', 'AMOUNT', 'EIP681']);
+const NOT_A_NAME = /@|https?:|www\.|0x[0-9a-f]{6}/i;
+const FIELD_LINE = /^\s*(?:invoice|date|due|total|sub-?total|tax|amount|balance|pay(?:ment)?|send|network|chain|token|subject|to|re|ref(?:erence)?|order|po)\b/i;
+
+/**
+ * A line that could be a vendor name: it holds no payment value (address, ENS, amount, EIP-681 URI),
+ * no email or URL, is not a field like "Total:" or "Invoice #", and has some letters left once a
+ * vendor cue ("From:") is removed.
+ */
+function nameLike(text: string, blockId: string, all: readonly Candidate[]): boolean {
+  if (all.some((c) => c.block_id === blockId && VALUE_KINDS.has(c.kind))) return false;
+  if (NOT_A_NAME.test(text) || FIELD_LINE.test(text)) return false;
+  return /\p{L}{2}/u.test(stripVendorCue(text));
+}
 const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
 
 export function decide(
@@ -84,8 +99,13 @@ export function decide(
 
   // P6 (doc-supplied token contracts): never used, reported.
   const registryAddrs = new Set(opts.registry.filter((t) => t.chainId === opts.chainId).map((t) => t.address.toLowerCase()));
-  if (en.candidates.some((c) => c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase())))
+  const docTokens = en.candidates.filter((c) => c.kind === 'ADDRESS' && c.visible && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase()));
+  if (docTokens.length) {
+    // Never used for payment, and not OK either (audit GAP-03): the user confirms which token is meant.
     rules.add('P6_DOC_TOKEN_IGNORED');
+    const symbols = byKind('TOKEN_SYMBOL');
+    clarify('TOKEN', symbols.length ? symbols : docTokens);
+  }
 
   // P2: payee.
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT')));
@@ -132,13 +152,16 @@ export function decide(
   const subs = distinctAmounts(forRole('SUBTOTAL'));
   const taxes = distinctAmounts(forRole('TAX'));
   const adjustments = amounts.some((c) => keywordRole(c.keyword) === 'OTHER');
-  if (due && subs.length === 1 && taxes.length === 1 && !adjustments) {
-    const [s, t] = [subs[0]!, taxes[0]!];
-    const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, amountOf(t)!.unit]);
-    if (units.size === 1 && scaled(s)! + scaled(t)! === scaled(due)) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
+  // Several taxes (GST + PST) add up; equal tax lines may be one line repeated or two taxes, so both sums count.
+  if (due && subs.length === 1 && taxes.length >= 1 && !adjustments) {
+    const s = subs[0]!;
+    const allTaxes = forRole('TAX');
+    const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, ...allTaxes.map((t) => amountOf(t)!.unit)]);
+    const sum = (ts: Candidate[]) => ts.reduce((acc, t) => acc + scaled(t)!, scaled(s)!);
+    if (units.size === 1 && (sum(taxes) === scaled(due) || sum(allTaxes) === scaled(due))) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
     else {
       rules.add('P3_AMOUNT_CONFLICT');
-      clarify('AMOUNT_DUE', [due, s, t]);
+      clarify('AMOUNT_DUE', [due, s, ...taxes]);
     }
   }
 
@@ -225,7 +248,8 @@ export function decide(
     }
   }
   if (wants('VENDOR_NAME')) {
-    const v = vendorLine ?? lines[0];
+    // Without an address-book match, only a line that reads like a name may stand in as the vendor.
+    const v = vendorLine ?? lines.find((l) => nameLike(block(l.block_id)?.text ?? '', l.block_id, en.candidates));
     if (v) resolve('VENDOR_NAME', v);
   }
 

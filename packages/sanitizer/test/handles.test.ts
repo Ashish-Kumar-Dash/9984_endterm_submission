@@ -26,34 +26,58 @@ describe('amount handles (I-B7)', () => {
     expect(r.intake.handles.find((h) => h.id === '$amt_2')).toMatchObject({ decimal: '30', unit: 'DAYS' });
   });
 
-  it.each(['send 1,5 ETH', 'send 1.234.567 wei', 'send 1,2345 USDC'])('flags ambiguous separators: %s', (input) => {
+  // The shared parser (audit BUG-01): "1.234" / "1,234" read two ways; space-grouped digits may be one number or two.
+  it.each(['send 1.234 ETH', 'send 1,234 USDC', 'send 1 234 USDC', "send 1'234.5 USDC"])('flags ambiguous separators: %s', (input) => {
     const r = run(makeSanitizer(), input);
     expect(r.intake.flags).toContain('AMBIGUOUS_NUMBER');
     expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT')).toEqual([]);
   });
 
   it.each([
-    ['send １０ USDC', 'NON_ASCII_DIGIT'],
-    ['send 1０ USDC', 'NON_ASCII_DIGIT'],
+    ['send \uFF11\uFF10 USDC', 'NON_ASCII_DIGIT'],
+    ['send 1\uFF10 USDC', 'NON_ASCII_DIGIT'],
     ['send 10² wei', 'SUPERSCRIPT_OR_FRACTION'],
-    ['send 1․5 ETH', 'LOOKALIKE_PUNCTUATION'],
+    ['send 1\u20245 ETH', 'LOOKALIKE_PUNCTUATION'],
   ])('never parses a number that mixes in look-alike characters: %s', (input, flag) => {
     const r = run(makeSanitizer(), input);
     expect(r.intake.flags).toContain(flag);
     expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT')).toEqual([]);
   });
 
+  it.each([
+    ['send 1,5 ETH', '1.5'],
+    ['send 1.234,56 USDC', '1234.56'],
+    ['send 1,234.56 USDC', '1234.56'],
+    ['send 1.234.567 wei', '1234567'],
+    ['send 10USDC', '10'],
+    ['send 5ETH now', '5'],
+  ])('parses the forms that read one way only, like documents do: %s', (input, decimal) => {
+    expect(run(makeSanitizer(), input).intake.handles).toContainEqual(expect.objectContaining({ kind: 'AMOUNT', decimal }));
+  });
+
+  it('a number format setting resolves "1.234" and "1,234"', () => {
+    const eu = makeSanitizer({ numberLocale: 'EU' });
+    expect(run(eu, 'send 1.234 USDC').intake.handles).toContainEqual(expect.objectContaining({ kind: 'AMOUNT', decimal: '1234' }));
+    const us = makeSanitizer({ numberLocale: 'US' });
+    expect(run(us, 'send 1,234 USDC').intake.handles).toContainEqual(expect.objectContaining({ kind: 'AMOUNT', decimal: '1234' }));
+  });
+
+  it('never reads "1st", "10x" or "0xABC" as amounts with units', () => {
+    expect(run(makeSanitizer(), 'came 1st with 10x gains, ref 0XABC').intake.handles.filter((h) => h.kind === 'AMOUNT' && h.unit)).toEqual([]);
+  });
+
   it('parseDecimal is strict', () => {
     expect(parseDecimal('007')).toBe('007');
-    expect(parseDecimal('1,234')).toBe('1234');
-    expect(parseDecimal('1,23')).toBeNull();
+    expect(parseDecimal('1,234')).toBeNull();
+    expect(parseDecimal('1,234', 'US')).toBe('1234');
+    expect(parseDecimal('1.234.5')).toBeNull();
   });
 });
 
 describe('address, ENS and contact handles', () => {
   it('records the EIP-55 status and stores the checksummed form', () => {
     const lower = run(makeSanitizer(), `send to ${ADDR.toLowerCase()}`);
-    expect(lower.intake.handles[0]).toEqual({ id: '$addr_1', kind: 'ADDRESS', value: ADDR, eip55: 'UNCHECKSUMMED', label: 'USER' });
+    expect(lower.intake.handles[0]).toEqual({ id: '$addr_1', kind: 'ADDRESS', value: ADDR, eip55: 'UNCHECKSUMMED', pasted: false, label: 'USER' });
     const good = run(makeSanitizer(), `send to ${ADDR}`);
     expect(good.intake.handles[0]).toMatchObject({ eip55: 'CHECKSUMMED' });
   });
@@ -67,7 +91,7 @@ describe('address, ENS and contact handles', () => {
 
   it('normalises ENS names and rejects invalid ones', () => {
     const r = run(makeSanitizer(), 'send 1 ETH to Vitalik.eth');
-    expect(r.intake.handles).toContainEqual({ id: '$ens_1', kind: 'ENS', value: 'vitalik.eth', label: 'USER' });
+    expect(r.intake.handles).toContainEqual({ id: '$ens_1', kind: 'ENS', value: 'vitalik.eth', pasted: false, label: 'USER' });
     const bad = run(makeSanitizer(), 'send 1 ETH to bad..eth');
     expect(bad.intake.handles.some((h) => h.kind === 'ENS')).toBe(false);
   });

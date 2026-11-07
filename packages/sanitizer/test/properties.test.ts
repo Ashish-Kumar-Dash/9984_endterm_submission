@@ -52,10 +52,10 @@ describe('properties', () => {
     );
   });
 
-  it('never blocks a cued transaction-hash request (T3 keeps working)', () => {
+  it('never blocks a transaction-hash request with a strong cue (T3 keeps working)', () => {
     const hex = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => Buffer.from(b).toString('hex'));
     fc.assert(
-      fc.property(hex, fc.constantFrom('explain tx', 'what did transaction', 'show hash'), (h, cue) => {
+      fc.property(hex, fc.constantFrom('explain tx hash', 'what did transaction hash', 'show txid', 'transaction id'), (h, cue) => {
         fc.pre(h !== TEST_KEY);
         const r = run(makeSanitizer(), `${cue} 0x${h}`);
         expect(r.intake.blocked).toBeUndefined();
@@ -67,7 +67,7 @@ describe('properties', () => {
 
   it('returns a schema-valid I1, never throws, and never leaves raw long hex for the planner', () => {
     const fragments = fc.constantFrom(
-      'send', 'to', 'Alice', 'Rahul', '0.05', 'ETH', 'USDC', '$', '1,5', '１０', '²', '\u200B', '\u202E', '\n', '>', '<b>',
+      'send', 'to', 'Alice', 'Rahul', '0.05', 'ETH', 'USDC', '$', '1,5', '\uFF11\uFF10', '²', '\u200B', '\u202E', '\n', '>', '<b>',
       '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', `0x${'ab'.repeat(32)}`, 'vitalik.eth', 'From: x', '{"a":1}', 'tx', '$amt_1',
     );
     const mixed = fc.array(fc.oneof(fragments, fc.string({ unit: 'binary', maxLength: 12 })), { maxLength: 40 }).map((p) => p.join(' '));

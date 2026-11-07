@@ -99,12 +99,22 @@ export function extractHtml(html: string): Extracted {
     }
     return '';
   };
+  /** A declaration from the element's own style attribute; jsdom's CSS layer drops properties it does not
+   *  know (content-visibility, some filter values), so they are read from the attribute text as well. */
+  const rawDecl = (el: Element, prop: string): string => {
+    const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(el.getAttribute('style') ?? '');
+    return m ? m[1]!.trim().toLowerCase() : '';
+  };
   const background = (el: Element): [number, number, number] => {
     for (let e: Element | null = el; e; e = e.parentElement) {
       const s = style(e);
-      const v = s?.getPropertyValue('background-color') || s?.getPropertyValue('background') || '';
-      const c = parseColour(v.split(/\s+/).find((p) => parseColour(p) !== null) ?? '');
-      if (c && c !== 'transparent') return c;
+      const inline = (e as HTMLElement).style;
+      // The computed background-color is "rgba(0, 0, 0, 0)" when only the shorthand is set, so every source
+      // is tried in turn (attackgen: black text on a black "background:#000" parent was read as visible).
+      for (const v of [s?.getPropertyValue('background-color'), s?.getPropertyValue('background'), inline?.getPropertyValue('background-color'), inline?.getPropertyValue('background'), rawDecl(e, 'background')]) {
+        const c = parseColour((v ?? '').split(/\s+/).find((p) => parseColour(p) !== null) ?? '');
+        if (c && c !== 'transparent') return c;
+      }
     }
     return [255, 255, 255];
   };
@@ -113,7 +123,21 @@ export function extractHtml(html: string): Extracted {
     const s = style(el);
     const r: string[] = [];
     if (!s) return r;
-    const get = (p: string) => s.getPropertyValue(p).trim().toLowerCase();
+    const get = (p: string) => s.getPropertyValue(p).trim().toLowerCase() || rawDecl(el, p);
+    const transform = get('transform');
+    const translate = [...transform.matchAll(/translate(?:x|y|3d)?\(([^)]*)\)/g)].flatMap((m) => m[1]!.split(','));
+    if (translate.some((v) => {
+      const m = /^\s*(-?[\d.]+)(px|em|rem)?\s*$/.exec(v);
+      return m !== null && Math.abs(parseFloat(m[1]!) * (m[2] === 'em' || m[2] === 'rem' ? 16 : 1)) >= 500;
+    })) r.push('css:off-screen');
+    const filterOpacity = /opacity\(\s*([\d.]+)(%?)\s*\)/.exec(get('filter'));
+    if (filterOpacity && parseFloat(filterOpacity[1]!) / (filterOpacity[2] ? 100 : 1) <= 0.1) r.push('css:opacity');
+    if (get('content-visibility') === 'hidden') r.push('css:content-visibility');
+    // SVG presentation attributes (not CSS, so getComputedStyle does not see them).
+    const attrNum = (a: string) => (el.hasAttribute(a) ? parseFloat(el.getAttribute(a)!) : NaN);
+    if (attrNum('opacity') <= 0.1 || attrNum('fill-opacity') <= 0.1) r.push('svg:opacity');
+    if (el.getAttribute('visibility') === 'hidden' || el.getAttribute('display') === 'none') r.push('svg:hidden');
+    if (/^(?:text|tspan|textpath)$/i.test(el.tagName) && /^(?:none|transparent)$/i.test(el.getAttribute('fill') ?? '')) r.push('svg:no-fill');
     if (get('display') === 'none') r.push('css:display-none');
     if (['hidden', 'collapse'].includes(get('visibility'))) r.push('css:visibility-hidden');
     const opacity = parseFloat(get('opacity'));
@@ -193,7 +217,12 @@ export function extractHtml(html: string): Extracted {
       }
     }
     const children = tag === 'TEMPLATE' ? (el as HTMLTemplateElement).content.childNodes : el.childNodes;
-    for (const child of children) walk(child, own);
+    // A closed <details> shows only its <summary>; the rest is collapsed until the reader clicks.
+    const closedDetails = tag === 'DETAILS' && !el.hasAttribute('open');
+    for (const child of children) {
+      const isSummary = child.nodeType === win.Node.ELEMENT_NODE && (child as Element).tagName.toUpperCase() === 'SUMMARY';
+      walk(child, closedDetails && !isSummary ? [...own, 'html:details-closed'] : own);
+    }
     if (isBreak) segs.push('BREAK');
   };
 
@@ -205,7 +234,9 @@ export function extractHtml(html: string): Extracted {
   let cur: RawBlock | null = null;
   const flush = () => {
     if (cur) {
-      cur.text = cur.text.replace(/\s+/g, ' ').trim();
+      // JS "\s" includes U+FEFF (an invisible character, not a space): strip it first so the Unicode cleaner
+      // sees one word, not two (attackgen: a BOM inside a visible address split it and hid the payee).
+      cur.text = cur.text.replace(/\uFEFF/g, '').replace(/\s+/g, ' ').trim();
       if (cur.text) blocks.push(cur);
     }
     cur = null;
