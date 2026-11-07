@@ -9,6 +9,43 @@ Owner: **H2**. Access-layer runtime (architecture v2.1 §4.2, §5.11, §5.12). T
 
 Component wiring (registry, stubs), policy, resolver, audit storage and UI come in later PRs.
 
+## States
+
+Every edge here is in `EDGES`, and `test/diagram.test.ts` fails if the two ever differ. Edges marked `*` are added
+beyond the §4.2 diagram (open decision 1 below).
+
+```mermaid
+stateDiagram-v2
+  [*] --> RECEIVED
+  RECEIVED --> SANITISED
+  SANITISED --> BLOCKED_SECRET: secret detected
+  SANITISED --> INTERPRETED
+  INTERPRETED --> CLARIFYING: model / resolver asks
+  CLARIFYING --> INTERPRETED: user answers
+  INTERPRETED --> RESOLVED
+  RESOLVED --> POLICY_CHECKED
+  POLICY_CHECKED --> DENIED: BLOCK_VIOLATION
+  POLICY_CHECKED --> CLARIFYING: HALT_CLARIFY
+  POLICY_CHECKED --> EXPLAINED: mode EXPLAIN
+  POLICY_CHECKED --> PREPARED: mode PREPARE / EXECUTE
+  PREPARED --> VERIFIED: K1-K5 pass
+  PREPARED --> DENIED: * verifier failed
+  VERIFIED --> AWAITING_CONFIRM: REQUIRE_(EXPLICIT_TAINT_)CONFIRM
+  VERIFIED --> AUTO_REDEEM: ALLOW_AUTO twice (R9)
+  VERIFIED --> PREPARED: * resume (PREPARE mode, within TTL)
+  AWAITING_CONFIRM --> SENT_TO_WALLET: approved digest == sent payload
+  AWAITING_CONFIRM --> DENIED: * user rejected
+  SENT_TO_WALLET --> POST_VERIFIED: mined, K6
+  SENT_TO_WALLET --> FAILED: * rejected / reverted / K6 mismatch
+  AUTO_REDEEM --> POST_VERIFIED: mined, K6
+  AUTO_REDEEM --> FAILED: * reverted / K6 mismatch
+  BLOCKED_SECRET --> [*]
+  DENIED --> [*]
+  EXPLAINED --> [*]
+  POST_VERIFIED --> [*]
+  FAILED --> [*]
+```
+
 ## Guards (tested in `test/machine.test.ts`)
 
 | Rule | Where |
@@ -47,9 +84,12 @@ flow.postVerified();                       // → POST_VERIFIED (or flow.fail(co
 2. **Policy runs twice.** R9 needs "verifier passed", but policy runs before the build. `verified()` takes a
    post-verification verdict, and the effective verdict is the stricter of the two.
 3. **`canonical(...)` in §5.11** is the ABI encoding of `(uint256 chainId, address from, (address to, uint256 value,
-   bytes data)[] calls)`, or `(uint256, address, bytes32 typedDataHash)` for EIP-712. The assertion spec and render model
-   are hashed as sorted-key JSON (bigint as a decimal string). The T1 digest is pinned in `test/digest.test.ts` so the
-   signer process (BC2) and the harness (H1) can check their implementations against it. BC1 to confirm.
+   bytes data)[] calls)`, or `(uint256, address, bytes32 typedDataHash)` for EIP-712, and it is **hashed before**
+   concatenation: `keccak(keccak(canonical) ‖ keccak(spec) ‖ keccak(render))`, a fixed 96-byte preimage. §5.11 writes
+   it unhashed; this form is the one `computeK5ApprovalDigest` in PR #1 uses, and both give the same digest (checked
+   against #1's code). The assertion spec and render model are hashed as sorted-key JSON (bigint as a decimal string).
+   The shared test vector is `fixtures/digest-t1.json` (`@acl/orchestrator/fixtures/digest-t1.json`): the signer
+   process (BC2) and the harness (H1) should load it in their own tests. BC1 to confirm.
 4. **PREPARE TTL** is not given in §4.2; the default is 10 minutes (`prepareTtlMs`).
 
 ## Interfaces used before they exist

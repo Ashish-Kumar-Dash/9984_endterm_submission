@@ -5,7 +5,8 @@
   "description": "Access-layer runtime (H2): request state machine and the shared approval digest. Component wiring comes in later PRs.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fixtures/*": "./fixtures/*"
   },
   "dependencies": {
     "viem": "^2.57.16"

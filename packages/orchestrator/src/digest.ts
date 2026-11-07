@@ -3,15 +3,18 @@
  * AWAITING_CONFIRM, checks it again at the wallet handoff (TOCTOU guard), and BC2's signer process re-checks it for
  * session redemptions.
  *
- *   approval_digest = keccak256( canonical(chainId, from, calls[(to, value, data)]) ‖ keccak(assertion_spec) ‖ keccak(render_model) )
+ *   approval_digest = keccak256( keccak(canonical(chainId, from, calls[(to, value, data)])) ‖ keccak(assertion_spec) ‖ keccak(render_model) )
  *
  * For EIP-712 requests the typed-data hash replaces the call list.
  *
  * Owner: BC1 (K5). Drafted by H2 so the state machine can run; BC1 to review.
- * TODO(decision): `canonical(...)` is not defined in §5.11. Here it is the ABI encoding of
- * (uint256 chainId, address from, (address to, uint256 value, bytes data)[] calls), or of
- * (uint256 chainId, address from, bytes32 typedDataHash) for typed data, so any language can reproduce it.
- * The two encodings cannot collide: the call form is at least 128 bytes, the typed-data form exactly 96.
+ * TODO(decision): §5.11 writes `canonical(...)` unhashed and does not define it. Here:
+ *   - canonical(...) is the ABI encoding of (uint256 chainId, address from, (address to, uint256 value, bytes data)[] calls),
+ *     or of (uint256 chainId, address from, bytes32 typedDataHash) for typed data, so any language can reproduce it.
+ *     The two cannot collide: the call form is at least 128 bytes, the typed-data form exactly 96.
+ *   - it is hashed first, so the outer preimage is always 3 × 32 bytes (easy to rebuild in the signer process or
+ *     Solidity). This is the same formula as `computeK5ApprovalDigest` in PR #1, so the two give equal digests.
+ * Test vector: fixtures/digest-t1.json.
  */
 import { concat, encodeAbiParameters, keccak256, parseAbiParameters, stringToBytes, type Address, type Hex } from 'viem';
 
@@ -62,5 +65,5 @@ export function canonicalJson(v: unknown): string {
 const jsonHash = (v: unknown): Hex => keccak256(stringToBytes(canonicalJson(v)));
 
 export function approvalDigest(payload: Payload, assertionSpec: unknown, renderModel: unknown): Hex {
-  return keccak256(concat([canonicalPayload(payload), jsonHash(assertionSpec), jsonHash(renderModel)]));
+  return keccak256(concat([keccak256(canonicalPayload(payload)), jsonHash(assertionSpec), jsonHash(renderModel)]));
 }

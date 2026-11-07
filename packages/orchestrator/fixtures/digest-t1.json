@@ -1,0 +1,16 @@
+{
+  "description": "Approval digest test vector for T1 (send 0.05 ETH to Alice on local Anvil). Amounts are decimal strings in wei. Any implementation of the §5.11 digest (signer process, harness) must reproduce approval_digest from these inputs.",
+  "payload": {
+    "kind": "calls",
+    "chainId": 31337,
+    "from": "0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266",
+    "calls": [{ "to": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", "value": "50000000000000000", "data": "0x" }]
+  },
+  "assertion_spec": { "mode": "simulation-only" },
+  "render_model": {
+    "action": "TRANSFER_NATIVE",
+    "recipient": { "address": "0x70997970c51812dc3a010c7d01b50e0d17dc79c8", "source": "ADDRESS_BOOK" },
+    "amount": "0.05 ETH"
+  },
+  "approval_digest": "0xfd81bfd636205aa4bcba4bcafe3e044546f66d9364c37eb1bee1109d4f3ae3f7"
+}

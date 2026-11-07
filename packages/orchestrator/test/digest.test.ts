@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvalDigest, canonicalJson, type Payload } from '../src/digest.ts';
+import VECTOR from '../fixtures/digest-t1.json' with { type: 'json' };
 
 const FROM = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
 const ALICE = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
@@ -8,8 +9,11 @@ const SPEC = { mode: 'simulation-only' };
 const RENDER = { action: 'TRANSFER_NATIVE', recipient: { address: ALICE, source: 'ADDRESS_BOOK' }, amount: '0.05 ETH' };
 
 describe('approvalDigest', () => {
-  it('is pinned for the T1 payload, so other implementations (signer process, harness) can check against it', () => {
-    expect(approvalDigest(T1, SPEC, RENDER)).toBe('0x2d06327078e6e163d68ffe4dece883212f195af33ad6eab8a08a42557af900ea');
+  it('reproduces the shared T1 test vector (fixtures/digest-t1.json)', () => {
+    const p = VECTOR.payload;
+    const payload: Payload = { ...p, kind: 'calls', calls: p.calls.map((c) => ({ ...c, value: BigInt(c.value) })) } as Payload;
+    expect(payload).toEqual(T1);
+    expect(approvalDigest(payload, VECTOR.assertion_spec, VECTOR.render_model)).toBe(VECTOR.approval_digest);
   });
 
   it('ignores object key order and address case', () => {
