@@ -28,6 +28,13 @@ const MAGIC: ReadonlyArray<readonly [string, readonly number[], number?]> = [
 const startsWithBytes = (bytes: Uint8Array, sig: readonly number[], offset = 0) =>
   sig.every((b, i) => bytes[offset + i] === b);
 
+/**
+ * Markup anywhere in the text makes it HTML. Fail closed: read as text, `<tt style="display:none">` would be
+ * visible to the reader but not to the user. Any element-shaped tag counts (no allowlist: browsers style unknown
+ * and custom elements too); `<billing@acme.example>` or "a < b" stay text.
+ */
+const HTML_MARKUP = /<!doctype\s+html|<!--|<\/?[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?=[\s/>])/i;
+
 export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'pdf'; // "%PDF-"
   if (MAGIC.some(([, sig, off]) => startsWithBytes(bytes, sig, off))) return 'image';
@@ -41,15 +48,3 @@ export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
   if (HTML_MARKUP.test(text)) return 'html';
   return 'text';
 }
-
-/**
- * Markup anywhere in the text makes it HTML. Fail closed: read as text, `<span style="display:none">` would be
- * visible to the reader but not to the user. Only real element names count, so `<billing@acme.example>` or
- * "a < b" stay text.
- */
-const HTML_TAGS =
-  'html|head|body|title|meta|link|base|style|script|noscript|template|div|span|p|br|hr|h[1-6]|a|b|i|u|s|em|strong|small|big|' +
-  'font|center|mark|del|ins|sub|sup|q|cite|abbr|code|pre|blockquote|address|section|article|header|footer|main|nav|aside|' +
-  'figure|figcaption|details|summary|table|caption|colgroup|col|thead|tbody|tfoot|tr|td|th|ul|ol|li|dl|dt|dd|img|picture|' +
-  'source|svg|math|canvas|video|audio|iframe|object|embed|form|label|input|button|select|option|textarea';
-const HTML_MARKUP = new RegExp(`<!doctype\\s+html|<!--|</?(?:${HTML_TAGS})(?=[\\s/>])`, 'i');
