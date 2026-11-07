@@ -118,6 +118,12 @@ importers:
 
   packages/lookalike: {}
 
+  packages/orchestrator:
+    dependencies:
+      viem:
+        specifier: ^2.57.16
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+
   packages/sanitizer:
     dependencies:
       '@acl/interfaces':
