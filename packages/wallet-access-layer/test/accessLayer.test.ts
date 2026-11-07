@@ -2121,6 +2121,85 @@ prompts:
         expect(resTurn2.fired_reader_rules).not.toContain('P2_MULTI_PAYEE');
       });
 
+      it('accessLayer step 5: two payees + conflicting totals, pick payee -> still HALT_CLARIFY', async () => {
+        const PAYEE_1 = '0x1111111111111111111111111111111111111111';
+        const PAYEE_2 = '0x2222222222222222222222222222222222222222';
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-two-payees-conflict',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [
+            { block_id: 'b1', text: `Invoice: Pay to ${PAYEE_1} or ${PAYEE_2}`, visible: true, hidden_reasons: [] },
+            { block_id: 'b2', text: 'Total due: 50 USDC. Revised total: 100 USDC', visible: true, hidden_reasons: [] },
+          ],
+          doc_flags: [],
+        };
+        const candidates: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE_1, normalized: PAYEE_1, block_id: 'b1', span: [17, 59], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c2', kind: 'ADDRESS', raw: PAYEE_2, normalized: PAYEE_2, block_id: 'b1', span: [63, 105], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c3', kind: 'AMOUNT', raw: '50 USDC', normalized: '50', block_id: 'b2', span: [11, 18], visible: true, hidden_reasons: [], flags: [], keyword: 'total' },
+          { id: 'c4', kind: 'AMOUNT', raw: '100 USDC', normalized: '100', block_id: 'b2', span: [35, 43], visible: true, hidden_reasons: [], flags: [], keyword: 'total' },
+        ];
+
+        const intakeT1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-multi-issue-1',
+          turn: 1,
+          text: 'Pay invoice in $doc_1',
+          handles: [
+            { id: '$doc_1', kind: 'DOC', doc_id: 'doc-two-payees-conflict', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const table = new HandleTable('sess-multi-issue-step5');
+
+        const plannerClient = new HardenedLLMClient({ apiKey: 'test-key' });
+        plannerClient.setC4Override(() => ({
+          version: 'I2.v2',
+          mode: 'CLARIFY',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+            amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
+            asset: { kind: 'symbol', value: 'USDC' },
+          },
+          ambiguity_flags: [],
+        }));
+
+        // Turn 1
+        const resT1 = await runAccessLayer(intakeT1, [doc], candidates, 1, {
+          handleTable: table,
+          plannerClient,
+        });
+        expect(resT1.status).toBe('HALT_CLARIFY');
+
+        // Turn 2: User clarifies ONLY payee (c1)
+        const intakeT2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-multi-issue-2',
+          turn: 2,
+          text: 'Pay c1',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const resT2 = await runAccessLayer(intakeT2, [doc], candidates, 2, {
+          handleTable: table,
+          plannerClient,
+          clarifications: [{ slot: 'recipient', candidate_id: 'c1' }],
+        });
+
+        // Amount conflict remains, so status must remain HALT_CLARIFY and mode CLARIFY
+        expect(resT2.status).toBe('HALT_CLARIFY');
+        expect(resT2.mode).toBe('CLARIFY');
+        expect(resT2.fired_reader_rules).toContain('P3_AMOUNT_CONFLICT');
+        expect(resT2.fired_reader_rules).not.toContain('P2_MULTI_PAYEE');
+      });
+
       it('High 2: corroborates literal words as a contiguous phrase and fixes fractions in parseWordsToNumber', () => {
         // Non-contiguous phrase fails
         const nonContig = corroborateLiteralWords('five hundred', 'send five USDC, not a hundred');
