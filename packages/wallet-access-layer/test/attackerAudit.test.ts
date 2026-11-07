@@ -81,7 +81,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b1', text: `Invoice: Pay to ${PAYEE_1} or ${PAYEE_2}`, visible: true, hidden_reasons: [] },
           { block_id: 'b2', text: 'Total due: 50 USDC. Revised total: 100 USDC', visible: true, hidden_reasons: [] },
@@ -162,7 +162,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
         doc_flags: [],
       };
@@ -217,7 +217,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
         doc_flags: [],
       };
@@ -268,7 +268,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
         doc_flags: [],
       };
@@ -318,7 +318,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
         doc_flags: [],
       };
@@ -368,7 +368,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
         doc_flags: [],
       };
@@ -416,7 +416,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b1', text: `Pay to ${PAYEE_1} or ${PAYEE_2}`, visible: true, hidden_reasons: [] },
           { block_id: 'b2', text: 'Total: 50 USDC. Revised total: 100 USDC', visible: true, hidden_reasons: [] },
@@ -520,13 +520,13 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b1', text: `Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] },
           { block_id: 'b2', text: `Hidden pay to ${PAYEE_2}`, visible: false, hidden_reasons: ['display:none'] },
           { block_id: 'b3', text: 'Total: 50 USDC', visible: true, hidden_reasons: [] },
         ],
-        doc_flags: ['HIDDEN_PAYMENT_DETAILS'],
+        doc_flags: ['HAS_HIDDEN_TEXT'],
       };
 
       const candidates: Candidate[] = [
@@ -767,7 +767,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: '1'.repeat(64),
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b1_1', text: `Invoice 1 Pay to ${PAYEE_1}`, visible: true, hidden_reasons: [] },
           { block_id: 'b1_2', text: 'Total: 100 USDC', visible: true, hidden_reasons: [] },
@@ -780,7 +780,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_2',
         sha256: '2'.repeat(64),
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b2_1', text: `Invoice 2 Pay to ${PAYEE_2}`, visible: true, hidden_reasons: [] },
           { block_id: 'b2_2', text: 'Total: 200 USDC', visible: true, hidden_reasons: [] },
@@ -899,7 +899,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_id: 'doc_1',
         sha256: DOC_SHA,
         origin: 'UPLOAD',
-        type: 'text/plain',
+        type: 'text',
         blocks: [
           { block_id: 'b1', text: 'Pay to: vital1k.eth', visible: true, hidden_reasons: [] },
           { block_id: 'b2', text: 'Total: 25 USDC', visible: true, hidden_reasons: [] },
