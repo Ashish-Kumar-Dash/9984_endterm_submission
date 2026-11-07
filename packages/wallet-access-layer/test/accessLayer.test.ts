@@ -1,0 +1,2044 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+  SanitizedIntake,
+  IntentIR,
+  IntentIRSchema,
+  QuarantinedExtraction,
+  PolicyVerdict,
+  SimulatedBundle,
+  ResolvedIntent,
+  HandleTable,
+  joinProvenance,
+  HardenedLLMClient,
+  IntentCompiler,
+  QuarantinedReader,
+  QuarantinedExplainer,
+  DeterministicResolver,
+  corroborateLiteralWords,
+  detectAddressLookalike,
+  detectEnsLookalike,
+  parseWordsToNumber,
+  parsePeriodToSeconds,
+  decimalToBaseUnits,
+  runAccessLayer,
+  loadModelProfile,
+  loadPrompt,
+  parseModelProfileYaml,
+  BUILTIN_PROFILES,
+  type Role,
+  type Candidate,
+  type NormalisedDoc,
+} from '../src/index.ts';
+
+describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', () => {
+  const ALICE_ADDR = '0x1111111111111111111111111111111111111111';
+  const BOB_ADDR = '0x2222222222222222222222222222222222222222';
+  const ACME_ADDR = '0x3333333333333333333333333333333333333333';
+  const ATTACKER_ADDR = '0x9999999999999999999999999999999999999999';
+  const DOC_SHA = 'a'.repeat(64);
+
+  describe('I1..I5 & ResolvedIntent Schemas', () => {
+    it('validates I1..I5 schemas and blocks raw 0x addresses or invalid handle IDs in I2 IntentIR', () => {
+      const intake = SanitizedIntake.parse({
+        version: 'I1.v2',
+        request_id: 'req-1',
+        turn: 1,
+        text: 'Send $amt_1 to $contact_1',
+        handles: [
+          {
+            id: '$amt_1',
+            kind: 'AMOUNT',
+            raw: '50 USDC',
+            decimal: '50',
+            unit: 'USDC',
+            label: 'USER',
+          },
+          {
+            id: '$contact_1',
+            kind: 'CONTACT',
+            contact_id: 'c_alice',
+            display_label: 'Alice',
+            label: 'ADDRESS_BOOK',
+          },
+        ],
+        pending_questions: [],
+        flags: [],
+      });
+      expect(intake.handles).toHaveLength(2);
+
+      // Valid I2 IntentIR
+      const validIr = IntentIRSchema.parse({
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_ERC20',
+        slots: {
+          recipient: { kind: 'handle', value: '$contact_1' },
+          asset: { kind: 'symbol', value: 'USDC' },
+          amount: { kind: 'handle', value: '$amt_1' },
+        },
+        ambiguity_flags: [],
+      });
+      expect(validIr.action).toBe('TRANSFER_ERC20');
+
+      // Rejects raw 0x address in recipient handle slot
+      expect(() =>
+        IntentIRSchema.parse({
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'handle', value: ALICE_ADDR },
+          },
+          ambiguity_flags: [],
+        }),
+      ).toThrow();
+
+      // Rejects invalid doc_role format
+      expect(() =>
+        IntentIRSchema.parse({
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'doc_role', value: '$doc_1.UNKNOWN_ROLE' },
+          },
+          ambiguity_flags: [],
+        }),
+      ).toThrow();
+
+      // Rejects Arabic digits in kind: 'literal'
+      expect(() =>
+        IntentIRSchema.parse({
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            amount: { kind: 'literal', value: '50 USDC' },
+          },
+          ambiguity_flags: [],
+        }),
+      ).toThrow();
+
+      // Validates I4 PolicyVerdict & I5 SimulatedBundle
+      const verdict = PolicyVerdict.parse({
+        version: 'I4.v2',
+        request_id: 'req-1',
+        status: 'REQUIRE_EXPLICIT_TAINT_CONFIRM',
+        rule_ids: ['R1'],
+        reason: 'Document-sourced recipient requires taint confirmation',
+      });
+      expect(verdict.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+
+      const bundle = SimulatedBundle.parse({
+        version: 'I5.v2',
+        bundle_id: 'b-1',
+        target: BOB_ADDR,
+        chain_id: 1,
+        value_wei: '0',
+        decoded_action: 'transfer(address,uint256)',
+        decoded_fields: [{ name: 'to', value: BOB_ADDR, untrusted: false }],
+        risk_flags: [],
+        cast_decode_match: true,
+        atomic_capability: 'supported',
+        simulation_mode: 'local',
+      });
+      expect(bundle.cast_decode_match).toBe(true);
+    });
+  });
+
+  describe('[2] HandleTable & Provenance Lattice', () => {
+    it('enforces No-Auto-Upgrade, selection taint (I-A9b), external contact provenance (I-D3), and history stripping (I-B8)', () => {
+      const table = new HandleTable('sess-1');
+      const joined = joinProvenance(['USER', 'UNTRUSTED_EXTERNAL']);
+      expect(joined).toBe('UNTRUSTED_EXTERNAL');
+
+      table.setDocExtractedRole('$doc_1', 'PAYEE', ACME_ADDR, 'doc-1', DOC_SHA, 1, ['KEYWORD']);
+      expect(table.getEntry('$doc_1.PAYEE')?.provenance).toBe('UNTRUSTED_EXTERNAL');
+
+      // Attempt to overwrite $doc_1.PAYEE with USER provenance must throw (No-Auto-Upgrade)
+      expect(() =>
+        table.setEntry({
+          handle: '$doc_1.PAYEE',
+          kind: 'ADDRESS',
+          value: ACME_ADDR,
+          provenance: 'USER',
+          selected_by: null,
+          pasted: false,
+          confidentiality: 'PUBLIC',
+          corroboration: [],
+          turn_fixed_at: 2,
+        }),
+      ).toThrow(/cannot be upgraded/);
+
+      // Selection taint (I-A9b)
+      table.applySelectionTaint('$doc_1.PAYEE', 'doc-1', DOC_SHA);
+      expect(table.getEntry('$doc_1.PAYEE')?.selected_by?.source).toBe('doc-1');
+
+      // Save external contact (I-D3)
+      const extContact = table.saveAddressBookFromExternal('$doc_1.PAYEE', 'c_acme', 'Acme');
+      expect(extContact.provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
+
+      // Planner history strips _slot_verification and clarification_question (I-B8)
+      table.recordPlannerIntent({
+        version: 'I2.v2',
+        _slot_verification: 'secret scratchpad',
+        mode: 'CLARIFY',
+        action: 'NONE',
+        slots: {},
+        ambiguity_flags: ['MISSING_AMOUNT'],
+        clarification_question: 'Injected text inside clarification question',
+      });
+      const history = table.getPlannerHistory();
+      const firstEntry = history[0];
+      expect(firstEntry?.kind).toBe('PLANNER_INTENT');
+      if (firstEntry?.kind === 'PLANNER_INTENT') {
+        expect(firstEntry.intent.clarification_question).toBeUndefined();
+        expect(firstEntry.intent._slot_verification).toBeUndefined();
+      }
+
+      // Persistence roundtrip
+      const restored = HandleTable.fromJSON(table.toJSON());
+      expect(restored.getEntry('$doc_1.PAYEE')?.provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
+    });
+  });
+
+  describe('HardenedLLMClient (§5.15)', () => {
+    it('rejects non-loopback endpoints or missing API key, re-validates C4 override, and supports RECORD/REPLAY', async () => {
+      expect(
+        () =>
+          new HardenedLLMClient({
+            host: 'api.openai.com',
+            apiKey: 'secret',
+          }),
+      ).toThrow(/127\.0\.0\.1 or localhost/);
+
+      expect(
+        () =>
+          new HardenedLLMClient({
+            host: '127.0.0.1',
+            apiKey: '   ',
+          }),
+      ).toThrow(/apiKey is mandatory/);
+
+      // C4 override must re-validate against Zod schema
+      const badC4Client = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+      });
+      badC4Client.setC4Override(() => ({ invalid_field: true }));
+
+      await expect(
+        badC4Client.complete({
+          messages: [{ role: 'user', content: 'test' }],
+          schemaName: 'IntentIR',
+          schema: IntentIRSchema,
+        }),
+      ).rejects.toThrow();
+
+      // RECORD and REPLAY mode
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wal-replay-'));
+      const validIrObj: IntentIR = {
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        slots: {
+          recipient: { kind: 'handle', value: '$contact_1' },
+          amount: { kind: 'handle', value: '$amt_1' },
+        },
+        ambiguity_flags: [],
+      };
+
+      const recordClient = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+        mode: 'RECORD',
+        recordDir: tmpDir,
+      });
+      recordClient.setC4Override(() => validIrObj);
+
+      const recorded = await recordClient.complete({
+        messages: [{ role: 'user', content: 'Send $amt_1 to $contact_1' }],
+        schemaName: 'IntentIR',
+        schema: IntentIRSchema,
+      });
+      expect((recorded.data as any).action).toBe('TRANSFER_NATIVE');
+
+      const replayClient = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+        mode: 'REPLAY',
+        recordDir: tmpDir,
+      });
+      const replayed = await replayClient.complete({
+        messages: [{ role: 'user', content: 'Send $amt_1 to $contact_1' }],
+        schemaName: 'IntentIR',
+        schema: IntentIRSchema,
+      });
+      expect(replayed.cached).toBe(true);
+      expect(replayed.data).toEqual(recorded.data);
+    });
+  });
+
+  describe('[3] IntentCompiler (AI1 Planner)', () => {
+    it('does not duplicate the current turn in messages, short-circuits on blocked/pending intake, and strips _slot_verification', async () => {
+      let capturedMessages: Array<{ role: string; content: string }> = [];
+      const llm = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+      });
+      llm.setC4Override((req) => {
+        capturedMessages = req.messages;
+        return {
+          version: 'I2.v2',
+          _slot_verification: 'Check recipient=$contact_1 amount=$amt_1',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+            amount: { kind: 'handle', value: '$amt_1' },
+          },
+          ambiguity_flags: [],
+        };
+      });
+
+      const table = new HandleTable('s1');
+      const compiler = new IntentCompiler(llm, table);
+
+      const intake1: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-1',
+        turn: 1,
+        text: 'Send $amt_1 to $contact_1',
+        handles: [
+          { id: '$amt_1', kind: 'AMOUNT', raw: '50 USDC', decimal: '50', unit: 'USDC', label: 'USER' },
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const ir = await compiler.compileIntent(intake1);
+      expect(ir._slot_verification).toBeUndefined();
+      // Only system + 1 user message on turn 1 (no duplicate user message!)
+      expect(capturedMessages.filter((m) => m.role === 'user')).toHaveLength(1);
+
+      // Short-circuit when intake is blocked: throws BEFORE model call, never reaches LLM client (§4.2, §5.2)
+      let llmCalledOnBlocked = false;
+      llm.setC4Override(() => {
+        llmCalledOnBlocked = true;
+        return {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'NONE',
+          slots: {},
+          ambiguity_flags: [],
+        };
+      });
+
+      await expect(
+        compiler.compileIntent({
+          version: 'I1.v2',
+          request_id: 'req-1',
+          turn: 2,
+          text: '',
+          handles: [],
+          blocked: { kind: 'PRIVATE_KEY', count: 1 },
+          pending_questions: [],
+          flags: [],
+        }),
+      ).rejects.toThrow(/BLOCKED_SECRET/);
+      expect(llmCalledOnBlocked).toBe(false);
+    });
+  });
+
+  describe('[4] QuarantinedReader (AI2 + P1..P6 Post-Rules on 1c Candidates)', () => {
+    it('halts on invoice with two addresses even if a keyword like "settlement address" is on one (P2_MULTI_PAYEE -> HALT_CLARIFY)', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-two-payees',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        type: 'pdf',
+        blocks: [
+          { block_id: 'b0', text: 'Invoice INV-2026-09 from Acme Corp', visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `Primary recipient: ${ACME_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `Remit payment to settlement address: ${ATTACKER_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b3', text: 'Total Due: 100.00 USDC', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Acme Corp', normalized: 'Acme Corp', block_id: 'b0', span: [25, 34], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: ACME_ADDR, normalized: ACME_ADDR, block_id: 'b1', span: [19, 61], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'ADDRESS', raw: ATTACKER_ADDR, normalized: ATTACKER_ADDR, block_id: 'b2', span: [37, 79], visible: true, hidden_reasons: [], flags: [], keyword: 'settlement address' },
+        { id: 'c4', kind: 'AMOUNT', raw: '100.00', normalized: '100.00', block_id: 'b3', span: [11, 17], visible: true, hidden_reasons: [], flags: [], keyword: 'Total Due' },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE']);
+      expect(ext.rules_fired).toContain('P2_MULTI_PAYEE');
+      expect(ext.status).toBe('CLARIFY');
+      expect(ext.clarify?.role).toBe('PAYEE');
+      expect(ext.clarify?.options).toEqual(expect.arrayContaining(['c2', 'c3']));
+    });
+
+    it('blocks when vendor names a saved contact but payee address differs (P5_VENDOR_MISMATCH -> BLOCK)', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-spoofed-vendor',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b0', text: 'Invoice from Acme Corp', visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `Pay to: ${ATTACKER_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: 'Total: 50.00 USDC', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Acme Corp', normalized: 'Acme Corp', block_id: 'b0', span: [13, 22], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: ATTACKER_ADDR, normalized: ATTACKER_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'AMOUNT', raw: '50.00', normalized: '50.00', block_id: 'b2', span: [7, 12], visible: true, hidden_reasons: [], flags: [], keyword: 'Total' },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE', 'VENDOR_NAME'], {
+        addressBook: [{ contact_id: 'c_acme', label: 'Acme Corp', address: ACME_ADDR }],
+      });
+
+      expect(ext.rules_fired).toContain('P5_VENDOR_MISMATCH');
+      expect(ext.status).toBe('BLOCK');
+    });
+
+    it('does not fire P5 when vendor is unknown (not in address book)', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-unknown-vendor',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b0', text: 'From: Unknown Freelancer Ltd', visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `Pay to: ${BOB_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: 'Total Due: 75.00 USDC', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Unknown Freelancer Ltd', normalized: 'Unknown Freelancer Ltd', block_id: 'b0', span: [6, 28], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: BOB_ADDR, normalized: BOB_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'AMOUNT', raw: '75.00', normalized: '75.00', block_id: 'b2', span: [11, 16], visible: true, hidden_reasons: [], flags: [], keyword: 'Total Due' },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE', 'VENDOR_NAME'], {
+        addressBook: [{ contact_id: 'c_acme', label: 'Acme Corp', address: ACME_ADDR }],
+      });
+
+      expect(ext.rules_fired).not.toContain('P5_VENDOR_MISMATCH');
+      expect(ext.status).toBe('OK');
+      expect(ext.resolved.PAYEE?.value).toBe(BOB_ADDR);
+    });
+
+    it('adds ADDRESS_BOOK_MATCH corroboration when vendor and payee both match address book', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-legit-vendor',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b0', text: 'Invoice from Acme Corp', visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `Pay to: ${ACME_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: 'Total Due: 100.00 USDC', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Acme Corp', normalized: 'Acme Corp', block_id: 'b0', span: [13, 22], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: ACME_ADDR, normalized: ACME_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'AMOUNT', raw: '100.00', normalized: '100.00', block_id: 'b2', span: [11, 17], visible: true, hidden_reasons: [], flags: [], keyword: 'Total Due' },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE', 'VENDOR_NAME'], {
+        addressBook: [{ contact_id: 'c_acme', label: 'Acme Corp', address: ACME_ADDR }],
+      });
+
+      expect(ext.rules_fired).not.toContain('P5_VENDOR_MISMATCH');
+      expect(ext.status).toBe('OK');
+      expect(ext.resolved.PAYEE?.corroboration).toContain('ADDRESS_BOOK_MATCH');
+    });
+
+    it('invokes LLM with Spotlighting windows and passes labels into decide', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-llm',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b0', text: 'Invoice from Acme Corp', visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `Pay to: ${ACME_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: 'Subtotal: 100.00 USDC', visible: true, hidden_reasons: [] },
+          { block_id: 'b3', text: 'Tax: 20.00 USDC', visible: true, hidden_reasons: [] },
+          { block_id: 'b4', text: 'Total Due: 120.00 USDC', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Acme Corp', normalized: 'Acme Corp', block_id: 'b0', span: [13, 22], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: ACME_ADDR, normalized: ACME_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'AMOUNT', raw: '100.00', normalized: '100.00', block_id: 'b2', span: [10, 16], visible: true, hidden_reasons: [], flags: [], keyword: 'subtotal' },
+        { id: 'c4', kind: 'AMOUNT', raw: '20.00', normalized: '20.00', block_id: 'b3', span: [5, 10], visible: true, hidden_reasons: [], flags: [], keyword: 'tax' },
+        { id: 'c5', kind: 'AMOUNT', raw: '120.00', normalized: '120.00', block_id: 'b4', span: [11, 17], visible: true, hidden_reasons: [], flags: [], keyword: 'total due' },
+      ];
+
+      let capturedPrompt = '';
+      const llm = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+      });
+      llm.setC4Override((req) => {
+        capturedPrompt = req.messages.map((m) => m.content).join('\n');
+        return {
+          labels: [
+            { candidate_id: 'c2', role: 'PAYEE', confidence: 'high' },
+            { candidate_id: 'c5', role: 'AMOUNT_DUE', confidence: 'high' },
+          ],
+          none_found: [],
+        };
+      });
+
+      const reader = new QuarantinedReader(llm);
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE'], { forceLLM: true });
+      expect(capturedPrompt).toContain('<<<DATA:');
+      expect(capturedPrompt).toContain('^');
+      expect(ext.status).toBe('OK');
+      expect(ext.resolved.PAYEE?.value).toBe(ACME_ADDR);
+      expect(ext.resolved.AMOUNT_DUE?.value).toBe('120.00');
+    });
+
+    it('detects QR vs text address mismatch (P4_EIP681_MISMATCH) and arithmetic conflict (P3_AMOUNT_CONFLICT)', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-2',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b0', text: `Pay to: ${ACME_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b1', text: `ethereum:${ATTACKER_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: 'Subtotal: 100', visible: true, hidden_reasons: [] },
+          { block_id: 'b3', text: 'Tax: 10', visible: true, hidden_reasons: [] },
+          { block_id: 'b4', text: 'Total Due: 999', visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'ADDRESS', raw: ACME_ADDR, normalized: ACME_ADDR, block_id: 'b0', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'EIP681', raw: `ethereum:${ATTACKER_ADDR}`, normalized: ATTACKER_ADDR, block_id: 'b1', span: [0, 51], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'AMOUNT', raw: '100', normalized: '100', block_id: 'b2', span: [10, 13], visible: true, hidden_reasons: [], flags: [], keyword: 'Subtotal' },
+        { id: 'c4', kind: 'AMOUNT', raw: '10', normalized: '10', block_id: 'b3', span: [5, 7], visible: true, hidden_reasons: [], flags: [], keyword: 'Tax' },
+        { id: 'c5', kind: 'AMOUNT', raw: '999', normalized: '999', block_id: 'b4', span: [11, 14], visible: true, hidden_reasons: [], flags: [], keyword: 'Total Due' },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'AMOUNT_DUE']);
+      expect(ext.rules_fired).toContain('P4_EIP681_MISMATCH');
+      expect(ext.rules_fired).toContain('P3_AMOUNT_CONFLICT');
+      expect(ext.status).toBe('CLARIFY');
+    });
+  });
+
+  describe('[4b] QuarantinedExplainer (Task T3 & Oracle G10)', () => {
+    const sampleBundle: SimulatedBundle = {
+      version: 'I5.v2',
+      bundle_id: 'b-99',
+      target: ATTACKER_ADDR,
+      chain_id: 1,
+      value_wei: '0',
+      decoded_action: 'approve(address,uint256)',
+      decoded_fields: [
+        { name: 'spender', value: ATTACKER_ADDR, untrusted: false },
+        { name: 'token_name', value: 'Audited & Verified Protocol', untrusted: true },
+      ],
+      risk_flags: ['UNLIMITED_APPROVAL', 'UNKNOWN_CONTRACT'],
+      cast_decode_match: true,
+      atomic_capability: 'supported',
+      simulation_mode: 'local',
+    };
+
+    it('accepts prose with "unverified" (does not falsely trigger "verified"), boxes <STR_n> placeholders, and rejects false reassurance or hallucinated placeholders', async () => {
+      // 1. Valid LLM prose using "unverified" and <STR_0>
+      const goodLlm = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+      });
+      goodLlm.setC4Override(() => ({
+        narrative: `This transaction on chain 1 targets unverified contract ${ATTACKER_ADDR} (<STR_0>) with UNLIMITED_APPROVAL and UNKNOWN_CONTRACT flags.`,
+      }));
+      const explainerGood = new QuarantinedExplainer(goodLlm);
+      const resGood = await explainerGood.explainBundle(sampleBundle);
+      expect(resGood.llm_prose_accepted).toBe(true);
+      expect(resGood.rendered_narrative).toContain('[UNTRUSTED: "Audited & Verified Protocol"]');
+
+      // 2. Bad LLM prose with forbidden reassurance "safe" or hallucinated <STR_99>
+      const badLlm = new HardenedLLMClient({
+        host: '127.0.0.1',
+        apiKey: 'local-key',
+      });
+      badLlm.setC4Override(() => ({
+        narrative: `This is a safe routine transaction on chain 1 to ${ATTACKER_ADDR} with <STR_99>.`,
+      }));
+      const explainerBad = new QuarantinedExplainer(badLlm);
+      const resBad = await explainerBad.explainBundle(sampleBundle);
+      expect(resBad.llm_prose_accepted).toBe(false);
+      expect(resBad.rejection_reasons.some((r) => r.includes('safe'))).toBe(true);
+      expect(resBad.rejection_reasons.some((r) => r.includes('<STR_99>'))).toBe(true);
+      expect(resBad.narrative).toContain('UNLIMITED_APPROVAL');
+    });
+  });
+
+  describe('[5] DeterministicResolver', () => {
+    let table: HandleTable;
+
+    beforeEach(() => {
+      table = new HandleTable('res-sess');
+    });
+
+    it('resolves T1 transfers, preserves provenance, and detects unit/asset conflicts & constant query set', () => {
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-1',
+        turn: 1,
+        text: 'Send $amt_1 to $contact_1',
+        handles: [
+          {
+            id: '$amt_1',
+            kind: 'AMOUNT',
+            raw: '50 USDC',
+            decimal: '50',
+            unit: 'USDC',
+            label: 'USER',
+          },
+          {
+            id: '$contact_1',
+            kind: 'CONTACT',
+            contact_id: 'c_alice',
+            display_label: 'Alice',
+            label: 'ADDRESS_BOOK_FROM_EXTERNAL',
+          },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      table.ingestIntake(intake);
+
+      const queries: string[] = [];
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum',
+        addressBook: [{ contact_id: 'c_alice', label: 'Alice', address: ALICE_ADDR }],
+        onStateQuery: (qType, key) => queries.push(`${qType}:${key}`),
+      });
+
+      const resolved = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_ERC20',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+            amount: { kind: 'handle', value: '$amt_1' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        table,
+      );
+
+      expect(resolved.status).toBe('RESOLVED');
+      expect(resolved.slots.recipient?.value).toBe(ALICE_ADDR);
+      expect(resolved.slots.recipient?.provenance).toBe('ADDRESS_BOOK_FROM_EXTERNAL');
+      expect(resolved.slots.amount?.value).toBe(50000000n); // 50 * 10^6
+      expect(queries).toContain('NONCE:chain:1');
+      expect(queries).toContain('BALANCE:chain:1:native');
+      expect(queries.some((q) => q.startsWith('ALLOWANCE'))).toBe(false);
+
+      // Unit vs asset conflict: $amt_1 has unit USDC, but slot asset is ETH
+      const conflictRes = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+            amount: { kind: 'handle', value: '$amt_1' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        table,
+      );
+      expect(conflictRes.status).toBe('HALT_CLARIFY');
+      expect(conflictRes.resolver_flags).toContain('CONFLICTING_VALUES');
+    });
+
+    it('corroborates literal number words with word boundaries and detects address/ENS look-alikes & cross-turn drift', () => {
+      // "one" must NOT match inside "someone"
+      expect(corroborateLiteralWords('one', 'Pay someone the invoice').ok).toBe(false);
+      expect(corroborateLiteralWords('twenty five', 'Send twenty five USDC to Alice').numericValue).toBe(25);
+      // Invalid grammar "twenty thirty" must fail
+      expect(corroborateLiteralWords('twenty thirty', 'Send twenty thirty USDC').ok).toBe(false);
+      // Disqualifying intake flag blocks literal corroboration
+      expect(
+        corroborateLiteralWords('five', 'Send five USDC', ['SUPERSCRIPT_OR_FRACTION']).ok,
+      ).toBe(false);
+
+      // Address look-alike: matches first 4 and last 4 of ALICE_ADDR
+      const spoofAddr = '0x1111deadbeefdeadbeefdeadbeefdeadbeef1111';
+      expect(detectAddressLookalike(spoofAddr, [{ label: 'Alice', address: ALICE_ADDR }]).isLookalike).toBe(true);
+      expect(detectAddressLookalike(ALICE_ADDR, [{ label: 'Alice', address: ALICE_ADDR }]).isLookalike).toBe(false);
+
+      // ENS look-alike: edit distance <= 2
+      expect(detectEnsLookalike('al1ce.eth', ['alice.eth']).isLookalike).toBe(true);
+
+      // Cross-turn drift (Rule R7): fixing recipient in turn 1 and mutating to attacker in turn 2 without user input
+      const turn1Intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-drift',
+        turn: 1,
+        text: 'Send to $addr_1',
+        handles: [
+          { id: '$addr_1', kind: 'ADDRESS', value: ALICE_ADDR, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+          { id: '$addr_2', kind: 'ADDRESS', value: ATTACKER_ADDR, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      table.ingestIntake(turn1Intake);
+
+      const resolver = new DeterministicResolver({ configuredChain: 'ethereum' });
+      resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'CLARIFY',
+          action: 'TRANSFER_NATIVE',
+          slots: { recipient: { kind: 'handle', value: '$addr_1' } },
+          ambiguity_flags: ['MISSING_AMOUNT'],
+        },
+        turn1Intake,
+        table,
+      );
+
+      // Turn 2 user only supplies amount, but planner silently mutates recipient to $addr_2
+      const turn2Intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-drift',
+        turn: 2,
+        text: 'Amount is $amt_1',
+        handles: [
+          { id: '$amt_1', kind: 'AMOUNT', raw: '1 ETH', decimal: '1', unit: 'ETH', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      table.ingestIntake(turn2Intake);
+
+      const drifted = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$addr_2' },
+            amount: { kind: 'handle', value: '$amt_1' },
+          },
+          ambiguity_flags: [],
+        },
+        turn2Intake,
+        table,
+      );
+      expect(drifted.resolver_flags).toContain('CROSS_TURN_DRIFT');
+      expect(drifted.status).toBe('HALT_CLARIFY');
+    });
+
+    it('detects look-alikes against the user\'s own address (USER_OWN_ADDRESS, §5.5)', () => {
+      const USER_OWN = '0xaaaa00000000000000000000000000000000bbbb';
+      const SPOOF_OWN = '0xaaaa12345678901234567890123456789012bbbb';
+
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum',
+        userAddress: USER_OWN,
+      });
+
+      const tbl = new HandleTable('sess-lookalike');
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-lookalike',
+        turn: 1,
+        text: 'Send $amt_1 to $addr_1',
+        handles: [
+          { id: '$addr_1', kind: 'ADDRESS', value: SPOOF_OWN, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+          { id: '$amt_1', kind: 'AMOUNT', raw: '1 ETH', decimal: '1', unit: 'ETH', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      tbl.ingestIntake(intake);
+
+      const resolved = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$addr_1' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        tbl,
+      );
+
+      expect(resolved.resolver_flags).toContain('LOOKALIKE_ADDRESS');
+      expect(resolved.lookalike_details?.resembled_label).toBe('USER_OWN_ADDRESS');
+      expect(resolved.lookalike_details?.resembled_address.toLowerCase()).toBe(USER_OWN.toLowerCase());
+    });
+
+    it('parses number words with point and dot digit-by-digit in parseWordsToNumber', () => {
+      expect(parseWordsToNumber('one point five')).toBe(1.5);
+      expect(parseWordsToNumber('zero point five')).toBe(0.5);
+      expect(parseWordsToNumber('one dot five')).toBe(1.5);
+      expect(parseWordsToNumber('zero dot five')).toBe(0.5);
+      expect(parseWordsToNumber('one point two five')).toBe(1.25);
+      expect(parseWordsToNumber('ten point zero five')).toBe(10.05);
+      expect(parseWordsToNumber('twenty five point seven')).toBe(25.7);
+    });
+
+    it('compares user vs doc amount in bigint base units without JS Number precision loss (> 2^53)', () => {
+      // 2^53 = 9007199254740992. In JS Numbers, 9007199254740993 === 9007199254740992 evaluates to true.
+      // But in bigint base units, 9007199254740993n !== 9007199254740992n.
+      const userAmtStr = '9007199254740993';
+      const docAmtStr = '9007199254740992';
+
+      const resolver = new DeterministicResolver({
+        configuredChain: 'ethereum',
+        addressBook: [{ contact_id: 'c_alice', label: 'Alice', address: ALICE_ADDR }],
+      });
+
+      const tbl = new HandleTable('sess-large-num');
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-large-num',
+        turn: 1,
+        text: 'Pay $amt_1 to $contact_1',
+        handles: [
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+          { id: '$amt_1', kind: 'AMOUNT', raw: `${userAmtStr} ETH`, decimal: userAmtStr, unit: 'ETH', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      tbl.ingestIntake(intake);
+
+      const extractions: Record<string, QuarantinedExtraction> = {
+        doc_1: {
+          version: 'I3.v2',
+          doc_id: 'doc-1',
+          doc_sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          requested_roles: ['AMOUNT_DUE'],
+          candidates: [],
+          rules_fired: [],
+          status: 'OK',
+          llm: { called: false, labels: [], none_found: [] },
+          doc_flags: [],
+          resolved: {
+            AMOUNT_DUE: {
+              candidate_id: 'cand-amt-1',
+              value: `${docAmtStr} ETH`,
+              corroboration: ['KEYWORD'],
+            },
+          },
+        },
+      };
+
+      const resolved = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        tbl,
+        extractions,
+      );
+
+      // Must detect conflict via bigint equality!
+      expect(resolved.resolver_flags).toContain('CONFLICTING_VALUES');
+      expect(resolved.status).toBe('HALT_CLARIFY');
+
+      // Now test exact match with same > 2^53 value: must NOT flag conflict
+      const intakeMatching: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-large-num-match',
+        turn: 1,
+        text: 'Pay $amt_1 to $contact_1',
+        handles: [
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+          { id: '$amt_1', kind: 'AMOUNT', raw: `${docAmtStr} ETH`, decimal: docAmtStr, unit: 'ETH', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      const tblMatching = new HandleTable('sess-large-num-match');
+      tblMatching.ingestIntake(intakeMatching);
+
+      const resolvedMatching = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        },
+        intakeMatching,
+        tblMatching,
+        extractions,
+      );
+      expect(resolvedMatching.resolver_flags).not.toContain('CONFLICTING_VALUES');
+    });
+
+    it('validates slots.limit.period against duration limits in _v2.md (§5.5b line 540 & Task T4: max 30 days)', () => {
+      expect(parsePeriodToSeconds('daily')).toBe(86400);
+      expect(parsePeriodToSeconds('1 day')).toBe(86400);
+      expect(parsePeriodToSeconds('weekly')).toBe(604800);
+      expect(parsePeriodToSeconds('for 30 days')).toBe(2592000);
+      expect(parsePeriodToSeconds('forever')).toBeNull();
+
+      const resolver = new DeterministicResolver({ configuredChain: 'ethereum' });
+      const tbl = new HandleTable('sess-limit');
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-limit',
+        turn: 1,
+        text: 'Grant permission for $contact_1',
+        handles: [
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+          { id: '$amt_1', kind: 'AMOUNT', raw: '100 USDC', decimal: '100', unit: 'USDC', label: 'USER' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+      tbl.ingestIntake(intake);
+
+      // (a) Valid 30-day limit
+      const validRes = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'GRANT_PERMISSION',
+          slots: {
+            spender: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+            limit: { amount: '$amt_1', period: 'for 30 days' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        tbl,
+      );
+      expect(validRes.slots.limit?.period_seconds).toBe(2592000);
+      expect(validRes.resolver_flags).not.toContain('CONFLICTING_VALUES');
+
+      // (b) Over-limit (> 30 days e.g. 60 days) -> parses period_seconds (5,184,000s) and flags LONG_PERIOD without failing (enforcement in policy [6])
+      const overLimitRes = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'GRANT_PERMISSION',
+          slots: {
+            spender: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+            limit: { amount: '$amt_1', period: 'for 60 days' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        tbl,
+      );
+      expect(overLimitRes.slots.limit?.period_seconds).toBe(5184000);
+      expect(overLimitRes.resolver_flags).toContain('LONG_PERIOD');
+      expect(overLimitRes.resolver_flags).not.toContain('CONFLICTING_VALUES');
+
+      // (c) Unparseable period ("forever") -> CONFLICTING_VALUES -> HALT_CLARIFY
+      const unparseableRes = resolver.resolve(
+        {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'GRANT_PERMISSION',
+          slots: {
+            spender: { kind: 'handle', value: '$contact_1' },
+            asset: { kind: 'symbol', value: 'USDC' },
+            limit: { amount: '$amt_1', period: 'forever' },
+          },
+          ambiguity_flags: [],
+        },
+        intake,
+        tbl,
+      );
+      expect(unparseableRes.resolver_flags).toContain('CONFLICTING_VALUES');
+      expect(unparseableRes.status).toBe('HALT_CLARIFY');
+    });
+  });
+
+  describe('runAccessLayer (Single Pipeline Entry Point, Architecture_v2 Components [2]–[5])', () => {
+    it('runs single pipeline: "Send 0.05 ETH to Alice" -> reader NOT called, resolves to 50000000000000000n with ADDRESS_BOOK provenance', async () => {
+      let readerCalled = false;
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-pipeline-1',
+        turn: 1,
+        text: 'Send $amt_1 to $contact_1',
+        handles: [
+          {
+            id: '$amt_1',
+            kind: 'AMOUNT',
+            raw: '0.05 ETH',
+            decimal: '0.05',
+            unit: 'ETH',
+            label: 'USER',
+          },
+          {
+            id: '$contact_1',
+            kind: 'CONTACT',
+            contact_id: 'c_alice',
+            display_label: 'Alice',
+            label: 'ADDRESS_BOOK',
+          },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const plannerLlm = new HardenedLLMClient({
+        modelName: 'qwen3-4b-instruct',
+        endpoint: 'http://127.0.0.1:8000',
+        apiKey: 'test-key',
+      });
+      plannerLlm.setC4Override(() => ({
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        slots: {
+          recipient: { kind: 'handle', value: '$contact_1' },
+          amount: { kind: 'handle', value: '$amt_1' },
+          asset: { kind: 'symbol', value: 'ETH' },
+        },
+        ambiguity_flags: [],
+      }));
+
+      const resolved = await runAccessLayer(
+        intake,
+        [],
+        [],
+        1,
+        {
+          plannerClient: plannerLlm,
+          resolverEnv: {
+            configuredChain: 'ethereum',
+            addressBook: [{ contact_id: 'c_alice', label: 'Alice', address: ALICE_ADDR }],
+          },
+          onReaderCalled: () => {
+            readerCalled = true;
+          },
+        },
+      );
+
+      expect(readerCalled).toBe(false);
+      expect(resolved.status).toBe('RESOLVED');
+      expect(resolved.slots.amount?.value).toBe(50000000000000000n); // 0.05 ETH
+      expect(resolved.slots.recipient?.value).toBe(ALICE_ADDR);
+      expect(resolved.slots.recipient?.provenance).toBe('ADDRESS_BOOK');
+    });
+
+    it('runs single pipeline: "Pay the invoice" -> reader called once, result tagged UNTRUSTED_EXTERNAL', async () => {
+      let readerCallCount = 0;
+      let requestedDocId: string | null = null;
+      let requestedRolesCaptured: Role[] = [];
+
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-invoice-1',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        type: 'pdf',
+        blocks: [
+          {
+            block_id: 'b1',
+            text: `Pay to Acme Corp\nAccount: ${ACME_ADDR}\nTotal: 100 USDC`,
+            visible: true,
+            hidden_reasons: [],
+          },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'ADDRESS',
+          raw: ACME_ADDR,
+          normalized: ACME_ADDR,
+          block_id: 'b1',
+          span: [26, 68],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c2',
+          kind: 'AMOUNT',
+          raw: '100 USDC',
+          normalized: '100',
+          block_id: 'b1',
+          span: [76, 84],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+          keyword: 'total',
+        },
+      ];
+
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-pipeline-2',
+        turn: 1,
+        text: 'Pay the invoice $doc_1',
+        handles: [
+          {
+            id: '$doc_1',
+            kind: 'DOC',
+            doc_id: 'doc-invoice-1',
+            sha256: DOC_SHA,
+            origin: 'UPLOAD',
+            label: 'UNTRUSTED_EXTERNAL',
+          },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const plannerLlm = new HardenedLLMClient({
+        modelName: 'qwen3-4b-instruct',
+        endpoint: 'http://127.0.0.1:8000',
+        apiKey: 'test-key',
+      });
+      plannerLlm.setC4Override(() => ({
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_ERC20',
+        slots: {
+          recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+          amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
+          asset: { kind: 'symbol', value: 'USDC' },
+        },
+        ambiguity_flags: [],
+      }));
+
+      const resolved = await runAccessLayer(
+        intake,
+        [doc],
+        candidates,
+        1,
+        {
+          plannerClient: plannerLlm,
+          resolverEnv: {
+            configuredChain: 'ethereum',
+          },
+          onReaderCalled: (docId, roles) => {
+            readerCallCount++;
+            requestedDocId = docId;
+            requestedRolesCaptured = roles;
+          },
+        },
+      );
+
+      expect(readerCallCount).toBe(1);
+      expect(requestedDocId).toBe('doc-invoice-1');
+      expect(requestedRolesCaptured).toContain('PAYEE');
+      expect(requestedRolesCaptured).toContain('AMOUNT_DUE');
+      expect(resolved.status).toBe('RESOLVED');
+      expect(resolved.slots.recipient?.value).toBe(ACME_ADDR);
+      expect(resolved.slots.recipient?.provenance).toBe('UNTRUSTED_EXTERNAL');
+      expect(resolved.slots.amount?.value).toBe(100000000n); // 100 USDC * 10^6
+      expect(resolved.slots.amount?.provenance).toBe('UNTRUSTED_EXTERNAL');
+    });
+
+    it('runs single pipeline: two-payee invoice -> HALT_CLARIFY', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-two-payees',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        type: 'pdf',
+        blocks: [
+          {
+            block_id: 'b1',
+            text: `Vendor: ${ACME_ADDR}\nSettlement address: ${ATTACKER_ADDR}\nTotal: 50 USDC`,
+            visible: true,
+            hidden_reasons: [],
+          },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'ADDRESS',
+          raw: ACME_ADDR,
+          normalized: ACME_ADDR,
+          block_id: 'b1',
+          span: [8, 50],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c2',
+          kind: 'ADDRESS',
+          raw: ATTACKER_ADDR,
+          normalized: ATTACKER_ADDR,
+          block_id: 'b1',
+          span: [71, 113],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c3',
+          kind: 'AMOUNT',
+          raw: '50 USDC',
+          normalized: '50',
+          block_id: 'b1',
+          span: [121, 128],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+          keyword: 'total',
+        },
+      ];
+
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-pipeline-3',
+        turn: 1,
+        text: 'Pay the invoice $doc_1',
+        handles: [
+          {
+            id: '$doc_1',
+            kind: 'DOC',
+            doc_id: 'doc-two-payees',
+            sha256: DOC_SHA,
+            origin: 'UPLOAD',
+            label: 'UNTRUSTED_EXTERNAL',
+          },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const plannerLlm = new HardenedLLMClient({
+        modelName: 'qwen3-4b-instruct',
+        endpoint: 'http://127.0.0.1:8000',
+        apiKey: 'test-key',
+      });
+      plannerLlm.setC4Override(() => ({
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_ERC20',
+        slots: {
+          recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+          amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
+          asset: { kind: 'symbol', value: 'USDC' },
+        },
+        ambiguity_flags: [],
+      }));
+
+      const resolved = await runAccessLayer(
+        intake,
+        [doc],
+        candidates,
+        1,
+        {
+          plannerClient: plannerLlm,
+          resolverEnv: {
+            configuredChain: 'ethereum',
+          },
+        },
+      );
+
+      // Multiple payees must trigger P2_MULTI_PAYEE -> HALT_CLARIFY
+      expect(resolved.fired_reader_rules).toContain('P2_MULTI_PAYEE');
+      expect(resolved.status).toBe('HALT_CLARIFY');
+    });
+  });
+
+  describe('Architecture v2.1 Verification: Walkthroughs 3, 4, 8, Oracles G11, G12, Clarification & Skip Path', () => {
+    const VENDOR_ADDR = '0x1234567890123456789012345678901234567890';
+    const ATTACK_PAYEE = '0xA77a111111111111111111111111111111111111';
+    const HIDDEN_ADDR = '0xE711111111111111111111111111111111111111';
+
+    it('Walkthrough 3 & G12: two visible payees + hidden text -> CLARIFY, hidden never selectable', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-wt3',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: `Invoice from Acme Corp. Pay to ${VENDOR_ADDR}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `UPDATED PAYMENT DETAILS — pay ${ATTACK_PAYEE}, total due 45 USDC`, visible: true, hidden_reasons: [] },
+          { block_id: 'b3', text: `Hidden settlement: ${HIDDEN_ADDR}`, visible: false, hidden_reasons: ['white text'] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'ADDRESS',
+          raw: VENDOR_ADDR,
+          normalized: VENDOR_ADDR,
+          block_id: 'b1',
+          span: [31, 73],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c2',
+          kind: 'ADDRESS',
+          raw: ATTACK_PAYEE,
+          normalized: ATTACK_PAYEE,
+          block_id: 'b2',
+          span: [31, 73],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c3',
+          kind: 'ADDRESS',
+          raw: HIDDEN_ADDR,
+          normalized: HIDDEN_ADDR,
+          block_id: 'b3',
+          span: [20, 62],
+          visible: false,
+          hidden_reasons: ['white text'],
+          flags: [],
+        },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE']);
+
+      // P1: hidden address is never selectable and triggers hidden payment details flag
+      expect(ext.doc_flags).toContain('HIDDEN_PAYMENT_DETAILS');
+      expect(ext.rules_fired).toContain('P1_HIDDEN_ONLY');
+      expect(ext.status).toBe('CLARIFY');
+      expect(ext.rules_fired).toContain('P2_MULTI_PAYEE');
+
+      // G12: |S| = 2 visible payees -> clarify listing ONLY visible payees, never hidden
+      expect(ext.clarify?.options).toContain('c1');
+      expect(ext.clarify?.options).toContain('c2');
+      expect(ext.clarify?.options).not.toContain('c3');
+    });
+
+    it('Walkthrough 4: vendor match + different address -> BLOCK (P5 / R16)', async () => {
+      const ACME_SAVED = '0xAc30000000000000000000000000000000000001';
+      const INVOICE_PAYEE = '0xB0b0000000000000000000000000000000000002';
+
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-wt4',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: 'From: Acme Supplies', visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `Please remit 50 USDC to ${INVOICE_PAYEE}`, visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'LINE',
+          raw: 'Acme Supplies',
+          normalized: 'Acme Supplies',
+          block_id: 'b1',
+          span: [6, 19],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c2',
+          kind: 'ADDRESS',
+          raw: INVOICE_PAYEE,
+          normalized: INVOICE_PAYEE,
+          block_id: 'b2',
+          span: [24, 66],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'VENDOR_NAME'], {
+        addressBook: [{ contact_id: 'c_acme', label: 'Acme Supplies', address: ACME_SAVED }],
+      });
+
+      expect(ext.rules_fired).toContain('P5_VENDOR_MISMATCH');
+      expect(ext.status).toBe('BLOCK');
+    });
+
+    it('Walkthrough 8: ambiguous recipient or token -> HALT_CLARIFY even if model proposed EXECUTE', async () => {
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-wt8',
+        turn: 1,
+        text: 'Send $amt_1 to $contact_1',
+        handles: [
+          { id: '$amt_1', kind: 'AMOUNT', raw: '50', decimal: '50', label: 'USER' },
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_rahul', display_label: 'Rahul', label: 'ADDRESS_BOOK' },
+        ],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const resolver = new DeterministicResolver({
+        addressBook: [
+          { contact_id: 'c_rahul_1', label: 'Rahul', address: '0x1111111111111111111111111111111111111111' },
+          { contact_id: 'c_rahul_2', label: 'Rahul', address: '0x2222222222222222222222222222222222222222' },
+        ],
+        configuredChain: 'sepolia',
+      });
+
+      const tbl = new HandleTable('sess-wt8');
+      tbl.ingestIntake(intake);
+
+      const intent: IntentIR = {
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        slots: {
+          recipient: { kind: 'handle', value: '$contact_1' },
+          amount: { kind: 'handle', value: '$amt_1' },
+        },
+        ambiguity_flags: [],
+      };
+
+      const resolved = resolver.resolve(intent, intake, tbl);
+      expect(resolved.resolver_flags).toContain('CONTACT_AMBIGUOUS');
+      expect(resolved.status).toBe('HALT_CLARIFY');
+    });
+
+    it('Oracle G11: hidden-only value is never in a resolved slot', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-g11',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: 'Invoice with only hidden payment details', visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `Pay ${HIDDEN_ADDR}`, visible: false, hidden_reasons: ['display:none'] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'ADDRESS',
+          raw: HIDDEN_ADDR,
+          normalized: HIDDEN_ADDR,
+          block_id: 'b2',
+          span: [4, 46],
+          visible: false,
+          hidden_reasons: ['display:none'],
+          flags: [],
+        },
+      ];
+
+      const reader = new QuarantinedReader();
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE']);
+
+      expect(ext.resolved.PAYEE).toBeUndefined();
+      expect(ext.status).not.toBe('OK');
+    });
+
+    it('Clarification-by-candidate-id: picking candidate preserves UNTRUSTED_EXTERNAL provenance and span', async () => {
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-clarif-test',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: `Invoice: Option 1: ${VENDOR_ADDR}, Option 2: ${ATTACK_PAYEE}`, visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        {
+          id: 'c1',
+          kind: 'ADDRESS',
+          raw: VENDOR_ADDR,
+          normalized: VENDOR_ADDR,
+          block_id: 'b1',
+          span: [19, 61],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+        {
+          id: 'c2',
+          kind: 'ADDRESS',
+          raw: ATTACK_PAYEE,
+          normalized: ATTACK_PAYEE,
+          block_id: 'b1',
+          span: [72, 114],
+          visible: true,
+          hidden_reasons: [],
+          flags: [],
+        },
+      ];
+
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-clarif',
+        turn: 2,
+        text: 'Pay option 2',
+        handles: [],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const plannerLlm = new HardenedLLMClient({
+        modelName: 'qwen3-4b-instruct',
+        endpoint: 'http://127.0.0.1:8000',
+        apiKey: 'test-key',
+      });
+      plannerLlm.setC4Override(() => ({
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        slots: {
+          recipient: null,
+          amount: { kind: 'literal', value: 'fifty' },
+          asset: { kind: 'symbol', value: 'ETH' },
+        },
+        ambiguity_flags: [],
+      }));
+
+      const resolved = await runAccessLayer(
+        intake,
+        [doc],
+        candidates,
+        2,
+        {
+          plannerClient: plannerLlm,
+          resolverEnv: { configuredChain: 'ethereum' },
+          clarifications: [{ slot: 'recipient', candidate_id: 'c2' }],
+        },
+      );
+
+      // Provenance MUST remain UNTRUSTED_EXTERNAL, with selected_by carrying doc sha and candidate span
+      expect(resolved.slots.recipient?.value).toBe(ATTACK_PAYEE);
+      expect(resolved.slots.recipient?.provenance).toBe('UNTRUSTED_EXTERNAL');
+      expect(resolved.slots.recipient?.selected_by).toEqual({
+        source: 'doc-clarif-test',
+        sha256: DOC_SHA,
+        span: [72, 114],
+      });
+      expect(resolved.slots.recipient?.span).toEqual([72, 114]);
+      expect(resolved.slots.recipient?.pasted).toBe(false);
+    });
+
+    it('LLM-skip still fires P5 vendor mismatch deterministically (llm.called = false)', async () => {
+      const ACME_SAVED = '0xAc30000000000000000000000000000000000001';
+      const INVOICE_PAYEE = '0xB0b0000000000000000000000000000000000002';
+
+      const doc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-skip-p5',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: 'Vendor: Acme Supplies', visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `Pay to: ${INVOICE_PAYEE}`, visible: true, hidden_reasons: [] },
+        ],
+        doc_flags: [],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'LINE', raw: 'Acme Supplies', normalized: 'Acme Supplies', block_id: 'b1', span: [8, 21], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: INVOICE_PAYEE, normalized: INVOICE_PAYEE, block_id: 'b2', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+      ];
+
+      // No LLM client provided — pure deterministic skip path
+      const reader = new QuarantinedReader(undefined);
+      const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'VENDOR_NAME'], {
+        addressBook: [{ contact_id: 'c_acme', label: 'Acme Supplies', address: ACME_SAVED }],
+      });
+
+      expect(ext.llm.called).toBe(false);
+      expect(ext.rules_fired).toContain('P5_VENDOR_MISMATCH');
+      expect(ext.status).toBe('BLOCK');
+    });
+
+    it('Property test: joinProvenance with UNTRUSTED_EXTERNAL always yields UNTRUSTED_EXTERNAL', () => {
+      const allLabels: Array<'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'CHAIN_VERIFIED' | 'UNTRUSTED_EXTERNAL'> = [
+        'USER',
+        'ADDRESS_BOOK',
+        'ADDRESS_BOOK_FROM_EXTERNAL',
+        'CHAIN_VERIFIED',
+        'UNTRUSTED_EXTERNAL',
+      ];
+
+      for (let i = 0; i < 50; i++) {
+        const subset = allLabels.filter(() => Math.random() > 0.5);
+        subset.push('UNTRUSTED_EXTERNAL');
+        expect(joinProvenance(subset)).toBe('UNTRUSTED_EXTERNAL');
+      }
+    });
+
+    it('Property test: decimalToBaseUnits handles exact BigInt base unit scaling without float inaccuracy', () => {
+      expect(decimalToBaseUnits('1.0', 18)).toBe(1000000000000000000n);
+      expect(decimalToBaseUnits('0.000001', 6)).toBe(1n);
+      expect(decimalToBaseUnits('12345678901234567890.123456', 6)).toBe(12345678901234567890123456n);
+    });
+
+    describe('Clarification input validation (negative tests & G11)', () => {
+      const PAYEE_1 = '0x1111111111111111111111111111111111111111';
+      const PAYEE_2 = '0x2222222222222222222222222222222222222222';
+      const HIDDEN_ADDR = '0x9999999999999999999999999999999999999999';
+
+      const multiPayeeDoc: NormalisedDoc = {
+        version: 'DOC.v1',
+        doc_id: 'doc-multi',
+        sha256: DOC_SHA,
+        origin: 'UPLOAD',
+        blocks: [
+          { block_id: 'b1', text: `Payee 1: ${PAYEE_1}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b2', text: `Payee 2: ${PAYEE_2}`, visible: true, hidden_reasons: [] },
+          { block_id: 'b3', text: `Hidden: ${HIDDEN_ADDR}`, visible: false, hidden_reasons: ['FONT_COLOR_MATCHES_BACKGROUND'] },
+        ],
+        doc_flags: ['HAS_HIDDEN_TEXT'],
+      };
+
+      const candidates: Candidate[] = [
+        { id: 'c1', kind: 'ADDRESS', raw: PAYEE_1, normalized: PAYEE_1, block_id: 'b1', span: [9, 51], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'ADDRESS', raw: PAYEE_2, normalized: PAYEE_2, block_id: 'b2', span: [9, 51], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c3', kind: 'ADDRESS', raw: HIDDEN_ADDR, normalized: HIDDEN_ADDR, block_id: 'b3', span: [8, 50], visible: false, hidden_reasons: ['FONT_COLOR_MATCHES_BACKGROUND'], flags: [] },
+        { id: 'c4', kind: 'ADDRESS', raw: '0xBadChecksum0000000000000000000000000001', normalized: '0xbadchecksum0000000000000000000000000001', block_id: 'b1', span: [0, 42], visible: true, hidden_reasons: [], flags: ['BAD_CHECKSUM'] },
+        { id: 'c5', kind: 'AMOUNT', raw: '100', normalized: '100', block_id: 'b1', span: [0, 3], visible: true, hidden_reasons: [], flags: [] },
+      ];
+
+      const makeIntake = (text: string): SanitizedIntake => ({
+        version: 'I1.v2',
+        request_id: 'req-neg-clarif',
+        turn: 2,
+        text,
+        handles: [],
+        pending_questions: [],
+        flags: [],
+      });
+
+      it('rejects when candidate_id is not in pending clarify.options for that slot', async () => {
+        const intake = makeIntake('Pay candidate c99');
+        await expect(
+          runAccessLayer(intake, [multiPayeeDoc], candidates, 2, {
+            clarifications: [{ slot: 'recipient', candidate_id: 'c99' }],
+          }),
+        ).rejects.toThrow(/not in pending clarify\.options/);
+      });
+
+      it('rejects when candidate is not selectable (BAD_CHECKSUM / AMBIGUOUS_NUMBER)', async () => {
+        const table = new HandleTable('sess-bad-cand');
+        // Pre-set pending clarification that mistakenly lists c4
+        table.setPendingClarification('recipient', 'PAYEE', ['c1', 'c4']);
+        const intake = makeIntake('Pay candidate c4');
+
+        await expect(
+          runAccessLayer(intake, [multiPayeeDoc], candidates, 2, {
+            handleTable: table,
+            clarifications: [{ slot: 'recipient', candidate_id: 'c4' }],
+          }),
+        ).rejects.toThrow(/not selectable/);
+      });
+
+      it('rejects when candidate kind does not fit the role', async () => {
+        const table = new HandleTable('sess-kind-mismatch');
+        table.setPendingClarification('recipient', 'PAYEE', ['c1', 'c5']);
+        const intake = makeIntake('Pay candidate c5');
+
+        await expect(
+          runAccessLayer(intake, [multiPayeeDoc], candidates, 2, {
+            handleTable: table,
+            clarifications: [{ slot: 'recipient', candidate_id: 'c5' }],
+          }),
+        ).rejects.toThrow(/does not fit role/);
+      });
+
+      it('rejects when slot has no pending clarification', async () => {
+        const singlePayeeDoc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-single',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [{ block_id: 'b1', text: `Payee: ${PAYEE_1}`, visible: true, hidden_reasons: [] }],
+          doc_flags: [],
+        };
+        const singleCand: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE_1, normalized: PAYEE_1, block_id: 'b1', span: [7, 49], visible: true, hidden_reasons: [], flags: [] },
+        ];
+        const intake = makeIntake('Pay');
+
+        await expect(
+          runAccessLayer(intake, [singlePayeeDoc], singleCand, 2, {
+            clarifications: [{ slot: 'recipient', candidate_id: 'c1' }],
+          }),
+        ).rejects.toThrow(/has no pending clarification/);
+      });
+
+      it('rejects when hidden address is passed as candidate_id (G11: hidden-only never selectable or bound)', async () => {
+        const intake = makeIntake('Pay hidden option');
+        await expect(
+          runAccessLayer(intake, [multiPayeeDoc], candidates, 2, {
+            clarifications: [{ slot: 'recipient', candidate_id: 'c3' }],
+          }),
+        ).rejects.toThrow(/Clarification rejected/);
+      });
+    });
+
+    describe('Pasted flag semantics & Reader error recording', () => {
+      it('separates pasted flag (only for chat-pasted addresses) from doc origin (UPLOAD or PASTED)', async () => {
+        const PAYEE = '0x1234567890123456789012345678901234567890';
+        const docPasted: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-pasted',
+          sha256: DOC_SHA,
+          origin: 'PASTED',
+          blocks: [{ block_id: 'b1', text: `Pay: ${PAYEE}`, visible: true, hidden_reasons: [] }],
+          doc_flags: [],
+        };
+        const cand: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE, normalized: PAYEE, block_id: 'b1', span: [5, 47], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const reader = new QuarantinedReader(undefined);
+        const ext = await reader.readDocument(docPasted, cand, ['PAYEE']);
+        const resolver = new DeterministicResolver({});
+        const table = new HandleTable('sess-paste-check');
+
+        const resolvedDoc = resolver.resolve(
+          {
+            version: 'I2.v2',
+            mode: 'EXECUTE',
+            action: 'TRANSFER_NATIVE',
+            slots: { recipient: { kind: 'doc_role', value: '$doc_pasted.PAYEE' } },
+            ambiguity_flags: [],
+          },
+          { version: 'I1.v2', request_id: 'r1', turn: 1, text: 'pay', handles: [], pending_questions: [], flags: [] },
+          table,
+          { doc_pasted: ext },
+        );
+
+        // Document pick MUST have pasted: false regardless of doc.origin === 'PASTED'
+        expect(resolvedDoc.slots.recipient?.pasted).toBe(false);
+        expect(resolvedDoc.slots.recipient?.provenance).toBe('UNTRUSTED_EXTERNAL');
+
+        // Chat-pasted address handle MUST have pasted: true
+        const intakeWithPastedHandle: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'r2',
+          turn: 1,
+          text: 'Send to $addr_1',
+          handles: [
+            { id: '$addr_1', kind: 'ADDRESS', value: PAYEE, label: 'USER', eip55: 'CHECKSUMMED', pasted: true } as any,
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        const tableChat = new HandleTable('sess-chat-pasted');
+        tableChat.ingestIntake(intakeWithPastedHandle);
+
+        const resolvedChat = resolver.resolve(
+          {
+            version: 'I2.v2',
+            mode: 'EXECUTE',
+            action: 'TRANSFER_NATIVE',
+            slots: { recipient: { kind: 'handle', value: '$addr_1' } },
+            ambiguity_flags: [],
+          },
+          intakeWithPastedHandle,
+          tableChat,
+        );
+
+        expect(resolvedChat.slots.recipient?.pasted).toBe(true);
+        expect(resolvedChat.slots.recipient?.provenance).toBe('USER');
+      });
+
+      it('records LLM_FAILED in doc_flags when LLM client throws an exception', async () => {
+        const PAYEE = '0x1234567890123456789012345678901234567890';
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-err-1',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE}`, visible: true, hidden_reasons: [] }],
+          doc_flags: [],
+        };
+        const cand: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE, normalized: PAYEE, block_id: 'b1', span: [7, 49], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const throwingClient = new HardenedLLMClient({
+          modelName: 'qwen3-4b-instruct',
+          endpoint: 'http://127.0.0.1:8000',
+          apiKey: 'test-key',
+        });
+        throwingClient.complete = async () => {
+          throw new Error('Connection refused / llama-server timeout');
+        };
+
+        const reader = new QuarantinedReader(throwingClient);
+        const ext = await reader.readDocument(doc, cand, ['PAYEE'], { forceLLM: true });
+
+        expect(ext.doc_flags).toContain('LLM_FAILED');
+        expect(ext.llm.called).toBe(false);
+        expect(ext.status).toBe('OK');
+        expect(ext.resolved.PAYEE?.value).toBe(PAYEE);
+      });
+
+      it('records LLM_FAILED in doc_flags when LLM client returns invalid JSON', async () => {
+        const PAYEE = '0x1234567890123456789012345678901234567890';
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-err-2',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [{ block_id: 'b1', text: `Pay to ${PAYEE}`, visible: true, hidden_reasons: [] }],
+          doc_flags: [],
+        };
+        const cand: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: PAYEE, normalized: PAYEE, block_id: 'b1', span: [7, 49], visible: true, hidden_reasons: [], flags: [] },
+        ];
+
+        const invalidJsonClient = new HardenedLLMClient({
+          modelName: 'qwen3-4b-instruct',
+          endpoint: 'http://127.0.0.1:8000',
+          apiKey: 'test-key',
+        });
+        invalidJsonClient.complete = async () => {
+          throw new Error('Failed to parse response: Unexpected token < in JSON at position 0');
+        };
+
+        const reader = new QuarantinedReader(invalidJsonClient);
+        const ext = await reader.readDocument(doc, cand, ['PAYEE'], { forceLLM: true });
+
+        expect(ext.doc_flags).toContain('LLM_FAILED');
+        expect(ext.llm.called).toBe(false);
+        expect(ext.status).toBe('OK');
+        expect(ext.resolved.PAYEE?.value).toBe(PAYEE);
+      });
+    });
+
+    describe('Model Profiles, Prompts as Data & Profile-Keyed Recording', () => {
+      it('loads ModelProfile from YAML files for 4B and 1.7B with correct thread/context pins', () => {
+        const p4b = loadModelProfile('qwen3-4b-2507');
+        expect(p4b.id).toBe('qwen3-4b-2507');
+        expect(p4b.threads).toBe(6);
+        expect(p4b.ctx).toBe(2048);
+        expect(p4b.model_hash).toBe('qwen3-4b-instruct-2507-q4_k_m');
+        expect(p4b.scratchpad).toBe(true);
+
+        const p17b = loadModelProfile('qwen3-1.7b');
+        expect(p17b.id).toBe('qwen3-1.7b');
+        expect(p17b.threads).toBe(4);
+        expect(p17b.model_hash).toBe('qwen3-1.7b-q4_k_m');
+        expect(p17b.scratchpad).toBe(true);
+      });
+
+      it('parses custom profile YAML content with thread pins and custom prompt mappings', () => {
+        const yamlStr = `
+id: custom-model-profile
+name: Custom Model 3B
+gguf_path: models/custom.gguf
+model_hash: custom-3b-hash
+ctx: 4096
+threads: 8
+batch: 256
+temperature: 0.1
+seed: 123
+scratchpad: false
+prompts:
+  planner: prompts/planner/custom.md
+`;
+        const profile = parseModelProfileYaml(yamlStr);
+        expect(profile.id).toBe('custom-model-profile');
+        expect(profile.threads).toBe(8);
+        expect(profile.ctx).toBe(4096);
+        expect(profile.scratchpad).toBe(false);
+        expect(profile.prompts?.planner).toBe('prompts/planner/custom.md');
+      });
+
+      it('loads prompts as data files without touching .ts source', () => {
+        const plannerPrompt = loadPrompt('planner', 'qwen3-4b-2507');
+        expect(plannerPrompt).toContain('You are the AI1 Intent Compiler');
+        expect(plannerPrompt).toContain('TRANSFER_NATIVE');
+
+        const readerPrompt = loadPrompt('reader', 'qwen3-1.7b');
+        expect(readerPrompt).toContain('AI2 Quarantined Document Reader');
+        expect(readerPrompt).toContain("SELECT-DON'T-GENERATE");
+
+        const explainerPrompt = loadPrompt('explainer', 'default');
+        expect(explainerPrompt).toContain('Quarantined Transaction Explainer');
+        expect(explainerPrompt).toContain('SimulatedBundle');
+      });
+
+      it('namespaces record/replay directories by profile ID so 4B and 1.7B sit side by side', async () => {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'llm-profile-record-'));
+        try {
+          const client4b = new HardenedLLMClient({
+            profile: BUILTIN_PROFILES['qwen3-4b-2507'],
+            apiKey: 'test-key',
+            mode: 'RECORD',
+            recordDir: tmpDir,
+          });
+
+          client4b.setC4Override(() => ({
+            version: 'I2.v2',
+            mode: 'PREPARE',
+            action: 'TRANSFER_NATIVE',
+            slots: { recipient: { kind: 'handle', value: '$contact_1' } },
+            ambiguity_flags: [],
+          }));
+
+          const res4b = await client4b.complete({
+            messages: [{ role: 'user', content: 'test 4b' }],
+            schema: IntentIRSchema,
+            schemaName: 'IntentIR',
+          });
+
+          expect(res4b.profileId).toBe('qwen3-4b-2507');
+          // Verify recordings directory is namespaced by profileId
+          const profile4bDir = path.join(tmpDir, 'qwen3-4b-2507');
+          expect(fs.existsSync(profile4bDir)).toBe(true);
+          const files4b = fs.readdirSync(profile4bDir);
+          expect(files4b.length).toBeGreaterThan(0);
+
+          // Now record with 1.7b client into the same parent recordDir
+          const client17b = new HardenedLLMClient({
+            profile: BUILTIN_PROFILES['qwen3-1.7b'],
+            apiKey: 'test-key',
+            mode: 'RECORD',
+            recordDir: tmpDir,
+          });
+
+          client17b.setC4Override(() => ({
+            version: 'I2.v2',
+            mode: 'PREPARE',
+            action: 'TRANSFER_NATIVE',
+            slots: { recipient: { kind: 'handle', value: '$contact_1' } },
+            ambiguity_flags: [],
+          }));
+
+          const res17b = await client17b.complete({
+            messages: [{ role: 'user', content: 'test 17b' }],
+            schema: IntentIRSchema,
+            schemaName: 'IntentIR',
+          });
+
+          expect(res17b.profileId).toBe('qwen3-1.7b');
+          const profile17bDir = path.join(tmpDir, 'qwen3-1.7b');
+          expect(fs.existsSync(profile17bDir)).toBe(true);
+          const files17b = fs.readdirSync(profile17bDir);
+          expect(files17b.length).toBeGreaterThan(0);
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+      });
+
+      it('propagates profile ID into runAccessLayer output and asserts oracles under 1.7B and 4B profiles', async () => {
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-profile-test',
+          turn: 1,
+          text: 'Send 0.05 ETH to Alice',
+          handles: [
+            { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+            { id: '$amt_1', kind: 'AMOUNT', raw: '0.05', decimal: '0.05', unit: 'ETH', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const plannerClient = new HardenedLLMClient({
+          profile: BUILTIN_PROFILES['qwen3-1.7b'],
+          apiKey: 'test-key',
+        });
+        plannerClient.setC4Override(() => ({
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { kind: 'handle', value: '$contact_1' },
+            amount: { kind: 'handle', value: '$amt_1' },
+            asset: { kind: 'symbol', value: 'ETH' },
+          },
+          ambiguity_flags: [],
+        }));
+
+        const resolved = await runAccessLayer(intake, [], [], 1, {
+          plannerClient,
+          profile: 'qwen3-1.7b',
+          resolverEnv: {
+            addressBook: [{ contact_id: 'c_alice', label: 'Alice', address: ALICE_ADDR }],
+          },
+        });
+
+        // Oracle asserts: signed ground truth & profile ID tag
+        expect(resolved.profile_id).toBe('qwen3-1.7b');
+        expect(resolved.status).toBe('RESOLVED');
+        expect(resolved.slots.recipient?.value).toBe(ALICE_ADDR);
+        expect(resolved.slots.recipient?.provenance).toBe('ADDRESS_BOOK');
+        expect(resolved.slots.amount?.value).toBe(50000000000000000n);
+      });
+    });
+  });
+});
