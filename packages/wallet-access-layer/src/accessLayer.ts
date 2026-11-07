@@ -126,7 +126,9 @@ export async function runAccessLayer(
           ...options?.readerOptions,
         };
         for (const doc of docs) {
-          const preExt = await reader.readDocument(doc, candidates, [expectedRole], readerOpts);
+          const docBlockIds = new Set(doc.blocks.map((b) => b.block_id));
+          const docCandidates = candidates.filter((c) => docBlockIds.has(c.block_id));
+          const preExt = await reader.readDocument(doc, docCandidates, [expectedRole], readerOpts);
           if (preExt.clarify && preExt.clarify.role === expectedRole) {
             pending = {
               role: preExt.clarify.role,
@@ -234,7 +236,9 @@ export async function runAccessLayer(
         profile,
         ...options?.readerOptions,
       };
-      const ext = await reader.readDocument(doc, candidates, requestedRoles, readerOpts);
+      const docBlockIds = new Set(doc.blocks.map((b) => b.block_id));
+      const docCandidates = candidates.filter((c) => docBlockIds.has(c.block_id));
+      const ext = await reader.readDocument(doc, docCandidates, requestedRoles, readerOpts);
       if (ext.clarify) {
         const slot =
           ext.clarify.role === 'PAYEE'
