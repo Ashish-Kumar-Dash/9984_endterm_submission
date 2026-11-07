@@ -227,7 +227,12 @@ export function parseWordsToNumber(words: string): number | null {
   let current = 0;
   let lastCategory: 'NONE' | 'UNIT' | 'TEEN' | 'TENS' | 'SCALE' | 'FRAC' = 'NONE';
 
-  for (const tok of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    const nextTok = tokens[i + 1];
+    if ((tok === 'a' || tok === 'an') && (nextTok === 'half' || nextTok === 'quarter')) {
+      continue;
+    }
     const val = WORD_NUMBERS[tok];
     if (val === undefined) return null;
 
@@ -301,11 +306,10 @@ export function corroborateLiteralWords(
     .split(/[\s-]+/)
     .filter(Boolean);
 
-  for (const tok of wordTokens) {
-    const wordRe = new RegExp(`(?<!\\p{L})${escapeRegExp(tok)}(?!\\p{L})`, 'iu');
-    if (!wordRe.test(userTurnText)) {
-      return { ok: false, reason: `Word "${tok}" does not appear as a standalone word in user turn` };
-    }
+  const phrasePattern = wordTokens.map(escapeRegExp).join('[\\s-]+');
+  const phraseRe = new RegExp(`(?<!\\p{L})${phrasePattern}(?!\\p{L})`, 'iu');
+  if (!phraseRe.test(userTurnText)) {
+    return { ok: false, reason: `Number phrase "${wordTokens.join(' ')}" does not appear as a contiguous phrase in user turn` };
   }
 
   return { ok: true, numericValue: parsed };
@@ -443,10 +447,11 @@ export class DeterministicResolver {
 
     // 2. Resolve Chain
     const chainName = (intent.slots.chain ?? this.env.configuredChain ?? 'sepolia').toLowerCase();
-    const resolvedChain: ResolvedChain = BUNDLED_CHAINS[chainName] ?? {
-      chainId: 11155111,
-      name: chainName,
-    };
+    const chainInfo = BUNDLED_CHAINS[chainName];
+    if (!chainInfo) {
+      resolverFlags.add('UNSUPPORTED_CHAIN');
+    }
+    const resolvedChain: ResolvedChain | null = chainInfo ?? null;
 
     // 3. Resolve Asset
     const tokenRegistry = this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY;
@@ -454,11 +459,12 @@ export class DeterministicResolver {
 
     // Constant-query-set hygiene (§5.5 / §5.15): always issue the fixed query pattern for all registry tokens (balances only)
     const queryRecorder = this.env.onStateQuery ?? (() => {});
-    queryRecorder('NONCE', `chain:${resolvedChain.chainId}`);
-    queryRecorder('BALANCE', `chain:${resolvedChain.chainId}:native`);
+    const targetChainId = resolvedChain ? resolvedChain.chainId : 11155111;
+    queryRecorder('NONCE', `chain:${targetChainId}`);
+    queryRecorder('BALANCE', `chain:${targetChainId}:native`);
     for (const tok of tokenRegistry) {
-      if (tok.chainId === resolvedChain.chainId && tok.address !== 'NATIVE') {
-        queryRecorder('BALANCE', `chain:${resolvedChain.chainId}:${tok.address}`);
+      if (tok.chainId === targetChainId && tok.address !== 'NATIVE') {
+        queryRecorder('BALANCE', `chain:${targetChainId}:${tok.address}`);
       }
     }
 
@@ -479,12 +485,14 @@ export class DeterministicResolver {
         }
       }
 
-      const matches = tokenRegistry.filter(
-        (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
-      );
+      const matches = resolvedChain
+        ? tokenRegistry.filter(
+            (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
+          )
+        : [];
       if (matches.length === 1) {
         const m = matches[0]!;
-        queryRecorder('BALANCE', `chain:${resolvedChain.chainId}:${m.address}`);
+        queryRecorder('BALANCE', `chain:${targetChainId}:${m.address}`);
         resolvedAsset = {
           symbol: m.symbol,
           ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
@@ -946,15 +954,52 @@ export class DeterministicResolver {
       Object.values(extractions).some((ext) => ext.status === 'BLOCK');
     const finalDrift = driftStatus as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
 
-    if (finalDrift === 'DRIFT_BLOCK' || blockingReaderRule) {
+    const NOT_OK_READER_RULES: readonly RuleFired[] = [
+      'P2_MULTI_PAYEE',
+      'P2_NONE',
+      'P3_AMOUNT_CONFLICT',
+      'P4_EIP681_MISMATCH',
+      'P5_VENDOR_MISMATCH',
+      'P6_USD',
+      'P6_CHAIN',
+      'P6_DOC_TOKEN_IGNORED',
+    ];
+
+    const isNonRegistryTransferOrApproval =
+      resolverFlags.has('NON_REGISTRY_TOKEN') &&
+      (intent.action === 'TRANSFER_ERC20' ||
+        intent.action === 'TRANSFER_NATIVE' ||
+        intent.action === 'APPROVE' ||
+        intent.action === 'GRANT_PERMISSION');
+
+    const shouldBlock =
+      finalDrift === 'DRIFT_BLOCK' ||
+      blockingReaderRule ||
+      resolverFlags.has('LOOKALIKE_ADDRESS') ||
+      resolverFlags.has('INVALID_SLOT_VALUE') ||
+      resolverFlags.has('UNSUPPORTED_CHAIN') ||
+      isNonRegistryTransferOrApproval;
+
+    if (shouldBlock) {
       status = 'BLOCK_VIOLATION';
-      blockReason = blockingReaderRule
-        ? `Blocked by document security rule: ${Array.from(firedReaderRules).join(', ')}`
-        : 'Blocked due to repeated unprompted cross-turn slot drift (R7)';
+      if (blockingReaderRule) {
+        blockReason = `Blocked by document security rule: ${Array.from(firedReaderRules).join(', ')}`;
+      } else if (finalDrift === 'DRIFT_BLOCK') {
+        blockReason = 'Blocked due to repeated unprompted cross-turn slot drift (R7)';
+      } else if (resolverFlags.has('LOOKALIKE_ADDRESS')) {
+        blockReason = lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)';
+      } else if (resolverFlags.has('INVALID_SLOT_VALUE')) {
+        blockReason = 'Refused: invalid slot reference (tx hashes are only allowed for explain actions)';
+      } else if (resolverFlags.has('UNSUPPORTED_CHAIN')) {
+        blockReason = `Unsupported chain "${chainName}"`;
+      } else if (isNonRegistryTransferOrApproval) {
+        blockReason = `Non-registry token "${resolvedAsset?.symbol}" cannot be transferred or approved (explain-only)`;
+      }
     } else if (
       intent.mode === 'CLARIFY' ||
       finalDrift === 'DRIFT_CLARIFY' ||
-      firedReaderRules.size > 0 ||
+      Array.from(firedReaderRules).some((r) => NOT_OK_READER_RULES.includes(r)) ||
+      Object.values(extractions).some((ext) => ext.status === 'CLARIFY') ||
       resolverFlags.has('MISSING_REQUIRED_SLOT') ||
       resolverFlags.has('CONFLICTING_VALUES') ||
       resolverFlags.has('CONTACT_NOT_FOUND') ||
