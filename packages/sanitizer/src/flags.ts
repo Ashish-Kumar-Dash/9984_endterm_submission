@@ -46,12 +46,28 @@ export function isMixedScript(token: string): boolean {
 
 const NUMERIC_ISH = /[\p{Nd}\p{No}\u2044]/u;
 
+/** Words after which the next token names a recipient, token or value. */
+const VALUE_LEAD = /^(?:to|pay|send|from|for|at|recipient|payee|contact|token|in|of|swap|approve|spender)[:,]?$/i;
+
+/**
+ * MIXED_SCRIPT is raised only where a look-alike can change a value (audit: a stray mixed-script word in a memo
+ * should not flag the whole request): identifier-like tokens (dots, @, digits, underscores, $), names and
+ * tickers (capitalised), tokens after a number, and tokens after "to", "pay", "send", "from", "token"...
+ */
+function inValueContext(token: string, prev: string | undefined): boolean {
+  if (/[.@_$\d]/u.test(token)) return true;
+  if (/^\p{Lu}/u.test(token)) return true;
+  if (prev !== undefined && (/\d$/.test(prev) || VALUE_LEAD.test(prev))) return true;
+  return false;
+}
+
 /** Flags for one piece of (already normalised) text. */
 export function valueFlags(text: string): Set<IntakeFlag> {
   const flags = new Set<IntakeFlag>();
-  for (const token of text.split(/\s+/u)) {
+  const tokens = text.split(/\s+/u);
+  for (const [i, token] of tokens.entries()) {
     if (!token) continue;
-    if (isMixedScript(token)) flags.add('MIXED_SCRIPT');
+    if (isMixedScript(token) && inValueContext(token, tokens[i - 1])) flags.add('MIXED_SCRIPT');
     if (!NUMERIC_ISH.test(token)) continue;
     for (const ch of token) {
       if (/\p{Nd}/u.test(ch) && !/[0-9]/.test(ch)) flags.add('NON_ASCII_DIGIT');

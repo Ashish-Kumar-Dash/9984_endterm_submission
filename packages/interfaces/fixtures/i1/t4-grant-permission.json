@@ -5,7 +5,7 @@
   "text": "Allow up to $amt_1/day to $addr_1 for $amt_2",
   "handles": [
     { "id": "$amt_1", "kind": "AMOUNT", "raw": "10 USDC", "decimal": "10", "unit": "USDC", "label": "USER" },
-    { "id": "$addr_1", "kind": "ADDRESS", "value": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "eip55": "CHECKSUMMED", "label": "USER" },
+    { "id": "$addr_1", "kind": "ADDRESS", "value": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "eip55": "CHECKSUMMED", "pasted": false, "label": "USER" },
     { "id": "$amt_2", "kind": "AMOUNT", "raw": "30 days", "decimal": "30", "unit": "DAYS", "label": "USER" }
   ],
   "pending_questions": [],

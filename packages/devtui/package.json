@@ -1,0 +1,20 @@
+{
+  "name": "@acl/devtui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Throwaway terminal UI for poking at the pipeline by hand. Not the product UI [U].",
+  "type": "module",
+  "bin": {
+    "acl-devtui": "./src/main.ts"
+  },
+  "exports": {
+    ".": "./src/session.ts"
+  },
+  "dependencies": {
+    "@acl/candidates": "workspace:*",
+    "@acl/docnorm": "workspace:*",
+    "@acl/interfaces": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "viem": "^2.57.16"
+  }
+}

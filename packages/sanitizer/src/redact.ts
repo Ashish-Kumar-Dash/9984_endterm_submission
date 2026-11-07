@@ -6,7 +6,8 @@
 import type { BlockKind } from '@acl/interfaces';
 import { detectBip39 } from './secrets/bip39.ts';
 import { BLOCK_PRIORITY } from './secrets/types.ts';
-import { deriveAddress, HEX32_RE } from './secrets/hex32.ts';
+import { detectEncoded } from './secrets/encoded.ts';
+import { deriveAddress, findHex32, findPartialHex } from './secrets/hex32.ts';
 import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy } from './unicode.ts';
@@ -24,7 +25,9 @@ export function redactForLog(text: string, opts: RedactOptions = {}): string {
   const reps: Replacement[] = [];
   for (const f of detectExtendedKeys(work)) reps.push({ start: f.start, end: f.end, text: f.kind === 'XPRV' ? '[REDACTED:xprv]' : '[REDACTED:xpub]' });
   for (const f of detectBip39(work).findings) reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39]' });
-  for (const m of work.matchAll(HEX32_RE)) reps.push({ start: m.index, end: m.index + m[0].length, text: '[REDACTED:hex32]' });
+  for (const m of findHex32(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex32]' });
+  for (const m of findPartialHex(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex]' });
+  for (const f of detectEncoded(work)) reps.push({ start: f.start, end: f.end, text: '[REDACTED:encoded]' });
   return applyReplacements(work, reps);
 }
 
@@ -51,10 +54,11 @@ export function secretKinds(text: string, opts: RedactOptions = {}): BlockKind[]
   if (detectExtendedKeys(work).some((f) => f.kind === 'XPRV')) kinds.add('XPRV');
   if (detectBip39(work).findings.some((f) => f.action === 'BLOCK')) kinds.add('BIP39');
   const known = new Set([...(opts.knownAddresses ?? [])].map((a) => a.toLowerCase()));
-  for (const m of work.matchAll(HEX32_RE)) {
-    const derived = deriveAddress(m[1]!);
+  for (const m of findHex32(work)) {
+    const derived = deriveAddress(m.hex);
     if (derived !== null && known.has(derived)) kinds.add('PRIVATE_KEY');
   }
+  for (const f of detectEncoded(work, { bare32: false })) if (f.action === 'BLOCK') kinds.add(f.kind);
   return BLOCK_PRIORITY.filter((k) => kinds.has(k));
 }
 

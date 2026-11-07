@@ -21,18 +21,18 @@ describe('normaliseWorkingCopy', () => {
 
   it('skeleton ignores case, spacing, punctuation and compatibility forms', () => {
     expect(skeleton('0xAB CD-ef')).toBe(skeleton('0xabcdef'));
-    expect(skeleton('ＡＢＣ')).toBe('abc');
+    expect(skeleton('\uFF21\uFF22\uFF23')).toBe('abc');
   });
 });
 
 describe('valueFlags', () => {
   it.each([
-    ['send １０ USDC', 'NON_ASCII_DIGIT'],
+    ['send \uFF11\uFF10 USDC', 'NON_ASCII_DIGIT'],
     ['send ١٠ USDC', 'NON_ASCII_DIGIT'],
     ['send 10² wei', 'SUPERSCRIPT_OR_FRACTION'],
     ['send ½ ETH', 'SUPERSCRIPT_OR_FRACTION'],
-    ['send 1․5 ETH', 'LOOKALIKE_PUNCTUATION'],
-    ['send 5 to Аlice', 'MIXED_SCRIPT'],
+    ['send 1\u20245 ETH', 'LOOKALIKE_PUNCTUATION'],
+    ['send 5 to \u0410lice', 'MIXED_SCRIPT'],
   ] as const)('%s -> %s', (text, flag) => {
     expect(valueFlags(text)).toContain(flag);
   });

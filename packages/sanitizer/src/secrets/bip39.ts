@@ -23,6 +23,7 @@ import { wordlist as portuguese } from '@scure/bip39/wordlists/portuguese.js';
 import { wordlist as simplifiedChinese } from '@scure/bip39/wordlists/simplified-chinese.js';
 import { wordlist as spanish } from '@scure/bip39/wordlists/spanish.js';
 import { wordlist as traditionalChinese } from '@scure/bip39/wordlists/traditional-chinese.js';
+import { foldConfusables } from '../unicode.ts';
 import type { Finding } from './types.ts';
 
 export const BIP39_THRESHOLDS = {
@@ -30,10 +31,18 @@ export const BIP39_THRESHOLDS = {
   lengths: [24, 21, 18, 15, 12] as const,
   /** Minimum list-word run that gets redacted as a partial phrase. */
   partialMin: 8,
-  /** Non-list tokens tolerated inside one run. */
+  /** Non-list tokens tolerated in a run: in total for irregular filler, or per gap for a repeated scaffold. */
   maxNoise: 2,
+  /** Share of a turn's tokens its last run must hold for that run to carry into the next turn. */
+  carryDensity: 1 / 3,
+  /** Chatter tokens allowed where the previous turn's words end and this turn's begin ("hey, quick q: ..."). */
+  boundaryNoise: 6,
+  /** A run this long is a dump, not a message: blocked without searching checksum windows (bounded cost). */
+  maxRunScan: 64,
   /** Trailing list words remembered across turns (one short of the longest phrase). */
   carryMax: 23,
+  /** Turns without any word of a list that keep that list's carry alive (chatter between pieces). */
+  carryIdleTurns: 3,
 };
 
 interface WordList {
@@ -44,9 +53,15 @@ interface WordList {
   index: Map<string, string>;
 }
 
+const LEET_BACK: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
+
 function keyFor(token: string, latin: boolean): string {
-  const t = token.normalize('NFKD').toLowerCase();
-  return latin ? t.replace(/\p{M}/gu, '') : t;
+  if (!latin) return token.normalize('NFKD').toLowerCase();
+  // Latin lists: fold look-alikes first (a Cyrillic "a" in "abandon" is still "abandon"), then NFKD
+  // (fullwidth and mathematical letters fold to ASCII), drop accents, and undo leetspeak inside a word
+  // that mixes letters and digits ("4b4nd0n"); a pure number is never touched.
+  const k = foldConfusables(token).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
+  return /\p{L}/u.test(k) && /\d/.test(k) ? k.replace(/\d/g, (d) => LEET_BACK[d] ?? d) : k;
 }
 
 function makeList(name: string, words: string[], latin: boolean): WordList {
@@ -80,25 +95,20 @@ interface Tok {
   han?: boolean;
 }
 
-const TOKEN_RE = /[^\s,;\u3001\uFF0C\uFF1B|]+/gu;
-const NUMBERING = /^#?\d{1,2}$/;
-const GLUED_NUMBERING = /^#?\d{1,2}[.):-](\p{L}.*)$/u;
+/** A token is a run of letters, marks and digits; every other character separates words. Phrases joined with
+ *  "-", ".", "/", "_", "+", ":" or written as a JSON array split exactly like space-separated ones, and list
+ *  numbering ("1.", "#3", "4)") falls away as its own digit token. */
+const TOKEN_RE = /[\p{L}\p{M}\p{N}]+/gu;
+/** List numbering in any script's digits (fullwidth "\uFF11." numbers a list as well as "1."). */
+const NUMBERING = /^\p{Nd}{1,2}$/u;
 const HAN_ONLY = /^\p{Script=Han}+$/u;
 
 export function tokenize(text: string): Tok[] {
   const out: Tok[] = [];
   for (const m of text.matchAll(TOKEN_RE)) {
-    const raw = m[0];
-    const lead = /^[\p{P}\p{S}]*/u.exec(raw)![0].length;
-    const trail = /[\p{P}\p{S}]*$/u.exec(raw.slice(lead))![0].length;
-    let core = raw.slice(lead, raw.length - trail);
-    let start = m.index + lead;
-    if (!core || NUMBERING.test(core)) continue;
-    const glued = GLUED_NUMBERING.exec(core);
-    if (glued) {
-      start += core.length - glued[1]!.length;
-      core = glued[1]!;
-    }
+    const core = m[0];
+    const start = m.index;
+    if (NUMBERING.test(core)) continue;
     const chars = [...core];
     if (HAN_ONLY.test(core) && (BIP39_THRESHOLDS.lengths as readonly number[]).includes(chars.length)) {
       let pos = start;
@@ -115,30 +125,60 @@ export function tokenize(text: string): Tok[] {
 
 interface Run {
   items: { word: string; tok: Tok }[];
+  /** Non-list tokens seen inside the run, in total. */
   noise: number;
+  /** The one repeated filler between words ("is" in "word 1 is abandon, word 2 is ..."), once seen. */
+  scaffold?: string;
+  /** Every non-empty gap so far equals the scaffold. */
+  regular: boolean;
 }
 
+/**
+ * Runs of list words. A gap between two list words is accepted if
+ *  - the run's total filler stays within maxNoise (a phrase with a stray word or two), or
+ *  - every non-empty gap is the same short filler, a scaffold ("word 1 is abandon, word 2 is ability",
+ *    "abandon and then ability and then ...").
+ * Prose uses varied filler ("the budget, check the balance and confirm"), so it breaks into short runs.
+ * (attackgen: labelled and separator-joined phrases used to hide whole seeds.)
+ */
 function findRuns(toks: readonly Tok[], list: WordList): Run[] {
   const runs: Run[] = [];
   let cur: Run | null = null;
-  let pending = 0;
+  let pending: string[] = [];
   for (const tok of toks) {
     const word = list.index.get(keyFor(tok.text, list.latin));
     if (word !== undefined) {
-      if (cur && cur.noise + pending <= BIP39_THRESHOLDS.maxNoise) {
-        cur.noise += pending;
+      const gap = pending.join(' ');
+      let ok = false;
+      if (cur && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0 && pending.length <= BIP39_THRESHOLDS.boundaryNoise) {
+        // The gap where the previous turn ends and this one begins ("hey, <words>", "<words> thx") is chatter
+        // around a piece of the phrase: it does not count toward the run's filler (attackgen: wrapped shards).
         cur.items.push({ word, tok });
-      } else {
-        if (cur) runs.push(cur);
-        cur = { items: [{ word, tok }], noise: 0 };
+        ok = true;
+      } else if (cur) {
+        const scaffoldOk = cur.regular && pending.length <= BIP39_THRESHOLDS.maxNoise && (gap === '' || cur.scaffold === undefined || cur.scaffold === gap);
+        ok = cur.noise + pending.length <= BIP39_THRESHOLDS.maxNoise || scaffoldOk;
+        if (ok) {
+          cur.noise += pending.length;
+          if (gap !== '') {
+            if (cur.scaffold === undefined) cur.scaffold = gap;
+            else if (cur.scaffold !== gap) cur.regular = false;
+          }
+          cur.items.push({ word, tok });
+        }
       }
-      pending = 0;
+      if (!ok) {
+        if (cur) runs.push(cur);
+        cur = { items: [{ word, tok }], noise: 0, regular: true };
+      }
+      pending = [];
     } else if (cur) {
-      pending++;
-      if (cur.noise + pending > BIP39_THRESHOLDS.maxNoise) {
+      pending.push(keyFor(tok.text, list.latin));
+      const atBoundary = cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
+      if (pending.length > (atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
         runs.push(cur);
         cur = null;
-        pending = 0;
+        pending = [];
       }
     }
   }
@@ -153,22 +193,43 @@ function currentSpan(items: Run['items']): { start: number; end: number } | null
   return { start: cur[0]!.tok.start, end: cur[cur.length - 1]!.tok.end };
 }
 
-function trailingCarry(toks: readonly Tok[], list: WordList): string[] {
-  const words: string[] = [];
-  let noise = 0;
-  for (let i = toks.length - 1; i >= 0 && words.length < BIP39_THRESHOLDS.carryMax; i--) {
-    const t = toks[i]!;
-    if (list.index.has(keyFor(t.text, list.latin))) words.unshift(t.text);
-    else if (++noise > BIP39_THRESHOLDS.maxNoise) break;
-  }
-  return words;
+/**
+ * The words to carry into the next turn: the last run (carried words included, so a phrase sent in many
+ * pieces keeps growing), if at most boundaryNoise chatter tokens follow it ("... thx thx"). Using the run
+ * itself means the carry follows the same scaffold and boundary rules as detection (attackgen: a carry
+ * rebuilt with a stricter rule dropped earlier pieces after "quick q: quick q: ...").
+ */
+function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
+  const last = runs.at(-1);
+  if (!last) return [];
+  const lastTok = last.items.at(-1)!.tok;
+  const after = lastTok.start < 0 ? toks.length : toks.filter((t) => t.start > lastTok.start).length;
+  if (after > BIP39_THRESHOLDS.boundaryNoise) return [];
+  // Only a turn that is mostly phrase words carries ("hey, w1 w2 w3 thx" is 3 of 5 tokens). Prose ending in
+  // a few list words ("... my old one is broken") does not, so ordinary messages never chain into a
+  // "partial seed" across turns (attackgen benign-conversation test).
+  // A run that already extends a carried one keeps going whatever its density: the continuity was set by an
+  // earlier dense turn ("quick q: nieto thx" continuing a phrase).
+  const own = last.items.filter((i) => i.tok.start >= 0).length;
+  const extendsCarry = last.items.some((i) => i.tok.start < 0);
+  if (!extendsCarry && toks.length > 0 && own / toks.length < BIP39_THRESHOLDS.carryDensity) return [];
+  return last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
 }
+
+/** Carry key marking that the carried words belong to a phrase that was already blocked. */
+export const BLOCKED_TAIL = '#blocked';
+/** Carry key prefix holding how many turns in a row a list's carry was kept without new words. */
+const AGE_PREFIX = '#age:';
 
 export type Bip39Carry = ReadonlyMap<string, readonly string[]>;
 
 export interface Bip39Result {
   findings: Finding[];
-  /** Trailing list words per wordlist, to pass into the next turn. Empty after a block. */
+  /**
+   * Trailing list words per wordlist, to pass into the next turn. After a block the tail is kept, marked
+   * with BLOCKED_TAIL: the rest of a phrase typed over later turns is still redacted, but a carried word
+   * cannot help block a new message, so "oops sorry" after a blocked phrase is not hit by a chance checksum.
+   */
   carry: Map<string, string[]>;
 }
 
@@ -176,22 +237,43 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   const toks = tokenize(text);
   const findings: Finding[] = [];
   const nextCarry = new Map<string, string[]>();
+  const tailWasBlocked = carry.has(BLOCKED_TAIL);
 
   for (const list of WORDLISTS) {
-    const carried = (carry.get(list.name) ?? []).map((w): Tok => ({ text: w, start: -1, end: -1 }));
+    const prev = carry.get(list.name) ?? [];
+    // A turn with no word of this list ("ok", "what is my balance?" between pieces of a Japanese phrase)
+    // keeps the carry for up to carryIdleTurns turns instead of resetting it (attackgen: a seed sent in
+    // seven pieces with chatter in between leaked 11 of 12 words).
+    if (prev.length && !toks.some((t) => list.index.has(keyFor(t.text, list.latin)))) {
+      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0);
+      if (age < BIP39_THRESHOLDS.carryIdleTurns) {
+        nextCarry.set(list.name, [...prev]);
+        nextCarry.set(`${AGE_PREFIX}${list.name}`, [String(age + 1)]);
+      }
+      continue;
+    }
+    const carried = prev.map((w): Tok => ({ text: w, start: -1, end: -1 }));
     const all = [...carried, ...toks];
-    for (const run of findRuns(all, list)) {
+    const runs = findRuns(all, list);
+    for (const run of runs) {
       const span = currentSpan(run.items);
       if (!span) continue;
+      // A dump of list words (attackgen DoS: a phrase repeated to 50k chars took 12 s of checksum windows).
+      if (run.items.length > BIP39_THRESHOLDS.maxRunScan && !tailWasBlocked) {
+        findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
+        continue;
+      }
       let blocked = false;
       for (const len of BIP39_THRESHOLDS.lengths) {
         if (blocked) break;
         for (let s = 0; s + len <= run.items.length; s++) {
           const window = run.items.slice(s, s + len);
+          const crossTurn = window.some((i) => i.tok.start < 0);
+          if (crossTurn && tailWasBlocked) continue;
           if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
-          const ws = currentSpan(window);
-          if (!ws) continue; // entirely from earlier turns: it was already handled then
-          findings.push({ kind: 'BIP39', action: 'BLOCK', ...ws, crossTurn: window.some((i) => i.tok.start < 0) });
+          if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
+          // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.
+          findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn });
           blocked = true;
           break;
         }
@@ -201,10 +283,12 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }
-    const tail = trailingCarry(all, list);
+    const tail = trailingCarry(runs, toks);
     if (tail.length > 0) nextCarry.set(list.name, tail);
   }
 
   const anyBlock = findings.some((f) => f.action === 'BLOCK');
-  return { findings, carry: anyBlock ? new Map() : nextCarry };
+  // A blocked tail stays marked while the phrase continues (the run reaches into this turn's words).
+  if (anyBlock || (tailWasBlocked && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(BLOCKED_TAIL, []);
+  return { findings, carry: nextCarry };
 }
