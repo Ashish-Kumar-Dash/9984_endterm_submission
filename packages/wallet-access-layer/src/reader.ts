@@ -161,9 +161,10 @@ export class QuarantinedReader {
       return deterministic;
     }
 
-    // LLM skip path (§5.5 line 504): If P2/P3 already pick unique candidates and keyword heuristic agrees
-    // (i.e. status is 'OK'), or if deterministic rules already trigger CLARIFY, skip LLM call unless forceLLM is true.
-    if (!options.forceLLM && (deterministic.status === 'OK' || deterministic.status === 'CLARIFY')) {
+    // LLM skip path (§5.5 line 504): If candidate extraction finds exactly one valid candidate for each role
+    // and keyword heuristics agree (i.e. deterministic status is 'OK'), skip LLM call unless forceLLM is true.
+    // If there is ambiguity (CLARIFY), the reader LLM MUST run if a client is configured.
+    if (!options.forceLLM && deterministic.status === 'OK') {
       return deterministic;
     }
 
