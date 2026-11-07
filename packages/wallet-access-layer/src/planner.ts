@@ -107,16 +107,30 @@ export class IntentCompiler {
 
     messages.push({ role: 'user', content: userPrompt });
 
-    if (!this.client) {
-      throw new Error('LLM client required to compile intent');
-    }
+    let resp;
+    try {
+      if (!this.client) {
+        throw new Error('LLM client required to compile intent');
+      }
 
-    const resp = await this.client.complete<IntentIR>({
-      messages,
-      schema: IntentIRSchema,
-      schemaName: 'IntentIR',
-      channel: 'AI1_PLANNER',
-    });
+      resp = await this.client.complete<IntentIR>({
+        messages,
+        schema: IntentIRSchema,
+        schemaName: 'IntentIR',
+        channel: 'AI1_PLANNER',
+      });
+    } catch {
+      const fallback: IntentIR = {
+        version: 'I2.v2',
+        mode: 'CLARIFY',
+        action: 'NONE',
+        slots: {},
+        ambiguity_flags: ['LLM_FAILURE'],
+        clarification_question: 'LLM planner encountered an error. Please clarify your request.',
+      };
+      this.handleTable.recordPlannerIntent(fallback);
+      return fallback;
+    }
 
     const result: IntentIR = { ...resp.data };
     this.handleTable.recordPlannerIntent(result);

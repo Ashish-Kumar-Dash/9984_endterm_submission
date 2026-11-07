@@ -198,6 +198,7 @@ export const ResolverFlag = z.enum([
   'LONG_PERIOD',
   'INVALID_SLOT_VALUE',
   'UNSUPPORTED_CHAIN',
+  'LLM_FAILURE',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 

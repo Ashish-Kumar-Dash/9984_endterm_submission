@@ -1108,6 +1108,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
           configuredChain: 'sepolia',
         });
         expect(res.status).toBe('HALT_CLARIFY');
+        expect(res.resolver_flags).toContain('LLM_FAILURE');
       } catch {
         threw = true;
       }

@@ -56,6 +56,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   INTAKE_FLAG_PRESENT: 'INFO', // evaluated dynamically for critical value flags touching used slot
   FIRST_TIME_RECIPIENT: 'INFO',
   LONG_PERIOD: 'INFO',
+  LLM_FAILURE: 'CLARIFY',
 };
 
 /**
@@ -497,8 +498,14 @@ export class DeterministicResolver {
     let clarificationQuestion: string | null = intent.clarification_question ?? null;
     let blockReason: string | null = null;
 
+    if (intent.ambiguity_flags && intent.ambiguity_flags.includes('LLM_FAILURE')) {
+      resolverFlags.add('LLM_FAILURE');
+    }
+
     if (intent.action === 'NONE' || !IntentAction.options.includes(intent.action as any)) {
-      resolverFlags.add('UNKNOWN_ACTION');
+      if (!intent.ambiguity_flags?.includes('LLM_FAILURE')) {
+        resolverFlags.add('UNKNOWN_ACTION');
+      }
     }
 
     if (intake.flags.length > 0) {
@@ -733,8 +740,19 @@ export class DeterministicResolver {
           return null;
         }
         let targetAddr = payeeRes.value;
-        if (targetAddr.toLowerCase().endsWith('.eth')) {
+        const cand = ext.candidates?.find((c: any) => c.id === payeeRes.candidate_id);
+        const isEns = targetAddr.toLowerCase().endsWith('.eth') || cand?.kind === 'ENS';
+        if (isEns) {
           const ensName = targetAddr.toLowerCase();
+          const ensLookalike = detectEnsLookalike(ensName, knownEnsList);
+          if (ensLookalike.isLookalike) {
+            resolverFlags.add('LOOKALIKE_ADDRESS');
+            lookalikeDetails = {
+              resembled_label: ensLookalike.matchedKnown!,
+              resembled_address: this.env.ensRegistry?.[ensLookalike.matchedKnown!] ?? ensLookalike.matchedKnown!,
+              address_book_link: '/settings/address-book',
+            };
+          }
           let resolvedEns = this.ensCache.get(ensName);
           if (!resolvedEns) {
             queryRecorder('ENS', ensName);
@@ -757,7 +775,6 @@ export class DeterministicResolver {
         if (!knownAddressesLower.has(targetAddr.toLowerCase())) {
           resolverFlags.add('FIRST_TIME_RECIPIENT');
         }
-        const cand = ext.candidates?.find((c: any) => c.id === payeeRes.candidate_id);
         const candSpan = cand?.span;
         return {
           value: targetAddr,
