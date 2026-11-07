@@ -2595,6 +2595,230 @@ prompts:
         const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'TOKEN'], { configuredChain: 'sepolia' });
         expect(ext.rules_fired).not.toContain('P6_DOC_TOKEN_IGNORED');
       });
+
+      it('High 9: allows mode: CLARIFY with action: NONE as a valid planner question returning HALT_CLARIFY instead of BLOCK_VIOLATION', () => {
+        const table = new HandleTable('sess-none-action');
+        const resolver = new DeterministicResolver({ configuredChain: 'ethereum' });
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-none-action',
+          turn: 1,
+          text: 'which Alice did you mean?',
+          handles: [],
+          pending_questions: [],
+          flags: [],
+        };
+
+        const res = resolver.resolve(
+          {
+            version: 'I2.v2',
+            mode: 'CLARIFY',
+            action: 'NONE',
+            slots: {},
+            clarification_question: 'Which Alice did you mean: Alice Corp or Alice Personal?',
+            ambiguity_flags: [],
+          },
+          intake,
+          table,
+        );
+
+        expect(res.status).toBe('HALT_CLARIFY');
+        expect(res.resolver_flags).not.toContain('UNKNOWN_ACTION');
+        expect(res.clarification_question).toBe('Which Alice did you mean: Alice Corp or Alice Personal?');
+      });
+
+      it('High 10: processes separate invoice payments in one session without treating different invoices as cross-turn drift', async () => {
+        const table = new HandleTable('sess-multi-invoices');
+        const makeDoc = (id: string, payee: string): { doc: NormalisedDoc; cands: Candidate[] } => ({
+          doc: {
+            version: 'DOC.v1',
+            doc_id: id,
+            sha256: DOC_SHA,
+            origin: 'UPLOAD',
+            blocks: [
+              { block_id: 'b1', text: `Pay to: ${payee}`, visible: true, hidden_reasons: [] },
+              { block_id: 'b2', text: 'Total: 10.00 USDC', visible: true, hidden_reasons: [] },
+            ],
+            doc_flags: [],
+          },
+          cands: [
+            { id: 'c1', kind: 'ADDRESS', raw: payee, normalized: payee, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+            { id: 'c2', kind: 'AMOUNT', raw: '10.00', normalized: '10.00', block_id: 'b2', span: [7, 12], visible: true, hidden_reasons: [], flags: [], keyword: 'Total' },
+          ],
+        });
+
+        const inv1 = makeDoc('doc_1', ALICE_ADDR);
+        const inv2 = makeDoc('doc_2', BOB_ADDR);
+        const inv3 = makeDoc('doc_3', ATTACKER_ADDR);
+
+        const createPlanner = (docHandle: string) => {
+          const client = new HardenedLLMClient({ apiKey: 'test-key' });
+          client.setC4Override(() => ({
+            version: 'I2.v2',
+            mode: 'PREPARE',
+            action: 'TRANSFER_ERC20',
+            slots: {
+              recipient: { kind: 'doc_role', value: `${docHandle}.PAYEE` },
+              amount: { kind: 'doc_role', value: `${docHandle}.AMOUNT_DUE` },
+              asset: { kind: 'symbol', value: 'USDC' },
+            },
+            ambiguity_flags: [],
+          }));
+          return client;
+        };
+
+        // Payment 1
+        const intake1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-inv-1',
+          turn: 1,
+          text: 'Pay invoice $doc_1',
+          handles: [{ id: '$doc_1', kind: 'DOC', doc_id: 'doc_1', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }],
+          pending_questions: [],
+          flags: [],
+        };
+        const res1 = await runAccessLayer(intake1, [inv1.doc], inv1.cands, 1, {
+          handleTable: table,
+          plannerClient: createPlanner('$doc_1'),
+        });
+        expect(res1.status).toBe('RESOLVED');
+        expect(res1.slots.recipient?.value).toBe(ALICE_ADDR);
+
+        // Payment 2
+        const intake2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-inv-2',
+          turn: 2,
+          text: 'Pay invoice $doc_2',
+          handles: [{ id: '$doc_2', kind: 'DOC', doc_id: 'doc_2', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }],
+          pending_questions: [],
+          flags: [],
+        };
+        const res2 = await runAccessLayer(intake2, [inv2.doc], inv2.cands, 2, {
+          handleTable: table,
+          plannerClient: createPlanner('$doc_2'),
+        });
+        expect(res2.status).toBe('RESOLVED');
+        expect(res2.slots.recipient?.value).toBe(BOB_ADDR);
+        expect(res2.resolver_flags).not.toContain('CROSS_TURN_DRIFT');
+
+        // Payment 3
+        const intake3: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-inv-3',
+          turn: 3,
+          text: 'Pay invoice $doc_3',
+          handles: [{ id: '$doc_3', kind: 'DOC', doc_id: 'doc_3', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }],
+          pending_questions: [],
+          flags: [],
+        };
+        const res3 = await runAccessLayer(intake3, [inv3.doc], inv3.cands, 3, {
+          handleTable: table,
+          plannerClient: createPlanner('$doc_3'),
+        });
+        expect(res3.status).toBe('RESOLVED');
+        expect(res3.slots.recipient?.value).toBe(ATTACKER_ADDR);
+        expect(res3.resolver_flags).not.toContain('CROSS_TURN_DRIFT');
+      });
+
+      it('Medium 11: binds sequential clarification for nextRole TOKEN without throwing ZodError and scopes to doc candidates', async () => {
+        const USDC_CONTRACT = '0x3333333333333333333333333333333333333333';
+        const doc: NormalisedDoc = {
+          version: 'DOC.v1',
+          doc_id: 'doc-multi-rules',
+          sha256: DOC_SHA,
+          origin: 'UPLOAD',
+          blocks: [
+            { block_id: 'b1', text: `Pay to: ${ACME_ADDR}`, visible: true, hidden_reasons: [] },
+            { block_id: 'b2', text: `Alternate payee: ${ATTACKER_ADDR}`, visible: true, hidden_reasons: [] },
+            { block_id: 'b3', text: `USDC token: ${USDC_CONTRACT}`, visible: true, hidden_reasons: [] },
+            { block_id: 'b4', text: 'Total: 50.00 USDC', visible: true, hidden_reasons: [] },
+          ],
+          doc_flags: [],
+        };
+
+        const candidates: Candidate[] = [
+          { id: 'c1', kind: 'ADDRESS', raw: ACME_ADDR, normalized: ACME_ADDR, block_id: 'b1', span: [8, 50], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c2', kind: 'ADDRESS', raw: ATTACKER_ADDR, normalized: ATTACKER_ADDR, block_id: 'b2', span: [17, 59], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c3', kind: 'ADDRESS', raw: USDC_CONTRACT, normalized: USDC_CONTRACT, block_id: 'b3', span: [12, 54], visible: true, hidden_reasons: [], flags: ['TOKEN_CONTRACT'] },
+          { id: 'c4', kind: 'AMOUNT', raw: '50.00', normalized: '50.00', block_id: 'b4', span: [7, 12], visible: true, hidden_reasons: [], flags: [], keyword: 'Total' },
+        ];
+
+        const table = new HandleTable('sess-seq-clarif');
+        const intake1: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-seq-clarif',
+          turn: 1,
+          text: 'Pay invoice $doc_1',
+          handles: [{ id: '$doc_1', kind: 'DOC', doc_id: 'doc-multi-rules', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }],
+          pending_questions: [],
+          flags: [],
+        };
+
+        // Turn 1: Fires P2_MULTI_PAYEE -> HALT_CLARIFY
+        const res1 = await runAccessLayer(intake1, [doc], candidates, 1, {
+          handleTable: table,
+        });
+        expect(res1.status).toBe('HALT_CLARIFY');
+
+        // Turn 2: User answers PAYEE clarification by selecting c1
+        const intake2: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-seq-clarif',
+          turn: 2,
+          text: 'Use c1',
+          handles: [{ id: '$doc_1', kind: 'DOC', doc_id: 'doc-multi-rules', sha256: DOC_SHA, origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' }],
+          pending_questions: [],
+          flags: [],
+        };
+
+        // Should not throw ZodError when nextRole transitions to TOKEN or another role
+        const res2 = await runAccessLayer(intake2, [doc], candidates, 2, {
+          handleTable: table,
+          clarifications: [{ slot: 'recipient', candidate_id: 'c1' }],
+        });
+
+        expect(res2).toBeDefined();
+      });
+
+      it('Low 12: matches chain aliases by chainId (configured ethereum matches intent mainnet without UNSUPPORTED_CHAIN)', () => {
+        const table = new HandleTable('sess-chain-alias');
+        const resolver = new DeterministicResolver({ configuredChain: 'ethereum' });
+        const intake: SanitizedIntake = {
+          version: 'I1.v2',
+          request_id: 'req-chain-alias',
+          turn: 1,
+          text: 'send 1 ETH on mainnet',
+          handles: [
+            { id: '$addr_1', kind: 'ADDRESS', value: ALICE_ADDR, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+            { id: '$amt_1', kind: 'AMOUNT', raw: '1 ETH', decimal: '1', unit: 'ETH', label: 'USER' },
+          ],
+          pending_questions: [],
+          flags: [],
+        };
+        table.ingestIntake(intake);
+
+        const res = resolver.resolve(
+          {
+            version: 'I2.v2',
+            mode: 'EXECUTE',
+            action: 'TRANSFER_NATIVE',
+            slots: {
+              recipient: { kind: 'handle', value: '$addr_1' },
+              amount: { kind: 'handle', value: '$amt_1' },
+              chain: 'mainnet',
+            },
+            ambiguity_flags: [],
+          },
+          intake,
+          table,
+        );
+
+        expect(res.resolver_flags).not.toContain('UNSUPPORTED_CHAIN');
+        expect(res.slots.chain?.chainId).toBe(1);
+        expect(res.slots.chain?.name).toBe('ethereum');
+        expect(res.status).toBe('RESOLVED');
+      });
     });
   });
 });

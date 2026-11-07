@@ -354,15 +354,42 @@ export async function runAccessLayer(
               return rRules.some((rule) => remainingRules.includes(rule));
             });
             if (nextRole) {
-              const matchingCands = candidates.filter((c) => {
-                if (!c.visible) return false;
+              const docBlockIds = new Set(doc ? doc.blocks.map((b: DocBlock) => b.block_id) : []);
+              const docCands = doc ? candidates.filter((c) => docBlockIds.has(c.block_id)) : candidates;
+
+              const matchingCands = docCands.filter((c) => {
+                if (!isSelectable(c)) return false;
                 if (nextRole === 'PAYEE') return c.kind === 'ADDRESS' || c.kind === 'ENS';
                 if (nextRole === 'AMOUNT_DUE') return c.kind === 'AMOUNT';
+                if (nextRole === 'TOKEN') {
+                  return (
+                    c.kind === 'TOKEN_SYMBOL' ||
+                    (c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT'))
+                  );
+                }
+                if (nextRole === 'CHAIN') {
+                  return c.kind === 'CHAIN';
+                }
                 return false;
               });
+
+              let opts = matchingCands.map((c) => c.id);
+              if (opts.length === 0) {
+                if (nextRole === 'TOKEN') {
+                  const fallbackTokens = docCands
+                    .filter((c) => isSelectable(c) && c.kind === 'ADDRESS')
+                    .map((c) => c.id);
+                  opts = fallbackTokens.length > 0 ? fallbackTokens : ['doc_token_unverified'];
+                } else if (nextRole === 'CHAIN') {
+                  opts = ['doc_chain_unverified'];
+                } else {
+                  opts = [`doc_${nextRole.toLowerCase()}_unverified`];
+                }
+              }
+
               extractions[key].clarify = {
                 role: nextRole,
-                options: matchingCands.map((c) => c.id),
+                options: opts,
               };
             } else {
               delete extractions[key].clarify;
@@ -377,6 +404,25 @@ export async function runAccessLayer(
         }
 
         QuarantinedExtraction.parse(extractions[key]!);
+
+        if (extractions[key]?.clarify) {
+          const nextCl = extractions[key]!.clarify!;
+          const nextSlot =
+            nextCl.role === 'PAYEE'
+              ? 'recipient'
+              : nextCl.role === 'AMOUNT_DUE'
+              ? 'amount'
+              : nextCl.role === 'TOKEN'
+              ? 'asset'
+              : 'spender';
+          table.setPendingClarification(
+            nextSlot,
+            nextCl.role,
+            nextCl.options,
+            turn,
+            currentIntake.request_id,
+          );
+        }
       };
 
       applyToExt(docHandle);
@@ -397,5 +443,19 @@ export async function runAccessLayer(
     ...options?.resolverEnv,
   };
   const resolver = new DeterministicResolver(resolverEnv);
-  return resolver.resolve(intent, currentIntake, table, extractions);
+  const resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  if (resolved.status === 'HALT_CLARIFY') {
+    const clarifySlot =
+      Object.entries(extractions).find(([, e]) => e.clarify)?.[1]?.clarify?.role?.toLowerCase() ??
+      (resolved.resolver_flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS'))
+        ? 'recipient'
+        : resolved.resolver_flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS'))
+        ? 'amount'
+        : resolved.resolver_flags.some((f) => f.includes('TOKEN') || f.includes('ASSET'))
+        ? 'asset'
+        : 'ambiguous');
+    const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
+    table.recordClarificationEvent(clarifySlot, reasonCode);
+  }
+  return resolved;
 }

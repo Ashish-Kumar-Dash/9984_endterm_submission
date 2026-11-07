@@ -347,7 +347,13 @@ export class DeterministicResolver {
       resolverFlags.add('LLM_FAILURE');
     }
 
-    if (intent.action === 'NONE' || !IntentAction.options.includes(intent.action as any)) {
+    const isClarifyOrExplain = intent.mode === 'CLARIFY' || intent.mode === 'EXPLAIN';
+    const isUnknownAction =
+      intent.action === 'NONE'
+        ? !isClarifyOrExplain
+        : !IntentAction.options.includes(intent.action as any);
+
+    if (isUnknownAction) {
       if (!intent.ambiguity_flags?.includes('LLM_FAILURE')) {
         resolverFlags.add('UNKNOWN_ACTION');
       }
@@ -383,10 +389,13 @@ export class DeterministicResolver {
 
     // 2. Resolve Chain
     const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
+    const configuredChainInfo = BUNDLED_CHAINS[configured];
+    const configuredChainId = configuredChainInfo?.chainId ?? 11155111;
+
     const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
-    if (!chainInfo || (intentChain !== null && intentChain !== configured)) {
+    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
     const resolvedChain: ResolvedChain | null = chainInfo ?? null;
@@ -430,7 +439,6 @@ export class DeterministicResolver {
         : [];
       if (matches.length === 1) {
         const m = matches[0]!;
-        queryRecorder('BALANCE', `chain:${targetChainId}:${m.address}`);
         resolvedAsset = {
           symbol: m.symbol,
           ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
@@ -862,9 +870,26 @@ export class DeterministicResolver {
 
     // 7. Cross-turn drift detection (Rule R7)
     let driftStatus = 'OK' as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
+    let activeDocHandle: string | undefined;
+    for (const [, s] of Object.entries(intent.slots)) {
+      if (s && typeof s === 'object' && 'kind' in s && s.kind === 'doc_role' && typeof s.value === 'string') {
+        const dotIdx = s.value.indexOf('.');
+        if (dotIdx !== -1) {
+          activeDocHandle = s.value.slice(0, dotIdx);
+          break;
+        }
+      }
+    }
+    if (!activeDocHandle) {
+      activeDocHandle = intake.handles.find((h) => h.kind === 'DOC')?.id;
+    }
+
     const checkDrift = (slotName: string, val: string | undefined) => {
       if (!val) return;
-      const res = handleTable.checkAndRecordSlotFix(slotName, val, intake, this.env.addressBook);
+      const res = handleTable.checkAndRecordSlotFix(slotName, val, intake, this.env.addressBook, {
+        action: intent.action,
+        docHandle: activeDocHandle,
+      });
       if (res === 'DRIFT_BLOCK') {
         driftStatus = 'DRIFT_BLOCK';
         resolverFlags.add('CROSS_TURN_DRIFT');
@@ -887,6 +912,10 @@ export class DeterministicResolver {
         }
       } else if (intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') {
         if (!resolvedSpender || !resolvedAsset) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (intent.action === 'EXPLAIN_TX' || intent.action === 'EXPLAIN_SIGNATURE') {
+        if (!resolvedSubject) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
       }
