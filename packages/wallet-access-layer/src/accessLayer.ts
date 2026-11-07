@@ -368,14 +368,14 @@ export async function runAccessLayer(
             }
           }
         } else {
-          delete extractions[key].clarify;
-          const allRequestedResolved = extractions[key].requested_roles.every(
-            (r) => extractions[key].resolved[r] !== undefined,
+          delete extractions[key]!.clarify;
+          const allRequestedResolved = extractions[key]!.requested_roles.every(
+            (r) => extractions[key]!.resolved[r] !== undefined,
           );
-          extractions[key].status = allRequestedResolved ? 'OK' : 'NONE_FOUND';
+          extractions[key]!.status = allRequestedResolved ? 'OK' : 'NONE_FOUND';
         }
 
-        QuarantinedExtraction.parse(extractions[key]);
+        QuarantinedExtraction.parse(extractions[key]!);
       };
 
       applyToExt(docHandle);
