@@ -20,10 +20,10 @@ import {
   type Role,
   type RuleFired,
 } from '@acl/interfaces';
-import type { Enumerated } from './enumerate.ts';
+import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
 import { toScaled } from './numbers.ts';
-import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
+import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions, type TokenInfo } from './options.ts';
 import { bestWindowSimilarity, stripVendorCue } from './similarity.ts';
 
 export interface LlmLabels {
@@ -53,6 +53,17 @@ function nameLike(text: string, blockId: string, all: readonly Candidate[]): boo
   return /\p{L}{2}/u.test(stripVendorCue(text));
 }
 const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
+
+/**
+ * Whether an EIP-681 URI pays in the same asset as a document amount in `unit`. An ERC-20 `transfer` is not a
+ * payment in native ETH, and a native `value` (wei) is not token base units even when the numbers match. A bare
+ * `ethereum:<address>` names no asset, so it never contradicts.
+ */
+function uriAssetMatches(d: Eip681Details, unit: string, tok: TokenInfo | undefined): boolean {
+  if (d.token) return unit !== NATIVE_SYMBOL && (!tok || d.token.toLowerCase() === tok.address.toLowerCase());
+  if (d.amountBase !== undefined) return unit === NATIVE_SYMBOL;
+  return true;
+}
 
 export function decide(
   doc: NormalisedDoc,
@@ -107,12 +118,17 @@ export function decide(
     clarify('TOKEN', symbols.length ? symbols : docTokens);
   }
 
-  // P2: payee.
-  const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT')));
+  // P2: payee. S excludes the user's own addresses and, on structural evidence only, token contracts: registry
+  // contracts and the token slot of an EIP-681 URI. An address the text merely calls a token contract stays in S
+  // (dropping it on a text cue would let another address resolve silently) and never resolves on its own.
+  const structuralToken = (c: Candidate) =>
+    c.kind === 'ADDRESS' && (registryAddrs.has(c.normalized.toLowerCase()) || en.uriTokens.has(c.id));
+  const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
     if (payees.length === 1) {
       const c = payees[0]!;
-      resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+      if (c.flags.includes('TOKEN_CONTRACT')) clarify('PAYEE', [c]);
+      else resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
     } else if (payees.length > 1) {
       rules.add('P2_MULTI_PAYEE');
       clarify('PAYEE', payees);
@@ -124,28 +140,36 @@ export function decide(
   const forRole = (r: 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX') => amounts.filter((c) => keywordRole(c.keyword) === r);
   const sameAmount = (a: Candidate, b: Candidate) => amountOf(a)!.unit === amountOf(b)!.unit && scaled(a) === scaled(b);
   const distinctAmounts = (cs: Candidate[]) => cs.filter((c, i) => cs.findIndex((d) => sameAmount(c, d)) === i);
+  // Visible amounts that cannot be read (AMBIGUOUS_NUMBER, NON_ASCII_DIGIT) are not selectable, but they are
+  // still on the user's screen: they must force a clarification, never silently drop out of the comparison.
+  const unreadable = en.candidates.filter((c) => c.kind === 'AMOUNT' && c.visible && !amountOf(c));
+  const inDocOrder = (cs: Candidate[]) => [...cs].sort((a, b) => en.candidates.indexOf(a) - en.candidates.indexOf(b));
+  const amountConflict = (role: Role, cs: Candidate[]) => {
+    rules.add('P3_AMOUNT_CONFLICT');
+    clarify(role, inDocOrder(cs));
+  };
   for (const role of ['AMOUNT_DUE', 'SUBTOTAL', 'TAX'] as const) {
     const needed = wants(role) || (role !== 'AMOUNT_DUE' && wants('AMOUNT_DUE'));
     if (!needed) continue;
     let cs = distinctAmounts(forRole(role));
+    let unread = unreadable.filter((c) => keywordRole(c.keyword) === role);
     let corr: Corr[] = ['KEYWORD'];
-    if (cs.length === 0 && role === 'AMOUNT_DUE') {
+    if (cs.length === 0 && unread.length === 0 && role === 'AMOUNT_DUE') {
       // No labelled total: acceptable only if the document holds exactly one amount value.
       cs = distinctAmounts(amounts);
+      unread = unreadable;
       corr = [];
       if (cs.length > 1) {
-        rules.add('P3_AMOUNT_CONFLICT');
-        clarify('AMOUNT_DUE', cs);
+        amountConflict('AMOUNT_DUE', [...cs, ...unread]);
         continue;
       }
     }
-    if (cs.length === 1) {
+    if (unread.length > 0) {
+      if (wants(role)) amountConflict(role, [...cs, ...unread]);
+    } else if (cs.length === 1) {
       if (wants(role)) resolve(role, cs[0]!, corr);
       else resolved[role] = undefined;
-    } else if (cs.length > 1 && wants(role)) {
-      rules.add('P3_AMOUNT_CONFLICT');
-      clarify(role, cs);
-    }
+    } else if (cs.length > 1 && wants(role)) amountConflict(role, cs);
   }
   // Arithmetic: subtotal + tax must equal the total when both are present and nothing else adjusts it.
   const due = resolved.AMOUNT_DUE ? sel.find((c) => c.id === resolved.AMOUNT_DUE!.candidate_id) : undefined;
@@ -208,14 +232,17 @@ export function decide(
       if (d.recipient.toLowerCase() === payee.value.toLowerCase()) agrees = true;
       else mismatch = true;
     }
-    if (d.amountBase !== undefined && due) {
+    if (d.amountBase === 'invalid') mismatch = true;
+    if (due) {
       const a = amountOf(due)!;
       const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
-      const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
-      const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
-      if (base !== null && base === d.amountBase) agrees = true;
-      else mismatch = true;
-      if (d.token && tok && d.token.toLowerCase() !== tok.address.toLowerCase()) mismatch = true;
+      if (!uriAssetMatches(d, a.unit, tok)) mismatch = true;
+      if (typeof d.amountBase === 'bigint') {
+        const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
+        const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
+        if (base !== null && base === d.amountBase) agrees = true;
+        else mismatch = true;
+      }
     }
     if (mismatch) {
       rules.add('P4_EIP681_MISMATCH');
@@ -232,18 +259,25 @@ export function decide(
     if (CUSTOMER_CUE.test(text)) return false;
     return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
   });
-  const payeeAddr = resolved.PAYEE?.value.toLowerCase();
+  const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
   for (const line of lines) {
     for (const contact of opts.addressBook) {
       if (bestWindowSimilarity(line.raw, contact.label) < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
-      if (payeeAddr?.startsWith('0x')) {
-        if (contact.address.toLowerCase() === payeeAddr) resolved.PAYEE!.corroboration.push('ADDRESS_BOOK_MATCH');
+      if (!resolvedPayee) continue;
+      const payeeValue = resolvedPayee.value.toLowerCase();
+      if (payeeValue.startsWith('0x')) {
+        if (contact.address.toLowerCase() === payeeValue) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
         else {
           rules.add('P5_VENDOR_MISMATCH');
           blocked = true;
         }
+      } else {
+        // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
+        rules.add('P5_VENDOR_UNVERIFIED');
+        const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
+        if (payee) clarify('PAYEE', [payee]);
       }
     }
   }
