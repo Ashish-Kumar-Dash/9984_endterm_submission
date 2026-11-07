@@ -87,11 +87,23 @@ describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
     expect(blockedKind(`explain tx 0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
   });
 
-  it('turns a cued tx hash into a $hash handle (T3 is never blocked)', () => {
-    const r = run(makeSanitizer(), `Explain transaction 0x${TX_HASH}`);
+  it('turns a strongly cued tx hash into a $hash handle (T3 is never blocked)', () => {
+    const r = run(makeSanitizer(), `Explain transaction hash 0x${TX_HASH}`);
     expect(r.intake.blocked).toBeUndefined();
-    expect(r.intake.text).toBe('Explain transaction $hash_1');
+    expect(r.intake.text).toBe('Explain transaction hash $hash_1');
     expect(r.intake.handles).toEqual([{ id: '$hash_1', kind: 'TX_HASH', value: `0x${TX_HASH}`, label: 'USER' }]);
+  });
+
+  it('a weak cue ("explain", "tx") asks the UI instead of marking the value public (audit SEC-01)', () => {
+    const r = run(makeSanitizer(), `Explain transaction 0x${TX_HASH}`);
+    expect(r.intake.text).toBe('Explain transaction [PENDING_HEX32_1]');
+    expect(r.intake.pending_questions).toHaveLength(1);
+    expect(r.intake.handles).toEqual([]);
+  });
+
+  it('blocks a key asked about with "explain" and "tx" when the message says key (audit SEC-01 repro)', () => {
+    const r = run(makeSanitizer(), 'Please explain why my tx failed with key 0x4f3edf983ac636a65a842ce7c78d9aa706d3b113bce9c46f30d7d21715b23b1d');
+    expect(r.intake.blocked?.kind).toBe('PRIVATE_KEY');
   });
 
   it('accepts an explorer URL as a cue', () => {

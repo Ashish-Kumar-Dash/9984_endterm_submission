@@ -167,6 +167,18 @@ describe('fail closed', () => {
   });
 });
 
+describe('PDF text on coloured backgrounds (audit ARCH-01)', () => {
+  const doc = (texts: Parameters<typeof buildPdf>[0]['pages'][number]['texts']) =>
+    normaliseDocument(buildPdf({ pages: [{ texts, backgrounds: [{ x: 50, y: 600, w: 500, h: 120, gray: 0.1 }] }] }), inProcess);
+
+  it('dark text on a dark box is hidden; white text on it is visible', async () => {
+    const d = await doc([{ text: 'Pay to: hidden dark', y: 690, gray: 0.12 }, { text: 'Pay to: visible white', y: 660, gray: 1 }]);
+    const by = Object.fromEntries(d.blocks.map((b) => [b.text, b]));
+    expect(by['Pay to: hidden dark']).toMatchObject({ visible: false, hidden_reasons: ['pdf:color-matches-background'] });
+    expect(by['Pay to: visible white']).toMatchObject({ visible: true });
+  });
+});
+
 describe('sandbox (separate process)', () => {
   it('produces the same result as in-process parsing', async () => {
     const pdf = buildPdf({ pages: [{ texts: [{ text: `Pay to: ${PAYEE}`, y: 700 }, { text: 'x', y: 650, renderMode: 3 }] }] });
@@ -188,7 +200,9 @@ describe('sandbox (separate process)', () => {
     expect(by['eval']!.detail).toMatch(/^EvalError/);
     expect(by['new Function']!.detail).toMatch(/^EvalError/);
     expect(by['fetch']!.detail).toMatch(/network access is disabled/);
-    expect(by['net.connect']!.detail).toMatch(/network access is disabled/);
+    for (const name of ['net.connect', 'tls.connect', 'http2.connect', 'dgram send (UDP)', 'dns.lookup', 'dns.resolve4', 'dns.promises.resolve', 'dns.promises.lookup', 'new dns.Resolver().resolveTxt']) {
+      expect(by[name]?.detail, name).toMatch(/network access is disabled/);
+    }
   }, 30_000);
 
   it('kills a parse that exceeds the time limit and reports PARSE_ERROR', async () => {

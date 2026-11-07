@@ -13,6 +13,7 @@ import { LOOKALIKE_PUNCT } from './flags.ts';
 import { HEX32_RE } from './secrets/hex32.ts';
 import { applyReplacements } from './spans.ts';
 import { normaliseWorkingCopy } from './unicode.ts';
+import { parseDecimalWith, type Locale } from './numbers.ts';
 
 export interface ContactEntry {
   contact_id: string;
@@ -87,16 +88,20 @@ const TIME_UNITS: Record<string, string> = {
   y: 'YEARS', yr: 'YEARS', yrs: 'YEARS', year: 'YEARS', years: 'YEARS',
 };
 
-/** Strict ASCII number parser. Returns the plain decimal string, or null if the form is ambiguous. */
-export function parseDecimal(num: string): string | null {
-  if (/^\.\d+$/.test(num)) return `0${num}`;
-  if (/^\d+(\.\d+)?$/.test(num)) return num;
-  // 1,234,567.89 (international grouping)
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
-  // 1,23,45,678.90 (Indian grouping)
-  if (/^\d{1,2}(,\d{2})+,\d{3}(\.\d+)?$/.test(num)) return num.replace(/,/g, '');
-  // "1,5" (decimal comma?), "1.234.567", "1,2345": ambiguous -> ask the user
-  return null;
+/**
+ * Strict ASCII number parser for chat: the shared parseNumber (same rules as documents, audit BUG-01).
+ * "1.234" and "1,234" are ambiguous unless the user's number format is set; null means flag and ask.
+ */
+export function parseDecimal(num: string, locale?: Locale): string | null {
+  return parseDecimalWith(num, locale);
+}
+
+/** A unit glued to the number ("10USDC", "5ETH", "30days"): only known units and tickers, never "1st" or "10x". */
+function gluedUnit(rest: string): boolean {
+  const m = /^([A-Za-z][A-Za-z0-9]{1,9})(?![\p{L}\p{N}_])/u.exec(rest);
+  if (!m) return false;
+  const w = m[1]!;
+  return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w));
 }
 
 function unitAfter(rest: string): { unit: string; length: number } | null {
@@ -124,6 +129,8 @@ export interface ExtractOptions {
   txHashes: ReadonlySet<string>;
   /** Lowercase addresses and normalised ENS names found in the message's pasted segments (pastedValues). */
   pasted?: ReadonlySet<string>;
+  /** The user's number format, if known (resolves "1.234" / "1,234"). */
+  locale?: Locale;
 }
 
 /**
@@ -264,9 +271,10 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     if (!num) continue;
     const start = m.index;
     let end = start + prefix.length + num.length;
-    if (AFTER_NUM_BAD.test(text.slice(end))) continue; // "10\u00B2", "1\uFF10", "10USDC": not a clean number
+    // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
+    if (AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
-    const decimal = parseDecimal(num);
+    const decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
       continue;

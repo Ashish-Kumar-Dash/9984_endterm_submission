@@ -5,7 +5,8 @@
  *
  * Hidden reasons: pdf:render-mode-3 (invisible), pdf:render-mode-7 (clip only), pdf:white-text,
  * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
- * pdf:covered (an opaque filled shape drawn later covers the text). Annotations, form fields, the Info
+ * pdf:covered (an opaque filled shape drawn later covers the text), pdf:color-matches-background (text in the
+ * colour of the opaque shape it is drawn on). Annotations, form fields, the Info
  * dictionary and XMP metadata become hidden blocks too.
  *
  * Not handled yet (stated limitation): optional-content layers that are off by default, text under an
@@ -44,6 +45,8 @@ interface FilledBox {
   x1: number;
   y1: number;
   order: number;
+  /** Fill colour (RGB 0..1) of the shape. */
+  fill: [number, number, number];
 }
 
 function parseFill(args: unknown[]): [number, number, number] | null {
@@ -143,8 +146,22 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         const reasons: string[] = [];
         if (gs.renderMode === 3) reasons.push('pdf:render-mode-3');
         if (gs.renderMode === 7) reasons.push('pdf:render-mode-7');
-        const luminance = 0.2126 * gs.fill[0] + 0.7152 * gs.fill[1] + 0.0722 * gs.fill[2];
-        if ([0, 2, 4, 6].includes(gs.renderMode) && luminance >= 0.95) reasons.push('pdf:white-text');
+        // What the text is drawn on: the last opaque shape drawn before it that contains it, else the white page.
+        // Text in (nearly) the colour of its background is invisible: white on the page, or dark text on a dark box
+        // (audit ARCH-01); white text on a dark box is visible and no longer marked hidden.
+        const top = y + size * 0.75;
+        const bottom = y - size * 0.25;
+        const left = Math.max(x, vx0);
+        const right = Math.min(endX, vx1);
+        const bg = [...boxes].reverse().find((b) => b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5);
+        if ([0, 2, 4, 6].includes(gs.renderMode)) {
+          if (!bg) {
+            const luminance = 0.2126 * gs.fill[0] + 0.7152 * gs.fill[1] + 0.0722 * gs.fill[2];
+            if (luminance >= 0.95) reasons.push('pdf:white-text');
+          } else if (Math.hypot(gs.fill[0] - bg.fill[0], gs.fill[1] - bg.fill[1], gs.fill[2] - bg.fill[2]) < 0.12) {
+            reasons.push('pdf:color-matches-background');
+          }
+        }
         if (size < 2) reasons.push('pdf:tiny-text');
         if (x < vx0 || x > vx1 || y < vy0 || y > vy1) reasons.push('pdf:off-page');
         if (gs.alpha <= 0.1) reasons.push('pdf:transparent');
@@ -172,7 +189,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
               ]);
               const xs = pts.map((p) => p[0]!);
               const ys = pts.map((p) => p[1]!);
-              boxes.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), order: i });
+              boxes.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), order: i, fill: [...gs.fill] });
             }
             break;
           }

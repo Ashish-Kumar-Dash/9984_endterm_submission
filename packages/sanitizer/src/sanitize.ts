@@ -23,6 +23,8 @@ import {
 } from '@acl/interfaces';
 import { valueFlags } from './flags.ts';
 import { extractHandles, HandleAllocator, pastedValues, type ContactEntry } from './handles.ts';
+import { findLookalike } from '@acl/lookalike';
+import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
 import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
@@ -42,6 +44,8 @@ export interface SanitizerContext {
   addressBook?: readonly ContactEntry[];
   /** Exact-match secrets (session key, canaries). */
   registry?: SecretRegistry;
+  /** The user's number format, if set in settings: resolves "1.234" / "1,234", otherwise flagged AMBIGUOUS_NUMBER. */
+  numberLocale?: Locale;
 }
 
 /** A run of the message as the user produced it: typed, or pasted (from UI paste events, v2.1 M3). */
@@ -241,17 +245,23 @@ export class Sanitizer {
     //     changed it, the whole-message heuristics below still catch it (every segment signal is also a
     //     whole-message signal), only less precisely.
     let beforeSplit = redacted;
+    let unlocated = false;
     for (const span of pastedSpans) {
       const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).trim();
       if (!seg) continue;
       const signals = pasteSignals(seg);
       if (!signals.length) continue;
       const at = beforeSplit.indexOf(seg);
-      if (at < 0) continue;
+      if (at < 0) {
+        unlocated = true;
+        continue;
+      }
       beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
     }
-    // 4b. The whole-message heuristics (the only defence when there are no paste events).
-    const split = splitPasted(beforeSplit, quarantineBlob);
+    // 4b. The whole-message heuristics: the only defence when there are no paste events. With paste events the
+    //     UI says what was typed, and typed text (a 6-line instruction list) is never quarantined (audit SEC-02),
+    //     unless a pasted segment that looks pasted could not be located after redaction.
+    const split = input.segments && !unlocated ? { own: beforeSplit, blobs: [] } : splitPasted(beforeSplit, quarantineBlob);
     if (quarantine.length > 0) flags.add('PASTE_QUARANTINED');
     audit.paste_signals = [...new Set(quarantine.flatMap((q) => q.signals))];
 
@@ -265,8 +275,12 @@ export class Sanitizer {
       txHashes,
       // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment.
       pasted: new Set(pastedSpans.flatMap((span) => [...pastedValues(span)])),
+      ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
     });
     for (const f of ext.flags) flags.add(f);
+    // GAP-01: an early warning for address poisoning in chat. R15 at the resolver stays authoritative and names the match.
+    const known = [...(this.#ctx.addressBook ?? []), ...(this.#ctx.knownAddresses ?? []).map((address) => ({ address }))];
+    if (ext.handles.some((h) => h.kind === 'ADDRESS' && findLookalike(h.value, known))) flags.add('LOOKALIKE_OF_KNOWN');
     // Long hex that no rule claimed (e.g. glued to a word) must not reach the planner as raw text.
     const text = ext.text.replace(LEFTOVER_LONG_HEX, '[UNPARSED_HEX]').trim();
 

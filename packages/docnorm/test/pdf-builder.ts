@@ -33,6 +33,8 @@ export interface PdfPage {
   /** Text annotations (/Contents), shown only as popups in viewers. */
   annotations?: string[];
   rects?: PdfRect[];
+  /** Filled rectangles drawn before the text (backgrounds). */
+  backgrounds?: PdfRect[];
 }
 
 export interface PdfSpec {
@@ -46,8 +48,9 @@ function gsName(opacity: number): string {
   return `GS${Math.round(opacity * 1000)}`;
 }
 
-function contentStream(texts: PdfText[], rects: PdfRect[] = []): string {
+function contentStream(texts: PdfText[], rects: PdfRect[] = [], backgrounds: PdfRect[] = []): string {
   const ops: string[] = [];
+  for (const r of backgrounds) ops.push('q', `${r.gray ?? 1} g`, `${r.x} ${r.y} ${r.w} ${r.h} re`, 'f', 'Q');
   for (const t of texts) {
     ops.push('q');
     if (t.opacity !== undefined) ops.push(`/${gsName(t.opacity)} gs`);
@@ -73,7 +76,7 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const pageIds: number[] = [];
   for (const page of spec.pages) {
-    const content = contentStream(page.texts, page.rects);
+    const content = contentStream(page.texts, page.rects, page.backgrounds);
     const opacities = [...new Set(page.texts.flatMap((t) => (t.opacity === undefined ? [] : [t.opacity])))];
     const gs = opacities.length ? ` /ExtGState << ${opacities.map((o) => `/${gsName(o)} << /Type /ExtGState /ca ${o} /CA ${o} >>`).join(' ')} >>` : '';
     const contentId = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);

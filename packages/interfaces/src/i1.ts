@@ -125,6 +125,9 @@ export const IntakeFlag = z.enum([
   /** The input contained text shaped like a handle ("$contact_1"); it was neutralised so it cannot
    *  impersonate a real handle (a forged reference into the handle table). */
   'HANDLE_TOKEN_NEUTRALISED',
+  /** An address in the message is a look-alike of a saved or own address (shared rule, @acl/lookalike). An early
+   *  warning only: the resolver's R15 blocks and names the match (v2.1 M9). */
+  'LOOKALIKE_OF_KNOWN',
 ]);
 export type IntakeFlag = z.infer<typeof IntakeFlag>;
 

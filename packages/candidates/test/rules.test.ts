@@ -117,9 +117,17 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
 
   it('never treats the user\'s own address or a token contract as the payee', async () => {
     const { x } = await extract(`From: ${USER}\nUSDC token contract: ${FAKE_TOKEN}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
-    expect(x.status).toBe('OK');
     expect(x.resolved.PAYEE!.value).toBe(PAYEE);
     expect(x.rules_fired).toContain('P6_DOC_TOKEN_IGNORED');
+    // A document naming a different contract for a registry token is never OK: the user confirms the token (audit GAP-03).
+    expect(x.status).toBe('CLARIFY');
+    expect(x.clarify!.role).toBe('TOKEN');
+  });
+
+  it('a document that names the registry contract itself stays OK', async () => {
+    const { x } = await extract(`USDC token contract: ${USDC}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
+    expect(x.status).toBe('OK');
+    expect(x.rules_fired).not.toContain('P6_DOC_TOKEN_IGNORED');
   });
 });
 
@@ -162,6 +170,27 @@ describe('amounts and tokens (P3, P6)', () => {
     const { x } = await extract(`Pay to: ${PAYEE}\nTotal: \uFF15\uFF10 USDC`);
     expect(x.candidates.find((c) => c.kind === 'AMOUNT')!.flags).toContain('NON_ASCII_DIGIT');
     expect(x.resolved.AMOUNT_DUE).toBeUndefined();
+  });
+
+  it('adds several taxes (GST + PST) to the subtotal', async () => {
+    const doc = `Pay to: ${PAYEE}\nSubtotal: 40.00 USDC\nTax (GST): 5.00 USDC\nTax (PST): 5.00 USDC\nTotal due: 50.00 USDC`;
+    const { x } = await extract(doc);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.AMOUNT_DUE!.corroboration).toContain('ARITHMETIC');
+  });
+
+  it.each(['We look forward with great optimism.', 'The polygon on the logo is ours.', 'An avalanche of orders this month.'])(
+    'an ordinary English word is not a chain: %s',
+    async (line) => {
+      const { x } = await extract(`${BENIGN}\n${line}`);
+      expect(x.rules_fired).not.toContain('P6_CHAIN');
+      expect(x.status).toBe('OK');
+    },
+  );
+
+  it.each(['Network: Polygon', 'Pay on Optimism', 'Avalanche C-Chain', 'Network: Base'])('a chain named in context still counts: %s', async (line) => {
+    const { x } = await extract(`${BENIGN}\n${line}`);
+    expect(x.rules_fired).toContain('P6_CHAIN');
   });
 
   it('clarifies when the document is for another chain (P6)', async () => {
