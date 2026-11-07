@@ -20,6 +20,7 @@ import {
   type RuleFired,
   type SanitizedIntake,
   type TokenInfo,
+  IntentAction,
 } from './types.ts';
 import { HandleTable, joinProvenance } from './handleTable.ts';
 import { findLookalike, lookalikeMessage, type KnownAddress } from '@acl/lookalike';
@@ -32,6 +33,85 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   arbitrum: { chainId: 42161, name: 'arbitrum' },
   optimism: { chainId: 10, name: 'optimism' },
 };
+
+export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
+
+/**
+ * Exhaustive compile-time mapping of every ResolverFlag to its policy severity.
+ */
+export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
+  LOOKALIKE_ADDRESS: 'BLOCK',
+  INVALID_SLOT_VALUE: 'BLOCK',
+  UNSUPPORTED_CHAIN: 'BLOCK',
+  UNKNOWN_ACTION: 'BLOCK',
+  NON_REGISTRY_TOKEN: 'BLOCK', // conditional override for explain-only actions
+  CROSS_TURN_DRIFT: 'CLARIFY', // upgrades to BLOCK on DRIFT_BLOCK
+  MISSING_REQUIRED_SLOT: 'CLARIFY',
+  CONFLICTING_VALUES: 'CLARIFY',
+  CONTACT_NOT_FOUND: 'CLARIFY',
+  CONTACT_AMBIGUOUS: 'CLARIFY',
+  ENS_NOT_FOUND: 'CLARIFY',
+  WORDS_TO_NUMBER_MISMATCH: 'CLARIFY',
+  INSUFFICIENT_BALANCE: 'CLARIFY',
+  INTAKE_FLAG_PRESENT: 'INFO', // evaluated dynamically for critical value flags touching used slot
+  FIRST_TIME_RECIPIENT: 'INFO',
+  LONG_PERIOD: 'INFO',
+};
+
+/**
+ * Exhaustive compile-time mapping of every reader RuleFired to its policy severity.
+ */
+export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
+  P5_VENDOR_MISMATCH: 'BLOCK',
+  P2_MULTI_PAYEE: 'CLARIFY',
+  P2_NONE: 'CLARIFY',
+  P3_AMOUNT_CONFLICT: 'CLARIFY',
+  P4_EIP681_MISMATCH: 'CLARIFY',
+  P6_DOC_TOKEN_IGNORED: 'CLARIFY',
+  P6_USD: 'CLARIFY',
+  P6_CHAIN: 'CLARIFY',
+  P1_HIDDEN_ONLY: 'INFO',
+};
+
+export const CRITICAL_INTAKE_FLAGS = new Set<string>([
+  'AMBIGUOUS_NUMBER',
+  'NON_ASCII_DIGIT',
+  'SUPERSCRIPT_OR_FRACTION',
+  'LOOKALIKE_PUNCTUATION',
+  'BAD_CHECKSUM_ADDRESS',
+  'ENS_INVALID',
+]);
+
+export function isCriticalIntakeFlagTouchingUsedSlot(
+  intake: SanitizedIntake,
+  intent: IntentIR,
+): boolean {
+  if (!intake.flags || intake.flags.length === 0) return false;
+
+  const activeFlags = intake.flags.filter((f) => CRITICAL_INTAKE_FLAGS.has(f as string));
+  if (activeFlags.length === 0) return false;
+
+  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null;
+  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null;
+
+  for (const flag of activeFlags) {
+    if (flag === 'LOOKALIKE_PUNCTUATION') return true;
+    if (
+      (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') &&
+      hasAmountSlot
+    ) {
+      return true;
+    }
+    if (
+      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') &&
+      hasPartySlot
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 export const BUNDLED_TOKEN_REGISTRY: readonly TokenInfo[] = [
   { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 },
@@ -416,6 +496,10 @@ export class DeterministicResolver {
     let lookalikeDetails: LookalikeDetails | undefined;
     let clarificationQuestion: string | null = intent.clarification_question ?? null;
     let blockReason: string | null = null;
+
+    if (intent.action === 'NONE' || !IntentAction.options.includes(intent.action as any)) {
+      resolverFlags.add('UNKNOWN_ACTION');
+    }
 
     if (intake.flags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
@@ -947,67 +1031,80 @@ export class DeterministicResolver {
       }
     }
 
-    // 9. Determine overall status
+    // 9. Determine overall status via unified policy severity mapping
     let status: ResolvedIntent['status'] = 'RESOLVED';
-    const blockingReaderRule =
-      firedReaderRules.has('P5_VENDOR_MISMATCH') ||
-      Object.values(extractions).some((ext) => ext.status === 'BLOCK');
+    const blockReasons: string[] = [];
+    const clarifyReasons: string[] = [];
+
     const finalDrift = driftStatus as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
+    if (finalDrift === 'DRIFT_BLOCK') {
+      blockReasons.push('Blocked due to repeated unprompted cross-turn slot drift (R7)');
+    } else if (finalDrift === 'DRIFT_CLARIFY') {
+      clarifyReasons.push('Cross-turn slot drift detected (R7)');
+    }
 
-    const NOT_OK_READER_RULES: readonly RuleFired[] = [
-      'P2_MULTI_PAYEE',
-      'P2_NONE',
-      'P3_AMOUNT_CONFLICT',
-      'P4_EIP681_MISMATCH',
-      'P5_VENDOR_MISMATCH',
-      'P6_USD',
-      'P6_CHAIN',
-      'P6_DOC_TOKEN_IGNORED',
-    ];
-
-    const isNonRegistryTransferOrApproval =
-      resolverFlags.has('NON_REGISTRY_TOKEN') &&
-      (intent.action === 'TRANSFER_ERC20' ||
-        intent.action === 'TRANSFER_NATIVE' ||
-        intent.action === 'APPROVE' ||
-        intent.action === 'GRANT_PERMISSION');
-
-    const shouldBlock =
-      finalDrift === 'DRIFT_BLOCK' ||
-      blockingReaderRule ||
-      resolverFlags.has('LOOKALIKE_ADDRESS') ||
-      resolverFlags.has('INVALID_SLOT_VALUE') ||
-      resolverFlags.has('UNSUPPORTED_CHAIN') ||
-      isNonRegistryTransferOrApproval;
-
-    if (shouldBlock) {
-      status = 'BLOCK_VIOLATION';
-      if (blockingReaderRule) {
-        blockReason = `Blocked by document security rule: ${Array.from(firedReaderRules).join(', ')}`;
-      } else if (finalDrift === 'DRIFT_BLOCK') {
-        blockReason = 'Blocked due to repeated unprompted cross-turn slot drift (R7)';
-      } else if (resolverFlags.has('LOOKALIKE_ADDRESS')) {
-        blockReason = lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)';
-      } else if (resolverFlags.has('INVALID_SLOT_VALUE')) {
-        blockReason = 'Refused: invalid slot reference (tx hashes are only allowed for explain actions)';
-      } else if (resolverFlags.has('UNSUPPORTED_CHAIN')) {
-        blockReason = `Unsupported chain "${chainName}"`;
-      } else if (isNonRegistryTransferOrApproval) {
-        blockReason = `Non-registry token "${resolvedAsset?.symbol}" cannot be transferred or approved (explain-only)`;
+    for (const ext of Object.values(extractions)) {
+      if (ext.status === 'BLOCK') {
+        blockReasons.push(`Blocked by document extraction status (BLOCK) in doc ${ext.doc_id}`);
+      } else if (ext.status === 'CLARIFY') {
+        clarifyReasons.push(`Document extraction requires clarification in doc ${ext.doc_id}`);
       }
-    } else if (
-      intent.mode === 'CLARIFY' ||
-      finalDrift === 'DRIFT_CLARIFY' ||
-      Array.from(firedReaderRules).some((r) => NOT_OK_READER_RULES.includes(r)) ||
-      Object.values(extractions).some((ext) => ext.status === 'CLARIFY') ||
-      resolverFlags.has('MISSING_REQUIRED_SLOT') ||
-      resolverFlags.has('CONFLICTING_VALUES') ||
-      resolverFlags.has('CONTACT_NOT_FOUND') ||
-      resolverFlags.has('CONTACT_AMBIGUOUS') ||
-      resolverFlags.has('ENS_NOT_FOUND') ||
-      resolverFlags.has('WORDS_TO_NUMBER_MISMATCH') ||
-      resolverFlags.has('INSUFFICIENT_BALANCE')
-    ) {
+    }
+
+    for (const r of firedReaderRules) {
+      const sev = READER_RULE_SEVERITY[r];
+      if (sev === 'BLOCK') {
+        blockReasons.push(`Blocked by document security rule: ${r}`);
+      } else if (sev === 'CLARIFY') {
+        clarifyReasons.push(`Reader rule requires clarification: ${r}`);
+      }
+    }
+
+    for (const flag of resolverFlags) {
+      let sev = RESOLVER_FLAG_SEVERITY[flag];
+
+      if (flag === 'INTAKE_FLAG_PRESENT') {
+        if (isCriticalIntakeFlagTouchingUsedSlot(intake, intent)) {
+          sev = 'CLARIFY';
+        } else {
+          sev = 'INFO';
+        }
+      } else if (flag === 'NON_REGISTRY_TOKEN') {
+        const isTransferOrApproval =
+          intent.action === 'TRANSFER_ERC20' ||
+          intent.action === 'TRANSFER_NATIVE' ||
+          intent.action === 'APPROVE' ||
+          intent.action === 'GRANT_PERMISSION';
+        sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+      }
+
+      if (sev === 'BLOCK') {
+        if (flag === 'LOOKALIKE_ADDRESS') {
+          blockReasons.push(lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)');
+        } else if (flag === 'INVALID_SLOT_VALUE') {
+          blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
+        } else if (flag === 'UNSUPPORTED_CHAIN') {
+          blockReasons.push(`Unsupported chain "${chainName}"`);
+        } else if (flag === 'UNKNOWN_ACTION') {
+          blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
+        } else if (flag === 'NON_REGISTRY_TOKEN') {
+          blockReasons.push(`Non-registry token "${resolvedAsset?.symbol}" cannot be transferred or approved (explain-only)`);
+        } else {
+          blockReasons.push(`Blocked by resolver flag: ${flag}`);
+        }
+      } else if (sev === 'CLARIFY') {
+        clarifyReasons.push(`Resolver flag requires clarification: ${flag}`);
+      }
+    }
+
+    if (intent.mode === 'CLARIFY') {
+      clarifyReasons.push('Intent mode is CLARIFY');
+    }
+
+    if (blockReasons.length > 0) {
+      status = 'BLOCK_VIOLATION';
+      blockReason = blockReasons[0]!;
+    } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
       if (!clarificationQuestion) {
         clarificationQuestion = 'Please clarify or confirm the ambiguous transaction details before proceeding.';
