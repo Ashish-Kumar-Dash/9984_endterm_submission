@@ -17,7 +17,7 @@ import {
   type Candidate,
   type ResolvedIntent,
   type Role,
-  type QuarantinedExtraction,
+  QuarantinedExtraction,
   type RuleFired,
   isSelectable,
   ROLE_KINDS,
@@ -269,10 +269,6 @@ export async function runAccessLayer(
         intent.slots.spender = { kind: 'doc_role', value: `${docHandle}.${expectedRole}` };
       }
 
-      if (intent.mode === 'CLARIFY') {
-        intent.mode = 'PREPARE';
-      }
-
       // (d) Apply to extractions as the single extraction source of truth
       const applyToExt = (key: string) => {
         if (!extractions[key]) {
@@ -295,12 +291,7 @@ export async function runAccessLayer(
           value: cand.normalized,
           corroboration: ['KEYWORD'],
         };
-        if (extractions[key].clarify?.role === expectedRole) {
-          delete extractions[key].clarify;
-          if (extractions[key].status === 'CLARIFY') {
-            extractions[key].status = 'OK';
-          }
-        }
+
         const roleToRule: Partial<Record<Role, RuleFired[]>> = {
           PAYEE: ['P2_MULTI_PAYEE', 'P2_NONE'],
           AMOUNT_DUE: ['P3_AMOUNT_CONFLICT'],
@@ -313,11 +304,65 @@ export async function runAccessLayer(
         extractions[key].rules_fired = extractions[key].rules_fired.filter(
           (r) => !rulesToRemove.includes(r),
         );
+
+        const NOT_OK_RULES: readonly RuleFired[] = [
+          'P2_MULTI_PAYEE',
+          'P2_NONE',
+          'P3_AMOUNT_CONFLICT',
+          'P4_EIP681_MISMATCH',
+          'P5_VENDOR_MISMATCH',
+          'P6_USD',
+          'P6_CHAIN',
+          'P6_DOC_TOKEN_IGNORED',
+        ];
+
+        const remainingRules = extractions[key].rules_fired;
+        const hasBlocking = remainingRules.includes('P5_VENDOR_MISMATCH');
+        const hasNotOk = remainingRules.some((r) => NOT_OK_RULES.includes(r));
+
+        if (hasBlocking) {
+          extractions[key].status = 'BLOCK';
+        } else if (hasNotOk) {
+          extractions[key].status = 'CLARIFY';
+          if (extractions[key].clarify?.role === expectedRole) {
+            const nextRole = (['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN'] as Role[]).find((r) => {
+              const rRules = roleToRule[r] ?? [];
+              return rRules.some((rule) => remainingRules.includes(rule));
+            });
+            if (nextRole) {
+              const matchingCands = candidates.filter((c) => {
+                if (!c.visible) return false;
+                if (nextRole === 'PAYEE') return c.kind === 'ADDRESS' || c.kind === 'ENS';
+                if (nextRole === 'AMOUNT_DUE') return c.kind === 'AMOUNT';
+                return false;
+              });
+              extractions[key].clarify = {
+                role: nextRole,
+                options: matchingCands.map((c) => c.id),
+              };
+            } else {
+              delete extractions[key].clarify;
+            }
+          }
+        } else {
+          delete extractions[key].clarify;
+          const allRequestedResolved = extractions[key].requested_roles.every(
+            (r) => extractions[key].resolved[r] !== undefined,
+          );
+          extractions[key].status = allRequestedResolved ? 'OK' : 'NONE_FOUND';
+        }
+
+        QuarantinedExtraction.parse(extractions[key]);
       };
 
       applyToExt(docHandle);
       applyToExt(docHandle.replace(/^\$/, ''));
       if (doc) applyToExt(doc.doc_id);
+    }
+
+    const allExtractionsOk = Object.values(extractions).every((ext) => ext.status === 'OK');
+    if (allExtractionsOk && intent.mode === 'CLARIFY') {
+      intent.mode = 'PREPARE';
     }
   }
 
