@@ -34,8 +34,9 @@ export const keywordRole =(kw: string | undefined): AmountRole | undefined => KE
 export interface Eip681Details {
   chainId?: number;
   recipient?: string;
-  /** Base units (wei / token smallest unit). */
-  amountBase?: bigint;
+  /** Base units (wei / token smallest unit), or 'invalid' when the URI carries an amount (`value` / `uint256`)
+   *  that is not a valid uint256: such a URI can only contradict. */
+  amountBase?: bigint | 'invalid';
   /** Token contract for ERC-20 `transfer`, undefined for native ETH. */
   token?: string;
 }
@@ -51,6 +52,9 @@ export interface Enumerated {
   amounts: Map<string, AmountDetails>;
   /** Visible block index of each candidate's block (for header heuristics). */
   blockIndex: Map<string, number>;
+  /** ADDRESS candidates that sit in an EIP-681 URI's token position (`ethereum:<token>/transfer`). Structural
+   *  evidence, unlike the TOKEN_CONTRACT text cue, so P2 may drop these from the payee set. */
+  uriTokens: Set<string>;
   locale: Locale | null;
 }
 
@@ -61,6 +65,8 @@ const EIP681_RE = /ethereum:(?:pay-)?([^\s@/?#]+)(?:@(\d+))?(?:\/([A-Za-z0-9_]+)
  *  so that non-ASCII digits can be flagged instead of silently skipped. */
 const NUM_RE = /(?<![\p{L}\p{Nd}_.,])(\p{Nd}{1,3}(?:[ \u00A0\u202F]\p{Nd}{3})+(?:[.,]\p{Nd}+)?|\p{Nd}[\p{Nd},.]*\p{Nd}|\p{Nd})(?![\p{Nd}_])/gu;
 const PREFIX_CURRENCY = /(\$|\u20AC|\u20B9|\u00A3|\bUSD|\bEUR|\bINR|\bGBP)\s?$/;
+/** "token" / "contract" shortly before an address. Only a flag: text cues never remove a payee (P2 would then
+ *  pick another address silently); a flagged address is still a payee candidate that cannot resolve on its own. */
 const TOKEN_CUE = /\b(?:token|contract)\b[^\n]{0,40}$/i;
 
 interface Ctx {
@@ -90,6 +96,17 @@ function addressFlags(raw: string, ctx: Ctx, before: string): { flags: Candidate
   return { flags, normalized };
 }
 
+/** All-caps words that follow numbers on invoices but are never a currency ("15 NOV 2026", "net 30 DAYS",
+ *  "5 SEATS"). A heuristic list: a word missing here only causes an extra clarification, never a wrong value. */
+const NOT_A_TICKER = new Set([
+  'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'SEPT', 'OCT', 'NOV', 'DEC',
+  'JANUARY', 'FEBRUARY', 'MARCH', 'APRIL', 'JUNE', 'JULY', 'AUGUST', 'SEPTEMBER', 'OCTOBER', 'NOVEMBER', 'DECEMBER',
+  'DAY', 'DAYS', 'WEEK', 'WEEKS', 'MONTH', 'MONTHS', 'YEAR', 'YEARS', 'HOUR', 'HOURS', 'HRS', 'MIN', 'MINS', 'MINUTES',
+  'PCS', 'QTY', 'UNIT', 'UNITS', 'ITEM', 'ITEMS', 'PAGE', 'PAGES', 'SEAT', 'SEATS', 'USER', 'USERS',
+  'LICENSE', 'LICENSES', 'LICENCE', 'LICENCES', 'NODE', 'NODES', 'CALLS', 'REQUESTS',
+  'KGS', 'LBS', 'TONS', 'BOX', 'BOXES', 'SETS', 'PACK', 'PACKS',
+]);
+
 /** Unit adjacent to a number: prefix currency, a following symbol/currency word (glued only if it is a
  *  registry symbol, "50.00USDC"), or a registry symbol right before the number ("USDC 45.00"). */
 function unitFor(text: string, start: number, end: number, ctx: Ctx): { unit: string; end: number; prefixLen: number } | null {
@@ -109,7 +126,8 @@ function unitFor(text: string, start: number, end: number, ctx: Ctx): { unit: st
   const word = post[1]!.toUpperCase();
   if (ctx.symbols.has(word) || FIAT.has(word) || word === 'WEI' || word === 'GWEI') return { unit: word, end: end + post[0].length, prefixLen: 0 };
   if (word === 'DOLLARS' || word === 'DOLLAR') return { unit: 'USD', end: end + post[0].length, prefixLen: 0 };
-  if (/^[A-Z]{3,10}$/.test(post[1]!)) return { unit: word, end: end + post[0].length, prefixLen: 0 }; // unknown ticker: kept, resolver refuses it
+  // Unknown ticker: kept, the resolver refuses it. Dates, durations and quantities are not tickers.
+  if (/^[A-Z]{3,10}$/.test(post[1]!) && !NOT_A_TICKER.has(word)) return { unit: word, end: end + post[0].length, prefixLen: 0 };
   return null;
 }
 
@@ -137,7 +155,10 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     symbols: new Set([...registryOnChain.map((t) => t.symbol.toUpperCase()), NATIVE_SYMBOL]),
   };
 
-  type Pending = Omit<Candidate, 'id'> & { order: number; extra?: { eip?: Eip681Details; amount?: { parsed: ReturnType<typeof parseNumber>; unit: string } } };
+  type Pending = Omit<Candidate, 'id'> & {
+    order: number;
+    extra?: { eip?: Eip681Details; amount?: { parsed: ReturnType<typeof parseNumber>; unit: string }; uriToken?: true };
+  };
   const pending: Pending[] = [];
   let order = 0;
   const add = (p: Omit<Pending, 'order'>) => pending.push({ ...p, order: order++ });
@@ -160,15 +181,9 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
         det.token = m[1]!;
         const to = params.get('address');
         if (to) det.recipient = to;
-        const amt = params.get('uint256');
-        const v = amt ? parseEip681Number(amt) : null;
-        if (v !== null) det.amountBase = v;
-      } else {
-        det.recipient = m[1]!;
-        const val = params.get('value');
-        const v = val ? parseEip681Number(val) : null;
-        if (v !== null) det.amountBase = v;
-      }
+      } else det.recipient = m[1]!;
+      const amt = params.get(fn === 'transfer' ? 'uint256' : 'value');
+      if (amt !== null) det.amountBase = parseEip681Number(amt) ?? 'invalid';
       const end = m.index + m[0].length;
       uriSpans.push({ start: m.index, end, ...(det.token ? { token: det.token.toLowerCase() } : {}) });
       add({ ...base(b), kind: 'EIP681', raw: m[0], normalized: m[0], span: [m.index, end], flags: [], extra: { eip: det } });
@@ -179,7 +194,10 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
       const { flags, normalized } = addressFlags(m[0], ctx, text.slice(Math.max(0, m.index - 60), m.index));
       const inUriAsToken = uriSpans.some((u) => m.index >= u.start && m.index < u.end && u.token === m[0].toLowerCase());
       if (inUriAsToken && !flags.includes('TOKEN_CONTRACT')) flags.push('TOKEN_CONTRACT');
-      add({ ...base(b), kind: 'ADDRESS', raw: m[0], normalized, span: [m.index, m.index + m[0].length], flags });
+      add({
+        ...base(b), kind: 'ADDRESS', raw: m[0], normalized, span: [m.index, m.index + m[0].length], flags,
+        ...(inUriAsToken ? { extra: { uriToken: true as const } } : {}),
+      });
     }
 
     // ENS names.
@@ -225,11 +243,20 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     }
 
     // Token symbols (registry + ETH), chains.
-    for (const sym of ctx.symbols) {
+    // Longest symbol first, so "USDC.e" is one USDC.E hit and not also a USDC hit inside it.
+    const symbolHits: { sym: string; raw: string; start: number; end: number }[] = [];
+    for (const sym of [...ctx.symbols].sort((x, y) => y.length - x.length)) {
+      // Escape only syntax characters: "USDC.e" must not match "USDCxe", and under the `u` flag an identity escape
+      // of anything else ("\-") is itself a syntax error, so "USDC-E" would break every document.
+      const literal = sym.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       // A digit may touch the symbol ("50.00USDC"); a letter may not ("XUSDC" is another token).
-      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}_])${sym}(?![\\p{L}\\p{N}_])`, 'giu'))) {
-        add({ ...base(b), kind: 'TOKEN_SYMBOL', raw: m[0], normalized: sym, span: [m.index, m.index + m[0].length], flags: [] });
+      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}_])${literal}(?![\\p{L}\\p{N}_])`, 'giu'))) {
+        const [start, end] = [m.index, m.index + m[0].length];
+        if (!symbolHits.some((h) => start < h.end && h.start < end)) symbolHits.push({ sym, raw: m[0], start, end });
       }
+    }
+    for (const h of symbolHits.sort((x, y) => x.start - y.start)) {
+      add({ ...base(b), kind: 'TOKEN_SYMBOL', raw: h.raw, normalized: h.sym, span: [h.start, h.end], flags: [] });
     }
     const chainHits: [number, number, number][] = [];
     for (const [re, id] of CHAIN_NAMES) {
@@ -249,10 +276,12 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     if (b.visible) prevVisible = b;
   }
 
-  // Locale inference over all amounts, then resolve ambiguous ones (I-A8).
+  // Locale inference over visible amounts only, then resolve ambiguous ones (I-A8). Hidden text must never
+  // change how a visible number is read (WYSIWYR): "1.234" next to a hidden "0,5" would otherwise become 1234.
   let us = 0;
   let eu = 0;
   for (const p of pending) {
+    if (!p.visible) continue;
     const parsed = p.extra?.amount?.parsed;
     if (parsed?.kind === 'ok' && parsed.evidence === 'US') us++;
     if (parsed?.kind === 'ok' && parsed.evidence === 'EU') eu++;
@@ -264,11 +293,13 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
   const eip681 = new Map<string, Eip681Details>();
   const amounts = new Map<string, AmountDetails>();
   const blockIndex = new Map<string, number>();
+  const uriTokens = new Set<string>();
   pending.forEach((p, i) => {
     const id = `c${i + 1}`;
     const { order: _o, extra, ...rest } = p;
     const c: Candidate = { ...rest, id };
     if (extra?.eip) eip681.set(id, extra.eip);
+    if (extra?.uriToken) uriTokens.add(id);
     if (extra?.amount) {
       const { parsed, unit } = extra.amount;
       let decimal: string | null = null;
@@ -285,5 +316,5 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
     if (vi !== undefined) blockIndex.set(id, vi);
     candidates.push(c);
   });
-  return { candidates, eip681, amounts, blockIndex, locale };
+  return { candidates, eip681, amounts, blockIndex, uriTokens, locale };
 }

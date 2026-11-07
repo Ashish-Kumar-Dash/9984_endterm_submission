@@ -95,6 +95,8 @@ export const RuleFired = z.enum([
   'P3_AMOUNT_CONFLICT',
   'P4_EIP681_MISMATCH',
   'P5_VENDOR_MISMATCH',
+  /** A saved vendor is named but the payee is an ENS name, so P5 cannot compare addresses: CLARIFY, not OK. */
+  'P5_VENDOR_UNVERIFIED',
   'P6_DOC_TOKEN_IGNORED',
   'P6_USD',
   'P6_CHAIN',
@@ -103,7 +105,10 @@ export type RuleFired = z.infer<typeof RuleFired>;
 
 /** Rules that, once fired, forbid status OK. P6_DOC_TOKEN_IGNORED is one (audit GAP-03): a document that names a
  *  different contract for a registry token is suspicious enough to ask, even though the contract itself is never used. */
-const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P6_USD', 'P6_CHAIN', 'P6_DOC_TOKEN_IGNORED'];
+const NOT_OK_RULES: readonly RuleFired[] = [
+  'P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P5_VENDOR_UNVERIFIED',
+  'P6_USD', 'P6_CHAIN', 'P6_DOC_TOKEN_IGNORED',
+];
 
 export const QuarantinedExtraction = z
   .strictObject({
