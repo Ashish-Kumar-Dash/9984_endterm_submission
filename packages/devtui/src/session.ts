@@ -58,6 +58,13 @@ export class DevSession {
       case 'attach':
       case 'a':
         return this.attach(args.join(' '));
+      case 'paste': {
+        // "/paste <text>": the whole message was pasted (multi-line /paste is handled by main.ts).
+        const text = input.slice('/paste'.length).trimStart();
+        return text ? this.chat(text, [{ text, pasted: true }]) : ['usage: /paste <text>, or /paste alone for multi-line input'];
+      }
+      case 'mix':
+        return this.mixed(input.slice('/mix'.length).trimStart());
       case 'doc':
         return this.pastedDoc(args.join(' ').replace(/\\n/g, '\n'));
       case 'read':
@@ -96,11 +103,25 @@ export class DevSession {
 
   // ---- chat: the [1a] text sanitiser ----
 
-  chat(text: string): string[] {
+  /** A message with a pasted part marked [[like this]] (as the UI would report from paste events). */
+  mixed(spec: string): string[] {
+    const segments: { text: string; pasted: boolean }[] = [];
+    let last = 0;
+    for (const m of spec.matchAll(/\[\[([\s\S]*?)\]\]/g)) {
+      if (m.index > last) segments.push({ text: spec.slice(last, m.index), pasted: false });
+      if (m[1]) segments.push({ text: m[1], pasted: true });
+      last = m.index + m[0].length;
+    }
+    if (last < spec.length) segments.push({ text: spec.slice(last), pasted: false });
+    if (!segments.some((s) => s.pasted)) return ['usage: /mix send 1 ETH to [[0x...pasted address...]]'];
+    return this.chat(segments.map((s) => s.text).join(''), segments);
+  }
+
+  chat(text: string, segments?: readonly { text: string; pasted: boolean }[]): string[] {
     this.#turn += 1;
     let res: SanitizeResult;
     try {
-      res = this.#sanitizer.sanitize({ request_id: `tui-${this.#turn}`, turn: this.#turn, text, confirmedTxHashRefs: this.#confirmed });
+      res = this.#sanitizer.sanitize({ request_id: `tui-${this.#turn}`, turn: this.#turn, text, confirmedTxHashRefs: this.#confirmed, ...(segments ? { segments } : {}) });
     } catch (e) {
       return [c.red(`sanitizer threw: ${(e as Error).message}`)];
     }
@@ -254,7 +275,8 @@ export function renderIntake(i: SanitizedIntake): string[] {
     out.push(c.head('Handles (values stay in code)'));
     for (const h of i.handles) {
       const detail =
-        h.kind === 'ADDRESS' ? `${h.value} ${c.dim(h.eip55)}`
+        h.kind === 'ADDRESS' ? `${h.value} ${c.dim(h.eip55)}${h.pasted ? c.yellow(' PASTED') : ''}`
+        : h.kind === 'ENS' ? `${h.value}${h.pasted ? c.yellow(' PASTED') : ''}`
         : h.kind === 'AMOUNT' ? `${h.decimal}${h.unit ? ` ${h.unit}` : ''} ${c.dim(`raw "${h.raw}"`)}`
         : h.kind === 'CONTACT' ? `${h.display_label} ${c.dim(h.contact_id)}`
         : h.kind === 'DOC' ? `${h.doc_id} ${c.dim(h.origin)}`
@@ -307,7 +329,8 @@ export function renderExtraction(x: QuarantinedExtraction): string[] {
 export const HELP = [
   c.head('ACL dev TUI') + c.dim('  (testing tool, not the product UI)'),
   '  <text>                 chat message -> [1a] sanitiser (handles, secret blocking, paste quarantine)',
-  '  /paste                 multi-line chat message; end with a line containing only "."',
+  '  /paste [text]          pasted chat message (marks pasted addresses); alone = multi-line, end with "."',
+  '  /mix <text [[pasted]]> message with a pasted part, e.g. /mix send 1 ETH to [[0x...]]',
   '  /docpaste              multi-line document (as if pasted into the attach box); end with "."',
   '  /attach <path>         PDF / HTML / text file -> [1b] docnorm (sandboxed) -> [1c] reader rules',
   '  /doc <text>            one-line document, \\n for new lines',

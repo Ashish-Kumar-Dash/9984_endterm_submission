@@ -1,0 +1,10 @@
+{
+  "name": "@acl/lookalike",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The one address-poisoning look-alike rule, shared by the document reader ([1c]) and the resolver's R15 ([5]). No dependencies.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

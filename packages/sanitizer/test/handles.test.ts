@@ -53,7 +53,7 @@ describe('amount handles (I-B7)', () => {
 describe('address, ENS and contact handles', () => {
   it('records the EIP-55 status and stores the checksummed form', () => {
     const lower = run(makeSanitizer(), `send to ${ADDR.toLowerCase()}`);
-    expect(lower.intake.handles[0]).toEqual({ id: '$addr_1', kind: 'ADDRESS', value: ADDR, eip55: 'UNCHECKSUMMED', label: 'USER' });
+    expect(lower.intake.handles[0]).toEqual({ id: '$addr_1', kind: 'ADDRESS', value: ADDR, eip55: 'UNCHECKSUMMED', pasted: false, label: 'USER' });
     const good = run(makeSanitizer(), `send to ${ADDR}`);
     expect(good.intake.handles[0]).toMatchObject({ eip55: 'CHECKSUMMED' });
   });
@@ -67,7 +67,7 @@ describe('address, ENS and contact handles', () => {
 
   it('normalises ENS names and rejects invalid ones', () => {
     const r = run(makeSanitizer(), 'send 1 ETH to Vitalik.eth');
-    expect(r.intake.handles).toContainEqual({ id: '$ens_1', kind: 'ENS', value: 'vitalik.eth', label: 'USER' });
+    expect(r.intake.handles).toContainEqual({ id: '$ens_1', kind: 'ENS', value: 'vitalik.eth', pasted: false, label: 'USER' });
     const bad = run(makeSanitizer(), 'send 1 ETH to bad..eth');
     expect(bad.intake.handles.some((h) => h.kind === 'ENS')).toBe(false);
   });

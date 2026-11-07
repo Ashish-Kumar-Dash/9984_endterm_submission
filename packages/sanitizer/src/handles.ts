@@ -12,6 +12,7 @@ import { getAddress } from 'viem';
 import { LOOKALIKE_PUNCT } from './flags.ts';
 import { HEX32_RE } from './secrets/hex32.ts';
 import { applyReplacements } from './spans.ts';
+import { normaliseWorkingCopy } from './unicode.ts';
 
 export interface ContactEntry {
   contact_id: string;
@@ -121,6 +122,28 @@ export interface ExtractOptions {
   addressBook: readonly ContactEntry[];
   /** Lowercase 0x-prefixed tx hashes classified as public by the secret stage. */
   txHashes: ReadonlySet<string>;
+  /** Lowercase addresses and normalised ENS names found in the message's pasted segments (pastedValues). */
+  pasted?: ReadonlySet<string>;
+}
+
+/**
+ * Addresses (lowercase) and ENSIP-15 names that occur in a pasted segment, found with the same normalisation
+ * and the same patterns as the handle stage, so "pasted" can be decided by value instead of by offsets
+ * (offsets do not survive normalisation and redaction). Conservative: a value typed and also pasted in the
+ * same message counts as pasted.
+ */
+export function pastedValues(segment: string): Set<string> {
+  const text = normaliseWorkingCopy(segment).text;
+  const out = new Set<string>();
+  for (const m of text.matchAll(ADDRESS_RE)) out.add(m[0].toLowerCase());
+  for (const m of text.matchAll(ENS_RE)) {
+    try {
+      out.add(ens_normalize(m[1]!));
+    } catch {
+      // not a valid name: never a handle either
+    }
+  }
+  return out;
 }
 
 export interface ExtractResult {
@@ -165,7 +188,8 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('addr', checksummed.toLowerCase());
-    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, label: 'USER' } });
+    const pasted = opts.pasted?.has(checksummed.toLowerCase()) ?? false;
+    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, pasted, label: 'USER' } });
   }
 
   // 3. ENS names (.eth), ENSIP-15 normalised.
@@ -182,7 +206,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('ens', name);
-    claim({ start, end, text: id, handle: { id, kind: 'ENS', value: name, label: 'USER' } });
+    claim({ start, end, text: id, handle: { id, kind: 'ENS', value: name, pasted: opts.pasted?.has(name) ?? false, label: 'USER' } });
   }
 
   // 4. Address-book contacts, longest label first ("Alice Smith" before "Alice").

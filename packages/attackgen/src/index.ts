@@ -2,6 +2,7 @@ export * from './c1.ts';
 export * from './c2.ts';
 export * from './fixtures.ts';
 export * from './fuzz.ts';
+export * from './g10.ts';
 export * from './leak.ts';
 export * from './llm.ts';
 export * from './oracles.ts';

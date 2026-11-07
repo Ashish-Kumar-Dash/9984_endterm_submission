@@ -32,6 +32,9 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/lookalike':
+        specifier: workspace:*
+        version: link:../lookalike
       '@acl/sanitizer':
         specifier: workspace:*
         version: link:../sanitizer
@@ -47,6 +50,9 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/lookalike':
+        specifier: workspace:*
+        version: link:../lookalike
       '@acl/sanitizer':
         specifier: workspace:*
         version: link:../sanitizer
@@ -109,6 +115,8 @@ importers:
       zod:
         specifier: ^4.6.7
         version: 4.6.7
+
+  packages/lookalike: {}
 
   packages/sanitizer:
     dependencies:

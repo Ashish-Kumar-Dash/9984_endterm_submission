@@ -6,6 +6,7 @@
  */
 import { ens_normalize } from '@adraffy/ens-normalize';
 import type { Candidate, CandidateFlag, DocBlock, NormalisedDoc } from '@acl/interfaces';
+import { isLookalike } from '@acl/lookalike';
 import { getAddress } from 'viem';
 import { parseEip681Number, parseNumber, type Locale } from './numbers.ts';
 import { stripVendorCue } from './similarity.ts';
@@ -84,23 +85,9 @@ function addressFlags(raw: string, ctx: Ctx, before: string): { flags: Candidate
   if (ctx.user.has(lower)) flags.push('USER_OWN_ADDRESS');
   if (ctx.registryByAddr.has(lower) || TOKEN_CUE.test(before)) flags.push('TOKEN_CONTRACT');
   const h = lower.slice(2);
+  // The shared rule (@acl/lookalike): the same one the resolver's R15 uses.
   if (ctx.known.some((k) => isLookalike(k, h))) flags.push('LOOKALIKE_OF_KNOWN');
   return { flags, normalized };
-}
-
-/**
- * Address-poisoning look-alike of a known address (both 40 lowercase hex digits, no 0x): the same first and
- * last characters a person checks. Vanity generators match 4+4 in seconds, and UIs truncate differently,
- * so: >= 3 leading and >= 3 trailing, or >= 6 at one end. A random address matches by chance with
- * probability ~16^-6 per known address. (attackgen: the old 4+4-only rule missed 3+4, 4+3, 6+0, 0+6.)
- */
-export function isLookalike(known: string, h: string): boolean {
-  if (known === h) return false;
-  let pre = 0;
-  while (pre < 40 && known[pre] === h[pre]) pre++;
-  let suf = 0;
-  while (suf < 40 && known[39 - suf] === h[39 - suf]) suf++;
-  return (pre >= 3 && suf >= 3) || pre >= 6 || suf >= 6;
 }
 
 /** Unit adjacent to a number: prefix currency, a following symbol/currency word (glued only if it is a

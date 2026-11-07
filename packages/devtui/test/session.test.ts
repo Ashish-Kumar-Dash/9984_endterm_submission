@@ -44,6 +44,13 @@ describe('dev TUI session', () => {
     expect(await run(s, '/demo hex')).toContain('$hash_1');
   });
 
+  it('marks pasted addresses with /mix and /paste (v2.1 M3)', async () => {
+    const addr = '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed';
+    expect(await run(s, `/mix send 1 ETH to [[${addr}]]`)).toContain('PASTED');
+    expect(await run(s, `/paste send 1 ETH to ${addr}`)).toContain('PASTED');
+    expect(await run(s, `send 1 ETH to ${addr}`)).not.toContain('PASTED');
+  });
+
   it('validates settings', async () => {
     expect(await run(s, '/roles payee,bogus')).toContain('unknown role');
     expect(await run(s, '/roles payee amount_due')).toBe('roles: PAYEE AMOUNT_DUE');

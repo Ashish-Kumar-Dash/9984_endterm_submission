@@ -47,7 +47,10 @@ for (;;) {
   const cmd = line.trim().toLowerCase();
   if (cmd === '/quit' || cmd === '/exit' || cmd === '/q') break;
   try {
-    if (cmd === '/paste') print(session.chat(await readBlock()));
+    if (cmd === '/paste') {
+      const block = await readBlock();
+      print(session.chat(block, block ? [{ text: block, pasted: true }] : undefined));
+    }
     else if (cmd === '/docpaste') print(await session.pastedDoc(await readBlock()));
     else print(await session.handle(line));
   } catch (e) {
