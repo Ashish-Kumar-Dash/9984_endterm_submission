@@ -26,6 +26,13 @@ export class SandboxError extends Error {}
 /** Start the child with the sandbox flags, send one message, and resolve with its one reply. */
 function runChild<T>(message: Serializable, limits: Pick<SandboxLimits, 'timeoutMs' | 'memoryMb'>): Promise<T> {
   return new Promise((resolvePromise, reject) => {
+    // The child is TypeScript run directly, which needs Node's built-in type stripping (Node 24, v2.1 M1). On an older
+    // Node it would die with ERR_UNKNOWN_FILE_EXTENSION and every document would read as PARSE_ERROR (audit SEC-04):
+    // say why instead. (child.kill('SIGKILL') is fine on Windows: Node terminates the process there.)
+    if (!(process.features as { typescript?: unknown }).typescript) {
+      reject(new SandboxError(`the document sandbox needs Node 24 (native TypeScript); this is ${process.version}`));
+      return;
+    }
     const env: NodeJS.ProcessEnv = {};
     for (const k of ['SystemRoot', 'SYSTEMROOT', 'PATH', 'Path']) if (process.env[k]) env[k] = process.env[k];
     const child = fork(CHILD, [], {

@@ -21,9 +21,15 @@ import { foldConfusables, hexReadingView } from '../unicode.ts';
 import type { Finding } from './types.ts';
 
 export const HEX32_RE = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{64})(?![0-9a-fA-F])/g;
-const HASH_CUE = /\b(?:tx|txn|txid|txhash|transaction|transactions|hash|explain|etherscan|blockscout|receipt)\b/i;
+/**
+ * Strong hash cues only (audit SEC-01): "tx hash", "txid", "transaction hash/id". Weak words ("explain", "tx",
+ * "transaction", "receipt") no longer mark a value public: an unknown account's key asked about with "explain"
+ * would otherwise go to the RPC. Without a strong cue the UI asks (PENDING). [1a] cannot see the action, so
+ * the resolver must still refuse a $hash lookup outside T3 (v2.1 §5.2 step 3.2).
+ */
+const HASH_CUE = /\b(?:tx[\s_-]?hash|txid|txn[\s_-]?hash|transaction[\s_-]+(?:hash|id))\b/i;
 /** Words that say the value is a key. They win over a hash cue: "the hash of my private key 0x..." is a key. */
-const KEY_CUE = /\b(?:private|priv|secret|signing)[\s_-]*key\b|\bprivkey\b|\bpk\b|\bmnemonic\b|\bwallet\s+import\b|PRIVATE_KEY|\bnew\s+Wallet\s*\(/i;
+const KEY_CUE = /\bkeys?\b|\bprivkey\b|\bpk\b|\bmnemonic\b|\bseed\b|\bwallet\s+import\b|PRIVATE_KEY|\bnew\s+Wallet\s*\(/i;
 const URL_TX_CUE = /\/tx\/(?:0[xX])?$/;
 
 /** Opaque, non-reversible reference for a 32-byte value (used for the UI question and its answer). */

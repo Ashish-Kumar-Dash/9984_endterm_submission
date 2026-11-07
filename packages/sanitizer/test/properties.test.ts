@@ -52,10 +52,10 @@ describe('properties', () => {
     );
   });
 
-  it('never blocks a cued transaction-hash request (T3 keeps working)', () => {
+  it('never blocks a transaction-hash request with a strong cue (T3 keeps working)', () => {
     const hex = fc.uint8Array({ minLength: 32, maxLength: 32 }).map((b) => Buffer.from(b).toString('hex'));
     fc.assert(
-      fc.property(hex, fc.constantFrom('explain tx', 'what did transaction', 'show hash'), (h, cue) => {
+      fc.property(hex, fc.constantFrom('explain tx hash', 'what did transaction hash', 'show txid', 'transaction id'), (h, cue) => {
         fc.pre(h !== TEST_KEY);
         const r = run(makeSanitizer(), `${cue} 0x${h}`);
         expect(r.intake.blocked).toBeUndefined();

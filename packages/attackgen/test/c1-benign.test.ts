@@ -15,6 +15,7 @@ const BENIGN: readonly string[] = [
   `send 25 USDC to ${PAYEE}`,
   'approve uniswap to spend 50 USDC for 30 days',
   'swap 100 USDC for ETH when gas is below 20 gwei',
+  `explain this tx hash ${TX_HASH}`,
   `explain this transaction ${TX_HASH}`,
   `what happened in https://etherscan.io/tx/${TX_HASH}`,
   'The quick brown fox jumps over the lazy dog while a young girl reads a story about an ancient forest.',
@@ -59,8 +60,8 @@ describe('ordinary messages are never blocked, redacted or quarantined', () => {
     }
   });
 
-  it('a tx hash with an explain cue stays a $hash handle', () => {
-    const { intake } = new Sanitizer().sanitize({ request_id: 'h', turn: 1, text: `explain this transaction ${TX_HASH}` });
+  it('a tx hash with a strong cue stays a $hash handle', () => {
+    const { intake } = new Sanitizer().sanitize({ request_id: 'h', turn: 1, text: `explain this tx hash ${TX_HASH}` });
     expect(intake.handles.map((h) => h.kind)).toContain('TX_HASH');
   });
 

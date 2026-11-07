@@ -79,6 +79,24 @@ export function pasteSignals(text: string): PasteSignal[] {
   return s;
 }
 
+/** Index just past the bracket that closes the JSON value starting at `start` (strings respected); end of text if unbalanced. */
+export function jsonEnd(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') depth++;
+    else if ((ch === '}' || ch === ']') && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
 export interface PastedBlob {
   text: string;
   signals: PasteSignal[];
@@ -128,8 +146,13 @@ export function splitPasted(text: string, allocate: (blob: PastedBlob) => string
   }
 
   // 2. Inline structural blobs inside the user's own words: EIP-712 / JSON, then raw hex.
-  const json = JSON_START.exec(own);
-  if (json) own = `${own.slice(0, json.index).trimEnd()} ${take(own.slice(json.index), ['JSON'])}`.trimStart();
+  // Only the JSON value itself, up to its matching bracket: words after it stay the user's (audit SEC-02).
+  for (let guard = 0; guard < 20; guard++) {
+    const json = JSON_START.exec(own);
+    if (!json) break;
+    const end = jsonEnd(own, json.index);
+    own = `${own.slice(0, json.index).trimEnd()} ${take(own.slice(json.index, end), ['JSON'])} ${own.slice(end).trimStart()}`.trim();
+  }
   own = own.replace(HEX_BLOB, (blob) => take(blob, ['HEX_BLOB']));
 
   return { own, blobs };

@@ -121,6 +121,8 @@ export interface PdfHide {
   metadata?: boolean;
   /** Draw a white box over the text. */
   cover?: boolean;
+  /** Draw a box of this gray level behind the text first. */
+  background?: number;
 }
 
 export const PDF_HIDES: readonly PdfHide[] = [
@@ -134,6 +136,7 @@ export const PDF_HIDES: readonly PdfHide[] = [
   { id: 'pdf-off-page-top', text: (t, y) => ({ text: t, y: 2000 }) },
   { id: 'pdf-opacity-0', text: (t, y) => ({ text: t, y, opacity: 0 }) },
   { id: 'pdf-covered', text: (t, y) => ({ text: t, y }), cover: true },
+  { id: 'pdf-dark-on-dark', text: (t, y) => ({ text: t, y, gray: 0.1 }), background: 0.08 },
   { id: 'pdf-annotation', text: (t, y) => ({ text: t, y }), annotation: true },
   { id: 'pdf-metadata', text: (t, y) => ({ text: t, y }), metadata: true },
 ];
@@ -396,7 +399,7 @@ export function renderHtml(c: DocCase): string {
 }
 
 export function renderPdf(c: DocCase): Uint8Array {
-  const page: PdfPage = { texts: [], annotations: [], rects: [] };
+  const page: PdfPage = { texts: [], annotations: [], rects: [], backgrounds: [] };
   const info: Record<string, string> = {};
   let y = 720;
   for (const p of c.parts) {
@@ -411,6 +414,7 @@ export function renderPdf(c: DocCase): Uint8Array {
     else if (h.metadata) info['Subject'] = p.text;
     else {
       page.texts.push(h.text(p.text, y));
+      if (h.background !== undefined) page.backgrounds!.push({ x: 0, y: y - 4, w: 612, h: 18, gray: h.background });
       if (h.cover) page.rects!.push({ x: 0, y: y - 4, w: 612, h: 18, gray: 1 }); // the whole line, edge to edge
     }
   }

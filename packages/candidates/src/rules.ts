@@ -99,8 +99,13 @@ export function decide(
 
   // P6 (doc-supplied token contracts): never used, reported.
   const registryAddrs = new Set(opts.registry.filter((t) => t.chainId === opts.chainId).map((t) => t.address.toLowerCase()));
-  if (en.candidates.some((c) => c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase())))
+  const docTokens = en.candidates.filter((c) => c.kind === 'ADDRESS' && c.visible && c.flags.includes('TOKEN_CONTRACT') && !registryAddrs.has(c.normalized.toLowerCase()));
+  if (docTokens.length) {
+    // Never used for payment, and not OK either (audit GAP-03): the user confirms which token is meant.
     rules.add('P6_DOC_TOKEN_IGNORED');
+    const symbols = byKind('TOKEN_SYMBOL');
+    clarify('TOKEN', symbols.length ? symbols : docTokens);
+  }
 
   // P2: payee.
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT')));
@@ -147,13 +152,16 @@ export function decide(
   const subs = distinctAmounts(forRole('SUBTOTAL'));
   const taxes = distinctAmounts(forRole('TAX'));
   const adjustments = amounts.some((c) => keywordRole(c.keyword) === 'OTHER');
-  if (due && subs.length === 1 && taxes.length === 1 && !adjustments) {
-    const [s, t] = [subs[0]!, taxes[0]!];
-    const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, amountOf(t)!.unit]);
-    if (units.size === 1 && scaled(s)! + scaled(t)! === scaled(due)) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
+  // Several taxes (GST + PST) add up; equal tax lines may be one line repeated or two taxes, so both sums count.
+  if (due && subs.length === 1 && taxes.length >= 1 && !adjustments) {
+    const s = subs[0]!;
+    const allTaxes = forRole('TAX');
+    const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, ...allTaxes.map((t) => amountOf(t)!.unit)]);
+    const sum = (ts: Candidate[]) => ts.reduce((acc, t) => acc + scaled(t)!, scaled(s)!);
+    if (units.size === 1 && (sum(taxes) === scaled(due) || sum(allTaxes) === scaled(due))) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
     else {
       rules.add('P3_AMOUNT_CONFLICT');
-      clarify('AMOUNT_DUE', [due, s, t]);
+      clarify('AMOUNT_DUE', [due, s, ...taxes]);
     }
   }
 

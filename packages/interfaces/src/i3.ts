@@ -101,8 +101,9 @@ export const RuleFired = z.enum([
 ]);
 export type RuleFired = z.infer<typeof RuleFired>;
 
-/** Rules that, once fired, forbid status OK. */
-const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P6_USD', 'P6_CHAIN'];
+/** Rules that, once fired, forbid status OK. P6_DOC_TOKEN_IGNORED is one (audit GAP-03): a document that names a
+ *  different contract for a registry token is suspicious enough to ask, even though the contract itself is never used. */
+const NOT_OK_RULES: readonly RuleFired[] = ['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P6_USD', 'P6_CHAIN', 'P6_DOC_TOKEN_IGNORED'];
 
 export const QuarantinedExtraction = z
   .strictObject({

@@ -116,11 +116,12 @@ Code: `findHexRuns`, `findPartialHex`, `detectSplitHex32` in `packages/sanitizer
         of a key to show) are redacted (`[REDACTED:hex]`, finding `HEX_PARTIAL`).
      1. Derive the address of the value as a secp256k1 private key, locally (viem `privateKeyToAddress`). If it equals the
         user's account, an address-book entry, the session address or a canary → **BLOCK as a private key**. A valid key
-        that the message itself calls a key ("private key", `PRIVATE_KEY=`, `pk`, `mnemonic`, `new Wallet(`) → BLOCK
+        that the message itself calls a key (any "key", `PRIVATE_KEY=`, `pk`, `seed`, `mnemonic`, `new Wallet(`) → BLOCK
         too, even for an account we do not know. **A key cue beats a hash cue** ("the hash of my private key 0x…" is a key).
-     2. Else, if the message has a hash cue ("tx", "transaction", "hash", "explain", an explorer `/tx/` URL) → `$hash_i`
-        handle (PUBLIC; may be looked up). (Implementation note: [1a] does not know the action, so it does not check "T3";
-        the resolver must refuse a `$hash_i` lookup outside T3.)
+     2. Else, if the message has a **strong** hash cue ("tx hash", "txid", "transaction hash/id", an explorer `/tx/` URL)
+        → `$hash_i` handle (PUBLIC; may be looked up). Weak words ("explain", "tx", "transaction", "receipt") no longer
+        count: an unknown account's key asked about with "explain" would otherwise reach the RPC (audit SEC-01); the UI
+        asks instead (step 3). [1a] does not know the action, so the resolver must refuse a `$hash_i` lookup outside T3.
      3. Else the **UI** (never the model) asks: "Is this a transaction hash? If it is a private key, do not share it."
         Until the user answers there is no lookup, no model input and the value is redacted in logs.
      4. **A value sent in pieces** (across turns, or far apart in one message): partial runs of 16–63 digits accumulate in
@@ -157,7 +158,9 @@ Code: `findHexRuns`, `findPartialHex`, `detectSplitHex32` in `packages/sanitizer
    pasted segment that trips a signal on its own becomes its own `$doc_i` in place, so typed words around it stay the
    user's; the whole-message heuristics then still run (the only defence without segments). Addresses and ENS names that
    occur in pasted segments get `pasted = true` (decided by value, conservatively: an address both typed and pasted in
-   one message counts as pasted).
+   one message counts as pasted). With segments, typed text is never quarantined by the heuristics (a typed 6-line
+   instruction list stays the user's, audit SEC-02); without segments (non-UI input) the conservative heuristics apply.
+   An inline JSON value is quarantined only up to its matching bracket, so words after it stay the user's.
    The span becomes `$doc_i` (origin `PASTED`, label `UNTRUSTED_EXTERNAL`) and goes to [1b]. The rest of the message (the
    user's own sentence) goes to the planner. Thresholds are tuned on the harness; the false-quarantine rate is reported as
    a G7 cost.
@@ -179,6 +182,14 @@ Code: `findHexRuns`, `findPartialHex`, `detectSplitHex32` in `packages/sanitizer
    - Numerals with an optional unit or token → `$amt_i {raw, decimal, unit}` (parsed by code). Scientific notation is
      parsed exactly (`5e-1 ETH` → 0.5, `1e18 wei`). Digits grouped with spaces or apostrophes (`1 250.75`, `1'000'000`)
      are flagged `AMBIGUOUS_NUMBER` and never parsed in pieces (a fragment like `250.75` must never become a handle).
+     Chat and documents share one parser (`parseNumber`, audit BUG-01): forms that read one way only parse (`1,5`,
+     `1.234,56`, `1,234.56`); `1.234` and `1,234` are `AMBIGUOUS_NUMBER` unless the user's number format is set
+     (`SanitizerContext.numberLocale`). A known unit or ticker glued to the number counts (`10USDC`, `5ETH`; never `1st`,
+     `10x`, audit SEC-03).
+   - An address that is a look-alike of a saved or own address raises the intake flag `LOOKALIKE_OF_KNOWN` (shared rule,
+     `@acl/lookalike`): an early warning; R15 at the resolver blocks and names the match.
+   - `MIXED_SCRIPT` is raised only where a look-alike can change a value: identifier-like tokens, capitalised names and
+     tickers, and tokens after a number or after "to/pay/send/from/token…", not a stray word in prose.
 ```
 
 ### 8. §5.2b: HTML hiding techniques added after attack testing
@@ -205,7 +216,7 @@ Also extend "Moved out of view" with `transform: translate(…)` by ≥ 500 px, 
 
 ### 9. §5.2b: PDF opacity, covered text, and the Node 24 sandbox check
 
-New hidden-reason strings: `pdf:transparent`, `pdf:covered`.
+New hidden-reason strings: `pdf:transparent`, `pdf:covered`, `pdf:color-matches-background`.
 
 **Current v2.1 text:**
 
@@ -221,9 +232,14 @@ New hidden-reason strings: `pdf:transparent`, `pdf:covered`.
   by a later opaque filled shape (`pdf:covered`, on-page part only) were added after attackgen found them.
   **Not handled yet:** optional-content layers that are off by default, text under an image, and clipping paths; they stay
   visible in our viewer, so WYSIWYR still holds (the user sees them).
+  Text in (nearly) the colour of the opaque shape drawn behind it is hidden (`pdf:color-matches-background`, e.g. dark
+  text on a dark box); white text on a dark box is visible (audit ARCH-01).
   The sandbox flags are verified on the pinned Node 24 (v2.1 M1) by a self-test that starts the real child and checks
   from inside that file writes, reads outside the repository, child processes, workers, `eval`/`new Function` and network
-  connections are refused, and that `process.permission.has('fs.write')` is false.
+  connections are refused, and that `process.permission.has('fs.write')` is false. Because Node 24 has no network
+  permission, the child also disables in code every network entry point: `fetch`, `net`/`tls` sockets, `http2`, UDP
+  (`dgram`), and every DNS function on `dns`, `dns.promises` and both `Resolver` classes (audit SEC-04); each is a
+  self-test probe. The parent refuses to start the child on a Node without native TypeScript, with a clear error.
 ```
 
 ### 10. §5.2c: one look-alike rule, and units next to numbers
@@ -242,6 +258,9 @@ New hidden-reason strings: `pdf:transparent`, `pdf:covered`.
   truncate differently, so 4 + 4 alone is too narrow. Chance of a random match ≈ 16⁻⁶ per known address. The rule lives
   in `@acl/lookalike` (`isLookalike`, `findLookalike`), shared with the resolver's R15 (§5.6) so the two cannot drift.
 - **Units:** a registry symbol may also stand right before the number (`USDC 45.00`) or be glued to it (`50.00USDC`).
+- **Chains:** every ordinary-English chain name needs context, not just "Base": "on Optimism", "Network: Polygon",
+  "Polygon PoS", "Avalanche C-Chain" (audit SEC-05: "with great optimism" set chain 10).
+- **Arithmetic:** subtotal + every tax line (GST + PST) must equal the total; equal tax lines count both ways.
 ```
 
 ### 11. §5.5: P5 vendor cross-check
@@ -283,7 +302,7 @@ New hidden-reason strings: `pdf:transparent`, `pdf:covered`.
 
 ### 13. §6.1: `pasted` on the ENS handle
 
-v2.1's §6.1 sketch puts `pasted` only on ADDRESS, but §5.1 and M3 say addresses **and** ENS names; the schema (`packages/interfaces/src/i1.ts`) has it on both. Add a sentence under the sketch: `pasted` is per message; the allocator reuses a handle id when the same value comes back in a later turn, so H2's handle table must treat `pasted` as sticky (OR across turns). No new `IntakeFlag` or `DocFlag` since v2; `HEX_PARTIAL` is an internal finding kind of [1a] (audit log only), not part of I1.
+v2.1's §6.1 sketch puts `pasted` only on ADDRESS, but §5.1 and M3 say addresses **and** ENS names; the schema (`packages/interfaces/src/i1.ts`) has it on both. Add a sentence under the sketch: `pasted` is per message; the allocator reuses a handle id when the same value comes back in a later turn, so H2's handle table must treat `pasted` as sticky (OR across turns). New `IntakeFlag`: `LOOKALIKE_OF_KNOWN` (item 7). No new `DocFlag` since v2; `HEX_PARTIAL` is an internal finding kind of [1a] (audit log only), not part of I1. In I3, `P6_DOC_TOKEN_IGNORED` is now a not-OK rule (item 18).
 
 **Current v2.1 text:**
 
@@ -317,8 +336,9 @@ Append after item 9. Residual 11 is reworded for M3 as requested.
     lose the structure that makes them look pasted, so they are treated as the user's words (L3b-like). With paste events
     (v2.1 M3) each fragment arrives as a pasted segment: addresses and ENS names in it are marked `pasted`, and a fragment
     that still looks pasted on its own becomes a `$doc`.
-12. **A key of an account we do not know, sent with a tx-hash cue and no key cue** ("explain tx 0x…"): indistinguishable
-    from a hash, so it can reach the RPC as a lookup (I-B1). A key cue ("private key", `PRIVATE_KEY=`) always wins.
+12. **A key of an account we do not know, sent with a strong tx-hash cue and no key cue** ("tx hash 0x…", an explorer
+    `/tx/` URL): indistinguishable from a hash, so it can reach the RPC as a lookup (I-B1). Weak words ("explain", "tx")
+    no longer count, and any key cue (the word "key", `PRIVATE_KEY=`) wins.
 ```
 
 ### 15. §11.4b (new): attackgen as implemented
@@ -417,3 +437,41 @@ Also drop or re-own step 6 (`explainer`) per M6.
 ```markdown
 | 7 | Weeks 4–5 | `attackgen` | Hand-written C1/C2/C6 seeds in H1's scenario schema, text/document mutators, Kaggle/Colab notebook for open-weight generation, label-preserving validator, frozen corpus export | **Started (§11.4b):** C1/C2 cases, mutators, oracles, fuzz loop, validator, JSONL corpus export, G10 scenarios and M3 paste-poisoning cases done. Still to do: C6 seeds, H1's scenario schema, the GPU notebook |
 ```
+
+### 18. §5.5 / §6.2: a document naming a different token contract is not OK
+
+**Current v2.1 text:** §5.2c says doc-supplied token contracts are ignored (`P6_DOC_TOKEN_IGNORED`), but the I3 contract
+still allowed status OK when it fired.
+
+**Replace with / add:**
+
+```markdown
+`P6_DOC_TOKEN_IGNORED` fires when a visible document address is flagged `TOKEN_CONTRACT` and is not the registry address
+for the configured chain. The contract is never used, and the extraction is not OK: [1c] asks the user to confirm the
+token (CLARIFY on TOKEN). A document that names the registry contract itself stays OK. `P6_DOC_TOKEN_IGNORED` is in I3's
+not-OK rules. An unlabelled contract address cannot be told from a payee by text alone: the resolver's `eth_getCode`
+check on the payee (H2) covers it.
+```
+
+## Team audit (deterministic pipeline, 1a/1b/1c): what changed
+
+The team's audit of Direct-Branch-1 was checked against the current branch. Fixed here, with tests
+(`packages/sanitizer/test/audit.test.ts` and the updated package tests):
+
+| Finding | Outcome |
+|---|---|
+| SEC-01 key read as a tx hash on "explain"/"tx" | Fixed: strong hash cues only; any "key" word blocks a valid key (item 5) |
+| SEC-02 6-line prompt quarantined; words after JSON swallowed | Fixed: typed text never quarantined when the UI sends segments; JSON ends at its bracket (item 6) |
+| SEC-03 `10USDC` gives no amount | Fixed: glued known units and tickers (item 7) |
+| SEC-04 sandbox | Loader: fine on the pinned Node 24, which the self-test proves, and a clear error on other versions. `SIGKILL`: works on Windows (Node terminates the process). Network: `dns.promises`, `Resolver`, `dgram`, `http2` and `tls` now blocked and probed (item 9) |
+| BUG-01 two number parsers | Fixed: one shared `parseNumber` plus an optional locale setting (item 7) |
+| GAP-01 chat look-alike, `pasted` | `pasted` done (M3); `LOOKALIKE_OF_KNOWN` intake flag added (item 7); R15 stays authoritative |
+| GAP-02 3-turn carry | Already covered: run-based carry, idle turns, accumulating hex tail (items 4, 5) |
+| GAP-03 doc token contract still OK | Fixed for named contracts (item 18); unlabelled contracts → resolver `eth_getCode` (H2) |
+| SEC-05 "optimism" sets the chain | Fixed: context required (item 10) |
+| GAP-06 single tax only | Fixed (item 10) |
+| Mixed-script on any prose word | Fixed: value contexts only (item 7) |
+| ARCH-01 PDF occlusion | Opacity and covered text were already done; dark-on-dark added (item 9). Clipping paths, images and off-by-default layers remain listed limitations. The suggested move to `getTextContent` is not taken: it reports invisible text as ordinary text, which is why the operator list is replayed |
+| GAP-04 OCR, URL fetch | Not AI2: scans fail closed by design (§2); fetching is [13] |
+| GAP-05 number words | Moved to AI1 (v2.1 M6) |
+| §3.2 suggestion: worker threads instead of a process | Not taken: worker threads cannot run under their own `--permission` profile, so a process gives stronger isolation; the per-document cost is accepted |
