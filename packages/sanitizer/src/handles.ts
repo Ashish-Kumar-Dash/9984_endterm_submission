@@ -56,6 +56,22 @@ const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
 const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
+const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
+const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
+
+/** Exact decimal string for mantissa x 10^exp, or null if the exponent is out of any sensible range. */
+export function sciToDecimal(mantissa: string, exp: number): string | null {
+  if (!Number.isInteger(exp) || Math.abs(exp) > 36) return null;
+  const [int, frac = ''] = mantissa.split('.');
+  const digits = int! + frac;
+  const point = int!.length + exp;
+  let out: string;
+  if (point <= 0) out = `0.${'0'.repeat(-point)}${digits}`;
+  else if (point >= digits.length) out = digits + '0'.repeat(point - digits.length);
+  else out = `${digits.slice(0, point)}.${digits.slice(point)}`;
+  out = out.includes('.') ? out.replace(/\.?0+$/, '') : out;
+  return out.replace(/^0+(?=\d)/, '') || '0';
+}
 
 const KNOWN_UNITS = new Set(['eth', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'wbtc', 'link', 'uni']);
 /** Shouted English words that must not be mistaken for a ticker ("SEND 5 NOW"). */
@@ -182,6 +198,37 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       const id = opts.allocator.next('contact', c.contact_id);
       claim({ start, end, text: id, handle: { id, kind: 'CONTACT', contact_id: c.contact_id, display_label: label, label: c.provenance } });
     }
+  }
+
+  // 5a. Digits grouped with spaces or apostrophes ("1 250.75", "1'000'000"; thin and no-break spaces are
+  //     plain spaces by now). "1 250" may be one number or two, so it is never parsed in pieces: flag it,
+  //     keep the text, mint no handle. (attackgen found "1 250.75 ETH" becoming a 250.75 ETH handle.)
+  for (const m of text.matchAll(GROUPED_DIGITS)) {
+    if (!free(m.index, m.index + m[0].length)) continue;
+    flags.add('AMBIGUOUS_NUMBER');
+    claim({ start: m.index, end: m.index + m[0].length, text: m[0] });
+  }
+
+  // 5b. Scientific notation ("5e-1 ETH", "1e18 wei") is exact, so parse it whole; never as "-1 ETH" or "18 wei".
+  for (const m of text.matchAll(SCIENTIFIC)) {
+    const start = m.index;
+    let end = start + m[0].length;
+    if (!free(start, end)) continue;
+    const decimal = sciToDecimal(m[1]!, Number(m[2]));
+    if (decimal === null) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: m[0] });
+      continue;
+    }
+    const u = unitAfter(text.slice(end));
+    let unit: string | undefined;
+    if (u && free(end, end + u.length)) {
+      unit = u.unit;
+      end += u.length;
+    }
+    const id = opts.allocator.next('amt');
+    const raw = text.slice(start, end).trim();
+    claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
   }
 
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.

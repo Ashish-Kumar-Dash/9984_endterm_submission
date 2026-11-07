@@ -169,7 +169,8 @@ describe('fail closed', () => {
 describe('sandbox (separate process)', () => {
   it('produces the same result as in-process parsing', async () => {
     const pdf = buildPdf({ pages: [{ texts: [{ text: `Pay to: ${PAYEE}`, y: 700 }, { text: 'x', y: 650, renderMode: 3 }] }] });
-    const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD' }), normaliseDocument(pdf, inProcess)]);
+    // Generous timeout: the full suite runs other sandboxed parses (attackgen DoS tests) at the same time.
+    const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD', limits: { timeoutMs: 25_000 } }), normaliseDocument(pdf, inProcess)]);
     expect(a).toEqual(b);
   }, 30_000);
 

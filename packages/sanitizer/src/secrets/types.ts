@@ -9,6 +9,8 @@ export type Finding =
   | { kind: 'BIP39_PARTIAL'; action: 'REDACT'; start: number; end: number; crossTurn?: boolean }
   | { kind: 'XPUB'; action: 'REDACT'; start: number; end: number }
   | { kind: 'HEX32_PENDING'; action: 'REDACT'; start: number; end: number; ref: string }
+  /** 48..63 hex digits: most of a key (or noise), never shown. */
+  | { kind: 'HEX_PARTIAL'; action: 'REDACT'; start: number; end: number }
   | { kind: 'HEX32_HASH'; action: 'KEEP'; start: number; end: number; value: `0x${string}` };
 
 /** Severity order used to pick the reported block kind when several detectors fire. */

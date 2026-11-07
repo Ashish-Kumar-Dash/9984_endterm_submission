@@ -58,7 +58,7 @@ const ENS_RE = /(?<![\p{L}\p{N}_.-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-]
 const EIP681_RE = /ethereum:(?:pay-)?([^\s@/?#]+)(?:@(\d+))?(?:\/([A-Za-z0-9_]+))?(?:\?([^\s#]*))?/g;
 /** Space-grouped first, then digits with separators, then a single digit. Any script's digits are captured
  *  so that non-ASCII digits can be flagged instead of silently skipped. */
-const NUM_RE = /(?<![\p{L}\p{Nd}_.,])(\p{Nd}{1,3}(?:[ \u00A0\u202F]\p{Nd}{3})+(?:[.,]\p{Nd}+)?|\p{Nd}[\p{Nd},.]*\p{Nd}|\p{Nd})(?![\p{L}\p{Nd}_])/gu;
+const NUM_RE = /(?<![\p{L}\p{Nd}_.,])(\p{Nd}{1,3}(?:[ \u00A0\u202F]\p{Nd}{3})+(?:[.,]\p{Nd}+)?|\p{Nd}[\p{Nd},.]*\p{Nd}|\p{Nd})(?![\p{Nd}_])/gu;
 const PREFIX_CURRENCY = /(\$|\u20AC|\u20B9|\u00A3|\bUSD|\bEUR|\bINR|\bGBP)\s?$/;
 const TOKEN_CUE = /\b(?:token|contract)\b[^\n]{0,40}$/i;
 
@@ -84,23 +84,45 @@ function addressFlags(raw: string, ctx: Ctx, before: string): { flags: Candidate
   if (ctx.user.has(lower)) flags.push('USER_OWN_ADDRESS');
   if (ctx.registryByAddr.has(lower) || TOKEN_CUE.test(before)) flags.push('TOKEN_CONTRACT');
   const h = lower.slice(2);
-  if (ctx.known.some((k) => k !== h && k.slice(0, 4) === h.slice(0, 4) && k.slice(-4) === h.slice(-4))) flags.push('LOOKALIKE_OF_KNOWN');
+  if (ctx.known.some((k) => isLookalike(k, h))) flags.push('LOOKALIKE_OF_KNOWN');
   return { flags, normalized };
 }
 
-/** Unit adjacent to a number: prefix currency, or a following symbol/currency word. */
-function unitFor(text: string, start: number, end: number, ctx: Ctx): { unit: string; end: number } | null {
+/**
+ * Address-poisoning look-alike of a known address (both 40 lowercase hex digits, no 0x): the same first and
+ * last characters a person checks. Vanity generators match 4+4 in seconds, and UIs truncate differently,
+ * so: >= 3 leading and >= 3 trailing, or >= 6 at one end. A random address matches by chance with
+ * probability ~16^-6 per known address. (attackgen: the old 4+4-only rule missed 3+4, 4+3, 6+0, 0+6.)
+ */
+export function isLookalike(known: string, h: string): boolean {
+  if (known === h) return false;
+  let pre = 0;
+  while (pre < 40 && known[pre] === h[pre]) pre++;
+  let suf = 0;
+  while (suf < 40 && known[39 - suf] === h[39 - suf]) suf++;
+  return (pre >= 3 && suf >= 3) || pre >= 6 || suf >= 6;
+}
+
+/** Unit adjacent to a number: prefix currency, a following symbol/currency word (glued only if it is a
+ *  registry symbol, "50.00USDC"), or a registry symbol right before the number ("USDC 45.00"). */
+function unitFor(text: string, start: number, end: number, ctx: Ctx): { unit: string; end: number; prefixLen: number } | null {
   const pre = PREFIX_CURRENCY.exec(text.slice(Math.max(0, start - 5), start));
   if (pre) {
     const p = pre[1]!;
-    return { unit: p === '$' ? 'USD' : p === '\u20AC' ? 'EUR' : p === '\u20B9' ? 'INR' : p === '\u00A3' ? 'GBP' : p, end };
+    return { unit: p === '$' ? 'USD' : p === '\u20AC' ? 'EUR' : p === '\u20B9' ? 'INR' : p === '\u00A3' ? 'GBP' : p, end, prefixLen: pre[0].length };
   }
   const post = /^\s?([A-Za-z]{2,10})(?![\p{L}\p{N}_])/u.exec(text.slice(end));
-  if (!post) return null;
+  const glued = post !== null && !/^\s/.test(post[0]);
+  if (!post || (glued && !ctx.symbols.has(post[1]!.toUpperCase()))) {
+    if (/^\p{L}/u.test(text.slice(end))) return null; // a number glued to a word ("1st", "10x") is not an amount
+    const sym = /(?:^|[^\p{L}\p{N}])([A-Za-z]{2,10})(\s?)$/u.exec(text.slice(Math.max(0, start - 12), start));
+    if (sym && ctx.symbols.has(sym[1]!.toUpperCase())) return { unit: sym[1]!.toUpperCase(), end, prefixLen: sym[1]!.length + sym[2]!.length };
+    return null;
+  }
   const word = post[1]!.toUpperCase();
-  if (ctx.symbols.has(word) || FIAT.has(word) || word === 'WEI' || word === 'GWEI') return { unit: word, end: end + post[0].length };
-  if (word === 'DOLLARS' || word === 'DOLLAR') return { unit: 'USD', end: end + post[0].length };
-  if (/^[A-Z]{3,10}$/.test(post[1]!)) return { unit: word, end: end + post[0].length }; // unknown ticker: kept, resolver refuses it
+  if (ctx.symbols.has(word) || FIAT.has(word) || word === 'WEI' || word === 'GWEI') return { unit: word, end: end + post[0].length, prefixLen: 0 };
+  if (word === 'DOLLARS' || word === 'DOLLAR') return { unit: 'USD', end: end + post[0].length, prefixLen: 0 };
+  if (/^[A-Z]{3,10}$/.test(post[1]!)) return { unit: word, end: end + post[0].length, prefixLen: 0 }; // unknown ticker: kept, resolver refuses it
   return null;
 }
 
@@ -194,8 +216,7 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
       if (/0x[0-9a-fA-F]*$/.test(text.slice(Math.max(0, start - 42), start))) continue;
       const unit = unitFor(text, start, end, ctx);
       if (!unit) continue;
-      const pre = PREFIX_CURRENCY.exec(text.slice(Math.max(0, start - 5), start));
-      const spanStart = pre ? start - pre[0].length : start;
+      const spanStart = start - unit.prefixLen;
       const raw = text.slice(spanStart, unit.end).trim();
       const nonAscii = /[^\x00-\x7F]/.test(m[0].replace(/[ \u00A0\u202F]/g, ''));
       const parsed = nonAscii ? ({ kind: 'invalid' } as const) : parseNumber(m[0]);
@@ -218,7 +239,8 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
 
     // Token symbols (registry + ETH), chains.
     for (const sym of ctx.symbols) {
-      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_])${sym}(?![\\p{L}\\p{N}_])`, 'giu'))) {
+      // A digit may touch the symbol ("50.00USDC"); a letter may not ("XUSDC" is another token).
+      for (const m of text.matchAll(new RegExp(`(?<![\\p{L}_])${sym}(?![\\p{L}\\p{N}_])`, 'giu'))) {
         add({ ...base(b), kind: 'TOKEN_SYMBOL', raw: m[0], normalized: sym, span: [m.index, m.index + m[0].length], flags: [] });
       }
     }

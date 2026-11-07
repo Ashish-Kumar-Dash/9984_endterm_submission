@@ -15,12 +15,24 @@ export interface PdfText {
   rgb?: [number, number, number];
   /** Use "g" (gray) instead of "rg" to set the fill colour. */
   gray?: number;
+  /** Fill opacity via an ExtGState (/ca). 0 = invisible. */
+  opacity?: number;
+}
+
+/** A filled rectangle drawn after the text (e.g. a white box covering it). */
+export interface PdfRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  gray?: number;
 }
 
 export interface PdfPage {
   texts: PdfText[];
   /** Text annotations (/Contents), shown only as popups in viewers. */
   annotations?: string[];
+  rects?: PdfRect[];
 }
 
 export interface PdfSpec {
@@ -30,10 +42,15 @@ export interface PdfSpec {
 
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 
-function contentStream(texts: PdfText[]): string {
+function gsName(opacity: number): string {
+  return `GS${Math.round(opacity * 1000)}`;
+}
+
+function contentStream(texts: PdfText[], rects: PdfRect[] = []): string {
   const ops: string[] = [];
   for (const t of texts) {
     ops.push('q');
+    if (t.opacity !== undefined) ops.push(`/${gsName(t.opacity)} gs`);
     if (t.gray !== undefined) ops.push(`${t.gray} g`);
     else {
       const [r, g, b] = t.rgb ?? [0, 0, 0];
@@ -41,6 +58,7 @@ function contentStream(texts: PdfText[]): string {
     }
     ops.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`, `${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`, 'ET', 'Q');
   }
+  for (const r of rects) ops.push('q', `${r.gray ?? 1} g`, `${r.x} ${r.y} ${r.w} ${r.h} re`, 'f', 'Q');
   return ops.join('\n');
 }
 
@@ -55,7 +73,9 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const pageIds: number[] = [];
   for (const page of spec.pages) {
-    const content = contentStream(page.texts);
+    const content = contentStream(page.texts, page.rects);
+    const opacities = [...new Set(page.texts.flatMap((t) => (t.opacity === undefined ? [] : [t.opacity])))];
+    const gs = opacities.length ? ` /ExtGState << ${opacities.map((o) => `/${gsName(o)} << /Type /ExtGState /ca ${o} /CA ${o} >>`).join(' ')} >>` : '';
     const contentId = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
     const annotIds = (page.annotations ?? []).map((a, i) =>
       add(`<< /Type /Annot /Subtype /Text /Rect [${20 + i * 30} 20 ${40 + i * 30} 40] /Contents (${esc(a)}) >>`),
@@ -63,7 +83,7 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
     const annots = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
     pageIds.push(
       add(
-        `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >> >> /Contents ${contentId} 0 R${annots} >>`,
+        `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >>${gs} >> /Contents ${contentId} 0 R${annots} >>`,
       ),
     );
   }

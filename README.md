@@ -26,6 +26,7 @@ corepack pnpm typecheck
 | `packages/sanitizer` | [1a] text sanitiser (§5.2): normalise → secrets → paste quarantine → handles → value flags; plus log/egress redaction helpers | AI2 | ready |
 | `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process; `NormalisedDoc` schema in `interfaces` | AI2 | ready |
 | `packages/candidates` | [1c] candidate enumerator + post-rules P1–P6 (§5.2c, §5.5): `extractFromDocument()` returns an I3 with no LLM (T5 safe fallback) | AI2 | ready (LLM reader: week 3) |
+| `packages/attackgen` | Adversarial cases, mutators and deterministic oracles for the chat (C1) and document (C2) channels, a feedback-guided fuzz loop and a resource-abuse suite (§11.4b). Campaigns: `corepack pnpm attack survey`, `corepack pnpm attack fuzz user 2500 42`, `corepack pnpm attack corpus out.jsonl` | AI2 | ~3,800 tests |
 | `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
 
 Source files are TypeScript run directly (no build step). Invisible and look-alike characters in source are always
