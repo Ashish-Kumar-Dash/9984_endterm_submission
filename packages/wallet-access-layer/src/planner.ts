@@ -73,8 +73,8 @@ export class IntentCompiler {
       return pendingIR;
     }
 
-    // Snapshot prior history BEFORE ingesting current turn so current turn is not duplicated in prompt
-    const priorHistory = this.handleTable.getPlannerHistory();
+    // Prior history excludes the current turn so the current turn is not duplicated in prompt
+    const priorHistory = this.handleTable.getPlannerHistory().filter((h) => h.turn < intake.turn);
     const plannerView = this.handleTable.ingestIntake(intake);
 
     const messages: LLMMessage[] = [

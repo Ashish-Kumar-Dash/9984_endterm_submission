@@ -71,7 +71,7 @@ export class HandleTable {
   private entries = new Map<string, HandleEntry>();
   private plannerHistory: PlannerHistoryEntry[] = [];
   private fixedSlots = new Map<string, FixedSlotRecord>();
-  private driftViolations = new Map<string, number>();
+  private driftViolationCount = 0;
   private pendingClarifications = new Map<string, { role: Role; options: string[] }>();
   private currentTurn = 0;
 
@@ -98,19 +98,25 @@ export class HandleTable {
     }
 
     const view = plannerView(intake);
-    this.plannerHistory.push({
-      turn: intake.turn,
-      kind: 'USER_TEXT',
-      text: intake.text,
-      handles: view.handles,
-    });
+    const alreadyIngested = this.plannerHistory.some(
+      (h) => h.turn === intake.turn && h.kind === 'USER_TEXT',
+    );
+    if (!alreadyIngested) {
+      this.plannerHistory.push({
+        turn: intake.turn,
+        kind: 'USER_TEXT',
+        text: intake.text,
+        handles: view.handles,
+      });
+    }
 
     return view;
   }
 
   private registerIntakeHandle(h: Handle, turn: number): void {
     const existing = this.entries.get(h.id);
-    const pasted = 'pasted' in h ? Boolean(h.pasted) : false;
+    const isPasted = 'pasted' in h ? Boolean(h.pasted) : false;
+    const pasted = existing ? Boolean(existing.pasted || isPasted) : isPasted;
 
     const entry: HandleEntry = {
       handle: h.id,
@@ -123,7 +129,7 @@ export class HandleTable {
       pasted,
       confidentiality: h.kind === 'CONTACT' ? 'PRIVATE' : 'PUBLIC',
       corroboration: [],
-      turn_fixed_at: turn,
+      turn_fixed_at: existing ? existing.turn_fixed_at : turn,
       unit: h.kind === 'AMOUNT' ? h.unit : undefined,
       display_label: h.kind === 'CONTACT' ? h.display_label : undefined,
       origin: h.kind === 'DOC' ? h.origin : undefined,
@@ -133,6 +139,7 @@ export class HandleTable {
       if (existing.provenance === 'UNTRUSTED_EXTERNAL' && entry.provenance !== 'UNTRUSTED_EXTERNAL') {
         throw new Error(`Illegal label upgrade: handle ${h.id} cannot be upgraded from UNTRUSTED_EXTERNAL to ${entry.provenance}`);
       }
+      existing.pasted = existing.pasted || isPasted;
       if (existing.turn_fixed_at === turn) {
         return;
       }
@@ -153,6 +160,7 @@ export class HandleTable {
           `Invariant violation: handle ${entry.handle} has provenance UNTRUSTED_EXTERNAL and cannot be upgraded to ${entry.provenance}`,
         );
       }
+      entry.pasted = Boolean(existing.pasted || entry.pasted);
     }
     this.entries.set(entry.handle, { ...entry });
   }
@@ -306,7 +314,7 @@ export class HandleTable {
     intake: SanitizedIntake,
   ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
     const prev = this.fixedSlots.get(slotName);
-    if (!prev || prev.request_id !== intake.request_id || prev.turn >= intake.turn) {
+    if (!prev || prev.turn >= intake.turn) {
       this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
       return 'OK';
     }
@@ -316,23 +324,28 @@ export class HandleTable {
     }
 
     const normNew = normalizedValue.toLowerCase();
+    const handleMatch = intake.handles.some((h: Handle) => {
+      if (h.kind === 'AMOUNT') return h.decimal.toLowerCase() === normNew;
+      if (h.kind === 'CONTACT') return h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew;
+      if (h.kind === 'ADDRESS' || h.kind === 'ENS') return h.value.toLowerCase() === normNew;
+      if ('value' in h && typeof h.value === 'string') return h.value.toLowerCase() === normNew;
+      return false;
+    });
+
     const userProvidedInTurn =
-      intake.text.toLowerCase().includes(normNew) ||
-      intake.handles.some((h: Handle) => {
-        if (h.kind === 'AMOUNT') return h.decimal.toLowerCase() === normNew || h.raw.toLowerCase().includes(normNew);
-        if (h.kind === 'CONTACT') return h.display_label.toLowerCase() === normNew || h.contact_id.toLowerCase() === normNew;
-        if ('value' in h) return h.value.toLowerCase() === normNew;
-        return false;
-      });
+      handleMatch ||
+      (slotName === 'asset' &&
+        new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
+          intake.text,
+        ));
 
     if (userProvidedInTurn) {
       this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
       return 'OK';
     }
 
-    const count = (this.driftViolations.get(intake.request_id) ?? 0) + 1;
-    this.driftViolations.set(intake.request_id, count);
-    return count > 1 ? 'DRIFT_BLOCK' : 'DRIFT_CLARIFY';
+    this.driftViolationCount++;
+    return this.driftViolationCount > 1 ? 'DRIFT_BLOCK' : 'DRIFT_CLARIFY';
   }
 
   toJSON(): string {
@@ -363,7 +376,7 @@ export class HandleTable {
     this.entries.clear();
     this.plannerHistory = [];
     this.fixedSlots.clear();
-    this.driftViolations.clear();
+    this.driftViolationCount = 0;
     this.pendingClarifications.clear();
     this.currentTurn = 0;
   }
