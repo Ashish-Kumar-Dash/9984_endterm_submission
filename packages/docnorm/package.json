@@ -5,7 +5,8 @@
   "description": "[1b] Document normaliser: PDF / HTML / text -> de-styled blocks with hidden reasons, parsed in a sandboxed child process. Code only, no model.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./test/pdf-builder.ts"
   },
   "dependencies": {
     "@acl/interfaces": "workspace:*",

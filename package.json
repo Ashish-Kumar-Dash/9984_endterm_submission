@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json",
-    "tui": "node packages/devtui/src/main.ts"
+    "tui": "node packages/devtui/src/main.ts",
+    "attack": "node packages/attackgen/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

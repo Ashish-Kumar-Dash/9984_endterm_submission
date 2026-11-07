@@ -25,7 +25,8 @@ import { valueFlags } from './flags.ts';
 import { extractHandles, HandleAllocator, type ContactEntry } from './handles.ts';
 import { splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
-import { detectHex32 } from './secrets/hex32.ts';
+import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
+import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
 import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
@@ -89,6 +90,8 @@ export class Sanitizer {
   readonly #known: Set<string>;
   readonly #allocator = new HandleAllocator();
   #carry = new Map<string, string[]>();
+  /** Trailing partial hex run of the previous turn (a key may be sent in pieces). */
+  #hexTail = '';
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -100,6 +103,7 @@ export class Sanitizer {
   /** Forget the cross-turn carry (e.g. when the conversation is closed). */
   reset(): void {
     this.#carry = new Map();
+    this.#hexTail = '';
   }
 
   sanitize(input: SanitizeInput): SanitizeResult {
@@ -124,12 +128,17 @@ export class Sanitizer {
     if (norm.removed.variationSelectors) flags.add('VARIATION_SELECTORS_REMOVED');
 
     // 3. Secrets.
-    const bip = detectBip39(work, this.#carry);
+    const bip = detectBip39WithDecoded(work, this.#carry);
+    const hexOpts = { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set<string>() };
+    const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts);
+    this.#hexTail = splitHex.tail;
     const findings: Finding[] = [
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
       ...detectExtendedKeys(work),
-      ...detectHex32(work, { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set() }),
+      ...detectHex32(work, hexOpts),
+      ...splitHex.findings,
+      ...detectEncoded(work),
       ...bip.findings,
     ];
     this.#carry = bip.carry;
@@ -142,7 +151,8 @@ export class Sanitizer {
 
     const blocks = findings.filter((f): f is Extract<Finding, { action: 'BLOCK' }> => f.action === 'BLOCK');
     if (blocks.length > 0) {
-      this.#carry = new Map();
+      // The BIP-39 carry is kept (marked as a blocked tail by detectBip39): the rest of a phrase typed over
+      // the next turns must still be redacted.
       if (blocks.some((b) => b.crossTurn)) flags.add('CROSS_TURN_SECRET');
       const kind = BLOCK_PRIORITY.find((k) => blocks.some((b) => b.kind === k)) as BlockKind;
       const intake = SanitizedIntake.parse({
@@ -173,9 +183,16 @@ export class Sanitizer {
         reps.push({ start: f.start, end: f.end, text: placeholder });
         flags.add('HEX32_PENDING');
       } else if (f.kind === 'BIP39_PARTIAL') {
-        reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39-partial]' });
+        // Redact line by line so the message keeps its line structure for the paste detector.
+        let at = f.start;
+        for (const line of work.slice(f.start, f.end).split(/\n/)) {
+          if (line.trim()) reps.push({ start: at, end: at + line.length, text: '[REDACTED:bip39-partial]' });
+          at += line.length + 1;
+        }
         flags.add('PARTIAL_SEED_REDACTED');
         if (f.crossTurn) flags.add('CROSS_TURN_SECRET');
+      } else if (f.kind === 'HEX_PARTIAL') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:hex]' });
       } else if (f.kind === 'XPUB') {
         reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
         flags.add('XPUB_REDACTED');

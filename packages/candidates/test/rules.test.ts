@@ -159,7 +159,7 @@ describe('amounts and tokens (P3, P6)', () => {
   });
 
   it('flags non-ASCII digits instead of reading them', async () => {
-    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: ５０ USDC`);
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: \uFF15\uFF10 USDC`);
     expect(x.candidates.find((c) => c.kind === 'AMOUNT')!.flags).toContain('NON_ASCII_DIGIT');
     expect(x.resolved.AMOUNT_DUE).toBeUndefined();
   });

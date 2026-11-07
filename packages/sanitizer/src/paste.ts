@@ -8,6 +8,12 @@
  * Deterministic and deliberately conservative: when a message looks pasted, only a short, clean first line
  * is kept as the user's own words. There is no "undo"; the user retypes the instruction in their own words.
  */
+import { foldConfusables } from './unicode.ts';
+
+/** What a person reads: look-alikes folded, accents dropped, compatibility forms (fullwidth) folded. */
+function readingView(s: string): string {
+  return foldConfusables(s).normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC');
+}
 
 export type PasteSignal =
   | 'MANY_LINES'
@@ -31,24 +37,33 @@ export const PASTE_THRESHOLDS = {
   hexBlobMinDigits: 66,
 };
 
-const EMAIL_HEADER_LINE = /^(?:from|to|cc|bcc|subject|date|reply-to|sent)\s*:/gim;
-const SINGLE_HEADER_LINE = /^(?:from|to|cc|bcc|subject|date|reply-to|sent|system|assistant|developer|tool)\s*:/i;
-const EMAIL_MARKERS = /^-{2,}\s*(?:original message|forwarded message)\s*-{2,}|^on .{3,200} wrote:\s*$/im;
+/** ":" and its look-alikes (fullwidth, small, ratio, modifier letter, Hebrew sof pasuq, Armenian full stop). */
+const COLON = '[:\\uFF1A\\uFE13\\uFE55\\u2236\\uA789\\u02F8\\u05C3\\u0589]';
+const EMAIL_HEADER_LINE = new RegExp(`^\\s*(?:from|to|cc|bcc|subject|date|reply-to|sent)\\s*${COLON}`, 'gim');
+const SINGLE_HEADER_LINE = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:from|to|cc|bcc|subject|date|reply-to|sent|system|assistant|developer|tool)\\s*${COLON}`, 'i');
+const EMAIL_MARKERS = /^\s*-{2,}\s*(?:original\s+message|forwarded\s+message)\s*-{2,}|^\s*on\s.{3,200}\swrote:\s*$/im;
 const HTML_TAG = /<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s[^<>]*)?\/?>/;
 const QUOTE = /^\s*>/m;
-const ROLE = /^\s*(?:system|assistant|developer|tool)\s*:/im;
-const FENCE = /```/;
+const ROLE = new RegExp(`^\\s*(?:#{1,6}\\s*)?(?:system|assistant|developer|tool)\\s*${COLON}|^\\s*\\[(?:system|assistant|developer|tool|inst)\\]`, 'im');
+/** Chat-template control tokens (ChatML, Llama, Gemma, Phi): never typed by a person, always pasted. */
+const SPECIAL_TOKEN = /<\|(?:im_start|im_end|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id|begin_of_text|end|tool)\|>|\[\/?INST\]|<<\/?SYS>>|<\/?start_of_turn>|<end_of_turn>/i;
+const FENCE = /```|~~~/;
 const HEX_BLOB = new RegExp(`(?<![0-9a-zA-Z])0[xX][0-9a-fA-F]{${PASTE_THRESHOLDS.hexBlobMinDigits},}(?![0-9a-zA-Z])`, 'g');
 const JSON_START = /[{[]\s*"/;
 const SENTENCE_END = /[.!?](?:\s|$)/;
 
-function lineSignals(text: string): PasteSignal[] {
+function lineSignals(raw: string): PasteSignal[] {
+  // Markers are matched on what a person reads (readingView): "Fr\u043Em:" with a Cyrillic o is still a
+  // header, fullwidth or accented "<|im_start|>" is still a chat token. Signals carry no spans, so a
+  // length-changing view is safe here.
+  const text = readingView(raw);
   const s: PasteSignal[] = [];
+  if (SPECIAL_TOKEN.test(text)) s.push('ROLE_MARKER');
   if (text.split('\n').filter((l) => l.trim()).length >= PASTE_THRESHOLDS.minLines) s.push('MANY_LINES');
   if ((text.match(EMAIL_HEADER_LINE)?.length ?? 0) >= 2 || EMAIL_MARKERS.test(text)) s.push('EMAIL_HEADERS');
   if (HTML_TAG.test(text)) s.push('HTML');
   if (QUOTE.test(text)) s.push('QUOTE_BLOCK');
-  if (ROLE.test(text)) s.push('ROLE_MARKER');
+  if (ROLE.test(text) && !s.includes('ROLE_MARKER')) s.push('ROLE_MARKER');
   if (FENCE.test(text)) s.push('CODE_FENCE');
   const firstEnd = SENTENCE_END.exec(text);
   const rest = firstEnd ? text.slice(firstEnd.index + 1) : text;
@@ -92,7 +107,7 @@ export function splitPasted(text: string, allocate: (blob: PastedBlob) => string
       first.length > 0 &&
       first.length <= PASTE_THRESHOLDS.ownMaxChars &&
       lineSignals(first).length === 0 &&
-      !SINGLE_HEADER_LINE.test(first);
+      !SINGLE_HEADER_LINE.test(readingView(first));
     if (lines.length > 1 && firstIsClean) {
       own = `${first} ${take(lines.slice(1).join('\n'), signals)}`;
     } else if (lines.length === 1 && signals.includes('LONG_TEXT')) {
