@@ -119,6 +119,7 @@ export class QuarantinedReader {
       amounts: new Map(),
       eip681: new Map(),
       blockIndex: new Map(),
+      uriTokens: new Set(),
       locale: 'US',
     };
 
@@ -128,6 +129,7 @@ export class QuarantinedReader {
       en.amounts = autoEn.amounts;
       en.eip681 = autoEn.eip681;
       en.blockIndex = autoEn.blockIndex;
+      en.uriTokens = autoEn.uriTokens;
     } else {
       for (const c of en.candidates) {
         if (c.kind === 'AMOUNT') {
