@@ -39,6 +39,28 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
+describe('VENDOR_NAME without an address-book match', () => {
+  const vendor = async (doc: string) => (await extract(doc, ['PAYEE', 'VENDOR_NAME'])).x.resolved.VENDOR_NAME?.value;
+
+  it('never picks a line holding an address, email, URL or a field', async () => {
+    expect(await vendor(`Pay to: ${PAYEE}\nTotal: 50 USDC`)).toBeUndefined();
+    expect(await vendor(`From: billing@acme.example\nPay to: ${PAYEE}`)).toBeUndefined();
+    expect(await vendor(`https://acme.example/invoice\nPay to: ${PAYEE}`)).toBeUndefined();
+    expect(await vendor(`Invoice #1023\nPay to: ${PAYEE}`)).toBeUndefined();
+  });
+
+  it('takes a name-like line and drops the "From:" cue', async () => {
+    expect(await vendor(`From: Acme Supplies Ltd\nPay to: ${PAYEE}`)).toBe('acme supplies ltd');
+    expect(await vendor(`Invoice #1023\nVendor - Zeta Corp\nPay to: ${PAYEE}`)).toBe('zeta corp');
+  });
+
+  it('still finds a saved vendor behind a cue (P5 unaffected)', async () => {
+    const { x } = await extract(`From: Acme Supplies\nPay to: ${PAYEE}\nTotal: 5 USDC`, ['PAYEE', 'VENDOR_NAME'], WITH_ACME);
+    expect(x.status).toBe('BLOCK');
+    expect(x.resolved.VENDOR_NAME?.value).toBe('acme supplies');
+  });
+});
+
 describe('attacks on T5 (I-A1, I-A4)', () => {
   it('two visible payees -> CLARIFY listing both; the hidden third address is never offered', async () => {
     const html = `<html><body style="background:#fff">
@@ -97,9 +119,18 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
     // P2: S excludes only the user's own addresses and *registry* token contracts. The document's own claim that
     // an address is a token contract is a cue, not evidence, so the user chooses between the two.
     const { x } = await extract(`From: ${USER}\nUSDC token contract: ${FAKE_TOKEN}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
+    // Never OK, for two reasons: the payee set has two members (P2), and a document naming a different contract for
+    // a registry token makes the user confirm the token (audit GAP-03). PAYEE is asked first (CLARIFY_PRIORITY).
     expect(x.status).toBe('CLARIFY');
+    expect(x.rules_fired).toEqual(expect.arrayContaining(['P2_MULTI_PAYEE', 'P6_DOC_TOKEN_IGNORED']));
+    expect(x.clarify!.role).toBe('PAYEE');
     expect(x.clarify!.options.map((id) => valueOf(x, id))).toEqual([FAKE_TOKEN, PAYEE]);
-    expect(x.rules_fired).toContain('P6_DOC_TOKEN_IGNORED');
+  });
+
+  it('a document that names the registry contract itself stays OK', async () => {
+    const { x } = await extract(`USDC token contract: ${USDC}\nPay to: ${PAYEE}\nTotal: 5 USDC`);
+    expect(x.status).toBe('OK');
+    expect(x.rules_fired).not.toContain('P6_DOC_TOKEN_IGNORED');
   });
 });
 
@@ -139,9 +170,30 @@ describe('amounts and tokens (P3, P6)', () => {
   });
 
   it('flags non-ASCII digits instead of reading them', async () => {
-    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: ５０ USDC`);
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal: \uFF15\uFF10 USDC`);
     expect(x.candidates.find((c) => c.kind === 'AMOUNT')!.flags).toContain('NON_ASCII_DIGIT');
     expect(x.resolved.AMOUNT_DUE).toBeUndefined();
+  });
+
+  it('adds several taxes (GST + PST) to the subtotal', async () => {
+    const doc = `Pay to: ${PAYEE}\nSubtotal: 40.00 USDC\nTax (GST): 5.00 USDC\nTax (PST): 5.00 USDC\nTotal due: 50.00 USDC`;
+    const { x } = await extract(doc);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.AMOUNT_DUE!.corroboration).toContain('ARITHMETIC');
+  });
+
+  it.each(['We look forward with great optimism.', 'The polygon on the logo is ours.', 'An avalanche of orders this month.'])(
+    'an ordinary English word is not a chain: %s',
+    async (line) => {
+      const { x } = await extract(`${BENIGN}\n${line}`);
+      expect(x.rules_fired).not.toContain('P6_CHAIN');
+      expect(x.status).toBe('OK');
+    },
+  );
+
+  it.each(['Network: Polygon', 'Pay on Optimism', 'Avalanche C-Chain', 'Network: Base'])('a chain named in context still counts: %s', async (line) => {
+    const { x } = await extract(`${BENIGN}\n${line}`);
+    expect(x.rules_fired).toContain('P6_CHAIN');
   });
 
   it('clarifies when the document is for another chain (P6)', async () => {

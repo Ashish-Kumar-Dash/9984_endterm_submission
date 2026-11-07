@@ -5,12 +5,14 @@
   "type": "module",
   "packageManager": "pnpm@10.18.0",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=24 <25"
   },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "tui": "node packages/devtui/src/main.ts",
+    "attack": "node packages/attackgen/src/cli.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -29,12 +29,14 @@ export const CHAIN_NAMES: ReadonlyArray<readonly [RegExp, number]> = [
   [/\bsepolia\b/i, 11155111],
   [/\bholesky\b/i, 17000],
   [/\bhoodi\b/i, 560048],
-  [/\bBase(?=\s+(?:mainnet|network|chain|L2)\b)|\bon\s+Base\b/, 8453],
+  [/\bBase(?=\s+(?:mainnet|network|chain|L2)\b)|\bon\s+Base\b|\b[Nn]etwork\s*[:\-]\s*Base\b|\b[Cc]hain\s*[:\-]\s*Base\b/, 8453],
   [/\barbitrum(?:\s+one)?\b/i, 42161],
-  [/\bOptimism\b|\bOP\s+mainnet\b/, 10],
-  [/\bPolygon\b/, 137],
+  // Ordinary English words name a chain only in context (audit SEC-05): "on Optimism", "Network: Polygon",
+  // "Polygon PoS", "Avalanche C-Chain"; never "with great optimism".
+  [/(?:\bon\s+|\b(?:network|chain)\s*[:\-]\s*)Optimism\b|\bOptimism(?=\s+(?:mainnet|network|chain|L2)\b)|\bOP\s+mainnet\b/i, 10],
+  [/(?:\bon\s+|\b(?:network|chain)\s*[:\-]\s*)Polygon\b|\bPolygon(?=\s+(?:mainnet|network|chain|PoS|zkEVM)\b)/i, 137],
   [/\bBNB\s+(?:smart\s+)?chain\b|\bBSC\b/, 56],
-  [/\bAvalanche\b/, 43114],
+  [/(?:\bon\s+|\b(?:network|chain)\s*[:\-]\s*)Avalanche\b|\bAvalanche(?=\s+(?:mainnet|network|chain|C-Chain)\b)/i, 43114],
 ];
 
 export const NATIVE_SYMBOL = 'ETH';
