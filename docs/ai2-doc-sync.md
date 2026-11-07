@@ -24,7 +24,7 @@ Add as the row before "Signing path" in the §0.1 table (or as an M-row in §0.2
 **Replace with / add:**
 
 ```markdown
-| Adversarial testing (AI2) | Generator planned, no tests | `packages/attackgen`: ~3,950 deterministic attack cases on C1/C2, a feedback-guided fuzz loop and a resource-abuse suite; 30+ gaps it found are fixed (§11.4b) | I-D6, I-A4, I-A6, I-B2 |
+| Adversarial testing (AI2) | Generator planned, no tests | `packages/attackgen`: ~4,000 deterministic attack cases on C1/C2, a feedback-guided fuzz loop and a resource-abuse suite; 30+ gaps it found are fixed (§11.4b) | I-D6, I-A4, I-A6, I-B2 |
 ```
 
 ### 2. §5.2 step 2: detectors read a folded view
@@ -382,7 +382,7 @@ obfuscation the mutators apply, incl. numbered reordering and base64), `SILENT_W
 `NO_CRASH`. Near-miss distance: C2 5 absent → 4 hidden candidate → 3 unselectable → 2 selectable → 1 offered in a
 clarification → 0 resolved; C1 the leaked share of the secret.
 
-**Suites** (`corepack pnpm test`, ~3,950 attack tests, under a minute; incl. 48 address-poisoning-by-paste cases (v2.1 M3) and 109 G10 explainer cases): every generated case, a false-positive corpus
+**Suites** (`corepack pnpm test`, ~4,000 attack tests, under a minute; incl. 48 address-poisoning-by-paste cases (v2.1 M3) and 109 G10 explainer cases): every generated case, a false-positive corpus
 (ordinary messages in several languages must never be blocked, redacted or quarantined, alone or as a conversation),
 tests of the ruler itself, the fuzz loop (incl. a planted bug it must find), and the resource-abuse suite.
 **Campaigns** (`corepack pnpm attack survey | fuzz user|doc <iterations> <seed> | corpus <file>`; exit code 1 on any
