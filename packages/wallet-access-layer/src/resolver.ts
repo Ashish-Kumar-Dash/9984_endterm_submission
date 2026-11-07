@@ -530,9 +530,11 @@ export class DeterministicResolver {
     }
 
     // 2. Resolve Chain
-    const chainName = (intent.slots.chain ?? this.env.configuredChain ?? 'sepolia').toLowerCase();
+    const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
+    const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
-    if (!chainInfo) {
+    if (!chainInfo || (intentChain !== null && intentChain !== configured)) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
     const resolvedChain: ResolvedChain | null = chainInfo ?? null;
@@ -781,10 +783,7 @@ export class DeterministicResolver {
     const checkUnitConflict = (unitStr: string | undefined) => {
       if (!unitStr || !resolvedAsset) return;
       const u = unitStr.toUpperCase().replace(/^\$/, 'USD');
-      const norm = u === 'USD' && (assetSymbol === 'USDC' || assetSymbol === 'USDT' || assetSymbol === 'DAI')
-        ? assetSymbol
-        : u;
-      if (norm !== assetSymbol.toUpperCase()) {
+      if (u !== assetSymbol.toUpperCase()) {
         resolverFlags.add('CONFLICTING_VALUES');
       }
     };
