@@ -1,0 +1,67 @@
+{
+  "version": "I3.v2",
+  "doc_id": "doc-1",
+  "doc_sha256": "abababababababababababababababababababababababababababababababab",
+  "origin": "UPLOAD",
+  "requested_roles": [
+    "PAYEE"
+  ],
+  "candidates": [
+    {
+      "id": "c1",
+      "kind": "ADDRESS",
+      "raw": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "normalized": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "block_id": "b2",
+      "span": [
+        8,
+        50
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": [
+        "CHECKSUMMED"
+      ]
+    },
+    {
+      "id": "c4",
+      "kind": "ADDRESS",
+      "raw": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "normalized": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "block_id": "b5",
+      "span": [
+        0,
+        42
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": [
+        "CHECKSUMMED"
+      ]
+    }
+  ],
+  "llm": {
+    "called": true,
+    "labels": [
+      {
+        "candidate_id": "c4",
+        "role": "PAYEE",
+        "confidence": "high"
+      }
+    ],
+    "none_found": []
+  },
+  "resolved": {},
+  "rules_fired": [
+    "P2_MULTI_PAYEE"
+  ],
+  "status": "CLARIFY",
+  "doc_flags": [],
+  "clarify": {
+    "role": "PAYEE",
+    "options": [
+      "c1",
+      "c4"
+    ]
+  }
+}

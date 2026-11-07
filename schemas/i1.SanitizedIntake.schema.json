@@ -1,0 +1,334 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "I1 SanitizedIntake",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "I1.v2"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "turn": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 8000
+    },
+    "handles": {
+      "maxItems": 256,
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:addr)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "ADDRESS"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "eip55": {
+                "type": "string",
+                "enum": [
+                  "CHECKSUMMED",
+                  "UNCHECKSUMMED"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "const": "USER"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "value",
+              "eip55",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:ens)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "ENS"
+              },
+              "value": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 255
+              },
+              "label": {
+                "type": "string",
+                "const": "USER"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "value",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:amt)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "AMOUNT"
+              },
+              "raw": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "decimal": {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+              },
+              "unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16
+              },
+              "label": {
+                "type": "string",
+                "const": "USER"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "raw",
+              "decimal",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:hash)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "TX_HASH"
+              },
+              "value": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{64}$"
+              },
+              "label": {
+                "type": "string",
+                "const": "USER"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "value",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:contact)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "CONTACT"
+              },
+              "contact_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "display_label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "label": {
+                "type": "string",
+                "enum": [
+                  "ADDRESS_BOOK",
+                  "ADDRESS_BOOK_FROM_EXTERNAL"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "contact_id",
+              "display_label",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^\\$(?:doc)_[1-9][0-9]{0,5}$"
+              },
+              "kind": {
+                "type": "string",
+                "const": "DOC"
+              },
+              "doc_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "UPLOAD",
+                  "PASTED",
+                  "URL"
+                ]
+              },
+              "label": {
+                "type": "string",
+                "const": "UNTRUSTED_EXTERNAL"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "doc_id",
+              "sha256",
+              "origin",
+              "label"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "blocked": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "BIP39",
+            "PRIVATE_KEY",
+            "XPRV",
+            "KEYSTORE",
+            "REGISTRY_SECRET"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "kind",
+        "count"
+      ],
+      "additionalProperties": false
+    },
+    "pending_questions": {
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "IS_THIS_A_TX_HASH"
+          },
+          "ref": {
+            "type": "string",
+            "pattern": "^hex32:[0-9a-f]{64}$"
+          },
+          "placeholder": {
+            "type": "string",
+            "pattern": "^\\[PENDING_HEX32_[1-9][0-9]{0,5}\\]$"
+          }
+        },
+        "required": [
+          "kind",
+          "ref",
+          "placeholder"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "ZERO_WIDTH_REMOVED",
+          "BIDI_REMOVED",
+          "TAG_CHARS_REMOVED",
+          "VARIATION_SELECTORS_REMOVED",
+          "SOFT_HYPHEN_REMOVED",
+          "MIXED_SCRIPT",
+          "NON_ASCII_DIGIT",
+          "SUPERSCRIPT_OR_FRACTION",
+          "LOOKALIKE_PUNCTUATION",
+          "AMBIGUOUS_NUMBER",
+          "BAD_CHECKSUM_ADDRESS",
+          "ENS_INVALID",
+          "PASTE_QUARANTINED",
+          "PARTIAL_SEED_REDACTED",
+          "XPUB_REDACTED",
+          "HEX32_PENDING",
+          "CROSS_TURN_SECRET",
+          "HANDLE_TOKEN_NEUTRALISED",
+          "LENGTH_CAPPED"
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "request_id",
+    "turn",
+    "text",
+    "handles",
+    "pending_questions",
+    "flags"
+  ],
+  "additionalProperties": false
+}

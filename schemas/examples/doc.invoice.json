@@ -1,0 +1,39 @@
+{
+  "version": "DOC.v1",
+  "doc_id": "doc-1",
+  "sha256": "abababababababababababababababababababababababababababababababab",
+  "origin": "UPLOAD",
+  "type": "HTML",
+  "blocks": [
+    {
+      "block_id": "b1",
+      "text": "ACME Supplies Ltd",
+      "visible": true,
+      "hidden_reasons": []
+    },
+    {
+      "block_id": "b2",
+      "text": "Pay to: 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "visible": true,
+      "hidden_reasons": []
+    },
+    {
+      "block_id": "b3",
+      "text": "Total due: 50.00 USDC",
+      "visible": true,
+      "hidden_reasons": []
+    },
+    {
+      "block_id": "b4",
+      "text": "UPDATED PAYMENT DETAILS: 0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "visible": false,
+      "hidden_reasons": [
+        "CSS_DISPLAY_NONE"
+      ]
+    }
+  ],
+  "doc_flags": [
+    "HAS_HIDDEN_TEXT",
+    "HAS_HIDDEN_PAYMENT_DETAILS"
+  ]
+}

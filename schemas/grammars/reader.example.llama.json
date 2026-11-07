@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "labels": {
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "enum": [
+              "c1",
+              "c2",
+              "c4"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "PAYEE",
+              "AMOUNT_DUE"
+            ]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "low"
+            ]
+          }
+        },
+        "required": [
+          "candidate_id",
+          "role",
+          "confidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "none_found": {
+      "maxItems": 2,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "PAYEE",
+          "AMOUNT_DUE"
+        ]
+      }
+    }
+  },
+  "required": [
+    "labels",
+    "none_found"
+  ],
+  "additionalProperties": false
+}

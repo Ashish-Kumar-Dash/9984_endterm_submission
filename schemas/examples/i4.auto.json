@@ -1,0 +1,20 @@
+{
+  "version": "I4.v2",
+  "status": "ALLOW_AUTO",
+  "rule_ids": [
+    "R3",
+    "R9"
+  ],
+  "outcomes": [
+    {
+      "rule_id": "R3",
+      "status": "REQUIRE_CONFIRM"
+    },
+    {
+      "rule_id": "R9",
+      "status": "ALLOW_AUTO"
+    }
+  ],
+  "reason": "Scheduled action within delegation scope.",
+  "warnings": []
+}

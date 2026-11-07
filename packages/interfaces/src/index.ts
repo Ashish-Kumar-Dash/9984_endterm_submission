@@ -12,4 +12,6 @@ export * from './policy-input.ts';
 export * from './invariants.ts';
 export * from './digest.ts';
 export * from './fixtures.ts';
+export * from './grammar.ts';
+export * from './export.ts';
 export const INTERFACES_VERSION = '0.1.0' as const;

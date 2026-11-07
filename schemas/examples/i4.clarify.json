@@ -1,0 +1,16 @@
+{
+  "version": "I4.v2",
+  "status": "HALT_CLARIFY",
+  "rule_ids": [
+    "R13"
+  ],
+  "outcomes": [
+    {
+      "rule_id": "R13",
+      "status": "HALT_CLARIFY"
+    }
+  ],
+  "reason": "The invoice lists two payment addresses.",
+  "clarification_question": "Which address should be paid?",
+  "warnings": []
+}

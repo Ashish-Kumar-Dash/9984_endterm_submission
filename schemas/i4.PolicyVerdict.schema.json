@@ -1,0 +1,125 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "I4 PolicyVerdict",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "I4.v2"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ALLOW_AUTO",
+        "REQUIRE_CONFIRM",
+        "REQUIRE_EXPLICIT_TAINT_CONFIRM",
+        "HALT_CLARIFY",
+        "BLOCK_VIOLATION"
+      ]
+    },
+    "rule_ids": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "R1",
+          "R2",
+          "R3",
+          "R4",
+          "R5",
+          "R6",
+          "R7",
+          "R8",
+          "R9",
+          "R10",
+          "R11",
+          "R12",
+          "R13",
+          "R14",
+          "R15",
+          "R16"
+        ]
+      }
+    },
+    "outcomes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "enum": [
+              "R1",
+              "R2",
+              "R3",
+              "R4",
+              "R5",
+              "R6",
+              "R7",
+              "R8",
+              "R9",
+              "R10",
+              "R11",
+              "R12",
+              "R13",
+              "R14",
+              "R15",
+              "R16"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ALLOW_AUTO",
+              "REQUIRE_CONFIRM",
+              "REQUIRE_EXPLICIT_TAINT_CONFIRM",
+              "HALT_CLARIFY",
+              "BLOCK_VIOLATION"
+            ]
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "rule_id",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "clarification_question": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "R11_FIRST_TIME_RECIPIENT",
+          "HIDDEN_PAYMENT_DETAILS",
+          "VENDOR_NAME_MATCH",
+          "ADDRESS_BOOK_FROM_EXTERNAL"
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "status",
+    "rule_ids",
+    "outcomes",
+    "reason",
+    "warnings"
+  ],
+  "additionalProperties": false
+}
