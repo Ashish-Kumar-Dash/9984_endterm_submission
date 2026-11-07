@@ -128,7 +128,12 @@ export async function runAccessLayer(
         for (const doc of docs) {
           const preExt = await reader.readDocument(doc, candidates, [expectedRole], readerOpts);
           if (preExt.clarify && preExt.clarify.role === expectedRole) {
-            pending = preExt.clarify;
+            pending = {
+              role: preExt.clarify.role,
+              options: preExt.clarify.options,
+              turn: turn - 1,
+              request_id: currentIntake.request_id,
+            };
             break;
           }
         }
@@ -137,6 +142,20 @@ export async function runAccessLayer(
       // Check 1: The slot has a pending clarification
       if (!pending) {
         throw new Error(`Clarification rejected: slot "${clarif.slot}" has no pending clarification`);
+      }
+
+      // Check 1b: Stale turn or superseded clarification check
+      if (pending.turn !== undefined) {
+        if (turn > pending.turn + 1) {
+          throw new Error(
+            `Clarification rejected: stale turn for slot "${clarif.slot}" (pending from turn ${pending.turn}, current turn ${turn})`,
+          );
+        }
+        if (turn <= pending.turn) {
+          throw new Error(
+            `Clarification rejected: clarification for slot "${clarif.slot}" cannot be answered in turn ${turn} (question turn ${pending.turn})`,
+          );
+        }
       }
 
       // Check 2: The candidate_id is in the pending clarify.options for that slot
@@ -225,7 +244,7 @@ export async function runAccessLayer(
             : ext.clarify.role === 'TOKEN'
             ? 'asset'
             : 'spender';
-        table.setPendingClarification(slot, ext.clarify.role, ext.clarify.options);
+        table.setPendingClarification(slot, ext.clarify.role, ext.clarify.options, turn, currentIntake.request_id);
       }
       extractions[docHandle] = ext;
       extractions[docHandle.replace(/^\$/, '')] = ext;
