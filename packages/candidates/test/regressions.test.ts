@@ -176,6 +176,12 @@ describe('review round 2', () => {
     expect(x.resolved.AMOUNT_DUE?.corroboration ?? []).not.toContain('EIP681');
   });
 
+  it('a bare ethereum:<address> URI names no asset, so it corroborates the payee and contradicts no amount', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\nethereum:${PAYEE}@${SEPOLIA}`);
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE!.corroboration).toContain('EIP681');
+  });
+
   it('bug 8: licence quantities ("5 SEATS, 12 USERS") are not amounts', async () => {
     const { x } = await extract(`Pay to: ${PAYEE}\nLicence for 5 SEATS, 12 USERS\nAmount: 50.00 USDC`);
     expect(x.candidates.filter((c) => c.kind === 'AMOUNT').map((c) => c.normalized)).toEqual(['50.00 USDC']);
