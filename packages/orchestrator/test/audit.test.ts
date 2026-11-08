@@ -91,6 +91,7 @@ describe('hash chain', () => {
     ['an edited row', `UPDATE audit SET body = replace(body, '"n":2', '"n":9') WHERE seq = 2`, 2],
     ['a removed middle row', 'DELETE FROM audit WHERE seq = 2', 3],
     ['a removed first row', 'DELETE FROM audit WHERE seq = 1', 2],
+    ['an edited prev_hash', `UPDATE audit SET prev_hash = '0x00' WHERE seq = 2`, 2],
   ])('detects %s, even with the triggers removed', (_, sql, badSeq) => {
     const path = dbPath();
     let log = new AuditLog({ path, keyHex: KEY });
