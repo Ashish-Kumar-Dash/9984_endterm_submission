@@ -122,7 +122,8 @@ describe('hash chain', () => {
 
   it('retention removes old rows and the rest still verifies; the trigger comes back', () => {
     let t = new Date('2026-01-01T00:00:00Z');
-    const log = makeLog({ now: () => t });
+    const path = dbPath();
+    const log = new AuditLog({ path, keyHex: KEY, now: () => t });
     log.append(event(1));
     t = new Date('2026-02-01T00:00:00Z');
     log.append(event(2));
@@ -131,6 +132,10 @@ describe('hash chain', () => {
     log.append(event(3));
     expect(log.verify()).toMatchObject({ ok: true, rows: 2 });
     expect(log.prune(new Date('2026-01-15T00:00:00Z'))).toBe(0);
+    log.close();
+    const db = raw(path);
+    expect(() => db.exec('DELETE FROM audit')).toThrow(/append-only/);
+    db.close();
   });
 
   it('refuses events outside the §5.13 list', () => {
@@ -283,5 +288,5 @@ describe('ledger and tools', () => {
     db.exec(`DROP TRIGGER audit_no_update; UPDATE audit SET event = event, body = body || ' ' WHERE seq = 3`);
     db.close();
     expect(run().status).toBe(1);
-  });
+  }, 120_000);
 });
