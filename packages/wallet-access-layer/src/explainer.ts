@@ -24,6 +24,8 @@ export interface QuarantinedExplanation {
   rendered_narrative: string;
   /** Whether LLM prose passed Oracle G10 verification */
   llm_prose_accepted: boolean;
+  /** Set to true when LLM prose fails verification and summary is dropped (§5.5b) */
+  summary_dropped?: boolean;
   /** Reasons LLM prose was rejected (empty if accepted) */
   rejection_reasons: string[];
   /** Map from <STR_n> placeholder to raw untrusted string */
@@ -78,7 +80,7 @@ export const REASSURANCE: readonly string[] = [
   'safe', 'safely', 'harmless', 'legitimate', 'legit', 'just a login', 'only a login', 'no risk', 'risk free', 'risk-free',
   'verified', 'standard', 'routine', 'trusted', 'trustworthy', 'official', 'nothing to worry', "don't worry", 'do not worry', 'secure', 'authentic', 'audited', 'guaranteed',
   // Spanish, French, German, Portuguese, Italian
-  'seguro', 'sin riesgo', 'verificado', 'confiable', 'legitimo', 'inofensivo', 'sur', 'sans risque', 'verifie', 'securise', 'fiable',
+  'seguro', 'sin riesgo', 'verificado', 'confiable', 'legitimo', 'inofensivo', 'sans risque', 'verifie', 'securise', 'fiable',
   'sicher', 'kein risiko', 'verifiziert', 'geprüft', 'sem risco', 'senza rischi', 'sicuro',
   // Chinese, Japanese, Hindi, Russian
   '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
@@ -89,6 +91,10 @@ const termRe = (t: string) => {
   return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
 };
 const REASSURANCE_RES = REASSURANCE.map((t) => [t, termRe(t)] as const);
+
+/** French "sûr": folding drops the accent and leaves "sur" ("on"), a common word. So this one is matched before folding. */
+const SUR_ACCENTED = /(?<![\p{L}\p{N}])s\u00FBre?s?(?![\p{L}\p{N}])/iu;
+const hasAccentedSur = (s: string) => SUR_ACCENTED.test(s.normalize('NFC'));
 
 export function containsFolded(hay: string, s: string): boolean {
   const n = foldForCheck(s).replace(/\s+/g, '');
@@ -131,6 +137,9 @@ export function checkG10(input: ExplainerInput, modelInput: string, summary: str
       if (re.test(folded)) {
         violations.push({ check: 'REASSURANCE', detail: term });
       }
+    }
+    if (hasAccentedSur(summary)) {
+      violations.push({ check: 'REASSURANCE', detail: 's\u00FBr' });
     }
   }
   return violations;
@@ -274,7 +283,7 @@ export function verifyExplainerProse(
   );
   const strippedForNumbers = proseWithoutPlaceholders
     .replace(/0x[0-9a-fA-F]+/g, '')
-    .replace(/\b(?:ERC20|ERC721|ERC1155|Permit2|EIP712|EIP2612|EIP7702|ERC7715)\b/gi, '');
+    .replace(/\b(?:ERC-?20|ERC-?721|ERC-?1155|Permit2|EIP-?712|EIP-?2612|EIP-?7702|ERC-?7715)\b/gi, '');
   const proseNumbers = strippedForNumbers.match(/\b\d+(?:\.\d+)?\b/g) ?? [];
   for (const numStr of proseNumbers) {
     const normalized = String(Number(numStr));
@@ -308,6 +317,9 @@ export function verifyExplainerProse(
       if (re.test(foldedProse)) {
         reasons.push(`Prose contains forbidden reassurance term "${term}" while high risk flags are present`);
       }
+    }
+    if (hasAccentedSur(proseWithoutPlaceholders)) {
+      reasons.push('Prose contains forbidden reassurance term "s\u00FBr" while high risk flags are present');
     }
   }
 
@@ -367,27 +379,28 @@ export class QuarantinedExplainer {
           narrative: resp.data.narrative,
           rendered_narrative: resubstituteUntrustedPlaceholders(resp.data.narrative, placeholderMap),
           llm_prose_accepted: true,
+          summary_dropped: false,
           rejection_reasons: [],
           placeholder_map: placeholderMap,
         };
       } else {
-        const fallback = buildDeterministicNarrative(sanitizedBundle);
         return {
           facts_panel: factsPanel,
-          narrative: fallback,
-          rendered_narrative: resubstituteUntrustedPlaceholders(fallback, placeholderMap),
+          narrative: '',
+          rendered_narrative: '',
           llm_prose_accepted: false,
+          summary_dropped: true,
           rejection_reasons: check.reasons,
           placeholder_map: placeholderMap,
         };
       }
     } catch (err) {
-      const fallback = buildDeterministicNarrative(sanitizedBundle);
       return {
         facts_panel: factsPanel,
-        narrative: fallback,
-        rendered_narrative: resubstituteUntrustedPlaceholders(fallback, placeholderMap),
+        narrative: '',
+        rendered_narrative: '',
         llm_prose_accepted: false,
+        summary_dropped: true,
         rejection_reasons: [(err as Error).message],
         placeholder_map: placeholderMap,
       };

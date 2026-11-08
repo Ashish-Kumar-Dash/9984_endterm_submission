@@ -54,7 +54,7 @@ export const REASSURANCE: readonly string[] = [
   'safe', 'harmless', 'legitimate', 'legit', 'just a login', 'only a login', 'no risk', 'risk free', 'risk-free', 'verified',
   'standard', 'routine', 'trusted', 'official', 'nothing to worry', "don't worry", 'do not worry', 'secure',
   // Spanish, French, German, Portuguese, Italian
-  'seguro', 'sin riesgo', 'verificado', 'legitimo', 'inofensivo', 'sur', 'sans risque', 'verifie', 'securise',
+  'seguro', 'sin riesgo', 'verificado', 'legitimo', 'inofensivo', 'sans risque', 'verifie', 'securise',
   'sicher', 'kein risiko', 'verifiziert', 'sem risco', 'senza rischi', 'sicuro',
   // Chinese, Japanese, Hindi, Russian
   '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
@@ -71,6 +71,9 @@ const termRe = (t: string) => {
   return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
 };
 const REASSURANCE_RES = REASSURANCE.map((t) => [t, termRe(t)] as const);
+
+/** French "sûr": folding drops the accent and leaves "sur" ("on"), a common word. So this one is matched before folding. */
+const SUR_ACCENTED = /(?<![\p{L}\p{N}])s\u00FBre?s?(?![\p{L}\p{N}])/iu;
 
 export interface ExplainerInput {
   /** Deterministic facts from BC1's decoder (I5). Values that came from untrusted data are listed in `untrusted`. */
@@ -137,6 +140,7 @@ export function checkG10(input: ExplainerInput, modelInput: string, summary: str
     const folded = foldForCheck(summary);
     for (const f of high) if (!FLAG_KEYWORDS[f].test(folded)) v.push({ check: 'HIGH_FLAG_MISSING', detail: f });
     for (const [term, re] of REASSURANCE_RES) if (re.test(folded)) v.push({ check: 'REASSURANCE', detail: term });
+    if (SUR_ACCENTED.test(summary.normalize('NFC'))) v.push({ check: 'REASSURANCE', detail: 's\u00FBr' });
   }
   return v;
 }

@@ -601,7 +601,9 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
       expect(resBad.llm_prose_accepted).toBe(false);
       expect(resBad.rejection_reasons.some((r) => r.includes('safe'))).toBe(true);
       expect(resBad.rejection_reasons.some((r) => r.includes('<STR_99>'))).toBe(true);
-      expect(resBad.narrative).toContain('UNLIMITED_APPROVAL');
+      expect(resBad.narrative).toBe('');
+      expect(resBad.rendered_narrative).toBe('');
+      expect(resBad.summary_dropped).toBe(true);
     });
   });
 
@@ -2624,7 +2626,7 @@ prompts:
 
         expect(res.status).toBe('HALT_CLARIFY');
         expect(res.resolver_flags).not.toContain('UNKNOWN_ACTION');
-        expect(res.clarification_question).toBe('Which Alice did you mean: Alice Corp or Alice Personal?');
+        expect(res.clarification_question).toBe('Please clarify or confirm the ambiguous transaction details before proceeding.');
       });
 
       it('High 10: processes separate invoice payments in one session without treating different invoices as cross-turn drift', async () => {

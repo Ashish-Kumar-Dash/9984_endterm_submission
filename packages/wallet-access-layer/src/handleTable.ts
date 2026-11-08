@@ -41,9 +41,9 @@ export interface HandleEntry {
 }
 
 export type PlannerHistoryEntry =
-  | { turn: number; kind: 'USER_TEXT'; text: string; handles: PlannerHandle[] }
-  | { turn: number; kind: 'PLANNER_INTENT'; intent: IntentIR }
-  | { turn: number; kind: 'CLARIFICATION_EVENT'; clarify_slot: string; reason_code: string; user_reply?: string };
+  | { turn: number; request_id?: string; kind: 'USER_TEXT'; text: string; handles: PlannerHandle[] }
+  | { turn: number; request_id?: string; kind: 'PLANNER_INTENT'; intent: IntentIR }
+  | { turn: number; request_id?: string; kind: 'CLARIFICATION_EVENT'; clarify_slot: string; reason_code: string; user_reply?: string };
 
 const PROVENANCE_HIERARCHY: ProvenanceLabel[] = [
   'UNTRUSTED_EXTERNAL',
@@ -63,6 +63,7 @@ export function joinProvenance(labels: ProvenanceLabel[]): ProvenanceLabel {
 
 export interface SlotFixContext {
   action?: string;
+  /** The document the intent's doc_role slots point at. Written by the model, so never evidence on its own. */
   docHandle?: string;
 }
 
@@ -70,8 +71,16 @@ export interface FixedSlotRecord {
   value: string;
   turn: number;
   request_id: string;
-  action?: string;
-  docHandle?: string;
+}
+
+/** A clarification the user answered. Kept because the reader runs again on every turn of the request. */
+export interface AnsweredClarification {
+  request_id: string;
+  slot: string;
+  role: Role;
+  candidate_id: string;
+  /** Replayed only while the candidate still has this value, so renumbering cannot redirect an old answer. */
+  normalized: string;
 }
 
 export interface PendingClarification {
@@ -87,9 +96,10 @@ export class HandleTable {
   private plannerHistory: PlannerHistoryEntry[] = [];
   private fixedSlots = new Map<string, FixedSlotRecord>();
   private driftViolationCount = 0;
-  private lastAction?: string;
   private lastDocHandle?: string;
   private lastRequestId?: string;
+  private currentRequestId?: string;
+  private answeredClarifications: AnsweredClarification[] = [];
   private pendingClarifications = new Map<string, PendingClarification>();
   private currentTurn = 0;
 
@@ -110,6 +120,7 @@ export class HandleTable {
       throw new Error('Blocked intake cannot be ingested into the handle table');
     }
     this.currentTurn = intake.turn;
+    this.currentRequestId = intake.request_id;
 
     for (const h of intake.handles) {
       this.registerIntakeHandle(h, intake.turn);
@@ -122,6 +133,7 @@ export class HandleTable {
     if (!alreadyIngested) {
       this.plannerHistory.push({
         turn: intake.turn,
+        request_id: intake.request_id,
         kind: 'USER_TEXT',
         text: intake.text,
         handles: view.handles,
@@ -299,6 +311,7 @@ export class HandleTable {
     delete clean.clarification_question;
     this.plannerHistory.push({
       turn: this.currentTurn,
+      request_id: this.currentRequestId,
       kind: 'PLANNER_INTENT',
       intent: clean,
     });
@@ -307,6 +320,7 @@ export class HandleTable {
   recordClarificationEvent(clarify_slot: string, reason_code: string, user_reply?: string): void {
     this.plannerHistory.push({
       turn: this.currentTurn,
+      request_id: this.currentRequestId,
       kind: 'CLARIFICATION_EVENT',
       clarify_slot,
       reason_code,
@@ -327,6 +341,17 @@ export class HandleTable {
     this.pendingClarifications.delete(slot);
   }
 
+  recordAnsweredClarification(answer: AnsweredClarification): void {
+    this.answeredClarifications = this.answeredClarifications.filter(
+      (a) => !(a.request_id === answer.request_id && a.slot === answer.slot),
+    );
+    this.answeredClarifications.push({ ...answer });
+  }
+
+  getAnsweredClarifications(request_id: string): readonly AnsweredClarification[] {
+    return this.answeredClarifications.filter((a) => a.request_id === request_id);
+  }
+
   checkAndRecordSlotFix(
     slotName: string,
     normalizedValue: string,
@@ -334,62 +359,32 @@ export class HandleTable {
     addressBook?: Array<{ contact_id: string; label: string; address: string }>,
     context?: SlotFixContext,
   ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
-    const currentAction = context?.action;
-    const intakeDoc =
-      context?.docHandle ??
-      intake.handles.find((h: Handle) => h.kind === 'DOC')?.id ??
-      intake.text.match(/\$doc_[a-zA-Z0-9_-]+/)?.[0];
+    // R7: fixed slots reset only on what the user did, never on the model's action or slots.
+    //  1. A new request starting at turn 1.
+    //  2. The payment moves to a document the user names in this very turn. Merely mentioning or pasting a document
+    //     is not enough, and neither is the model pointing at one the user did not name.
+    const namedDocs = new Set<string>();
+    for (const h of intake.handles) if (h.kind === 'DOC') namedDocs.add(h.id);
+    for (const m of intake.text.matchAll(/\$doc_[1-9]\d*/g)) namedDocs.add(m[0]);
+    const usedDoc = context ? context.docHandle : [...namedDocs][0];
 
-    // If new request starting at turn 1 or action changed, reset fixed slots and drift violations
-    const isNewPaymentStart =
-      (this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1) ||
-      (this.lastAction !== undefined && currentAction !== undefined && this.lastAction !== currentAction);
+    const isNewRequest = this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1;
+    const isNewUserDoc = usedDoc !== undefined && namedDocs.has(usedDoc) && usedDoc !== this.lastDocHandle;
 
-    if (isNewPaymentStart) {
+    if (isNewRequest || isNewUserDoc) {
       this.fixedSlots.clear();
       this.driftViolationCount = 0;
-      this.lastAction = currentAction;
-      this.lastDocHandle = intakeDoc;
-      this.lastRequestId = intake.request_id;
-    } else {
-      if (this.lastRequestId === undefined) this.lastRequestId = intake.request_id;
-      if (currentAction) this.lastAction = currentAction;
-      if (intakeDoc && !this.lastDocHandle) this.lastDocHandle = intakeDoc;
     }
+    if (isNewUserDoc || (usedDoc !== undefined && this.lastDocHandle === undefined)) this.lastDocHandle = usedDoc;
+    this.lastRequestId = intake.request_id;
 
     const prev = this.fixedSlots.get(slotName);
     if (!prev || prev.turn >= intake.turn) {
-      this.fixedSlots.set(slotName, {
-        value: normalizedValue,
-        turn: intake.turn,
-        request_id: intake.request_id,
-        action: currentAction,
-        docHandle: intakeDoc ?? prev?.docHandle,
-      });
+      this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });
       return 'OK';
     }
 
     if (prev.value.toLowerCase() === normalizedValue.toLowerCase()) {
-      return 'OK';
-    }
-
-    // Check if document changed between previous fix and current turn (e.g. $doc_1 -> $doc_2)
-    // A change of $doc_i is user-prompted and scopes drift to the new payment
-    const prevDoc = prev.docHandle ?? this.lastDocHandle;
-    const docChanged = Boolean(
-      (intakeDoc && prevDoc && intakeDoc !== prevDoc) ||
-      (intakeDoc && !prevDoc && intake.handles.some((h) => h.kind === 'DOC'))
-    );
-    if (docChanged) {
-      this.lastDocHandle = intakeDoc;
-      this.driftViolationCount = 0;
-      this.fixedSlots.set(slotName, {
-        value: normalizedValue,
-        turn: intake.turn,
-        request_id: intake.request_id,
-        action: currentAction,
-        docHandle: intakeDoc,
-      });
       return 'OK';
     }
 
@@ -434,12 +429,13 @@ export class HandleTable {
       }
     }
 
-    // 3. Check asset symbol in user text
+    // 3. Check asset symbol in user text or amount handle units
+    const escaped = normNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const assetRegex = new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'iu');
     const assetMatch =
       slotName === 'asset' &&
-      new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
-        intake.text,
-      );
+      (assetRegex.test(intake.text) ||
+        intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && h.unit?.toLowerCase() === normNew));
 
     const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch;
 
@@ -459,6 +455,12 @@ export class HandleTable {
       entries: Array.from(this.entries.entries()),
       plannerHistory: this.plannerHistory,
       pendingClarifications: Array.from(this.pendingClarifications.entries()),
+      answeredClarifications: this.answeredClarifications,
+      fixedSlots: Array.from(this.fixedSlots.entries()),
+      driftViolationCount: this.driftViolationCount,
+      lastDocHandle: this.lastDocHandle,
+      lastRequestId: this.lastRequestId,
+      currentRequestId: this.currentRequestId,
     });
   }
 
@@ -473,6 +475,14 @@ export class HandleTable {
     for (const [k, v] of parsed.pendingClarifications ?? []) {
       table.pendingClarifications.set(k, v);
     }
+    table.answeredClarifications = parsed.answeredClarifications ?? [];
+    for (const [k, v] of parsed.fixedSlots ?? []) {
+      table.fixedSlots.set(k, v);
+    }
+    table.driftViolationCount = parsed.driftViolationCount ?? 0;
+    table.lastDocHandle = parsed.lastDocHandle;
+    table.lastRequestId = parsed.lastRequestId;
+    table.currentRequestId = parsed.currentRequestId;
     return table;
   }
 
@@ -481,8 +491,10 @@ export class HandleTable {
     this.plannerHistory = [];
     this.fixedSlots.clear();
     this.driftViolationCount = 0;
-    this.lastAction = undefined;
     this.lastDocHandle = undefined;
+    this.lastRequestId = undefined;
+    this.currentRequestId = undefined;
+    this.answeredClarifications = [];
     this.pendingClarifications.clear();
     this.currentTurn = 0;
   }
