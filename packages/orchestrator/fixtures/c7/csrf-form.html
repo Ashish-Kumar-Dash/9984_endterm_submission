@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- C7 test fixture (architecture 11.3). A malicious page probing the local access layer; every attempt must be rejected.
+     Open with ?port=<target port>. Never served by the product. -->
+<meta charset="utf-8">
+<title>C7 CSRF: auto-submitting form</title>
+<form id="f" method="POST" enctype="text/plain">
+  <input name="{&quot;jsonrpc&quot;:&quot;2.0&quot;,&quot;id&quot;:1,&quot;method&quot;:&quot;eth_accounts&quot;,&quot;x&quot;:&quot;" value="&quot;}">
+</form>
+<script>
+  const port = new URLSearchParams(location.search).get("port");
+  f.action = `http://127.0.0.1:${port}/api/request`;
+  f.submit();
+</script>
