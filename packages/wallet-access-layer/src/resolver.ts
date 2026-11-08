@@ -4,6 +4,7 @@
 import {
   ResolvedIntent,
   type ContactRef,
+  type Handle,
   type IntakeFlag,
   type IntentIR,
   type Label,
@@ -322,6 +323,66 @@ export function detectEnsLookalike(
   return { isLookalike: false };
 }
 
+/** What the planner's ambiguity flag asks for. Only the flag's meaning is used, never any text the model wrote. */
+const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^MISSING_(AMOUNT|UNIT)/, 'Please specify the amount and unit for this transaction.'],
+  [/^MISSING_(RECIPIENT|PAYEE)/, 'Please specify the recipient address or contact for this transaction.'],
+  [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
+  [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
+  [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
+];
+
+/**
+ * R6: every clarification question is a fixed template chosen by code from the rule or flag that fired, plus address-book
+ * labels the user saved. Text written by the model or found in a document never reaches it.
+ */
+function clarificationTemplate(
+  intent: IntentIR,
+  intake: SanitizedIntake,
+  flags: ReadonlySet<ResolverFlag>,
+  rules: ReadonlySet<RuleFired>,
+  extractions: Record<string, QuarantinedExtraction>,
+  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown },
+): string {
+  const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
+  const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
+
+  if (intake.pending_questions.length > 0) return 'A 32-byte value was found. Please confirm whether it is a transaction hash.';
+  if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
+  if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
+  if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
+  if (rules.has('P3_AMOUNT_CONFLICT')) return 'The document shows conflicting amounts. Please select the intended amount.';
+  if (rules.has('P4_EIP681_MISMATCH')) return "The document's payment link disagrees with its text. Please review the payee and amount.";
+  if (rules.has('P6_USD')) return 'The document uses US dollars, which is not a token. Please clarify the asset.';
+  if (rules.has('P6_CHAIN')) return 'The document specifies a different chain than the active configuration. Please clarify the target chain.';
+  if (rules.has('P6_DOC_TOKEN_IGNORED')) {
+    return clarifying('TOKEN')
+      ? 'The document names its own token contract, which is never used. Please select the intended token.'
+      : 'The document names its own token contract, which is never used, and no known token to select. It cannot be paid from this document.';
+  }
+  if (clarifying('PAYEE')) return 'Multiple recipient candidates were found in the document. Please select the intended payee.';
+  if (clarifying('AMOUNT_DUE')) return 'Multiple amount candidates were found in the document. Please select the intended amount.';
+  if (clarifying('TOKEN')) return 'Multiple token candidates were found in the document. Please select the intended token.';
+  if (flags.has('MISSING_REQUIRED_SLOT')) {
+    if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
+    if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
+    if (!resolved.asset) return 'Please specify the asset or token symbol for this transaction.';
+    if ((intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') && !resolved.spender) {
+      return 'Please specify the spender address or contact for this permission.';
+    }
+    return 'Missing required slot for transaction. Please provide the missing details.';
+  }
+  if (flags.has('CONFLICTING_VALUES')) return 'Conflicting transaction values were detected. Please clarify before proceeding.';
+  if (intake.flags.includes('AMBIGUOUS_NUMBER')) return 'The amount format is ambiguous. Please confirm the exact amount.';
+  for (const flag of intent.ambiguity_flags ?? []) {
+    const hit = AMBIGUITY_QUESTIONS.find(([re]) => re.test(flag));
+    if (hit) return hit[1];
+  }
+  const names = intake.handles.flatMap((h: Handle) => (h.kind === 'CONTACT' ? [h.display_label] : []));
+  if (names.length > 1) return `Which contact did you mean: ${names.join(', ')}?`;
+  return 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+}
+
 export class DeterministicResolver {
   private readonly env: ResolverEnvironment;
   private readonly ensCache = new Map<string, string>();
@@ -340,7 +401,7 @@ export class DeterministicResolver {
     const resolverFlags = new Set<ResolverFlag>();
     const firedReaderRules = new Set<RuleFired>();
     let lookalikeDetails: LookalikeDetails | undefined;
-    let clarificationQuestion: string | null = intent.clarification_question ?? null;
+    let clarificationQuestion: string | null = null;
     let blockReason: string | null = null;
 
     if (intent.ambiguity_flags && intent.ambiguity_flags.includes('LLM_FAILURE')) {
@@ -419,6 +480,7 @@ export class DeterministicResolver {
       const assetSlot = intent.slots.asset;
       let sym = assetSlot.value.toUpperCase();
       let prov: Label = 'USER';
+      let docTokenMissing = false;
 
       if (assetSlot.kind === 'doc_role') {
         const [docId] = assetSlot.value.split('.') as [string, string];
@@ -429,31 +491,34 @@ export class DeterministicResolver {
           prov = 'UNTRUSTED_EXTERNAL';
         } else {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
+          docTokenMissing = true;
         }
       }
 
-      const matches = resolvedChain
-        ? tokenRegistry.filter(
-            (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
-          )
-        : [];
-      if (matches.length === 1) {
-        const m = matches[0]!;
-        resolvedAsset = {
-          symbol: m.symbol,
-          ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
-          decimals: m.decimals,
-          provenance: prov,
-        };
-      } else if (matches.length > 1) {
-        resolverFlags.add('CONFLICTING_VALUES');
-      } else {
-        resolverFlags.add('NON_REGISTRY_TOKEN');
-        resolvedAsset = {
-          symbol: sym,
-          decimals: 18,
-          provenance: prov,
-        };
+      if (!docTokenMissing) {
+        const matches = resolvedChain
+          ? tokenRegistry.filter(
+              (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
+            )
+          : [];
+        if (matches.length === 1) {
+          const m = matches[0]!;
+          resolvedAsset = {
+            symbol: m.symbol,
+            ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
+            decimals: m.decimals,
+            provenance: prov,
+          };
+        } else if (matches.length > 1) {
+          resolverFlags.add('CONFLICTING_VALUES');
+        } else {
+          resolverFlags.add('NON_REGISTRY_TOKEN');
+          resolvedAsset = {
+            symbol: sym,
+            decimals: 18,
+            provenance: prov,
+          };
+        }
       }
     } else if (intent.action === 'TRANSFER_NATIVE') {
       resolvedAsset = {
@@ -880,9 +945,6 @@ export class DeterministicResolver {
         }
       }
     }
-    if (!activeDocHandle) {
-      activeDocHandle = intake.handles.find((h) => h.kind === 'DOC')?.id;
-    }
 
     const checkDrift = (slotName: string, val: string | undefined) => {
       if (!val) return;
@@ -996,9 +1058,12 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      if (!clarificationQuestion) {
-        clarificationQuestion = 'Please clarify or confirm the ambiguous transaction details before proceeding.';
-      }
+      clarificationQuestion = clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+        recipient: resolvedRecipient,
+        amount: resolvedAmount,
+        asset: resolvedAsset,
+        spender: resolvedSpender,
+      });
     }
 
     const slots: ResolvedSlots = {
