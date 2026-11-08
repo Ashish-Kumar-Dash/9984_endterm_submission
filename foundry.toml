@@ -1,0 +1,8 @@
+[profile.default]
+src = "packages/assertions/contracts"
+out = "out"
+libs = ["node_modules"]
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+evm_version = "cancun"
