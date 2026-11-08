@@ -27,6 +27,8 @@ export const DocFlag = z.enum([
   'UNSUPPORTED_TYPE',
   'PARSE_ERROR',
   'SECRET_BLOCKED',
+  /** Part of the text was replaced by [REDACTED:...]: a 32-byte value, a partial seed phrase or an xpub. */
+  'SECRET_REDACTED',
 ]);
 export type DocFlag = z.infer<typeof DocFlag>;
 

@@ -67,7 +67,7 @@ describe('properties', () => {
 
   it('returns a schema-valid I1, never throws, and never leaves raw long hex for the planner', () => {
     const fragments = fc.constantFrom(
-      'send', 'to', 'Alice', 'Rahul', '0.05', 'ETH', 'USDC', '$', '1,5', '\uFF11\uFF10', '²', '\u200B', '\u202E', '\n', '>', '<b>',
+      'send', 'to', 'Alice', 'Rahul', '0.05', 'ETH', 'USDC', '$', '1,5', '\uFF11\uFF10', '\u00B2', '\u200B', '\u202E', '\n', '>', '<b>',
       '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', `0x${'ab'.repeat(32)}`, 'vitalik.eth', 'From: x', '{"a":1}', 'tx', '$amt_1',
     );
     const mixed = fc.array(fc.oneof(fragments, fc.string({ unit: 'binary', maxLength: 12 })), { maxLength: 40 }).map((p) => p.join(' '));

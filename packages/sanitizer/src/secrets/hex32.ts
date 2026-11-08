@@ -62,6 +62,8 @@ export interface Hex32Match {
 
 /** Hex written in groups: "ac09 74be ...", "ac0974be-c39a17e3-...", "ac:09:74:...", or two halves on two lines. */
 const GROUPED_HEX = /(?<![0-9a-fA-FxX])(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
+/** A 32-byte value written one digit at a time: "a c 0 9 7 4 ...". */
+const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
 /** Contiguous hex of 16+ digits (an exact 0x address is skipped below). */
 const CONTIGUOUS_HEX = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
 
@@ -101,6 +103,9 @@ function scanHexRuns(text: string): HexRun[] {
     const regular = lens.slice(0, -1).every((l) => l === lens[0]) && lens.at(-1)! <= lens[0]!;
     if (!regular && !(groups.length === 2 && lens[0] === 32)) continue;
     out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: hex.toLowerCase() });
+  }
+  for (const m of view.matchAll(SINGLE_DIGIT_HEX)) {
+    out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: m[0].replace(/[ \t]+/g, '').toLowerCase() });
   }
   for (const m of view.matchAll(CONTIGUOUS_HEX)) {
     if (m[1]!.length === 40 && /^0x/i.test(m[0])) continue;

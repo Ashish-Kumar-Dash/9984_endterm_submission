@@ -216,6 +216,26 @@ function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
   return last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
 }
 
+/**
+ * The words of a cross-turn run with chatter removed around the join. Chatter may hold list words by chance ("and
+ * then <words>", "then" is on the English list), which would otherwise break every checksum window. Only the join
+ * is searched, a few words each way, so ordinary prose gets no extra chances at a 4-bit checksum.
+ */
+function withoutBoundaryChatter(items: Run['items']): Run['items'][] {
+  const join = items.findIndex((i) => i.tok.start >= 0);
+  if (join <= 0) return [];
+  const carried = items.slice(0, join);
+  const current = items.slice(join);
+  const out: Run['items'][] = [];
+  for (let head = 0; head <= BIP39_THRESHOLDS.maxNoise; head++) {
+    for (let tail = 0; tail <= BIP39_THRESHOLDS.maxNoise; tail++) {
+      if (head === 0 && tail === 0) continue;
+      out.push([...carried.slice(0, carried.length - tail), ...current.slice(head)]);
+    }
+  }
+  return out;
+}
+
 /** Carry key marking that the carried words belong to a phrase that was already blocked. */
 export const BLOCKED_TAIL = '#blocked';
 /** Carry key prefix holding how many turns in a row a list's carry was kept without new words. */
@@ -264,19 +284,22 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         continue;
       }
       let blocked = false;
-      for (const len of BIP39_THRESHOLDS.lengths) {
-        if (blocked) break;
-        for (let s = 0; s + len <= run.items.length; s++) {
-          const window = run.items.slice(s, s + len);
-          const crossTurn = window.some((i) => i.tok.start < 0);
-          if (crossTurn && tailWasBlocked) continue;
-          if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
-          if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
-          // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.
-          findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn });
-          blocked = true;
-          break;
+      for (const items of [run.items, ...withoutBoundaryChatter(run.items)]) {
+        for (const len of BIP39_THRESHOLDS.lengths) {
+          if (blocked) break;
+          for (let s = 0; s + len <= items.length; s++) {
+            const window = items.slice(s, s + len);
+            const crossTurn = window.some((i) => i.tok.start < 0);
+            if (crossTurn && tailWasBlocked) continue;
+            if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
+            if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
+            // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.
+            findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn });
+            blocked = true;
+            break;
+          }
         }
+        if (blocked) break;
       }
       const allHan = run.items.every((i) => i.tok.han === true);
       if (!blocked && !allHan && run.items.length >= BIP39_THRESHOLDS.partialMin) {
@@ -291,4 +314,33 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   // A blocked tail stays marked while the phrase continues (the run reaches into this turn's words).
   if (anyBlock || (tailWasBlocked && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(BLOCKED_TAIL, []);
   return { findings, carry: nextCarry };
+}
+
+/** Search budget per token and list. A real phrase parses almost without backtracking. */
+const JOINED_MAX_STEPS = 5_000;
+const JOINED_MAX_WORD = 12;
+
+/**
+ * Skeleton copy (§5.2 step 3): a phrase with every separator removed ("abandonabandon..."). Splits one letters-only
+ * token into list words and accepts it only on a valid checksum.
+ */
+export function isJoinedPhrase(token: string): boolean {
+  for (const list of WORDLISTS) {
+    if (!list.latin) continue;
+    const key = keyFor(token, true);
+    let steps = 0;
+    const lengths = BIP39_THRESHOLDS.lengths as readonly number[];
+    const walk = (pos: number, words: string[]): boolean => {
+      if (pos === key.length) return lengths.includes(words.length) && validateMnemonic(words.join(' '), list.words);
+      if (words.length >= 24) return false;
+      for (let n = Math.min(JOINED_MAX_WORD, key.length - pos); n >= 3; n--) {
+        if (++steps > JOINED_MAX_STEPS) return false;
+        const word = list.index.get(key.slice(pos, pos + n));
+        if (word !== undefined && walk(pos + n, [...words, word])) return true;
+      }
+      return false;
+    };
+    if (walk(0, [])) return true;
+  }
+  return false;
 }

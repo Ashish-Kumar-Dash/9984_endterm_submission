@@ -2,10 +2,10 @@
  * Step 6 of the [1a] pipeline (architecture_v2 §5.2, I-B4): flag characters that would make the model and
  * the code read a value differently. A flagged value never becomes a handle; the resolver must clarify.
  *
- *  - NON_ASCII_DIGIT: "１０" (full-width), "١٠" (Arabic-Indic). A model reads 10; an ASCII parser does not.
- *  - SUPERSCRIPT_OR_FRACTION: "10²", "½". NFKC would silently turn "10²" into "102".
- *  - LOOKALIKE_PUNCTUATION: "1․5" with U+2024 ONE DOT LEADER instead of ".".
- *  - MIXED_SCRIPT: "Аlice" with a Cyrillic А (UTS #39 "highly restrictive" profile).
+ *  - NON_ASCII_DIGIT: "\uFF11\uFF10" (full-width), "\u0661\u0660" (Arabic-Indic). A model reads 10; an ASCII parser does not.
+ *  - SUPERSCRIPT_OR_FRACTION: "10\u00B2", "\u00BD". NFKC would silently turn "10\u00B2" into "102".
+ *  - LOOKALIKE_PUNCTUATION: "1\u20245" with U+2024 ONE DOT LEADER instead of ".".
+ *  - MIXED_SCRIPT: "\u0410lice" with a Cyrillic \u0410 (UTS #39 "highly restrictive" profile).
  */
 import type { IntakeFlag } from '@acl/interfaces';
 
