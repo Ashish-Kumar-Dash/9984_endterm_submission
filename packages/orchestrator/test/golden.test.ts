@@ -213,6 +213,16 @@ describe('T1 up to the confirmation screen', () => {
     expect(done.post_verified).toBeUndefined();
   });
 
+  it('a transaction that reverts on-chain fails the request and skips K6', async () => {
+    const hash = `0x${'12'.repeat(32)}` as Hex;
+    const rpc: Eip1193 = { request: async () => ({ status: '0x0', blockNumber: '0x1' }) };
+    let k6 = false;
+    const { orchestrator } = setup(SETTINGS, WORLD, rpc, { postVerify: async () => (k6 = true) });
+    const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'TX', tx_hash: hash }) });
+    expect(done.state).toBe('FAILED');
+    expect(k6).toBe(false);
+  });
+
   it('a signer that throws fails the request', async () => {
     const { orchestrator } = setup();
     const signer: SignerAdapter = { kind: 'MetaMask', sign: async () => { throw new Error('boom'); } };

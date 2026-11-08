@@ -133,7 +133,7 @@ export class Orchestrator {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };
     }
-    const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
+    const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
     out.verdict = finalVerdict;
     renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
