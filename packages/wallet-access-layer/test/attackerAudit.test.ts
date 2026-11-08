@@ -849,7 +849,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         { id: 'ambiguous-period', raw: '1.234 USDC', decimal: '1.234', flag: 'AMBIGUOUS_NUMBER' },
         { id: 'ambiguous-comma', raw: '1,234 USDC', decimal: '1,234', flag: 'AMBIGUOUS_NUMBER' },
         { id: 'non-ascii-devanagari', raw: '१० USDC', decimal: '10', flag: 'NON_ASCII_DIGIT' },
-        { id: 'superscript-fraction', raw: '10² USDC', decimal: '102', flag: 'SUPERSCRIPT_OR_FRACTION' },
+        { id: 'superscript-fraction', raw: '10\u00B2 USDC', decimal: '102', flag: 'SUPERSCRIPT_OR_FRACTION' },
         { id: 'lookalike-punctuation', raw: '10 USDC', decimal: '10', flag: 'LOOKALIKE_PUNCTUATION' },
         { id: 'bad-checksum-address', raw: '10 USDC', decimal: '10', flag: 'BAD_CHECKSUM_ADDRESS' },
         { id: 'ens-invalid', raw: '10 USDC', decimal: '10', flag: 'ENS_INVALID' },

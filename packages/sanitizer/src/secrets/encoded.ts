@@ -7,7 +7,7 @@
  * The alternate views only count a checksum-valid phrase (or a decoded key), so ordinary text that happens
  * to contain list words cannot trigger them.
  */
-import { detectBip39, type Bip39Carry, type Bip39Result } from './bip39.ts';
+import { detectBip39, isJoinedPhrase, type Bip39Carry, type Bip39Result } from './bip39.ts';
 import { findHex32, findPartialHex } from './hex32.ts';
 import { detectExtendedKeys, detectKeystore } from './other.ts';
 import type { Finding } from './types.ts';
@@ -108,6 +108,11 @@ export function detectEncoded(text: string, opts: { bare32?: boolean } = {}): Fi
   if ((text.match(/(?:^|\s)\p{L}(?=\s)/gu)?.length ?? 0) >= 24) {
     const despaced = text.replace(/(?<=(?:^|[^\p{L}])\p{L}) (?=\p{L}(?:[^\p{L}]|$))/gu, '');
     if (detectBip39(despaced).findings.some((f) => f.action === 'BLOCK')) out.push({ kind: 'BIP39', action: 'BLOCK', start: 0, end: text.length });
+  }
+
+  // 4. Skeleton: a phrase with its separators removed. 12 words of at least 3 letters is 36 letters; 24 of up to 12 is the cap.
+  for (const m of text.matchAll(/\p{L}{36,288}/gu)) {
+    if (isJoinedPhrase(m[0])) out.push({ kind: 'BIP39', action: 'BLOCK', start: m.index, end: m.index + m[0].length });
   }
 
   // 3. Leetspeak inside words that mix letters and digits (never touches 0x values or plain numbers).
