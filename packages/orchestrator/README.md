@@ -7,7 +7,7 @@
 - **Produces:** AuditEvent
 - **Consumes:** all
 
-Component wiring comes in a later PR. Shared types
+Shared types
 and the approval digest come from `@ef/interfaces` (D-006, D-010); nothing here redefines them.
 
 ## `src/machine.ts`
@@ -146,6 +146,34 @@ against real listeners and checks that it is refused before any work is done, wi
 Two limits: the tests replay each page's headers from Node, and do not open the pages in a real browser. The two llama-server
 attacks need a live server and are skipped unless `LLAMA_URL` is set; its flags (`--api-key`, `--no-slots`) are AI1's.
 
+## Walking skeleton (`src/pipeline.ts`, `src/registry.ts`, `src/stubs.ts`)
+
+`Orchestrator` runs a request through every step. The state machine, policy engine, bridge, audit log and signer adapter are the
+real ones. The rest come from the registry:
+
+```jsonc
+// config/components.json: each owner changes one line and passes their function to createRegistry
+{ "sanitizer": "stub", "planner": "stub", "resolver": "stub", "assertions": "stub", "builder": "stub", "verifier": "stub", "postVerify": "stub" }
+```
+
+| Component | Owner | Stub does |
+|---|---|---|
+| `sanitizer` | AI2 | Zero-width removal, one BIP-39 rule, `$amt` / `$addr` / `$contact` handles |
+| `planner` | AI1 | "Send X to Y" only |
+| `resolver` | AI1 | Address book, ETH units, first-4 + last-4 look-alike |
+| `assertions` | BC2 | None (simulation-only, shown to the user) |
+| `builder` | BC1 | Native ETH transfer |
+| `verifier` | BC1 | Compares payload to the resolved recipient and amount |
+| `postVerify` | BC1 | K6: compares the mined transaction to the payload |
+
+Events from a stub are logged with `stub: true`. Stubs cover only what the golden tests need and are not security controls.
+
+`test/golden.test.ts` holds the golden tests from Sec. 16: T1 mined on a real Anvil (Alice +0.05 ETH exactly, all four ledger columns),
+two Rahuls, the seed phrase with a zero-width character, the look-alike, and the pasted address. The C7 attacks are in
+`test/local-surface.test.ts`. `.github/workflows/golden.yml` runs them with Foundry installed, because `ci.yml` has no Anvil (D-015).
+
+Still to connect: the real #7 components, and on-chain ENS and the constant query set, which #7 takes as prefetched values.
+
 ## Open decisions (for H1 / `docs/DECISIONS.md`; marked `TODO(decision)` in code)
 
 1. **Edges beyond the §4.2 diagram:** `VERIFIED → PREPARED` (resume), `PREPARED → DENIED` (verifier failed),
@@ -155,7 +183,9 @@ attacks need a live server and are skipped unless `LLAMA_URL` is set; its flags 
    post-verification verdict; the effective status is `maxStatus` of the two, so ALLOW_AUTO needs both.
 3. **PREPARE TTL** is not given in §4.2; the default is 10 minutes (`prepareTtlMs`).
 4. **The API is POST-only.** Browsers omit `Origin` on same-origin GETs, and §5.15 requires it on every request.
-5. **RPC requests with no `Origin` need the launch token.** §5.15 says "absent for the orchestrator", and the token is what
+5. **The first policy check assumes the verifier will pass.** It runs before the verifier has run for this request, and `verified()`
+   needs `ALLOW_AUTO` from both checks, so otherwise auto-signing could never happen. Only a verified bundle gets past `PREPARED`.
+6. **RPC requests with no `Origin` need the launch token.** §5.15 says "absent for the orchestrator", and the token is what
    proves that. If MetaMask's background sends no `Origin`, its requests are refused and this needs revisiting (§18.3 spike).
 
 ## Tests

@@ -1,0 +1,189 @@
+/**
+ * The pipeline (walking skeleton, §4, §16). Connects sanitiser → planner → resolver → policy → builder → assertions → verifier →
+ * confirmation → signer through the state machine, and writes the audit log and ledger along the way. Owner: H2.
+ *
+ * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
+ * always real.
+ */
+import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@ef/interfaces';
+import { evaluatePolicy } from '@ef/policy';
+import { toPolicyInput, type PolicyContext } from '@ef/resolver';
+import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@ef/signer';
+import type { Hex } from 'viem';
+import { flowEventToAudit } from './audit.ts';
+import type { AuditLog } from './audit-store.ts';
+import { RequestFlow, type AuditSink, type State } from './machine.ts';
+import type { ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
+
+export interface Settings {
+  /** The user's account. */
+  from: string;
+  chain_id: number;
+  limits: PolicyInput['limits'];
+  path: PolicyInput['path'];
+  act_mode: boolean;
+  within_delegation_scope: boolean | null;
+}
+
+export interface Submission {
+  request_id: string;
+  flow: RequestFlow;
+  state: State;
+  intake: SanitizedIntake;
+  intent?: IntentIR;
+  resolved?: Resolved;
+  verdict?: PolicyVerdict;
+  /** Set once the request is waiting for the user: exactly what the confirmation screen shows and what will be signed. */
+  pending?: { payload: UnsignedPayload; assertion_spec: AssertionSpec | null; render_model: RenderModel; digest: Hex };
+  tx_hash?: Hex;
+  post_verified?: boolean;
+}
+
+const RECEIPT_POLL_MS = 100;
+const RECEIPT_TIMEOUT_MS = 30_000;
+
+/** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
+  const provenance = resolved.slots.recipient?.provenance;
+  const recipientSource: RenderModel['fields'][number]['source'] = provenance === 'ADDRESS_BOOK' ? { kind: 'ADDRESS_BOOK', contact_label: 'address book' } : { kind: 'USER' };
+  return {
+    version: 'RM.v1',
+    request_id,
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: f.display, source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
+    warnings: verdict.warnings,
+    assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
+    public_disclosure: bundle.public_disclosure,
+    confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
+  };
+}
+
+export class Orchestrator {
+  private readonly registry: Registry;
+  private readonly log: AuditLog;
+  private readonly settings: Settings;
+  private readonly rpc: Eip1193 | undefined;
+
+  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193 }) {
+    this.registry = opts.registry;
+    this.log = opts.log;
+    this.settings = opts.settings;
+    this.rpc = opts.rpc;
+  }
+
+  private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
+    this.log.append({ request_id, event, data, ...(this.registry.isStub(name) ? { stub: true } : {}) });
+  }
+
+  private policyContext(verifier_passed: boolean): PolicyContext {
+    const s = this.settings;
+    return {
+      path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      within_delegation_scope: s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
+      tokenHasDescriptor: () => true, spenderAllowlisted: () => false, spenderSeenBefore: () => false,
+    };
+  }
+
+  /** Runs a request as far as it can go without the user. */
+  submit(input: SanitizeInput): Submission {
+    const { components: c } = this.registry;
+    const { request_id } = input;
+    let renderModel: RenderModel | undefined;
+    const sink: AuditSink = (e) => {
+      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: renderModel as unknown as Record<string, unknown> } });
+      else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
+        const audit = flowEventToAudit(e);
+        this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
+      } else this.log.sink(e);
+    };
+    const flow = new RequestFlow(request_id, sink);
+
+    const intake = c.sanitizer(input);
+    this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text) } });
+    flow.sanitised(intake.blocked);
+    const out: Submission = { request_id, flow, state: flow.state, intake };
+    if (intake.blocked) return { ...out, state: flow.state };
+
+    const intent = c.planner(intake);
+    this.logFrom('planner', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    flow.interpreted(intent.mode);
+    out.intent = intent;
+    if (intent.mode === 'CLARIFY') {
+      flow.clarify('MODEL_ASKED');
+      return { ...out, state: flow.state };
+    }
+
+    const resolved = c.resolver(intent, intake);
+    out.resolved = resolved;
+    flow.resolved();
+    // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
+    // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
+    const verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
+    out.verdict = verdict;
+    flow.policyChecked(verdict);
+    if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
+
+    const spec = c.assertions(resolved);
+    const payload = c.builder(resolved, this.settings.from);
+    if (!payload) throw new Error('builder cannot build this action yet');
+    this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
+    flow.prepared(payload, spec);
+
+    const bundle = c.verifier(payload, spec, resolved);
+    if (!bundle.verified) {
+      flow.deny('VERIFIER_FAILED');
+      return { ...out, state: flow.state };
+    }
+    const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
+    out.verdict = finalVerdict;
+    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
+    flow.verified({ bundle, renderModel, verdict: finalVerdict });
+    if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
+    return { ...out, state: flow.state };
+  }
+
+  /** The user approved what `pending` showed. Binds the approval, hands the payload to the signer, and checks what was mined. */
+  async confirm(s: Submission, signer: SignerAdapter): Promise<Submission> {
+    if (!s.pending) throw new Error('nothing is waiting for confirmation');
+    const { payload, assertion_spec, render_model, digest } = s.pending;
+    s.flow.approve({ request_id: s.request_id, digest });
+    const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
+    let outcome: SignOutcome;
+    try {
+      outcome = await signer.sign({ request_id: s.request_id, payload: toSign, approval_digest: digest });
+    } catch (e) {
+      s.flow.fail(e instanceof SignerError ? e.code : 'SIGNER_ERROR');
+      return { ...s, state: s.flow.state };
+    }
+    if (outcome.status === 'REJECTED' || outcome.status === 'ATOMIC_UNSUPPORTED') {
+      s.flow.fail(outcome.status);
+      return { ...s, state: s.flow.state };
+    }
+    this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
+    // TODO: batches and typed data are out but have no K6 yet (BC1, BC2), so they stay in SENT_TO_WALLET rather than claim a result.
+    if (outcome.status !== 'SUBMITTED' || outcome.kind !== 'TX') return { ...s, state: s.flow.state };
+    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', tx_hash: outcome.tx_hash } });
+
+    const receipt = await this.waitForReceipt(outcome.tx_hash);
+    if (receipt?.status !== '0x1') {
+      s.flow.fail('REVERTED');
+      return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash };
+    }
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash: outcome.tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
+
+    const post_verified = await this.registry.components.postVerify(toSign, outcome.tx_hash).catch(() => false);
+    if (post_verified) s.flow.postVerified();
+    else s.flow.fail('K6_MISMATCH');
+    return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash, post_verified };
+  }
+
+  private async waitForReceipt(hash: Hex): Promise<{ status: string; blockNumber: string } | null> {
+    if (!this.rpc) throw new Error('no RPC configured');
+    const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
+    while (Date.now() < deadline) {
+      const receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status: string; blockNumber: string } | null;
+      if (receipt) return receipt;
+      await new Promise((r) => setTimeout(r, RECEIPT_POLL_MS));
+    }
+    return null;
+  }
+}

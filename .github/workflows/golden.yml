@@ -1,0 +1,24 @@
+# Golden end-to-end tests (architecture 16), which need a real Anvil. Separate from ci.yml, which has no Foundry (D-015).
+name: golden
+on:
+  pull_request:
+    paths:
+      - 'packages/orchestrator/**'
+      - 'packages/policy/**'
+      - 'packages/resolver/**'
+      - 'packages/signer/**'
+      - 'config/**'
+      - '.github/workflows/golden.yml'
+jobs:
+  golden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run packages/orchestrator/test/golden packages/signer
