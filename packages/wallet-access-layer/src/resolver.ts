@@ -340,7 +340,7 @@ export class DeterministicResolver {
     const resolverFlags = new Set<ResolverFlag>();
     const firedReaderRules = new Set<RuleFired>();
     let lookalikeDetails: LookalikeDetails | undefined;
-    let clarificationQuestion: string | null = intent.clarification_question ?? null;
+    let clarificationQuestion: string | null = null;
     let blockReason: string | null = null;
 
     if (intent.ambiguity_flags && intent.ambiguity_flags.includes('LLM_FAILURE')) {
@@ -419,6 +419,7 @@ export class DeterministicResolver {
       const assetSlot = intent.slots.asset;
       let sym = assetSlot.value.toUpperCase();
       let prov: Label = 'USER';
+      let docTokenMissing = false;
 
       if (assetSlot.kind === 'doc_role') {
         const [docId] = assetSlot.value.split('.') as [string, string];
@@ -429,31 +430,34 @@ export class DeterministicResolver {
           prov = 'UNTRUSTED_EXTERNAL';
         } else {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
+          docTokenMissing = true;
         }
       }
 
-      const matches = resolvedChain
-        ? tokenRegistry.filter(
-            (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
-          )
-        : [];
-      if (matches.length === 1) {
-        const m = matches[0]!;
-        resolvedAsset = {
-          symbol: m.symbol,
-          ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
-          decimals: m.decimals,
-          provenance: prov,
-        };
-      } else if (matches.length > 1) {
-        resolverFlags.add('CONFLICTING_VALUES');
-      } else {
-        resolverFlags.add('NON_REGISTRY_TOKEN');
-        resolvedAsset = {
-          symbol: sym,
-          decimals: 18,
-          provenance: prov,
-        };
+      if (!docTokenMissing) {
+        const matches = resolvedChain
+          ? tokenRegistry.filter(
+              (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
+            )
+          : [];
+        if (matches.length === 1) {
+          const m = matches[0]!;
+          resolvedAsset = {
+            symbol: m.symbol,
+            ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
+            decimals: m.decimals,
+            provenance: prov,
+          };
+        } else if (matches.length > 1) {
+          resolverFlags.add('CONFLICTING_VALUES');
+        } else {
+          resolverFlags.add('NON_REGISTRY_TOKEN');
+          resolvedAsset = {
+            symbol: sym,
+            decimals: 18,
+            provenance: prov,
+          };
+        }
       }
     } else if (intent.action === 'TRANSFER_NATIVE') {
       resolvedAsset = {
@@ -996,8 +1000,48 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      if (!clarificationQuestion) {
-        clarificationQuestion = 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+      // Safe Templating for Clarification Prompts (R6)
+      // Map clarification questions to deterministic system templates derived from missing slot / reason code
+      if (resolverFlags.has('CROSS_TURN_DRIFT')) {
+        clarificationQuestion = 'Cross-turn slot drift detected. Please confirm the updated transaction parameters before proceeding.';
+      } else if (firedReaderRules.has('P2_MULTI_PAYEE')) {
+        clarificationQuestion = 'Multiple payee candidates detected in document. Please select which payee to send to.';
+      } else if (firedReaderRules.has('P3_ARITHMETIC_MISMATCH')) {
+        clarificationQuestion = 'Arithmetic mismatch detected in invoice line items. Please review and confirm the total amount.';
+      } else if (firedReaderRules.has('P6_USD')) {
+        clarificationQuestion = 'Document references fiat currency (USD) which does not match a crypto token. Please clarify the asset.';
+      } else if (firedReaderRules.has('P6_CHAIN')) {
+        clarificationQuestion = 'Document specifies a different chain than the active configuration. Please clarify the target chain.';
+      } else if (Object.values(extractions).some((e) => e.clarify?.role === 'PAYEE')) {
+        clarificationQuestion = 'Multiple recipient candidates were found in the document. Please select the intended payee.';
+      } else if (Object.values(extractions).some((e) => e.clarify?.role === 'AMOUNT_DUE')) {
+        clarificationQuestion = 'Multiple amount candidates were found in the document. Please select the intended amount.';
+      } else if (Object.values(extractions).some((e) => e.clarify?.role === 'TOKEN')) {
+        clarificationQuestion = 'Multiple token candidates were found in the document. Please select the intended token.';
+      } else if (resolverFlags.has('MISSING_REQUIRED_SLOT')) {
+        if (!resolvedRecipient && (intent.action.includes('TRANSFER') || intent.action === 'PAY_INVOICE')) {
+          clarificationQuestion = 'Please specify the recipient address or contact for this transaction.';
+        } else if (!resolvedAmount && (intent.action.includes('TRANSFER') || intent.action === 'PAY_INVOICE')) {
+          clarificationQuestion = 'Please specify the amount for this transaction.';
+        } else if (!resolvedAsset) {
+          clarificationQuestion = 'Please specify the asset or token symbol for this transaction.';
+        } else if (!resolvedSpender && (intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION')) {
+          clarificationQuestion = 'Please specify the spender address or contact for this permission.';
+        } else {
+          clarificationQuestion = 'Missing required slot for transaction. Please provide the missing details.';
+        }
+      } else if (resolverFlags.has('CONFLICTING_VALUES')) {
+        clarificationQuestion = 'Conflicting transaction values detected. Please clarify before proceeding.';
+      } else if (resolverFlags.has('AMBIGUOUS_NUMBER')) {
+        clarificationQuestion = 'Amount format is ambiguous. Please confirm the exact amount.';
+      } else {
+        const contactHandles = intake.handles.filter((h: Handle) => h.kind === 'CONTACT');
+        if (contactHandles.length > 1) {
+          const names = contactHandles.map((h: Handle) => (h.kind === 'CONTACT' ? h.display_label : '')).filter(Boolean);
+          clarificationQuestion = `Which contact did you mean: ${names.join(', ')}?`;
+        } else {
+          clarificationQuestion = 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+        }
       }
     }
 

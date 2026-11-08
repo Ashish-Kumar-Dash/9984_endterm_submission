@@ -87,7 +87,6 @@ export class HandleTable {
   private plannerHistory: PlannerHistoryEntry[] = [];
   private fixedSlots = new Map<string, FixedSlotRecord>();
   private driftViolationCount = 0;
-  private lastAction?: string;
   private lastDocHandle?: string;
   private lastRequestId?: string;
   private pendingClarifications = new Map<string, PendingClarification>();
@@ -335,26 +334,34 @@ export class HandleTable {
     context?: SlotFixContext,
   ): 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK' {
     const currentAction = context?.action;
-    const intakeDoc =
-      context?.docHandle ??
+    // B5: Extract document reference from user intake only (never trust model-driven context)
+    const userDocHandle =
       intake.handles.find((h: Handle) => h.kind === 'DOC')?.id ??
       intake.text.match(/\$doc_[a-zA-Z0-9_-]+/)?.[0];
+    const intakeDoc = userDocHandle ?? context?.docHandle;
 
-    // If new request starting at turn 1 or action changed, reset fixed slots and drift violations
-    const isNewPaymentStart =
-      (this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1) ||
-      (this.lastAction !== undefined && currentAction !== undefined && this.lastAction !== currentAction);
+    // B5 Security Constraint: Restrict slot resets strictly to:
+    // 1. A new request_id starting at turn 1.
+    // 2. An explicit user-channel document switch ($doc_1 -> $doc_2 or introducing a new $doc).
+    // Action verb strings in user text or model actions do NOT reset fixed slots.
+    const isNewRequestId = this.lastRequestId !== undefined && this.lastRequestId !== intake.request_id && intake.turn === 1;
+    const isNewUserDoc = Boolean(
+      userDocHandle &&
+        ((this.lastDocHandle && userDocHandle !== this.lastDocHandle) ||
+          (!this.lastDocHandle && intake.handles.some((h: Handle) => h.kind === 'DOC'))),
+    );
+
+    const isNewPaymentStart = isNewRequestId || isNewUserDoc;
 
     if (isNewPaymentStart) {
       this.fixedSlots.clear();
       this.driftViolationCount = 0;
-      this.lastAction = currentAction;
-      this.lastDocHandle = intakeDoc;
+      this.lastDocHandle = userDocHandle ?? context?.docHandle;
       this.lastRequestId = intake.request_id;
     } else {
       if (this.lastRequestId === undefined) this.lastRequestId = intake.request_id;
-      if (currentAction) this.lastAction = currentAction;
-      if (intakeDoc && !this.lastDocHandle) this.lastDocHandle = intakeDoc;
+      if (userDocHandle) this.lastDocHandle = userDocHandle;
+      else if (context?.docHandle && !this.lastDocHandle) this.lastDocHandle = context.docHandle;
     }
 
     const prev = this.fixedSlots.get(slotName);
@@ -434,12 +441,13 @@ export class HandleTable {
       }
     }
 
-    // 3. Check asset symbol in user text
+    // 3. Check asset symbol in user text or amount handle units
+    const escaped = normNew.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const assetRegex = new RegExp(`(?<![\\p{L}\\p{N}_$])${escaped}(?![\\p{L}\\p{N}_$])`, 'iu');
     const assetMatch =
       slotName === 'asset' &&
-      new RegExp(`(?<![\\p{L}\\p{N}_$])${normNew.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`, 'iu').test(
-        intake.text,
-      );
+      (assetRegex.test(intake.text) ||
+        intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && h.unit?.toLowerCase() === normNew));
 
     const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch;
 

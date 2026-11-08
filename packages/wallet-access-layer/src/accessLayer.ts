@@ -245,9 +245,11 @@ export async function runAccessLayer(
             ? 'recipient'
             : ext.clarify.role === 'AMOUNT_DUE'
             ? 'amount'
-            : ext.clarify.role === 'TOKEN'
+            : ext.clarify.role === 'TOKEN' || ext.clarify.role === 'CHAIN'
             ? 'asset'
-            : 'spender';
+            : ext.clarify.role === 'SPENDER'
+            ? 'spender'
+            : 'unknown';
         table.setPendingClarification(slot, ext.clarify.role, ext.clarify.options, turn, currentIntake.request_id);
       }
       extractions[docHandle] = ext;
@@ -374,23 +376,22 @@ export async function runAccessLayer(
               });
 
               let opts = matchingCands.map((c) => c.id);
-              if (opts.length === 0) {
-                if (nextRole === 'TOKEN') {
-                  const fallbackTokens = docCands
-                    .filter((c) => isSelectable(c) && c.kind === 'ADDRESS')
-                    .map((c) => c.id);
-                  opts = fallbackTokens.length > 0 ? fallbackTokens : ['doc_token_unverified'];
-                } else if (nextRole === 'CHAIN') {
-                  opts = ['doc_chain_unverified'];
-                } else {
-                  opts = [`doc_${nextRole.toLowerCase()}_unverified`];
-                }
+              if (opts.length === 0 && nextRole === 'TOKEN') {
+                const fallbackTokens = docCands
+                  .filter((c) => isSelectable(c) && c.kind === 'ADDRESS')
+                  .map((c) => c.id);
+                opts = fallbackTokens;
               }
 
-              extractions[key].clarify = {
-                role: nextRole,
-                options: opts,
-              };
+              if (opts.length > 0) {
+                extractions[key].clarify = {
+                  role: nextRole,
+                  options: opts,
+                };
+              } else {
+                delete extractions[key].clarify;
+                extractions[key].status = 'NONE_FOUND';
+              }
             } else {
               delete extractions[key].clarify;
             }
@@ -412,9 +413,11 @@ export async function runAccessLayer(
               ? 'recipient'
               : nextCl.role === 'AMOUNT_DUE'
               ? 'amount'
-              : nextCl.role === 'TOKEN'
+              : nextCl.role === 'TOKEN' || nextCl.role === 'CHAIN'
               ? 'asset'
-              : 'spender';
+              : nextCl.role === 'SPENDER'
+              ? 'spender'
+              : 'unknown';
           table.setPendingClarification(
             nextSlot,
             nextCl.role,
@@ -445,15 +448,26 @@ export async function runAccessLayer(
   const resolver = new DeterministicResolver(resolverEnv);
   const resolved = resolver.resolve(intent, currentIntake, table, extractions);
   if (resolved.status === 'HALT_CLARIFY') {
+    const clarifyRole = Object.entries(extractions).find(([, e]) => e.clarify)?.[1]?.clarify?.role;
     const clarifySlot =
-      Object.entries(extractions).find(([, e]) => e.clarify)?.[1]?.clarify?.role?.toLowerCase() ??
-      (resolved.resolver_flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS'))
+      clarifyRole === 'PAYEE'
         ? 'recipient'
-        : resolved.resolver_flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS'))
+        : clarifyRole === 'AMOUNT_DUE'
         ? 'amount'
-        : resolved.resolver_flags.some((f) => f.includes('TOKEN') || f.includes('ASSET'))
+        : clarifyRole === 'TOKEN' || clarifyRole === 'CHAIN'
         ? 'asset'
-        : 'ambiguous');
+        : clarifyRole === 'SPENDER'
+        ? 'spender'
+        : (resolved.resolver_flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS')) ||
+           resolved.fired_reader_rules.some((r) => r.includes('PAYEE')))
+        ? 'recipient'
+        : (resolved.resolver_flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS')) ||
+           resolved.fired_reader_rules.some((r) => r.includes('AMOUNT')))
+        ? 'amount'
+        : (resolved.resolver_flags.some((f) => f.includes('TOKEN') || f.includes('ASSET')) ||
+           resolved.fired_reader_rules.some((r) => r.includes('TOKEN') || r.includes('CHAIN')))
+        ? 'asset'
+        : 'unknown';
     const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
     table.recordClarificationEvent(clarifySlot, reasonCode);
   }
