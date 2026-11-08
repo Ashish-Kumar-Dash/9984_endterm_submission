@@ -280,7 +280,7 @@ export class Sanitizer {
     for (const f of ext.flags) flags.add(f);
     // GAP-01: an early warning for address poisoning in chat. R15 at the resolver stays authoritative and names the match.
     const known = [...(this.#ctx.addressBook ?? []), ...(this.#ctx.knownAddresses ?? []).map((address) => ({ address }))];
-    if (ext.handles.some((h) => (h.kind === 'ADDRESS' || h.kind === 'ENS') && findLookalike(h.value, known))) flags.add('LOOKALIKE_OF_KNOWN');
+    if (ext.handles.some((h) => h.kind === 'ADDRESS' && findLookalike(h.value, known))) flags.add('LOOKALIKE_OF_KNOWN');
     // Long hex that no rule claimed (e.g. glued to a word) must not reach the planner as raw text.
     const text = ext.text.replace(LEFTOVER_LONG_HEX, '[UNPARSED_HEX]').trim();
 

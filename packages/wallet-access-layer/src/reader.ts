@@ -50,8 +50,7 @@ export interface QuarantinedReaderOptions {
 export function buildSpotlightingWindow(doc: NormalisedDoc, c: Candidate, radius = 160): string {
   const block = doc.blocks.find((b: DocBlock) => b.block_id === c.block_id);
   if (!block) {
-    const fallback = c.raw.trim().replace(/\s+/g, '^');
-    return `<<<DATA: ${fallback} >>>`;
+    return `<<<DATA: [[${datamark(c.raw.trim())}]] >>>`;
   }
 
   let start = c.span[0];
@@ -69,8 +68,75 @@ export function buildSpotlightingWindow(doc: NormalisedDoc, c: Candidate, radius
 
   const winStart = Math.max(0, start - radius);
   const winEnd = Math.min(block.text.length, end + radius);
-  const snippet = block.text.slice(winStart, winEnd).trim().replace(/\s+/g, '^');
-  return `<<<DATA: ${snippet} >>>`;
+  const before = block.text.slice(winStart, start).trimStart();
+  const after = block.text.slice(end, winEnd).trimEnd();
+  return `<<<DATA: ${datamark(before)}[[${datamark(block.text.slice(start, end))}]]${datamark(after)} >>>`;
+}
+
+/**
+ * Spotlighting datamark: whitespace becomes '^'. Runs of the characters that build our own delimiters are split too,
+ * so a document can neither close the DATA block nor forge the [[candidate]] marker.
+ */
+function datamark(s: string): string {
+  return s.replace(/\s+/g, '^').replace(/<{2,}|>{2,}|\[{2,}|\]{2,}/g, (run) => run.split('').join('^'));
+}
+
+const candidateKey = (c: Candidate): string => `${c.block_id}|${c.span[0]}|${c.span[1]}|${c.kind}`;
+
+/**
+ * The maps of [1c]'s enumerate() are keyed by its own candidate ids, which the caller's list need not share: any
+ * caller with two documents renumbers, and a different registry shifts them. Evidence must follow the candidate, so
+ * everything is re-keyed by block, span and kind. A URI the caller left out is added, or P4 would silently not run.
+ */
+function adoptCallerCandidates(auto: Enumerated, candidates: Candidate[], doc: NormalisedDoc, chainId: number): Enumerated {
+  const callerIdByKey = new Map(candidates.map((c) => [candidateKey(c), c.id]));
+  const toCaller = new Map<string, string>();
+  const all = [...candidates];
+  let next = Math.max(0, ...candidates.map((c) => Number(c.id.slice(1)) || 0)) + 1;
+  for (const c of auto.candidates) {
+    const callerId = callerIdByKey.get(candidateKey(c));
+    if (callerId) {
+      toCaller.set(c.id, callerId);
+    } else if (c.kind === 'EIP681') {
+      const id = `c${next++}`;
+      toCaller.set(c.id, id);
+      all.push({ ...c, id });
+    }
+  }
+
+  const rekey = <V>(from: ReadonlyMap<string, V>): Map<string, V> => {
+    const out = new Map<string, V>();
+    for (const [id, v] of from) {
+      const callerId = toCaller.get(id);
+      if (callerId) out.set(callerId, v);
+    }
+    return out;
+  };
+  const en: Enumerated = {
+    candidates: all,
+    amounts: rekey(auto.amounts),
+    eip681: rekey(auto.eip681),
+    blockIndex: rekey(auto.blockIndex),
+    uriTokens: new Set([...auto.uriTokens].flatMap((id) => toCaller.get(id) ?? [])),
+    locale: auto.locale,
+  };
+
+  // Hand-built candidates with no [1c] counterpart: derive what we can from the candidate itself.
+  for (const c of candidates) {
+    if (!en.blockIndex.has(c.id)) {
+      const idx = doc.blocks.findIndex((b: DocBlock) => b.block_id === c.block_id);
+      en.blockIndex.set(c.id, idx >= 0 ? idx : 0);
+    }
+    if (c.kind === 'AMOUNT' && !en.amounts.has(c.id)) {
+      const parts = c.normalized.trim().split(/\s+/);
+      en.amounts.set(c.id, { decimal: parts[0] ?? c.raw, unit: parts[1] ?? (c.raw.match(/\b([A-Za-z]+)\b/)?.[1] ?? '') });
+    }
+    if (c.kind === 'EIP681' && !en.eip681.has(c.id)) {
+      const addrMatch = (c.normalized || c.raw).match(/0x[0-9a-fA-F]{40}/);
+      if (addrMatch) en.eip681.set(c.id, { recipient: addrMatch[0], chainId });
+    }
+  }
+  return en;
 }
 
 export class QuarantinedReader {
@@ -114,51 +180,8 @@ export class QuarantinedReader {
       registry: options.registry ?? BUNDLED_TOKEN_REGISTRY,
     };
 
-    // B1 Contract: Consume Enumerated maps directly from enumerate() as single source of truth
     const autoEn = enumerate(doc, candidateOpts);
-    const en: Enumerated = {
-      candidates: candidates && candidates.length > 0 ? candidates : autoEn.candidates,
-      amounts: new Map(),
-      eip681: autoEn.eip681,
-      blockIndex: autoEn.blockIndex,
-      uriTokens: autoEn.uriTokens,
-      locale: autoEn.locale,
-    };
-
-    if (!candidates || candidates.length === 0) {
-      en.amounts = autoEn.amounts;
-    } else {
-      for (const c of candidates) {
-        if (!en.blockIndex.has(c.id)) {
-          const idx = doc.blocks.findIndex((b: DocBlock) => b.block_id === c.block_id);
-          en.blockIndex.set(c.id, idx >= 0 ? idx : 0);
-        }
-        if (c.kind === 'AMOUNT') {
-          // Find matching candidate from autoEn by block and span to get the exact scaled amount details
-          const matchCand = autoEn.candidates.find(
-            (ac) =>
-              ac.block_id === c.block_id &&
-              ac.kind === 'AMOUNT' &&
-              ac.span[0] === c.span[0] &&
-              ac.span[1] === c.span[1],
-          );
-          if (matchCand && autoEn.amounts.has(matchCand.id)) {
-            en.amounts.set(c.id, autoEn.amounts.get(matchCand.id)!);
-          } else {
-            const parts = c.normalized.trim().split(/\s+/);
-            const decimal = parts[0] ?? c.raw;
-            const unit = parts[1] ?? (c.raw.match(/\b([A-Za-z]+)\b/)?.[1] ?? '');
-            en.amounts.set(c.id, { decimal, unit });
-          }
-        }
-        if (c.kind === 'EIP681' && !en.eip681.has(c.id)) {
-          const addrMatch = (c.normalized || c.raw).match(/0x[0-9a-fA-F]{40}/);
-          if (addrMatch) {
-            en.eip681.set(c.id, { recipient: addrMatch[0], chainId });
-          }
-        }
-      }
-    }
+    const en: Enumerated = candidates && candidates.length > 0 ? adoptCallerCandidates(autoEn, candidates, doc, chainId) : autoEn;
 
     // 1. Run deterministic path (P1-P6) first without LLM
     const deterministic = decide(doc, en, requestedRoles, candidateOpts);

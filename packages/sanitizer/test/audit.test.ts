@@ -53,3 +53,11 @@ describe('mixed-script flag only where it can change a value', () => {
     expect(run(makeSanitizer(), 'thanks for the h\u0435lp yesterday').intake.flags).not.toContain('MIXED_SCRIPT');
   });
 });
+
+describe('LOOKALIKE_OF_KNOWN applies to addresses only', () => {
+  it('an ENS name is not compared character by character with a hex address', () => {
+    const s = new Sanitizer({ knownAddresses: ['0xdecade7890123456789012345678901234567890'] });
+    const r = s.sanitize({ request_id: 'a', turn: 1, text: 'send to decade.eth' });
+    expect(r.intake.flags).not.toContain('LOOKALIKE_OF_KNOWN');
+  });
+});

@@ -1168,6 +1168,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
 
     it('Probe 11b [BUG-AI-06]: Explainer drops rendered_narrative and sets summary_dropped on verification failure', async () => {
       const badBundle: SimulatedBundle = {
+        version: 'I5.v2',
         bundle_id: 'b-bad',
         chain_id: 1,
         target: '0x3333333333333333333333333333333333333333',
@@ -1344,6 +1345,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
 
     it('Probe 11f [BUG-AI-05]: Explainer permits standard "ERC-20" hyphenated token phrasing', async () => {
       const bundle: SimulatedBundle = {
+        version: 'I5.v2',
         bundle_id: 'b-erc20',
         chain_id: 1,
         target: '0x4444444444444444444444444444444444444444',
@@ -1422,7 +1424,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         turn: 1,
         text: 'send 50 USDC to $contact_1',
         handles: [
-          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', address: ALICE_ADDR, label: 'USER' },
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c_alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
         ],
         pending_questions: [],
         flags: [],
@@ -1633,7 +1635,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         doc_flags: [],
       };
       const reader = new QuarantinedReader();
-      const extZeroTokens = await reader.readDocument(docZeroTokens, undefined, ['TOKEN']);
+      const extZeroTokens = await reader.readDocument(docZeroTokens, [], ['TOKEN']);
       expect(JSON.stringify(extZeroTokens)).not.toContain('unverified');
       expect(extZeroTokens.status).toBe('NONE_FOUND');
     });
