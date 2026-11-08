@@ -4,9 +4,14 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./anvil-test": {
+      "ef-test-build": "./src/anvil-test-signer.ts",
+      "default": "./src/anvil-test-disabled.ts"
+    }
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*"
+    "@ef/interfaces": "workspace:*",
+    "viem": "2.57.16"
   }
 }
