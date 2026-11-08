@@ -347,6 +347,9 @@ function clarificationTemplate(
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
 
+  if (Object.values(extractions).some((e) => e.doc_flags.includes('NO_TEXT_LAYER'))) {
+    return 'This document has content we cannot read, such as a scanned page. Please paste the payment details.';
+  }
   if (intake.pending_questions.length > 0) return 'A 32-byte value was found. Please confirm whether it is a transaction hash.';
   if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';

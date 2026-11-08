@@ -14,5 +14,5 @@ export { asciiHexView, foldConfusables, normaliseWorkingCopy } from './unicode.t
 export { isMixedScript } from './flags.ts';
 export { findHex32 } from './secrets/hex32.ts';
 export { detectEncoded } from './secrets/encoded.ts';
-export { redactForLog, redactDeep, containsSecret, secretKinds } from './redact.ts';
-export type { RedactOptions } from './redact.ts';
+export { redactForLog, redactDeep, containsSecret, secretKinds, documentRedactions } from './redact.ts';
+export type { RedactOptions, SecretSpan } from './redact.ts';
