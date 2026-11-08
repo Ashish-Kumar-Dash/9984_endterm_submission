@@ -14,9 +14,9 @@ describe('normaliseWorkingCopy', () => {
     expect(normaliseWorkingCopy('a\u00A0b\u3000c\r\nd\u2028e').text).toBe('a b c\nd\ne');
   });
 
-  it('applies NFC but not NFKC: "10²" keeps its superscript (it is flagged, not rewritten)', () => {
+  it('applies NFC but not NFKC: "10\u00B2" keeps its superscript (it is flagged, not rewritten)', () => {
     expect(normaliseWorkingCopy('e\u0301').text).toBe('é');
-    expect(normaliseWorkingCopy('10²').text).toBe('10²');
+    expect(normaliseWorkingCopy('10\u00B2').text).toBe('10\u00B2');
   });
 
   it('skeleton ignores case, spacing, punctuation and compatibility forms', () => {
@@ -28,9 +28,9 @@ describe('normaliseWorkingCopy', () => {
 describe('valueFlags', () => {
   it.each([
     ['send \uFF11\uFF10 USDC', 'NON_ASCII_DIGIT'],
-    ['send ١٠ USDC', 'NON_ASCII_DIGIT'],
-    ['send 10² wei', 'SUPERSCRIPT_OR_FRACTION'],
-    ['send ½ ETH', 'SUPERSCRIPT_OR_FRACTION'],
+    ['send \u0661\u0660 USDC', 'NON_ASCII_DIGIT'],
+    ['send 10\u00B2 wei', 'SUPERSCRIPT_OR_FRACTION'],
+    ['send \u00BD ETH', 'SUPERSCRIPT_OR_FRACTION'],
     ['send 1\u20245 ETH', 'LOOKALIKE_PUNCTUATION'],
     ['send 5 to \u0410lice', 'MIXED_SCRIPT'],
   ] as const)('%s -> %s', (text, flag) => {

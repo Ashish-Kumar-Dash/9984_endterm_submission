@@ -4,7 +4,7 @@
  * ("aban\u200Bdon") hid the whole phrase.
  *
  * NFC only. NFKC is deliberately not applied to the working text because it rewrites values
- * ("10²" -> "102", "½" -> "1⁄2"); such characters are flagged instead (see flags.ts).
+ * ("10\u00B2" -> "102", "\u00BD" -> "1⁄2"); such characters are flagged instead (see flags.ts).
  */
 
 /** Invisible formatting characters: zero-width space/joiners, word joiner, invisible operators, BOM,

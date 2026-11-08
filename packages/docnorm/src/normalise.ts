@@ -10,7 +10,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { DOC_VERSION, NormalisedDoc, type DocFlag, type DocOrigin, type DocType } from '@acl/interfaces';
-import { normaliseWorkingCopy, secretKinds, type RedactOptions } from '@acl/sanitizer';
+import { documentRedactions, normaliseWorkingCopy, secretKinds, type RedactOptions, type SecretSpan } from '@acl/sanitizer';
 import { extract, type ExtractOutcome } from './extract.ts';
 import type { RawBlock } from './raw.ts';
 import { extractInSandbox, type SandboxLimits } from './sandbox.ts';
@@ -63,18 +63,31 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
   const flags = new Set<DocFlag>(outcome.flags);
   // Unicode clean each block, exactly as the text sanitiser does (zero-width, bidi, tag characters...).
   let blocks: RawBlock[] = [];
+  // Spacing can be the disguise ("a b a n d o n  a b o u t"), so the secret check reads the text before it is collapsed.
+  const uncollapsed: string[] = [];
   for (const b of outcome.blocks) {
     const n = normaliseWorkingCopy(b.text);
     const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
     if (removed > 0) flags.add('HAS_INVISIBLE_CHARS');
     const text = n.text.replace(/[ \t]+/g, ' ').trim();
-    if (text) blocks.push({ ...b, text });
+    if (text) {
+      blocks.push({ ...b, text });
+      uncollapsed.push(n.text);
+    }
   }
 
   // Secrets anywhere (visible or hidden) block the whole document before it can reach the reader.
-  const kinds = secretKinds(blocks.map((b) => b.text).join('\n'), opts.secrets);
+  const kinds = secretKinds(uncollapsed.join('\n'), opts.secrets);
   if (kinds.length > 0) {
     return NormalisedDoc.parse({ ...base, type: outcome.type, blocks: [], doc_flags: [...flags, 'SECRET_BLOCKED'], blocked: { kind: kinds[0] } });
+  }
+
+  // What the reader must not see but does not justify refusing the document. Searched over all blocks at once:
+  // a partial phrase or a grouped value can span blocks.
+  const spans = documentRedactions(blocks.map((b) => b.text).join('\n'));
+  if (spans.length > 0) {
+    blocks = redactBlocks(blocks, spans);
+    flags.add('SECRET_REDACTED');
   }
 
   // Caps.
@@ -105,6 +118,25 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
       hidden_reasons: [...new Set(b.reasons)],
     })),
     doc_flags: [...flags],
+  });
+}
+
+/** Applies spans over the blocks joined by "\n" to each block they touch. A span across blocks leaves its label in each. */
+function redactBlocks(blocks: readonly RawBlock[], spans: readonly SecretSpan[]): RawBlock[] {
+  const sorted = [...spans].sort((a, b) => a.start - b.start);
+  let offset = 0;
+  return blocks.map((b) => {
+    const from = offset;
+    const to = from + b.text.length;
+    offset = to + 1;
+    let out = '';
+    let pos = from;
+    for (const s of sorted) {
+      if (s.end <= pos || s.start >= to) continue;
+      out += b.text.slice(pos - from, Math.max(s.start, pos) - from) + s.label;
+      pos = Math.min(s.end, to);
+    }
+    return { ...b, text: out + b.text.slice(pos - from) };
   });
 }
 

@@ -62,6 +62,25 @@ export function secretKinds(text: string, opts: RedactOptions = {}): BlockKind[]
   return BLOCK_PRIORITY.filter((k) => kinds.has(k));
 }
 
+export interface SecretSpan {
+  start: number;
+  end: number;
+  label: string;
+}
+
+/**
+ * What must not reach a reader but does not justify refusing the document (§5.2b, I-B1): 32-byte values, which chat
+ * would ask about and a document has nobody to ask ("raw 32-byte values never reach the model"), long partial hex,
+ * partial seed phrases and extended public keys. Spans index into `text`, which must already be normalised.
+ */
+export function documentRedactions(text: string): SecretSpan[] {
+  const spans: SecretSpan[] = [];
+  for (const f of detectExtendedKeys(text)) if (f.kind !== 'XPRV') spans.push({ start: f.start, end: f.end, label: '[REDACTED:xpub]' });
+  for (const f of detectBip39(text).findings) if (f.kind === 'BIP39_PARTIAL') spans.push({ start: f.start, end: f.end, label: '[REDACTED:bip39-partial]' });
+  for (const m of [...findHex32(text), ...findPartialHex(text)]) spans.push({ start: m.start, end: m.end, label: '[REDACTED:hex]' });
+  return spans;
+}
+
 /** Egress DLP check: true if the body must not leave the device. */
 export function containsSecret(text: string, opts: RedactOptions = {}): boolean {
   return secretKinds(text, opts).length > 0;
