@@ -27,8 +27,8 @@ The older [`architecture_v2.md`](architecture_v2.md) is kept for history; sectio
   [13] egress.
   - H2's request state machine (§4.2) and approval digest (§5.11) are in the upstream stacked PR
     (`Ashish-Kumar-Dash/MP2#3`).
-- **Tests:** 4,345 pass, plus 1 skipped as a spec question for H1; the typecheck is clean.
-- **Open issues:** 4 are known but not fixed yet. See [Open issues](#open-issues-not-fixed-yet).
+- **Tests:** 4,399 pass, plus 1 skipped as a spec question for H1; the typecheck is clean.
+- **Review findings:** all fixed. Two known limits remain. See [Known limits](#known-limits).
 
 ## Quick start
 
@@ -59,7 +59,7 @@ The attackgen suite builds about 1,800 DOM documents. If the test run runs out o
 | `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process | AI2 | ready |
 | `packages/candidates` | [1c] candidate enumerator and post-rules P1–P6 (§5.2c, §5.5); `extractFromDocument()` returns an I3 with no LLM (T5 fallback) | AI2 | ready |
 | `packages/lookalike` | The one address-poisoning rule, shared by [1c] and the resolver (R15, M9 message) | AI2 | ready |
-| `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready, 4 open issues |
+| `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready |
 | `packages/attackgen` | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat (C1) and document (C2) channels (§11.4b) | AI2 | about 4,000 tests |
 | `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
 
@@ -167,10 +167,12 @@ written as `\uXXXX` escapes, so reviewers can see them.
 | 10 | §5.6 / §5.7 | [5] resolves; [6] policy decides ALLOW / CONFIRM / CLARIFY / BLOCK | `ResolvedIntent` (`RESOLVED` / `HALT_CLARIFY` / `BLOCK_VIOLATION`) is an internal [5]→[6] type. Until [6] exists, the resolver itself blocks look-alikes (R15), non-registry transfers, unsupported chains and `$hash` outside T3, through a severity table | AI1 |
 | 11 | §6 | All interface schemas live in `packages/interfaces` | The I4 `PolicyVerdict` and I5 `SimulatedBundle` zod schemas live in `wallet-access-layer/src/types.ts` | AI1 |
 | 12 | §5.6 | ENS on-chain through the verified RPC; non-registry decimals from a Helios-verified `eth_call` | ENS names and balances come from an injected `ResolverEnvironment` map (no RPC yet). Non-registry tokens are blocked rather than looked up | AI1 |
-| 13 | §5.6 R7 | A slot fixed in turn n can change only if the user's message contains the new value | Fixed slots also reset on an action change or a switch of `$doc_i`. Both come from the model's output, so this opens a hole (open issue 1) | AI1 |
+| 13 | §5.6 R7 | A slot fixed in turn n can change only if the user's message contains the new value | Also resets on a new request at turn 1, or when the payment moves to a `$doc_i` the user names in that turn, so separate invoices don't count as drift. Never on the model's output | AI1 |
 | 14 | §5.6 | A chain mismatch is a policy question | An intent chain different from the configured chain → BLOCK (`UNSUPPORTED_CHAIN`); aliases (`mainnet` = `ethereum`) are compared by chainId | AI1 |
 | 15 | §5.4, I-F4 | The model file's hash is recorded | `model_hash` in the built-in profiles is a model name, not a file hash | AI1 |
-| 16 | §11.4b, §5.5b | One G10 post-check | Two copies: `attackgen/src/g10.ts` `checkG10` and `wallet-access-layer/src/explainer.ts` `checkG10` | AI1, AI2 |
+| 16 | §5.2b, §6 `DocFlag` | Secrets in a document block it | New flag `SECRET_REDACTED`: 32-byte values, partial seed phrases and xpubs are replaced in the blocks, because a document has nobody to ask. Secrets that block chat still block the document. A scanned page next to a text page also sets `NO_TEXT_LAYER`, which never resolves | AI2 |
+| 17 | §5.5 clarification | — | Answers are kept per request and applied again each turn. A chain question has its own `chain` slot; naming another chain gives `UNSUPPORTED_CHAIN`, it never switches | AI1, AI2 |
+| 18 | §11.4b, §5.5b | One G10 post-check | Two copies: `attackgen/src/g10.ts` `checkG10` and `wallet-access-layer/src/explainer.ts` `checkG10` | AI1, AI2 |
 
 ## Proposed changes to architecture v2.1 (short)
 
@@ -181,39 +183,23 @@ For H1 to fold into v2.2. The AI2 items have paste-ready text in [`docs/ai2-doc-
    - The resolver should only report flags. [6] should own every ALLOW / CONFIRM / CLARIFY / BLOCK decision, including
      the severity table that now lives in the resolver.
    - Move the I4/I5 schemas into `packages/interfaces`.
-3. **§5.6 R7: define where one payment ends and the next begins, from user input only.**
-   - A new payment starts with a new `request_id`, or when the user's own message names a different `$doc_i` or value.
-   - Never from the model's action or slots.
+3. **§5.6 R7: write down where one payment ends and the next begins** (row 13). It comes from user input only.
 4. **§18.1:** record who built what. Either confirm AI1 as owner of [2] and the resolver plumbing, or plan a hand-over
    to H2 (CONFIRM).
 5. **I-F4:** profiles must carry the real GGUF sha256. The record/replay fingerprint already includes it.
 6. **§5.5b / §11.4b:** keep one G10 post-check, used by both the explainer and the harness.
 
-## Open issues (not fixed yet)
+## Known limits
 
-These are from the review of AI1's last commit `40fe28b` (yogg-d/MP2#4, merged). They are known and will be fixed
-later. The checks that reproduce them came from the review and are not in the repo yet.
+The findings from the reviews of AI1's PRs and of PR #1 are fixed on `ai/integration`, with regression tests. Two limits
+remain on purpose; both fail closed.
 
-1. **High: the model can change the recipient without the drift check catching it.** `checkAndRecordSlotFix` clears
-   the fixed slots when the action changes or the `$doc_i` changes, and both come from the planner's output.
-   - **Action change:** turn 1, "send 5 to `$addr_1`, not `$addr_2`" (ERC-20). Turn 2, the user says only "actually make
-     it ETH", and the model also swaps the recipient to `$addr_2`. Result: `RESOLVED` to `$addr_2`. The same swap
-     without the action change gives `HALT_CLARIFY` (`CROSS_TURN_DRIFT`).
-   - **Document switch:** two invoices are uploaded and `$doc_1` is paid. Turn 2, the user says only "yes, five", and
-     the model switches to `$doc_2.PAYEE`. Result: `RESOLVED` to the second invoice's payee.
-   - **Fix:** reset only on a new request, or when the user's own turn names the new `$doc_i` or value (proposal 3
-     above).
-2. **Medium: the token question cannot be answered.** On an invoice that names its own token contract, the payee is
-   asked first and then the token. The TOKEN question offers only an ADDRESS candidate, and the clarification check
-   then rejects it, because an ADDRESS cannot fill the TOKEN role. The user is stuck.
-   - **Related:** the fallback ids (`doc_token_unverified`, `doc_chain_unverified`) are not candidates, so
-     `QuarantinedExtraction.parse` would throw if they were ever used.
-3. **Low: wrong labels when a clarification is recorded.**
-   - A CHAIN clarification is stored under the `spender` slot.
-   - The `CLARIFICATION_EVENT` written after `HALT_CLARIFY` names the slot `payee` instead of `recipient`. Its reason is
-     the first flag, which may be an informational one such as `FIRST_TIME_RECIPIENT`.
-4. **Low: French summaries may be dropped for no reason.** The explainer's reassurance list contains `sur` ("sûr" with
-   the accent folded away), which also matches the common French word "sur" ("on").
+1. **A `P4_EIP681_MISMATCH` question can't be cleared by an answer.** Picking a payee doesn't remove the rule, because
+   the mismatch may be about the amount. The payment stays halted. Clearing it safely needs `decide()` to report which
+   field disagrees.
+2. **A seed phrase split over 3+ turns, with chance list words at more than one join** ("first w1 w2", "next w3 w4", ...),
+   is redacted as a partial phrase but not blocked. Only the latest join is searched: the checksum is 4 bits, so
+   searching every join would start blocking ordinary messages. For §10.4, next to residual 10 in the doc-sync note.
 
 ## Notes for the team
 
@@ -225,6 +211,7 @@ later. The checks that reproduce them came from the review and are not in the re
   - I1: `pasted` on ADDRESS and ENS handles; new `IntakeFlag` `LOOKALIKE_OF_KNOWN`.
   - I2: `IntentIR` added by AI1.
   - I3: `P5_VENDOR_UNVERIFIED` added; it and `P6_DOC_TOKEN_IGNORED` forbid status OK.
+  - `NormalisedDoc`: new `DocFlag` `SECRET_REDACTED`.
 - **Ready for your harness:**
   - `corepack pnpm attack corpus out.jsonl` writes about 3,300 cases with ground truth.
   - The oracles in `packages/attackgen/src/oracles.ts` are deterministic and read raw outputs.
@@ -249,7 +236,10 @@ later. The checks that reproduce them came from the review and are not in the re
   - Tx-hash questions (`IS_THIS_A_TX_HASH`): on "yes", resend with `confirmedTxHashRefs`.
   - Ambiguous numbers: ask, or pass the user's number format to `new Sanitizer({ numberLocale })`.
   - Document clarifications: answer with `runAccessLayer(…, { clarifications: [{ slot, candidate_id }] })`. The
-    candidate must be one of the offered options.
+    candidate must be one of the offered options. Slots are `recipient`, `amount`, `asset`, `spender` and `chain`, and
+    earlier answers in the same request are kept for you.
+  - Show `clarification_question`: it is a fixed template, never model or document text.
+  - `NO_TEXT_LAYER`: ask the user to paste the details. Redacted text in the document viewer shows `[REDACTED:...]`.
 - **R15:** use `@acl/lookalike`; do not write a second rule.
 - **Audit log:** use `redactDeep` / `redactForLog` from `@acl/sanitizer`.
 - **Showing untrusted strings:** use `displayUntrusted` (`attackgen/src/g10.ts`). Do not fold look-alike letters for
@@ -275,7 +265,7 @@ later. The checks that reproduce them came from the review and are not in the re
 
 ### AI1 (model runtime, planner, explainer, resolver intent checks)
 
-- **Fix the 4 open issues above.** Issue 1 first.
+- **Branch from `ai/integration` on the lead's repo** and raise one PR per finished block.
 - **Record the real GGUF sha256 in each profile** (I-F4).
 - **Keep one G10 post-check.** Either use `attackgen`'s `checkG10`, or move one shared copy into a package both sides
   import.
@@ -285,11 +275,4 @@ later. The checks that reproduce them came from the review and are not in the re
 
 ### AI2 (sanitiser, documents, reader rules, attacks)
 
-- **Remaining items from the PR #1 review:**
-  - Literal look-alike characters in the sanitizer sources and tests must become `\uXXXX` escapes.
-  - A seed phrase split across turns is not caught.
-  - Documents get only part of the secret checks.
-  - No skeleton-copy detection.
-  - `NO_TEXT_LAYER` doesn't fail closed.
-  - The sandbox still allows `dns.promises` and `dgram`.
-- **Add the open-issue probes above to `attackgen`** as regression cases.
+- **Still to do once H1's scenario schema exists:** C6 memory seeds and the GPU generator notebook.

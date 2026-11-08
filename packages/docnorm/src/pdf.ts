@@ -65,6 +65,7 @@ function parseFill(args: unknown[]): [number, number, number] | null {
 }
 
 const OP = OPS as Record<string, number>;
+const IMAGE_OPS = new Set([OP.paintImageXObject, OP.paintInlineImageXObject, OP.paintImageXObjectRepeat, OP.paintImageMaskXObject].filter((o) => o !== undefined));
 const FILL_OPS = new Set([OP.fill, OP.eoFill, OP.fillStroke, OP.eoFillStroke, OP.closeFillStroke, OP.closeEOFillStroke].filter((x): x is number => typeof x === 'number'));
 
 interface Run {
@@ -122,6 +123,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const page = await doc.getPage(p);
       const [vx0, vy0, vx1, vy1] = page.view as [number, number, number, number];
       const ol = await page.getOperatorList();
+      const visibleBeforePage = visibleChars;
       const stack: GState[] = [];
       let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1 };
       const boxes: FilledBox[] = [];
@@ -280,6 +282,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         if (r.reasons.length === 0) visibleChars += r.text.trim().length;
       }
       if (cur) blocks.push({ text: cur.text, page: p, reasons: cur.reasons });
+      // A scanned page has content we cannot read: what the text pages say may not be the whole document.
+      if (visibleChars === visibleBeforePage && ol.fnArray.some((op: number) => IMAGE_OPS.has(op))) flags.add('NO_TEXT_LAYER');
 
       for (const a of (await page.getAnnotations()) as { subtype?: string; contentsObj?: { str?: string }; fieldValue?: unknown }[]) {
         const contents = a.contentsObj?.str;

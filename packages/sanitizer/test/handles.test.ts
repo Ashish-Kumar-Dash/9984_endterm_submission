@@ -36,7 +36,7 @@ describe('amount handles (I-B7)', () => {
   it.each([
     ['send \uFF11\uFF10 USDC', 'NON_ASCII_DIGIT'],
     ['send 1\uFF10 USDC', 'NON_ASCII_DIGIT'],
-    ['send 10² wei', 'SUPERSCRIPT_OR_FRACTION'],
+    ['send 10\u00B2 wei', 'SUPERSCRIPT_OR_FRACTION'],
     ['send 1\u20245 ETH', 'LOOKALIKE_PUNCTUATION'],
   ])('never parses a number that mixes in look-alike characters: %s', (input, flag) => {
     const r = run(makeSanitizer(), input);

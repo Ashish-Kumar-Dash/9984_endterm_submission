@@ -3,7 +3,7 @@
  * (or crash) and the behaviour the spec asks for instead.
  */
 import { describe, expect, it } from 'vitest';
-import { parseEip681Number } from '../src/index.ts';
+import { extractFromDocument, parseEip681Number } from '../src/index.ts';
 import { EVIL, extract, FAKE_TOKEN, OPTS, PAYEE, SEPOLIA, USDC, WITH_ACME } from './helpers.ts';
 
 describe('hidden content never chooses a visible value (WYSIWYR, G11)', () => {
@@ -192,5 +192,17 @@ describe('review round 2', () => {
     const opts = { ...OPTS, registry: [...OPTS.registry, { symbol: 'USDC-E', address: FAKE_TOKEN, decimals: 6, chainId: SEPOLIA }] };
     const { x } = await extract(`Pay in USDC-E`, ['TOKEN'], opts);
     expect(x.candidates.filter((c) => c.kind === 'TOKEN_SYMBOL').map((c) => c.raw)).toEqual(['USDC-E']);
+  });
+});
+
+describe('NO_TEXT_LAYER never resolves', () => {
+  it('visible text next to a scanned page gives NONE_FOUND, not OK', () => {
+    const d = {
+      version: 'DOC.v1', doc_id: 'scan', sha256: 'a'.repeat(64), origin: 'UPLOAD', type: 'pdf', doc_flags: ['NO_TEXT_LAYER'],
+      blocks: [{ block_id: 'b1', text: 'Pay to: 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', visible: true, hidden_reasons: [] }],
+    } as Parameters<typeof extractFromDocument>[0];
+    const r = extractFromDocument(d, ['PAYEE'], { chainId: 11155111, userAddresses: [], addressBook: [], registry: [] });
+    expect(r.status).toBe('NONE_FOUND');
+    expect(r.resolved).toEqual({});
   });
 });
