@@ -1,0 +1,17 @@
+{
+  "version": "I1.v2",
+  "request_id": "req-p",
+  "turn": 0,
+  "text": "what is [PENDING_HEX32_1]",
+  "handles": [],
+  "pending_questions": [
+    {
+      "kind": "IS_THIS_A_TX_HASH",
+      "ref": "hex32:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "placeholder": "[PENDING_HEX32_1]"
+    }
+  ],
+  "flags": [
+    "HEX32_PENDING"
+  ]
+}

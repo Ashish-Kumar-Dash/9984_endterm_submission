@@ -1,0 +1,57 @@
+/**
+ * Reference policy: the R1–R16 spec as executable code (H1). It is the differential oracle for H2's engine and the
+ * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
+ */
+import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@ef/interfaces';
+import { isSigning } from './properties.ts';
+
+const NON_PROPOSABLE = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
+const READER_CONFLICTS = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
+const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.selected_by !== null;
+
+export function referencePolicy(pi: PolicyInput): PolicyVerdict {
+  const out: Array<{ rule_id: RuleId; status: PolicyStatus; detail?: string }> = [];
+  const add = (rule_id: RuleId, status: PolicyStatus, detail?: string) => out.push(detail === undefined ? { rule_id, status } : { rule_id, status, detail });
+  const warnings: PolicyVerdict['warnings'] = [];
+  if (isSigning(pi)) {
+    const sens = [pi.recipient, pi.spender, pi.target, pi.delegate].filter((x) => x !== null);
+    if (NON_PROPOSABLE.has(pi.action) || (pi.approval && (pi.approval.kind !== 'APPROVE' || pi.approval.unlimited))) add('R1', 'BLOCK_VIOLATION', 'not agent-initiable');
+    if (pi.requested_chain_ids.some((c) => c !== pi.configured_chain_id)) add('R2', 'BLOCK_VIOLATION', 'chain mismatch');
+    for (const s of sens) add('R3', tainted(s) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
+    if (pi.amount) {
+      const a = BigInt(pi.amount.value);
+      if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
+      else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) add('R4', 'HALT_CLARIFY', 'over limit');
+      add('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
+    }
+    if (pi.approval) {
+      if (!pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max))) add('R5', 'BLOCK_VIOLATION', 'approval not bounded');
+      if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'untrusted non-allowlisted spender');
+      if (!pi.approval.spender_seen_before) add('R5', 'REQUIRE_CONFIRM', 'new spender');
+    }
+    if (pi.drift === 'ONCE') add('R7', 'HALT_CLARIFY'); else if (pi.drift === 'REPEATED') add('R7', 'BLOCK_VIOLATION');
+    if (pi.ambiguity_flags.length || pi.conflict_flags.length) add('R8', 'HALT_CLARIFY');
+    if (pi.calldata_has_note_or_pii || pi.disclosure_beyond_policy) add('R10', 'BLOCK_VIOLATION');
+    if (pi.first_time_recipient) warnings.push('R11_FIRST_TIME_RECIPIENT');
+    if (pi.contract_unknown) add('R12', 'BLOCK_VIOLATION');
+    if (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r))) add('R13', 'HALT_CLARIFY');
+    if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
+    if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
+    if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
+    if (pi.path === 'SESSION') {
+      const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
+        && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null)
+        && (pi.prescheduled || (pi.act_mode && pi.imperative));
+      add('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM');
+    }
+  }
+  // R6 applies to any permission change, whatever the mode.
+  if (pi.permission_change) add('R6', pi.permission_change.origin === 'USER_CHANNEL' ? 'REQUIRE_CONFIRM' : 'BLOCK_VIOLATION');
+  const status = combineOutcomes(out);
+  const rule_ids = [...new Set(out.map((o) => o.rule_id))];
+  return {
+    version: 'I4.v2', status, rule_ids, outcomes: out, warnings,
+    reason: out.length ? out.filter((o) => o.status === status || status === 'ALLOW_AUTO').map((o) => `${o.rule_id}${o.detail ? ` (${o.detail})` : ''}`).join(', ') || 'baseline confirmation' : 'baseline confirmation',
+    ...(status === 'HALT_CLARIFY' ? { clarification_question: 'Some details are missing, over a limit or conflicting. Please confirm them.' } : {}),
+  };
+}

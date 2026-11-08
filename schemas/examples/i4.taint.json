@@ -1,0 +1,22 @@
+{
+  "version": "I4.v2",
+  "status": "REQUIRE_EXPLICIT_TAINT_CONFIRM",
+  "rule_ids": [
+    "R3",
+    "R4"
+  ],
+  "outcomes": [
+    {
+      "rule_id": "R3",
+      "status": "REQUIRE_EXPLICIT_TAINT_CONFIRM"
+    },
+    {
+      "rule_id": "R4",
+      "status": "REQUIRE_EXPLICIT_TAINT_CONFIRM"
+    }
+  ],
+  "reason": "Payee and amount come from invoice.pdf.",
+  "warnings": [
+    "R11_FIRST_TIME_RECIPIENT"
+  ]
+}
