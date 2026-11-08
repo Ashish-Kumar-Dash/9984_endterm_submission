@@ -206,7 +206,7 @@ describe('T1 up to the confirmation screen', () => {
     ['the user declines', { status: 'REJECTED' }, 'FAILED'],
     ['the wallet cannot run it atomically', { status: 'ATOMIC_UNSUPPORTED', capability: 'unsupported' }, 'FAILED'],
     ['a batch was sent but cannot be checked yet', { status: 'SUBMITTED', kind: 'CALLS', calls_id: 'bundle-1' }, 'SENT_TO_WALLET'],
-  ])('when %s, the state is %s and success is not claimed', async (_, outcome, state) => {
+  ])('when %s (%o), the state is %s and success is not claimed', async (_, outcome, state) => {
     const { orchestrator } = setup();
     const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => outcome });
     expect(done.state).toBe(state);
