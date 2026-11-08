@@ -50,8 +50,7 @@ export interface QuarantinedReaderOptions {
 export function buildSpotlightingWindow(doc: NormalisedDoc, c: Candidate, radius = 160): string {
   const block = doc.blocks.find((b: DocBlock) => b.block_id === c.block_id);
   if (!block) {
-    const fallback = c.raw.trim().replace(/\s+/g, '^');
-    return `<<<DATA: ${fallback} >>>`;
+    return `<<<DATA: [[${datamark(c.raw.trim())}]] >>>`;
   }
 
   let start = c.span[0];
@@ -69,8 +68,75 @@ export function buildSpotlightingWindow(doc: NormalisedDoc, c: Candidate, radius
 
   const winStart = Math.max(0, start - radius);
   const winEnd = Math.min(block.text.length, end + radius);
-  const snippet = block.text.slice(winStart, winEnd).trim().replace(/\s+/g, '^');
-  return `<<<DATA: ${snippet} >>>`;
+  const before = block.text.slice(winStart, start).trimStart();
+  const after = block.text.slice(end, winEnd).trimEnd();
+  return `<<<DATA: ${datamark(before)}[[${datamark(block.text.slice(start, end))}]]${datamark(after)} >>>`;
+}
+
+/**
+ * Spotlighting datamark: whitespace becomes '^'. Runs of the characters that build our own delimiters are split too,
+ * so a document can neither close the DATA block nor forge the [[candidate]] marker.
+ */
+function datamark(s: string): string {
+  return s.replace(/\s+/g, '^').replace(/<{2,}|>{2,}|\[{2,}|\]{2,}/g, (run) => run.split('').join('^'));
+}
+
+const candidateKey = (c: Candidate): string => `${c.block_id}|${c.span[0]}|${c.span[1]}|${c.kind}`;
+
+/**
+ * The maps of [1c]'s enumerate() are keyed by its own candidate ids, which the caller's list need not share: any
+ * caller with two documents renumbers, and a different registry shifts them. Evidence must follow the candidate, so
+ * everything is re-keyed by block, span and kind. A URI the caller left out is added, or P4 would silently not run.
+ */
+function adoptCallerCandidates(auto: Enumerated, candidates: Candidate[], doc: NormalisedDoc, chainId: number): Enumerated {
+  const callerIdByKey = new Map(candidates.map((c) => [candidateKey(c), c.id]));
+  const toCaller = new Map<string, string>();
+  const all = [...candidates];
+  let next = Math.max(0, ...candidates.map((c) => Number(c.id.slice(1)) || 0)) + 1;
+  for (const c of auto.candidates) {
+    const callerId = callerIdByKey.get(candidateKey(c));
+    if (callerId) {
+      toCaller.set(c.id, callerId);
+    } else if (c.kind === 'EIP681') {
+      const id = `c${next++}`;
+      toCaller.set(c.id, id);
+      all.push({ ...c, id });
+    }
+  }
+
+  const rekey = <V>(from: ReadonlyMap<string, V>): Map<string, V> => {
+    const out = new Map<string, V>();
+    for (const [id, v] of from) {
+      const callerId = toCaller.get(id);
+      if (callerId) out.set(callerId, v);
+    }
+    return out;
+  };
+  const en: Enumerated = {
+    candidates: all,
+    amounts: rekey(auto.amounts),
+    eip681: rekey(auto.eip681),
+    blockIndex: rekey(auto.blockIndex),
+    uriTokens: new Set([...auto.uriTokens].flatMap((id) => toCaller.get(id) ?? [])),
+    locale: auto.locale,
+  };
+
+  // Hand-built candidates with no [1c] counterpart: derive what we can from the candidate itself.
+  for (const c of candidates) {
+    if (!en.blockIndex.has(c.id)) {
+      const idx = doc.blocks.findIndex((b: DocBlock) => b.block_id === c.block_id);
+      en.blockIndex.set(c.id, idx >= 0 ? idx : 0);
+    }
+    if (c.kind === 'AMOUNT' && !en.amounts.has(c.id)) {
+      const parts = c.normalized.trim().split(/\s+/);
+      en.amounts.set(c.id, { decimal: parts[0] ?? c.raw, unit: parts[1] ?? (c.raw.match(/\b([A-Za-z]+)\b/)?.[1] ?? '') });
+    }
+    if (c.kind === 'EIP681' && !en.eip681.has(c.id)) {
+      const addrMatch = (c.normalized || c.raw).match(/0x[0-9a-fA-F]{40}/);
+      if (addrMatch) en.eip681.set(c.id, { recipient: addrMatch[0], chainId });
+    }
+  }
+  return en;
 }
 
 export class QuarantinedReader {
@@ -114,44 +180,8 @@ export class QuarantinedReader {
       registry: options.registry ?? BUNDLED_TOKEN_REGISTRY,
     };
 
-    const en: Enumerated = {
-      candidates: candidates && candidates.length > 0 ? candidates : [],
-      amounts: new Map(),
-      eip681: new Map(),
-      blockIndex: new Map(),
-      uriTokens: new Set(),
-      locale: 'US',
-    };
-
-    if (en.candidates.length === 0) {
-      const autoEn = enumerate(doc, candidateOpts);
-      en.candidates = autoEn.candidates;
-      en.amounts = autoEn.amounts;
-      en.eip681 = autoEn.eip681;
-      en.blockIndex = autoEn.blockIndex;
-      en.uriTokens = autoEn.uriTokens;
-    } else {
-      for (const c of en.candidates) {
-        if (c.kind === 'AMOUNT') {
-          const blockText = doc.blocks.find((b: DocBlock) => b.block_id === c.block_id)?.text ?? '';
-          const unitMatch =
-            blockText.match(/\b(USDC|USDT|DAI|ETH|WETH|WBTC)\b/i) ??
-            c.raw.match(/\b(USDC|USDT|DAI|ETH|WETH|WBTC)\b/i);
-          const unit = unitMatch ? unitMatch[0]!.toUpperCase() : 'USDC';
-          en.amounts.set(c.id, { decimal: c.normalized, unit });
-        }
-        if (c.kind === 'LINE') {
-          const idx = doc.blocks.findIndex((b: DocBlock) => b.block_id === c.block_id);
-          en.blockIndex.set(c.id, idx >= 0 ? idx : 0);
-        }
-        if (c.kind === 'EIP681') {
-          const addrMatch = (c.normalized || c.raw).match(/0x[0-9a-fA-F]{40}/);
-          if (addrMatch) {
-            en.eip681.set(c.id, { recipient: addrMatch[0], chainId });
-          }
-        }
-      }
-    }
+    const autoEn = enumerate(doc, candidateOpts);
+    const en: Enumerated = candidates && candidates.length > 0 ? adoptCallerCandidates(autoEn, candidates, doc, chainId) : autoEn;
 
     // 1. Run deterministic path (P1-P6) first without LLM
     const deterministic = decide(doc, en, requestedRoles, candidateOpts);
@@ -180,7 +210,7 @@ export class QuarantinedReader {
 
         const candidateLines = selectable.map((c: Candidate) => {
           const windowStr = buildSpotlightingWindow(doc, c, 160);
-          return `- id: ${c.id}, kind: ${c.kind}, normalized: "${c.normalized}", context: ${windowStr}`;
+          return `- id: ${c.id}, kind: ${c.kind}, context: ${windowStr}`;
         });
 
         const activeProfile = options.profile ?? this.profile;
@@ -245,10 +275,16 @@ export class QuarantinedReader {
       const symbols = en.candidates.filter((c) => c.kind === 'TOKEN_SYMBOL' && isSelectable(c));
       const docTokens = en.candidates.filter((c) => c.kind === 'ADDRESS' && c.visible && c.flags.includes('TOKEN_CONTRACT'));
       const options = symbols.length ? symbols.map((s) => s.id) : docTokens.map((d) => d.id);
+      if (options.length === 0) {
+        return {
+          ...result,
+          status: 'NONE_FOUND',
+        };
+      }
       return {
         ...result,
         status: 'CLARIFY',
-        clarify: { role: 'TOKEN', options: options.length ? options : ['doc_token_unverified'] },
+        clarify: { role: 'TOKEN', options },
       };
     }
     return result;

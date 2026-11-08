@@ -3,7 +3,7 @@
  * Prompts are data: loaded dynamically via loadPrompt('planner', profile).
  */
 import { IntentIRSchema, type IntentIR, type SanitizedIntake } from './types.ts';
-import type { HandleTable } from './handleTable.ts';
+import type { HandleTable, PlannerHistoryEntry } from './handleTable.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
@@ -73,22 +73,64 @@ export class IntentCompiler {
       return pendingIR;
     }
 
-    // Prior history excludes the current turn so the current turn is not duplicated in prompt
-    const priorHistory = this.handleTable.getPlannerHistory().filter((h) => h.turn < intake.turn);
+    // Prior history excludes the current turn so the current turn is not duplicated in prompt.
+    // B4: the first turn of THIS request stays pinned so its instruction is never lost; other turns slide. An older
+    // request's first turn is not pinned: it must not bleed into a new payment.
+    const rawHistory = this.handleTable.getPlannerHistory().filter((h) => h.turn < intake.turn);
+    const requestTurns = rawHistory.filter((h) => h.request_id === intake.request_id).map((h) => h.turn);
+    const firstTurn = requestTurns.length > 0 ? Math.min(...requestTurns) : null;
+    const isPinned = (h: PlannerHistoryEntry) => h.request_id === intake.request_id && h.turn === firstTurn;
+    let pinnedFirstTurn = rawHistory.filter(isPinned);
+
+    // Window the rest to the most recent turns (last 2 turns before current)
+    const windowStartTurn = Math.max(0, intake.turn - 2);
+    const windowedRemaining = rawHistory.filter((h) => !isPinned(h) && h.turn >= windowStartTurn);
+
+    const entryTokenLen = (h: PlannerHistoryEntry) => {
+      const len =
+        h.kind === 'USER_TEXT'
+          ? h.text.length
+          : h.kind === 'PLANNER_INTENT'
+          ? JSON.stringify(h.intent).length
+          : (h.user_reply?.length ?? 0) + 60;
+      return Math.ceil(len / 4);
+    };
+
+    let estTokens = [...pinnedFirstTurn, ...windowedRemaining].reduce((acc, h) => acc + entryTokenLen(h), 0);
+
+    // Prune oldest intermediate entries (never the pinned first turn's user text)
+    while (windowedRemaining.length > 0 && estTokens > 1000) {
+      const dropped = windowedRemaining.shift()!;
+      estTokens -= entryTokenLen(dropped);
+    }
+
+    // Still over budget: of the pinned turn, only the user's own words are essential.
+    if (estTokens > 1000) pinnedFirstTurn = pinnedFirstTurn.filter((h) => h.kind === 'USER_TEXT');
+
+    const priorHistory = [...pinnedFirstTurn, ...windowedRemaining];
     const plannerView = this.handleTable.ingestIntake(intake);
 
     const messages: LLMMessage[] = [
       { role: 'system', content: prompt },
     ];
 
+    // llama-server chat templates expect strict user/assistant alternation: adjacent turns of one role are merged.
+    const push = (role: LLMMessage['role'], content: string) => {
+      const last = messages[messages.length - 1];
+      if (last && last.role === role && role !== 'system') last.content += `\n${content}`;
+      else messages.push({ role, content });
+    };
+
     for (const h of priorHistory) {
       if (h.kind === 'USER_TEXT') {
-        messages.push({ role: 'user', content: `Turn ${h.turn}: ${h.text}` });
+        push('user', `Turn ${h.turn}: ${h.text}`);
       } else if (h.kind === 'PLANNER_INTENT') {
-        messages.push({ role: 'assistant', content: JSON.stringify(h.intent) });
+        push('assistant', JSON.stringify(h.intent));
       } else if (h.kind === 'CLARIFICATION_EVENT') {
-        const replyStr = h.user_reply ? ` -> Answer: ${h.user_reply}` : '';
-        messages.push({ role: 'assistant', content: `CLARIFY(slot=${h.clarify_slot}, reason=${h.reason_code})${replyStr}` });
+        push('assistant', `CLARIFY(slot=${h.clarify_slot}, reason=${h.reason_code})`);
+        if (h.user_reply) {
+          push('user', h.user_reply);
+        }
       }
     }
 
@@ -105,7 +147,7 @@ export class IntentCompiler {
         : `Reminder: provide direct slots.`,
     ].join('\n');
 
-    messages.push({ role: 'user', content: userPrompt });
+    push('user', userPrompt);
 
     let resp;
     try {

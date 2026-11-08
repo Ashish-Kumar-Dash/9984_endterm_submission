@@ -93,7 +93,7 @@ export {
 export type Corroboration = z.infer<typeof Corroboration>;
 
 export const ClarificationAnswer = z.strictObject({
-  slot: z.enum(['recipient', 'amount', 'asset', 'spender']),
+  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
   candidate_id: z.string(),
 });
 export type ClarificationAnswer = z.infer<typeof ClarificationAnswer>;

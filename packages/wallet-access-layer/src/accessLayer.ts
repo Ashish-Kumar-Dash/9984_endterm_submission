@@ -26,11 +26,11 @@ import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
 import { IntentCompiler } from './planner.ts';
 import { QuarantinedReader, type QuarantinedReaderOptions } from './reader.ts';
-import { DeterministicResolver, type ResolverEnvironment } from './resolver.ts';
+import { BUNDLED_CHAINS, DeterministicResolver, type ResolverEnvironment } from './resolver.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
 
 export interface ClarificationResolution {
-  slot: 'recipient' | 'amount' | 'asset' | 'spender';
+  slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain';
   candidate_id: string;
 }
 
@@ -39,7 +39,33 @@ const SLOT_TO_ROLE: Record<string, Role> = {
   amount: 'AMOUNT_DUE',
   asset: 'TOKEN',
   spender: 'PAYEE',
+  chain: 'CHAIN',
 };
+
+/** The one role-to-slot mapping. A CHAIN question has its own slot: an answer to it is never a TOKEN. */
+function slotForRole(role: Role | undefined, spenderOnly = false): string | undefined {
+  switch (role) {
+    case 'PAYEE':
+      return spenderOnly ? 'spender' : 'recipient';
+    case 'AMOUNT_DUE':
+    case 'SUBTOTAL':
+    case 'TAX':
+      return 'amount';
+    case 'TOKEN':
+      return 'asset';
+    case 'CHAIN':
+      return 'chain';
+    default:
+      return undefined;
+  }
+}
+
+/** The chain a chain-question answer names, as the resolver knows it. Unknown chains stay unknown and are blocked there. */
+function chainNameOf(cand: Candidate): string {
+  const id = cand.kind === 'CHAIN' ? Number(cand.normalized) : Number(cand.normalized.match(/@(\d+)/)?.[1]);
+  const known = Object.entries(BUNDLED_CHAINS).find(([, c]) => c.chainId === id);
+  return known ? known[0] : `chain-${id}`;
+}
 
 export interface AccessLayerOptions {
   handleTable?: HandleTable;
@@ -110,6 +136,7 @@ export async function runAccessLayer(
   // 2. the candidate_id is not in the pending clarify.options for that slot;
   // 3. the candidate is not selectable (hidden, BAD_CHECKSUM, AMBIGUOUS_NUMBER);
   // 4. the candidate kind does not fit the role.
+  const answeredRoles = new Map<string, Role>();
   if (options?.clarifications && options.clarifications.length > 0) {
     for (const clarif of options.clarifications) {
       const expectedRole = SLOT_TO_ROLE[clarif.slot];
@@ -187,6 +214,7 @@ export async function runAccessLayer(
           `Clarification rejected: candidate kind "${cand.kind}" does not fit role "${pending.role}" for slot "${clarif.slot}"`,
         );
       }
+      answeredRoles.set(clarif.slot, pending.role);
     }
   }
 
@@ -240,15 +268,16 @@ export async function runAccessLayer(
       const docCandidates = candidates.filter((c) => docBlockIds.has(c.block_id));
       const ext = await reader.readDocument(doc, docCandidates, requestedRoles, readerOpts);
       if (ext.clarify) {
-        const slot =
-          ext.clarify.role === 'PAYEE'
-            ? 'recipient'
-            : ext.clarify.role === 'AMOUNT_DUE'
-            ? 'amount'
-            : ext.clarify.role === 'TOKEN'
-            ? 'asset'
-            : 'spender';
-        table.setPendingClarification(slot, ext.clarify.role, ext.clarify.options, turn, currentIntake.request_id);
+        // Only offer what can be accepted: a doc-supplied contract address cannot fill the TOKEN role (P6).
+        const { role, options: offered } = ext.clarify;
+        const answerable = offered.filter((id) => {
+          const c = ext.candidates.find((x) => x.id === id);
+          return c !== undefined && ROLE_KINDS[role].includes(c.kind);
+        });
+        const slot = slotForRole(role, Boolean(intent.slots.spender) && !intent.slots.recipient);
+        if (slot && answerable.length > 0) {
+          table.setPendingClarification(slot, role, answerable, turn, currentIntake.request_id);
+        }
       }
       extractions[docHandle] = ext;
       extractions[docHandle.replace(/^\$/, '')] = ext;
@@ -258,15 +287,49 @@ export async function runAccessLayer(
 
   // 5. Consolidated Clarification Binding Pass
   // Single source of truth for clarified values, provenance (UNTRUSTED_EXTERNAL), selected_by taint, and handle table records
-  if (options?.clarifications && options.clarifications.length > 0) {
-    for (const clarif of options.clarifications) {
+  // The reader runs again every turn, so answers from earlier turns of this request are applied again first.
+  const newAnswers = options?.clarifications ?? [];
+  const docOfCandidate = (c: Candidate) => docs.find((d) => d.blocks.some((b: DocBlock) => b.block_id === c.block_id));
+  const docsInPlay = new Set<string>(Object.values(extractions).map((e) => e.doc_id));
+  for (const a of newAnswers) {
+    const c = candidates.find((x) => x.id === a.candidate_id);
+    const d = c && docOfCandidate(c);
+    if (d) docsInPlay.add(d.doc_id);
+  }
+  const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
+    if (newAnswers.some((n) => n.slot === a.slot)) return false;
+    const c = candidates.find((x) => x.id === a.candidate_id);
+    const d = c && docOfCandidate(c);
+    return c?.normalized === a.normalized && d !== undefined && docsInPlay.has(d.doc_id);
+  });
+  for (const a of replayed) answeredRoles.set(a.slot, a.role);
+  const isNewAnswer = (slot: string) => newAnswers.some((n) => n.slot === slot);
+  const allAnswers: ClarificationResolution[] = [
+    ...replayed.map((a) => ({ slot: a.slot as ClarificationResolution['slot'], candidate_id: a.candidate_id })),
+    ...newAnswers,
+  ];
+
+  if (allAnswers.length > 0) {
+    for (const clarif of allAnswers) {
       const cand = candidates.find((c) => c.id === clarif.candidate_id)!;
-      const expectedRole = SLOT_TO_ROLE[clarif.slot] ?? 'PAYEE';
-      const doc = docs.find((d) => d.blocks.some((b: DocBlock) => b.block_id === cand.block_id)) ?? docs[0];
-      const docHandle = doc ? `$doc_${doc.doc_id}` : '$doc_1';
+      const expectedRole = answeredRoles.get(clarif.slot) ?? SLOT_TO_ROLE[clarif.slot] ?? 'PAYEE';
+      const doc = docOfCandidate(cand) ?? docs[0];
+      // The document's real handle: "$doc_<id>" would break on a doc_id with a dot, and on the I2 grammar.
+      const docHandle =
+        (doc && table.getAllEntries().find((e) => e.kind === 'DOC' && e.value === doc.doc_id)?.handle) ??
+        `$doc_${doc ? docs.indexOf(doc) + 1 : 1}`;
 
       // (a) Record clarification resolution in HandleTable and clear pending question
-      table.recordClarificationEvent(clarif.slot, 'USER_SELECTED_CANDIDATE', clarif.candidate_id);
+      if (isNewAnswer(clarif.slot)) {
+        table.recordClarificationEvent(clarif.slot, 'USER_SELECTED_CANDIDATE', clarif.candidate_id);
+        table.recordAnsweredClarification({
+          request_id: currentIntake.request_id,
+          slot: clarif.slot,
+          role: expectedRole,
+          candidate_id: cand.id,
+          normalized: cand.normalized,
+        });
+      }
       table.clearPendingClarification(clarif.slot);
 
       // (b) Register in HandleTable with strict UNTRUSTED_EXTERNAL provenance and candidate span
@@ -290,6 +353,9 @@ export async function runAccessLayer(
         intent.slots.asset = { kind: 'doc_role', value: `${docHandle}.${expectedRole}` };
       } else if (clarif.slot === 'spender') {
         intent.slots.spender = { kind: 'doc_role', value: `${docHandle}.${expectedRole}` };
+      } else if (clarif.slot === 'chain') {
+        // R2: naming another chain does not switch to it. The resolver compares this with the configured chain.
+        intent.slots.chain = chainNameOf(cand);
       }
 
       // (d) Apply to extractions as the single extraction source of truth
@@ -361,36 +427,23 @@ export async function runAccessLayer(
                 if (!isSelectable(c)) return false;
                 if (nextRole === 'PAYEE') return c.kind === 'ADDRESS' || c.kind === 'ENS';
                 if (nextRole === 'AMOUNT_DUE') return c.kind === 'AMOUNT';
-                if (nextRole === 'TOKEN') {
-                  return (
-                    c.kind === 'TOKEN_SYMBOL' ||
-                    (c.kind === 'ADDRESS' && c.flags.includes('TOKEN_CONTRACT'))
-                  );
-                }
-                if (nextRole === 'CHAIN') {
-                  return c.kind === 'CHAIN';
-                }
+                // P6: a token resolves only through a registry symbol; a doc-supplied contract is never an option.
+                if (nextRole === 'TOKEN') return c.kind === 'TOKEN_SYMBOL';
+                if (nextRole === 'CHAIN') return c.kind === 'CHAIN' || c.kind === 'EIP681';
                 return false;
               });
 
-              let opts = matchingCands.map((c) => c.id);
-              if (opts.length === 0) {
-                if (nextRole === 'TOKEN') {
-                  const fallbackTokens = docCands
-                    .filter((c) => isSelectable(c) && c.kind === 'ADDRESS')
-                    .map((c) => c.id);
-                  opts = fallbackTokens.length > 0 ? fallbackTokens : ['doc_token_unverified'];
-                } else if (nextRole === 'CHAIN') {
-                  opts = ['doc_chain_unverified'];
-                } else {
-                  opts = [`doc_${nextRole.toLowerCase()}_unverified`];
-                }
-              }
+              const opts = matchingCands.map((c) => c.id);
 
-              extractions[key].clarify = {
-                role: nextRole,
-                options: opts,
-              };
+              if (opts.length > 0) {
+                extractions[key].clarify = {
+                  role: nextRole,
+                  options: opts,
+                };
+              } else {
+                delete extractions[key].clarify;
+                extractions[key].status = 'NONE_FOUND';
+              }
             } else {
               delete extractions[key].clarify;
             }
@@ -407,21 +460,10 @@ export async function runAccessLayer(
 
         if (extractions[key]?.clarify) {
           const nextCl = extractions[key]!.clarify!;
-          const nextSlot =
-            nextCl.role === 'PAYEE'
-              ? 'recipient'
-              : nextCl.role === 'AMOUNT_DUE'
-              ? 'amount'
-              : nextCl.role === 'TOKEN'
-              ? 'asset'
-              : 'spender';
-          table.setPendingClarification(
-            nextSlot,
-            nextCl.role,
-            nextCl.options,
-            turn,
-            currentIntake.request_id,
-          );
+          const nextSlot = slotForRole(nextCl.role);
+          if (nextSlot) {
+            table.setPendingClarification(nextSlot, nextCl.role, nextCl.options, turn, currentIntake.request_id);
+          }
         }
       };
 
@@ -431,7 +473,7 @@ export async function runAccessLayer(
     }
 
     const allExtractionsOk = Object.values(extractions).every((ext) => ext.status === 'OK');
-    if (allExtractionsOk && intent.mode === 'CLARIFY') {
+    if (allExtractionsOk && intent.mode === 'CLARIFY' && intent.action !== 'NONE') {
       intent.mode = 'PREPARE';
     }
   }
@@ -445,15 +487,20 @@ export async function runAccessLayer(
   const resolver = new DeterministicResolver(resolverEnv);
   const resolved = resolver.resolve(intent, currentIntake, table, extractions);
   if (resolved.status === 'HALT_CLARIFY') {
+    const clarifyRole = Object.values(extractions).find((e) => e.clarify)?.clarify?.role;
+    const flags = resolved.resolver_flags;
+    const rules = resolved.fired_reader_rules;
     const clarifySlot =
-      Object.entries(extractions).find(([, e]) => e.clarify)?.[1]?.clarify?.role?.toLowerCase() ??
-      (resolved.resolver_flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS'))
+      slotForRole(clarifyRole) ??
+      (flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS')) || rules.some((r) => r.includes('PAYEE'))
         ? 'recipient'
-        : resolved.resolver_flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS'))
+        : flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS')) || rules.some((r) => r.includes('AMOUNT'))
         ? 'amount'
-        : resolved.resolver_flags.some((f) => f.includes('TOKEN') || f.includes('ASSET'))
+        : flags.some((f) => f.includes('TOKEN') || f.includes('ASSET')) || rules.some((r) => r.includes('TOKEN'))
         ? 'asset'
-        : 'ambiguous');
+        : rules.some((r) => r.includes('CHAIN'))
+        ? 'chain'
+        : 'unknown');
     const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
     table.recordClarificationEvent(clarifySlot, reasonCode);
   }
