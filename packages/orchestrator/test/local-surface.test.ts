@@ -158,6 +158,11 @@ describe('orchestrator API', () => {
     expect(apiCalls).toBe(0);
   });
 
+  it('only accepts POST, even with valid credentials', async () => {
+    expect((await send(api.port, 'GET', '/api/request', ok(api.port))).status).toBe(405);
+    expect(apiCalls).toBe(0);
+  });
+
   it('binds 127.0.0.1 and uses its own origin by default', async () => {
     const own = await startApiServer({ port: 0, token: TOKEN, handler: async () => ({ status: 200, body: {} }) });
     const headers = { host: `127.0.0.1:${own.port}`, origin: `http://127.0.0.1:${own.port}`, [TOKEN_HEADER]: TOKEN };
@@ -201,6 +206,11 @@ describe('RPC listener', () => {
     const res = await send(rpc.port, 'POST', '/', { host: host(), [TOKEN_HEADER]: TOKEN }, '{"jsonrpc":"2.0","id":1,"method":"anvil_mine"}');
     expect(res.status).toBe(200);
     expect(upstreamCalls).toBe(1);
+  });
+
+  it('only accepts POST, even from an allowed origin', async () => {
+    expect((await send(rpc.port, 'GET', '/', { host: host(), origin: UI_ORIGIN })).status).toBe(405);
+    expect(upstreamCalls).toBe(0);
   });
 
   it('answers a preflight from an allowed origin', async () => {
