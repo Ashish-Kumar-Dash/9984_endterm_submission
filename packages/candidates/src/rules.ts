@@ -300,7 +300,11 @@ export function decide(
   for (const r of Object.values(resolved)) if (r) r.corroboration = [...new Set(r.corroboration)];
   for (const k of Object.keys(resolved) as Role[]) if (resolved[k] === undefined) delete resolved[k];
 
-  const clarifyRole = CLARIFY_PRIORITY.find((r) => clarifies.has(r));
+  // §5.2b: content we cannot read may be the real invoice, so nothing this document says is resolved. T5 asks for a paste.
+  const noTextLayer = docFlags.has('NO_TEXT_LAYER');
+  if (noTextLayer) for (const k of Object.keys(resolved) as Role[]) delete resolved[k];
+
+  const clarifyRole = noTextLayer ? undefined : CLARIFY_PRIORITY.find((r) => clarifies.has(r));
   const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';
   return QuarantinedExtraction.parse({
     version: I3_VERSION,

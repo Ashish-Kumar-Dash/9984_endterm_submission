@@ -451,3 +451,12 @@ describe('answering while the planner has nothing to do', () => {
     expect(r.resolver_flags).not.toContain('UNKNOWN_ACTION');
   });
 });
+
+describe('a document with no readable text', () => {
+  it('the question asks the user to paste the details', async () => {
+    const d = { ...doc('scan'), doc_flags: ['NO_TEXT_LAYER'] } as NormalisedDoc;
+    const r = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [docHandle(1, 'scan')] }), [d], [], 1, { plannerClient: llm(payInvoice) });
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.clarification_question).toMatch(/paste/i);
+  });
+});

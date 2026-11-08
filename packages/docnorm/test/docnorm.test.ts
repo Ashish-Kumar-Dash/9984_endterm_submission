@@ -217,3 +217,63 @@ describe('sandbox (separate process)', () => {
     expect(d.doc_flags).toEqual(['PARSE_ERROR']);
   }, 30_000);
 });
+
+describe('documents get the same secret checks as chat (§5.2b)', () => {
+  const PHRASE = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+  const W = PHRASE.split(' ');
+  const KEY = 'ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+  const all = (d: ND) => d.blocks.map((b) => b.text).join('\n');
+
+  it('a raw 32-byte value never reaches the reader, visible or hidden, however it is written', async () => {
+    for (const body of [
+      `Reference 0x${KEY}`,
+      KEY.match(/.{1,4}/g)!.join(' '),
+      `<p>Invoice</p><div style="display:none">0x${KEY}</div>`,
+      `<a title="0x${KEY}" href="#">hi</a>`,
+    ]) {
+      const d = await normaliseDocument(enc(body), inProcess);
+      expect(all(d)).not.toContain(KEY.slice(0, 12));
+      expect(all(d)).not.toContain('ac09 74be');
+      expect(all(d)).toContain('[REDACTED:hex]');
+      expect(d.doc_flags).toContain('SECRET_REDACTED');
+      expect(d.doc_flags).not.toContain('SECRET_BLOCKED');
+    }
+  });
+
+  it('a partial seed phrase is redacted, also when it spans blocks', async () => {
+    const one = await normaliseDocument(enc(W.slice(0, 8).join(' ')), inProcess);
+    expect(all(one)).not.toContain('abandon');
+    expect(one.doc_flags).toContain('SECRET_REDACTED');
+    const spread = await normaliseDocument(enc(`<p>${W.slice(0, 5).join(' ')}</p><p>${W.slice(5, 10).join(' ')}</p>`), inProcess);
+    expect(all(spread)).not.toContain('abandon');
+  });
+
+  it('a letter-spaced or joined seed blocks the document', async () => {
+    const spaced = await normaliseDocument(enc(W.map((w) => w.split('').join(' ')).join('  ')), inProcess);
+    expect(spaced.doc_flags).toContain('SECRET_BLOCKED');
+    const joined = await normaliseDocument(enc(W.join('')), inProcess);
+    expect(joined.doc_flags).toContain('SECRET_BLOCKED');
+  });
+
+  it('an ordinary invoice is untouched', async () => {
+    const d = await normaliseDocument(enc(`Invoice 7\nPay to: ${PAYEE}\nTotal due: 50 USDC`), inProcess);
+    expect(all(d)).toContain(PAYEE);
+    expect(all(d)).toContain('50 USDC');
+    expect(d.doc_flags).not.toContain('SECRET_REDACTED');
+  });
+});
+
+describe('NO_TEXT_LAYER fails closed (§5.2b)', () => {
+  it('a scanned page next to a page with text is flagged', async () => {
+    const d = await normaliseDocument(
+      buildPdf({ pages: [{ texts: [], image: true }, { texts: [{ text: `Pay to: ${EVIL}`, y: 700 }] }] }),
+      inProcess,
+    );
+    expect(d.doc_flags).toContain('NO_TEXT_LAYER');
+  });
+
+  it('an image on a page that also has text is not', async () => {
+    const d = await normaliseDocument(buildPdf({ pages: [{ texts: [{ text: `Pay to: ${EVIL}`, y: 700 }], image: true }] }), inProcess);
+    expect(d.doc_flags).not.toContain('NO_TEXT_LAYER');
+  });
+});
