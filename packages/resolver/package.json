@@ -8,5 +8,8 @@
   },
   "dependencies": {
     "@ef/interfaces": "workspace:*"
+  },
+  "devDependencies": {
+    "@ef/harness": "workspace:*"
   }
 }
