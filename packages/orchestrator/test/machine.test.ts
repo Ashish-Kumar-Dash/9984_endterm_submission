@@ -90,6 +90,18 @@ describe('BLOCKED_SECRET', () => {
   });
 });
 
+describe('POLICY_CHECKED', () => {
+  it('refuses a schema-invalid verdict (ALLOW_AUTO not produced by R9) and does not move', () => {
+    const { f, log } = flow();
+    f.sanitised();
+    f.interpreted('EXECUTE');
+    f.resolved();
+    expect(() => f.policyChecked({ ...v('REQUIRE_CONFIRM'), status: 'ALLOW_AUTO' })).toThrow(/schema-invalid/);
+    expect(f.state).toBe('RESOLVED');
+    expect(log.at(-1)).toMatchObject({ type: 'state.refused', to: 'POLICY_CHECKED' });
+  });
+});
+
 describe('VERIFIED needs real verifier output', () => {
   const prepared = () => {
     const { f, log } = flow();
