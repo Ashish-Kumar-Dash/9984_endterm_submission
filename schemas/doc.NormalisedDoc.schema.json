@@ -1,0 +1,139 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "NormalisedDoc",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "DOC.v1"
+    },
+    "doc_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "UPLOAD",
+        "PASTED",
+        "URL"
+      ]
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "PDF",
+        "HTML",
+        "TEXT",
+        "UNKNOWN"
+      ]
+    },
+    "blocks": {
+      "maxItems": 5000,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 200000
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 20
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "hidden_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "CSS_DISPLAY_NONE",
+                "CSS_VISIBILITY_HIDDEN",
+                "CSS_OPACITY",
+                "CSS_TINY_FONT",
+                "CSS_COLOR_MATCHES_BG",
+                "ATTR_HIDDEN",
+                "ARIA_HIDDEN",
+                "TEMPLATE",
+                "NOSCRIPT",
+                "OFFSCREEN",
+                "CLIPPED",
+                "ZERO_SIZE_OVERFLOW_HIDDEN",
+                "HTML_COMMENT",
+                "SCRIPT_OR_STYLE_TEXT",
+                "META_CONTENT",
+                "ATTRIBUTE_TEXT",
+                "PDF_RENDER_MODE_INVISIBLE",
+                "PDF_RENDER_MODE_CLIP",
+                "PDF_WHITE_TEXT",
+                "PDF_TINY_TEXT",
+                "PDF_OUTSIDE_PAGE",
+                "PDF_ANNOTATION",
+                "PDF_FORM_FIELD",
+                "PDF_INFO_DICT",
+                "PDF_XMP_METADATA"
+              ]
+            }
+          }
+        },
+        "required": [
+          "block_id",
+          "text",
+          "visible",
+          "hidden_reasons"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "doc_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "HAS_HIDDEN_TEXT",
+          "HAS_HIDDEN_PAYMENT_DETAILS",
+          "UNICODE_CLEANED",
+          "NON_ASCII_DIGIT",
+          "MIXED_SCRIPT",
+          "PARTIAL_SEED_REDACTED",
+          "EXTERNAL_CSS_NOT_LOADED",
+          "TRUNCATED"
+        ]
+      }
+    },
+    "blocked": {
+      "type": "string",
+      "enum": [
+        "UNSUPPORTED_TYPE",
+        "TOO_LARGE",
+        "PARSE_ERROR",
+        "SECRET_BLOCKED",
+        "NO_TEXT_LAYER"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "doc_id",
+    "sha256",
+    "origin",
+    "type",
+    "blocks",
+    "doc_flags"
+  ],
+  "additionalProperties": false
+}

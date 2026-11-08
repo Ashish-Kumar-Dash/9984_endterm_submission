@@ -1,0 +1,24 @@
+{
+  "name": "ef-access-layer",
+  "private": true,
+  "type": "module",
+  "description": "Private, user-controlled AI access layer for Ethereum wallets (Inter IIT 15.0, EF PS)",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24.11.0 <27"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "fuzz-ci": "vitest run --mode fuzz packages/harness/test/c4",
+    "schemas": "node packages/interfaces/scripts/export-schemas.ts",
+    "invariants:doc": "node packages/interfaces/scripts/invariants-doc.ts",
+    "check": "pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.0"
+  }
+}

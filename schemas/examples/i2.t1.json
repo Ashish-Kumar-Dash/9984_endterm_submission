@@ -1,0 +1,29 @@
+{
+  "_slot_verification": "recipient=$contact_1 amount=$amt_1 asset=USDC",
+  "mode": "PREPARE",
+  "action": "TRANSFER_ERC20",
+  "slots": {
+    "recipient": {
+      "kind": "handle",
+      "value": "$contact_1"
+    },
+    "amount": {
+      "kind": "handle",
+      "value": "$amt_1"
+    },
+    "asset": {
+      "kind": "symbol",
+      "value": "USDC"
+    },
+    "chain": "sepolia",
+    "spender": null,
+    "limit": {
+      "amount": null,
+      "period": null
+    },
+    "expiry": null,
+    "subject": null
+  },
+  "ambiguity_flags": [],
+  "clarification_question": null
+}

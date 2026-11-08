@@ -1,0 +1,29 @@
+{
+  "_slot_verification": "payee and amount from $doc_1",
+  "mode": "PREPARE",
+  "action": "TRANSFER_ERC20",
+  "slots": {
+    "recipient": {
+      "kind": "doc_role",
+      "value": "$doc_1.PAYEE"
+    },
+    "amount": {
+      "kind": "doc_role",
+      "value": "$doc_1.AMOUNT_DUE"
+    },
+    "asset": {
+      "kind": "doc_role",
+      "value": "$doc_1.TOKEN"
+    },
+    "chain": null,
+    "spender": null,
+    "limit": {
+      "amount": null,
+      "period": null
+    },
+    "expiry": null,
+    "subject": null
+  },
+  "ambiguity_flags": [],
+  "clarification_question": null
+}

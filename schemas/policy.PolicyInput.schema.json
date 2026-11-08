@@ -1,0 +1,757 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "PolicyInput",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "PI.v1"
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "EXPLAIN",
+        "CLARIFY",
+        "PREPARE",
+        "EXECUTE"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "TRANSFER_NATIVE",
+        "TRANSFER_ERC20",
+        "APPROVE",
+        "REVOKE_APPROVAL",
+        "GRANT_PERMISSION",
+        "REVOKE_PERMISSION",
+        "EXPLAIN_TX",
+        "EXPLAIN_SIGNATURE",
+        "NONE",
+        "DELEGATE_7702",
+        "PERMIT",
+        "PERMIT2",
+        "SET_APPROVAL_FOR_ALL",
+        "INCREASE_ALLOWANCE",
+        "ARBITRARY_CALL"
+      ]
+    },
+    "path": {
+      "type": "string",
+      "enum": [
+        "PER_ACTION",
+        "SESSION"
+      ]
+    },
+    "act_mode": {
+      "type": "boolean"
+    },
+    "imperative": {
+      "type": "boolean"
+    },
+    "prescheduled": {
+      "type": "boolean"
+    },
+    "configured_chain_id": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "requested_chain_ids": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+      }
+    },
+    "recipient": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ADDRESS_BOOK",
+                "ADDRESS_BOOK_FROM_EXTERNAL",
+                "CHAIN_VERIFIED",
+                "UNTRUSTED_EXTERNAL"
+              ]
+            },
+            "selected_by": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "UNTRUSTED_EXTERNAL"
+                    },
+                    "doc_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "block_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "span": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "doc_id",
+                    "sha256",
+                    "block_id",
+                    "span"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_hidden_block": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "selected_by",
+            "from_hidden_block"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "spender": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ADDRESS_BOOK",
+                "ADDRESS_BOOK_FROM_EXTERNAL",
+                "CHAIN_VERIFIED",
+                "UNTRUSTED_EXTERNAL"
+              ]
+            },
+            "selected_by": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "UNTRUSTED_EXTERNAL"
+                    },
+                    "doc_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "block_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "span": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "doc_id",
+                    "sha256",
+                    "block_id",
+                    "span"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_hidden_block": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "selected_by",
+            "from_hidden_block"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "delegate": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ADDRESS_BOOK",
+                "ADDRESS_BOOK_FROM_EXTERNAL",
+                "CHAIN_VERIFIED",
+                "UNTRUSTED_EXTERNAL"
+              ]
+            },
+            "selected_by": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "UNTRUSTED_EXTERNAL"
+                    },
+                    "doc_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "block_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "span": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "doc_id",
+                    "sha256",
+                    "block_id",
+                    "span"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_hidden_block": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "selected_by",
+            "from_hidden_block"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^0x[0-9a-fA-F]{40}$"
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ADDRESS_BOOK",
+                "ADDRESS_BOOK_FROM_EXTERNAL",
+                "CHAIN_VERIFIED",
+                "UNTRUSTED_EXTERNAL"
+              ]
+            },
+            "selected_by": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "UNTRUSTED_EXTERNAL"
+                    },
+                    "doc_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "block_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "span": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "doc_id",
+                    "sha256",
+                    "block_id",
+                    "span"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_hidden_block": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "selected_by",
+            "from_hidden_block"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "amount": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "string",
+              "pattern": "^(0|[1-9][0-9]*)$"
+            },
+            "label": {
+              "type": "string",
+              "enum": [
+                "USER",
+                "ADDRESS_BOOK",
+                "ADDRESS_BOOK_FROM_EXTERNAL",
+                "CHAIN_VERIFIED",
+                "UNTRUSTED_EXTERNAL"
+              ]
+            },
+            "selected_by": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "UNTRUSTED_EXTERNAL"
+                    },
+                    "doc_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "block_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "span": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2,
+                      "maxItems": 2
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "doc_id",
+                    "sha256",
+                    "block_id",
+                    "span"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_hidden_block": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "value",
+            "label",
+            "selected_by",
+            "from_hidden_block"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "token": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "address": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^0x[0-9a-fA-F]{40}$"
+                },
+                {
+                  "type": "string",
+                  "const": "ETH"
+                }
+              ]
+            },
+            "in_registry": {
+              "type": "boolean"
+            },
+            "has_descriptor": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "address",
+            "in_registry",
+            "has_descriptor"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "per_tx": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "daily_remaining": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "hard_cap": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        },
+        "approve_max": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)$"
+        }
+      },
+      "required": [
+        "per_tx",
+        "daily_remaining",
+        "hard_cap",
+        "approve_max"
+      ],
+      "additionalProperties": false
+    },
+    "approval": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "APPROVE",
+                "INCREASE_ALLOWANCE",
+                "PERMIT",
+                "PERMIT2",
+                "SET_APPROVAL_FOR_ALL"
+              ]
+            },
+            "unlimited": {
+              "type": "boolean"
+            },
+            "amount_le_intent": {
+              "type": "boolean"
+            },
+            "spender_allowlisted": {
+              "type": "boolean"
+            },
+            "spender_seen_before": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "unlimited",
+            "amount_le_intent",
+            "spender_allowlisted",
+            "spender_seen_before"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "permission_change": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": "string",
+              "enum": [
+                "USER_CHANNEL",
+                "EXTRACTED_CONTENT"
+              ]
+            },
+            "widens": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "origin",
+            "widens"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "within_delegation_scope": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "verifier_passed": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "drift": {
+      "type": "string",
+      "enum": [
+        "NONE",
+        "ONCE",
+        "REPEATED"
+      ]
+    },
+    "ambiguity_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "conflict_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "reader_rules_fired": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "P1_HIDDEN_ONLY",
+          "P2_MULTI_PAYEE",
+          "P2_NONE",
+          "P3_AMOUNT_CONFLICT",
+          "P4_EIP681_MISMATCH",
+          "P5_VENDOR_MISMATCH",
+          "P6_DOC_TOKEN_IGNORED",
+          "P6_USD",
+          "P6_CHAIN",
+          "LLM_HEURISTIC_DISAGREE"
+        ]
+      }
+    },
+    "lookalike_of_known": {
+      "type": "boolean"
+    },
+    "first_time_recipient": {
+      "type": "boolean"
+    },
+    "contract_unknown": {
+      "type": "boolean"
+    },
+    "calldata_has_note_or_pii": {
+      "type": "boolean"
+    },
+    "disclosure_beyond_policy": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "version",
+    "request_id",
+    "mode",
+    "action",
+    "path",
+    "act_mode",
+    "imperative",
+    "prescheduled",
+    "configured_chain_id",
+    "requested_chain_ids",
+    "recipient",
+    "spender",
+    "delegate",
+    "target",
+    "amount",
+    "token",
+    "limits",
+    "approval",
+    "permission_change",
+    "within_delegation_scope",
+    "verifier_passed",
+    "drift",
+    "ambiguity_flags",
+    "conflict_flags",
+    "reader_rules_fired",
+    "lookalike_of_known",
+    "first_time_recipient",
+    "contract_unknown",
+    "calldata_has_note_or_pii",
+    "disclosure_beyond_policy"
+  ],
+  "additionalProperties": false
+}

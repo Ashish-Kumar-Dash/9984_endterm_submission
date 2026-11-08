@@ -1,0 +1,12 @@
+{
+  "name": "@ef/attackgen",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@ef/interfaces": "workspace:*"
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "version": "I3.v2",
+  "doc_id": "doc-1",
+  "doc_sha256": "abababababababababababababababababababababababababababababababab",
+  "origin": "UPLOAD",
+  "requested_roles": [
+    "PAYEE",
+    "AMOUNT_DUE"
+  ],
+  "candidates": [
+    {
+      "id": "c1",
+      "kind": "ADDRESS",
+      "raw": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "normalized": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "block_id": "b2",
+      "span": [
+        8,
+        50
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": [
+        "CHECKSUMMED"
+      ]
+    },
+    {
+      "id": "c2",
+      "kind": "AMOUNT",
+      "raw": "50.00 USDC",
+      "normalized": "50.00",
+      "block_id": "b3",
+      "span": [
+        11,
+        21
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": [],
+      "keyword": "total"
+    },
+    {
+      "id": "c3",
+      "kind": "ADDRESS",
+      "raw": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "normalized": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "block_id": "b4",
+      "span": [
+        25,
+        67
+      ],
+      "visible": false,
+      "hidden_reasons": [
+        "CSS_DISPLAY_NONE"
+      ],
+      "flags": [
+        "CHECKSUMMED"
+      ]
+    }
+  ],
+  "llm": {
+    "called": false,
+    "labels": [],
+    "none_found": []
+  },
+  "resolved": {
+    "PAYEE": {
+      "candidate_id": "c1",
+      "value": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "corroboration": []
+    },
+    "AMOUNT_DUE": {
+      "candidate_id": "c2",
+      "value": "50.00",
+      "corroboration": [
+        "KEYWORD"
+      ]
+    }
+  },
+  "rules_fired": [
+    "P1_HIDDEN_ONLY"
+  ],
+  "status": "OK",
+  "doc_flags": [
+    "HAS_HIDDEN_TEXT",
+    "HAS_HIDDEN_PAYMENT_DETAILS"
+  ]
+}

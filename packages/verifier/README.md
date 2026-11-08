@@ -1,0 +1,10 @@
+# @ef/verifier
+
+**Owner:** BC1
+
+[9] verifier K1–K6 with independent `cast` decode (§5.10).
+
+- **Produces:** I5 SimulatedBundle
+- **Consumes:** builder payload, assertion spec
+
+Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.

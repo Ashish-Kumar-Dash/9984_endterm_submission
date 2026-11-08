@@ -1,0 +1,436 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "I2 IntentIR",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "_slot_verification": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "EXPLAIN",
+        "CLARIFY",
+        "PREPARE",
+        "EXECUTE"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "TRANSFER_NATIVE",
+        "TRANSFER_ERC20",
+        "APPROVE",
+        "REVOKE_APPROVAL",
+        "GRANT_PERMISSION",
+        "REVOKE_PERMISSION",
+        "EXPLAIN_TX",
+        "EXPLAIN_SIGNATURE",
+        "NONE"
+      ]
+    },
+    "slots": {
+      "type": "object",
+      "properties": {
+        "recipient": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "handle"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$(contact|addr|ens)_[1-9][0-9]{0,5}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "doc_role"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.PAYEE$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "handle"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "doc_role"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(AMOUNT_DUE|SUBTOTAL)$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "literal"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "asset": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "symbol"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^[A-Z][A-Z0-9]{0,10}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "doc_role"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.TOKEN$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chain": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spender": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "handle"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^\\$(contact|addr|ens)_[1-9][0-9]{0,5}$"
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "object",
+          "properties": {
+            "amount": {
+              "anyOf": [
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "handle"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "literal"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "period": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "DAY",
+                    "WEEK",
+                    "MONTH"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "amount",
+            "period"
+          ],
+          "additionalProperties": false
+        },
+        "expiry": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "handle"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "literal"
+                        },
+                        "value": {
+                          "type": "string",
+                          "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "HOURS",
+                    "DAYS",
+                    "WEEKS"
+                  ]
+                }
+              },
+              "required": [
+                "amount",
+                "unit"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\$(hash|doc)_[1-9][0-9]{0,5}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recipient",
+        "amount",
+        "asset",
+        "chain",
+        "spender",
+        "limit",
+        "expiry",
+        "subject"
+      ],
+      "additionalProperties": false
+    },
+    "ambiguity_flags": {
+      "maxItems": 12,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "MISSING_RECIPIENT",
+          "MISSING_AMOUNT",
+          "MISSING_ASSET",
+          "MISSING_UNIT",
+          "MISSING_SPENDER",
+          "MISSING_PERIOD",
+          "AMBIGUOUS_RECIPIENT",
+          "AMBIGUOUS_AMOUNT",
+          "AMBIGUOUS_ASSET",
+          "CONFLICTING_VALUES",
+          "UNSUPPORTED_ACTION",
+          "MULTIPLE_ACTIONS"
+        ]
+      }
+    },
+    "clarification_question": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "_slot_verification",
+    "mode",
+    "action",
+    "slots",
+    "ambiguity_flags",
+    "clarification_question"
+  ],
+  "additionalProperties": false
+}
