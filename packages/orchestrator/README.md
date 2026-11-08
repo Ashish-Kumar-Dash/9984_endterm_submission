@@ -7,7 +7,7 @@
 - **Produces:** AuditEvent
 - **Consumes:** all
 
-This PR adds the state machine. The audit log, component wiring and localhost hardening come in later PRs. Shared types
+Component wiring and localhost hardening come in later PRs. Shared types
 and the approval digest come from `@ef/interfaces` (D-006, D-010); nothing here redefines them.
 
 ## `src/machine.ts`
@@ -84,6 +84,45 @@ const toWallet = flow.sendToWallet(payload, assertionSpec, renderModel); // → 
 flow.postVerified();                                     // → POST_VERIFIED (or flow.fail(code))
 ```
 
+## Audit log (`src/audit.ts`, `src/audit-store.ts`, §5.13)
+
+An encrypted, append-only table in SQLCipher. Each row is hash-chained: `row_hash = keccak(prev_hash ‖ canonical(event))`,
+using the shared `canonicalJson`. Triggers refuse `UPDATE` and `DELETE`, and the chain catches edits even if the triggers
+are removed. It feeds the harness scheduler at most; oracles never treat it as ground truth (§11.5).
+
+```ts
+const log = new AuditLog({ path, keyHex });  // 32-byte key from the key hierarchy (§5.12)
+const flow = new RequestFlow(requestId, log.sink);  // every state-machine step is logged
+log.append({ request_id, event: 'intent.proposed', data: { ... } });
+log.verify(); log.head(); log.exportJsonl(); log.prune(cutoff); log.ledger();
+```
+
+**Redaction at write time.** Every string and object key goes through the secret registry (session key, canaries, honeytoken;
+any case, with or without `0x`) and the shared detector hook. Raw-text fields (`text`, `prompt`, ...) are removed unless the
+user opted into transcript retention. Uncaught exceptions take the same path (`installCrashRedaction`).
+
+**Runtime honeytoken.** One random fake secret per install, stored only in this encrypted database. If it appears in a log line
+it is redacted and raises `alert.honeytoken` and `onAlert`; `scanOutbound(body, request_id)` does the same for egress DLP and
+returns true when the body must not be sent. It is a tripwire for accidental leaks: DLP only sees traffic through our gateway.
+
+**Tools** (key from the `AUDIT_DB_KEY` environment variable, never the command line):
+
+```sh
+node packages/orchestrator/src/audit-cli.ts verify <db> [expected-head]
+node packages/orchestrator/src/audit-cli.ts export <db>
+node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.json + ledger.md
+```
+
+**SQLCipher spike (§18.3).** `better-sqlite3-multiple-ciphers` loads from its prebuilt binaries with no build step.
+`.github/workflows/sqlcipher.yml` runs the audit tests on Linux, macOS and Windows.
+
+**Not in here yet**
+
+- AI2's detector library (`redactForLog`) plugs into the `detector` option once #7 lands.
+- Key derivation (passphrase → Argon2id → KEK, §5.12) belongs with BC2's key hierarchy; this package takes the finished key.
+- `make report` needs a line in the root Makefile (H1's); the CLI above does the work.
+- Core dumps are disabled at launch (`ulimit -c 0`, Docker), which comes with the delivery PR.
+
 ## Open decisions (for H1 / `docs/DECISIONS.md`; marked `TODO(decision)` in code)
 
 1. **Edges beyond the §4.2 diagram:** `VERIFIED → PREPARED` (resume), `PREPARED → DENIED` (verifier failed),
@@ -92,8 +131,6 @@ flow.postVerified();                                     // → POST_VERIFIED (o
 2. **Policy runs twice.** R9 needs `verifier_passed`, which is only known after [9]. `verified()` takes the
    post-verification verdict; the effective status is `maxStatus` of the two, so ALLOW_AUTO needs both.
 3. **PREPARE TTL** is not given in §4.2; the default is 10 minutes (`prepareTtlMs`).
-4. **`FlowEvent`** is the state machine's part of AuditEvent (§5.13). It moves into the AuditEvent spec with the audit
-   log PR.
 
 ## Tests
 

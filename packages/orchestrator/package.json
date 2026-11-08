@@ -7,9 +7,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*"
+    "@ef/interfaces": "workspace:*",
+    "better-sqlite3-multiple-ciphers": "^13.0.3",
+    "viem": "2.57.16",
+    "zod": "4.6.7"
   },
-  "description": "Access-layer runtime (H2): request state machine [10]; audit log, wiring and local hardening in later PRs.",
+  "description": "Access-layer runtime (H2): request state machine [10] and audit log [12]; wiring and local hardening in later PRs.",
   "devDependencies": {
     "fast-check": "4.10.2"
   }
