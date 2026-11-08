@@ -45,3 +45,12 @@ describe('G10: the checks themselves', () => {
     expect(displayUntrusted('USDC\u202E0001\u202C')).toMatchObject({ text: 'USDC0001', removedInvisible: 2 });
   });
 });
+
+describe('G10: French "sur" and "sûr"', () => {
+  const input = { facts: { action: 'APPROVE' }, riskFlags: ['UNLIMITED_APPROVAL' as const], untrusted: [] };
+
+  it('"sur" (on) is an ordinary word; "sûr" (safe) is still refused', () => {
+    expect(checkG10(input, '', 'Unlimited approval sur le contrat.').filter((v) => v.check === 'REASSURANCE')).toEqual([]);
+    expect(checkG10(input, '', "Unlimited approval, c'est sûr.").filter((v) => v.check === 'REASSURANCE')).not.toEqual([]);
+  });
+});
