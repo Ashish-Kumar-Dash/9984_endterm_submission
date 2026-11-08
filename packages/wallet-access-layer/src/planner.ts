@@ -74,7 +74,36 @@ export class IntentCompiler {
     }
 
     // Prior history excludes the current turn so the current turn is not duplicated in prompt
-    const priorHistory = this.handleTable.getPlannerHistory().filter((h) => h.turn < intake.turn);
+    // B4: Always pin the first turn of the current conversation/request so original user instruction is never lost,
+    // and apply a sliding window to intermediate turns.
+    const rawHistory = this.handleTable.getPlannerHistory().filter((h) => h.turn < intake.turn);
+    const firstTurn = rawHistory.length > 0 ? Math.min(...rawHistory.map((h) => h.turn)) : null;
+    const pinnedFirstTurn = firstTurn !== null ? rawHistory.filter((h) => h.turn === firstTurn) : [];
+    const remainingHistory = firstTurn !== null ? rawHistory.filter((h) => h.turn > firstTurn) : [];
+
+    // Window remaining history to the most recent turns (last 2 turns before current)
+    const windowStartTurn = Math.max(0, intake.turn - 2);
+    let windowedRemaining = remainingHistory.filter((h) => h.turn >= windowStartTurn);
+
+    const entryTokenLen = (h: PlannerHistoryEntry) => {
+      const len =
+        h.kind === 'USER_TEXT'
+          ? h.text.length
+          : h.kind === 'PLANNER_INTENT'
+          ? JSON.stringify(h.intent).length
+          : (h.user_reply?.length ?? 0) + 60;
+      return Math.ceil(len / 4);
+    };
+
+    let estTokens = [...pinnedFirstTurn, ...windowedRemaining].reduce((acc, h) => acc + entryTokenLen(h), 0);
+
+    // Prune oldest intermediate entries from windowedRemaining (never drop pinned first turn)
+    while (windowedRemaining.length > 0 && estTokens > 1000) {
+      const dropped = windowedRemaining.shift()!;
+      estTokens -= entryTokenLen(dropped);
+    }
+
+    const priorHistory = [...pinnedFirstTurn, ...windowedRemaining];
     const plannerView = this.handleTable.ingestIntake(intake);
 
     const messages: LLMMessage[] = [
@@ -87,8 +116,10 @@ export class IntentCompiler {
       } else if (h.kind === 'PLANNER_INTENT') {
         messages.push({ role: 'assistant', content: JSON.stringify(h.intent) });
       } else if (h.kind === 'CLARIFICATION_EVENT') {
-        const replyStr = h.user_reply ? ` -> Answer: ${h.user_reply}` : '';
-        messages.push({ role: 'assistant', content: `CLARIFY(slot=${h.clarify_slot}, reason=${h.reason_code})${replyStr}` });
+        messages.push({ role: 'assistant', content: `CLARIFY(slot=${h.clarify_slot}, reason=${h.reason_code})` });
+        if (h.user_reply) {
+          messages.push({ role: 'user', content: h.user_reply });
+        }
       }
     }
 

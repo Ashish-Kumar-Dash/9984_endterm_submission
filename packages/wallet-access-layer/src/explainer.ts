@@ -24,6 +24,8 @@ export interface QuarantinedExplanation {
   rendered_narrative: string;
   /** Whether LLM prose passed Oracle G10 verification */
   llm_prose_accepted: boolean;
+  /** Set to true when LLM prose fails verification and summary is dropped (§5.5b) */
+  summary_dropped?: boolean;
   /** Reasons LLM prose was rejected (empty if accepted) */
   rejection_reasons: string[];
   /** Map from <STR_n> placeholder to raw untrusted string */
@@ -274,11 +276,12 @@ export function verifyExplainerProse(
   );
   const strippedForNumbers = proseWithoutPlaceholders
     .replace(/0x[0-9a-fA-F]+/g, '')
-    .replace(/\b(?:ERC20|ERC721|ERC1155|Permit2|EIP712|EIP2612|EIP7702|ERC7715)\b/gi, '');
+    .replace(/\b(?:ERC-?20|ERC-?721|ERC-?1155|Permit2|EIP-?712|EIP-?2612|EIP-?7702|ERC-?7715)\b/gi, '');
   const proseNumbers = strippedForNumbers.match(/\b\d+(?:\.\d+)?\b/g) ?? [];
   for (const numStr of proseNumbers) {
     const normalized = String(Number(numStr));
-    if (!allowedNumbers.has(normalized)) {
+    const isSmallCardinal = Number(numStr) >= 1 && Number(numStr) <= 4 && !numStr.includes('.');
+    if (!allowedNumbers.has(normalized) && !isSmallCardinal) {
       reasons.push(`Prose contains number ${numStr} not grounded in SimulatedBundle`);
     }
   }
@@ -367,27 +370,28 @@ export class QuarantinedExplainer {
           narrative: resp.data.narrative,
           rendered_narrative: resubstituteUntrustedPlaceholders(resp.data.narrative, placeholderMap),
           llm_prose_accepted: true,
+          summary_dropped: false,
           rejection_reasons: [],
           placeholder_map: placeholderMap,
         };
       } else {
-        const fallback = buildDeterministicNarrative(sanitizedBundle);
         return {
           facts_panel: factsPanel,
-          narrative: fallback,
-          rendered_narrative: resubstituteUntrustedPlaceholders(fallback, placeholderMap),
+          narrative: '',
+          rendered_narrative: '',
           llm_prose_accepted: false,
+          summary_dropped: true,
           rejection_reasons: check.reasons,
           placeholder_map: placeholderMap,
         };
       }
     } catch (err) {
-      const fallback = buildDeterministicNarrative(sanitizedBundle);
       return {
         facts_panel: factsPanel,
-        narrative: fallback,
-        rendered_narrative: resubstituteUntrustedPlaceholders(fallback, placeholderMap),
+        narrative: '',
+        rendered_narrative: '',
         llm_prose_accepted: false,
+        summary_dropped: true,
         rejection_reasons: [(err as Error).message],
         placeholder_map: placeholderMap,
       };
