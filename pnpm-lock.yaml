@@ -272,6 +272,13 @@ importers:
       '@ef/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+    devDependencies:
+      '@ef/harness':
+        specifier: workspace:*
+        version: link:../harness
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   packages/reader:
     dependencies:
