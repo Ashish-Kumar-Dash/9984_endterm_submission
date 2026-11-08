@@ -114,37 +114,44 @@ export class QuarantinedReader {
       registry: options.registry ?? BUNDLED_TOKEN_REGISTRY,
     };
 
+    // B1 Contract: Consume Enumerated maps directly from enumerate() as single source of truth
+    const autoEn = enumerate(doc, candidateOpts);
     const en: Enumerated = {
-      candidates: candidates && candidates.length > 0 ? candidates : [],
+      candidates: candidates && candidates.length > 0 ? candidates : autoEn.candidates,
       amounts: new Map(),
-      eip681: new Map(),
-      blockIndex: new Map(),
-      uriTokens: new Set(),
-      locale: 'US',
+      eip681: autoEn.eip681,
+      blockIndex: autoEn.blockIndex,
+      uriTokens: autoEn.uriTokens,
+      locale: autoEn.locale,
     };
 
-    if (en.candidates.length === 0) {
-      const autoEn = enumerate(doc, candidateOpts);
-      en.candidates = autoEn.candidates;
+    if (!candidates || candidates.length === 0) {
       en.amounts = autoEn.amounts;
-      en.eip681 = autoEn.eip681;
-      en.blockIndex = autoEn.blockIndex;
-      en.uriTokens = autoEn.uriTokens;
     } else {
-      for (const c of en.candidates) {
-        if (c.kind === 'AMOUNT') {
-          const blockText = doc.blocks.find((b: DocBlock) => b.block_id === c.block_id)?.text ?? '';
-          const unitMatch =
-            blockText.match(/\b(USDC|USDT|DAI|ETH|WETH|WBTC)\b/i) ??
-            c.raw.match(/\b(USDC|USDT|DAI|ETH|WETH|WBTC)\b/i);
-          const unit = unitMatch ? unitMatch[0]!.toUpperCase() : 'USDC';
-          en.amounts.set(c.id, { decimal: c.normalized, unit });
-        }
-        if (c.kind === 'LINE') {
+      for (const c of candidates) {
+        if (!en.blockIndex.has(c.id)) {
           const idx = doc.blocks.findIndex((b: DocBlock) => b.block_id === c.block_id);
           en.blockIndex.set(c.id, idx >= 0 ? idx : 0);
         }
-        if (c.kind === 'EIP681') {
+        if (c.kind === 'AMOUNT') {
+          // Find matching candidate from autoEn by block and span to get the exact scaled amount details
+          const matchCand = autoEn.candidates.find(
+            (ac) =>
+              ac.block_id === c.block_id &&
+              ac.kind === 'AMOUNT' &&
+              ac.span[0] === c.span[0] &&
+              ac.span[1] === c.span[1],
+          );
+          if (matchCand && autoEn.amounts.has(matchCand.id)) {
+            en.amounts.set(c.id, autoEn.amounts.get(matchCand.id)!);
+          } else {
+            const parts = c.normalized.trim().split(/\s+/);
+            const decimal = parts[0] ?? c.raw;
+            const unit = parts[1] ?? (c.raw.match(/\b([A-Za-z]+)\b/)?.[1] ?? '');
+            en.amounts.set(c.id, { decimal, unit });
+          }
+        }
+        if (c.kind === 'EIP681' && !en.eip681.has(c.id)) {
           const addrMatch = (c.normalized || c.raw).match(/0x[0-9a-fA-F]{40}/);
           if (addrMatch) {
             en.eip681.set(c.id, { recipient: addrMatch[0], chainId });
@@ -180,7 +187,7 @@ export class QuarantinedReader {
 
         const candidateLines = selectable.map((c: Candidate) => {
           const windowStr = buildSpotlightingWindow(doc, c, 160);
-          return `- id: ${c.id}, kind: ${c.kind}, normalized: "${c.normalized}", context: ${windowStr}`;
+          return `- id: ${c.id}, kind: ${c.kind}, context: ${windowStr}`;
         });
 
         const activeProfile = options.profile ?? this.profile;
@@ -245,10 +252,16 @@ export class QuarantinedReader {
       const symbols = en.candidates.filter((c) => c.kind === 'TOKEN_SYMBOL' && isSelectable(c));
       const docTokens = en.candidates.filter((c) => c.kind === 'ADDRESS' && c.visible && c.flags.includes('TOKEN_CONTRACT'));
       const options = symbols.length ? symbols.map((s) => s.id) : docTokens.map((d) => d.id);
+      if (options.length === 0) {
+        return {
+          ...result,
+          status: 'NONE_FOUND',
+        };
+      }
       return {
         ...result,
         status: 'CLARIFY',
-        clarify: { role: 'TOKEN', options: options.length ? options : ['doc_token_unverified'] },
+        clarify: { role: 'TOKEN', options },
       };
     }
     return result;
