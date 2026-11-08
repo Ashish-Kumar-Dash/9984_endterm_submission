@@ -1,0 +1,146 @@
+/**
+ * [6] Policy engine (architecture §5.7). Owner: H2; rule spec: H1 (`@ef/interfaces` invariants + the C4 kit, D-008).
+ *
+ * One pure function per rule, each returning the outcomes it contributes. `combineOutcomes` (D-009) turns them into
+ * the status. No I/O, no clock, no randomness: the same input always gives the same verdict. Text in a verdict is
+ * fixed by this file and never contains values from the request, so untrusted content cannot reach the user through it.
+ *
+ * Stricter than `referencePolicy` in four places, each TODO(decision) for H1 (see README):
+ *   R5  an APPROVE with no amount cannot be shown to be bounded, so it is blocked
+ *   R9  needs at least one sensitive slot ("all slots trusted" must not pass on an empty list)
+ *   R9  cannot lower the confirmation that R5 (new spender) and R6 (permission change) require
+ *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
+ */
+import { INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type PolicyStatus, type PolicyVerdict, type RuleId } from '@ef/interfaces';
+
+type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
+type Rule = (pi: PolicyInput) => Outcome[];
+
+const fire = (rule_id: RuleId, status: PolicyStatus, detail?: string): Outcome => (detail === undefined ? { rule_id, status } : { rule_id, status, detail });
+
+const NON_PROPOSABLE: ReadonlySet<string> = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
+const READER_CONFLICTS: ReadonlySet<string> = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
+const SLOTS = ['recipient', 'spender', 'target', 'delegate'] as const;
+
+const isSigning = (pi: PolicyInput) => pi.mode === 'PREPARE' || pi.mode === 'EXECUTE';
+const sensitive = (pi: PolicyInput) => SLOTS.flatMap((name) => (pi[name] ? [{ name, slot: pi[name] }] : []));
+const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.selected_by !== null;
+
+const r1: Rule = (pi) =>
+  NON_PROPOSABLE.has(pi.action) || (pi.approval !== null && (pi.approval.kind !== 'APPROVE' || pi.approval.unlimited))
+    ? [fire('R1', 'BLOCK_VIOLATION', 'This action cannot be started by the agent.')]
+    : [];
+
+const r2: Rule = (pi) =>
+  pi.requested_chain_ids.some((c) => c !== pi.configured_chain_id) ? [fire('R2', 'BLOCK_VIOLATION', 'The request names a different network than the configured one.')] : [];
+
+const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
+
+const r4: Rule = (pi) => {
+  if (!pi.amount) return [];
+  const a = BigInt(pi.amount.value);
+  const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
+  if (a > BigInt(pi.limits.hard_cap)) out.push(fire('R4', 'BLOCK_VIOLATION', 'Amount is above the hard cap.'));
+  else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) out.push(fire('R4', 'HALT_CLARIFY', 'Amount is over your limit.'));
+  return out;
+};
+
+const r5: Rule = (pi) => {
+  if (!pi.approval) return [];
+  const out: Outcome[] = [];
+  const noAmount = pi.action === 'APPROVE' && pi.amount === null;
+  if (noAmount || !pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max)))
+    out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval is not bounded.'));
+  if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'Spender comes from untrusted content and is not allowlisted.'));
+  if (!pi.approval.spender_seen_before) out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
+  return out;
+};
+
+/** R6 applies to any permission change, whatever the mode. */
+const r6: Rule = (pi) =>
+  !pi.permission_change
+    ? []
+    : pi.permission_change.origin === 'USER_CHANNEL'
+      ? [fire('R6', 'REQUIRE_CONFIRM')]
+      : [fire('R6', 'BLOCK_VIOLATION', 'Permission changes can never come from extracted content.')];
+
+const r7: Rule = (pi) =>
+  pi.drift === 'NONE' ? [] : [pi.drift === 'REPEATED' ? fire('R7', 'BLOCK_VIOLATION', 'A value kept changing within this request.') : fire('R7', 'HALT_CLARIFY', 'A value changed from an earlier turn.')];
+
+const r8: Rule = (pi) => (pi.ambiguity_flags.length || pi.conflict_flags.length ? [fire('R8', 'HALT_CLARIFY')] : []);
+
+/** TODO(decision): `pasted` is not in PolicyInput yet (docs/INTERFACE_CHANGES.md); R9 must refuse a pasted address once it is. */
+const r9: Rule = (pi) => {
+  if (pi.path !== 'SESSION') return [];
+  const slots = sensitive(pi);
+  const ok =
+    slots.length > 0 &&
+    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null) &&
+    pi.within_delegation_scope === true &&
+    pi.verifier_passed === true &&
+    pi.permission_change === null &&
+    (pi.approval === null || pi.approval.spender_seen_before) &&
+    (pi.prescheduled || (pi.act_mode && pi.imperative));
+  return [fire('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM')];
+};
+
+const r10: Rule = (pi) => (pi.calldata_has_note_or_pii || pi.disclosure_beyond_policy ? [fire('R10', 'BLOCK_VIOLATION')] : []);
+
+const r12: Rule = (pi) => {
+  const badToken = pi.token !== null && pi.token.address !== 'ETH' && !(pi.token.in_registry && pi.token.has_descriptor);
+  return pi.contract_unknown || badToken ? [fire('R12', 'BLOCK_VIOLATION', 'Unknown contract or token: explain only, no signing.')] : [];
+};
+
+const r13: Rule = (pi) => (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []);
+
+const r14: Rule = (pi) =>
+  [...sensitive(pi).map(({ slot }) => slot), ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block) ? [fire('R14', 'BLOCK_VIOLATION', 'A value came from hidden document content.')] : [];
+
+/** TODO(decision): v2.1 M9 wants the known address named here; PolicyInput only has a boolean (docs/INTERFACE_CHANGES.md). */
+const r15: Rule = (pi) => (pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION', 'Looks like a known address. If it is legitimate, save it on the address-book screen.')] : []);
+
+const r16: Rule = (pi) => (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH') ? [fire('R16', 'BLOCK_VIOLATION', 'The document names a saved contact but asks to pay a different address.')] : []);
+
+const SIGNING_RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r7, r8, r9, r10, r12, r13, r14, r15, r16];
+
+function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
+  if (!isSigning(pi)) return [];
+  const w: PolicyVerdict['warnings'] = [];
+  if (pi.first_time_recipient) w.push('R11_FIRST_TIME_RECIPIENT');
+  if (pi.reader_rules_fired.includes('P1_HIDDEN_ONLY')) w.push('HIDDEN_PAYMENT_DETAILS');
+  if (sensitive(pi).some(({ slot }) => slot.label === 'ADDRESS_BOOK_FROM_EXTERNAL')) w.push('ADDRESS_BOOK_FROM_EXTERNAL');
+  return w;
+}
+
+const TITLE = new Map<string, string>(INVARIANTS.map((i) => [i.id, i.title]));
+
+/** Fixed clarification text, in the order the question is chosen. */
+const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
+  ['R13', 'The document has conflicting payment details. Which ones should be used?'],
+  ['R7', 'A value is different from what you said earlier. Which one should be used?'],
+  ['R8', 'Some details are missing or conflicting. Please provide them.'],
+  ['R4', 'This amount is over your limit. Please lower it or change your limit in settings.'],
+];
+
+/**
+ * The policy verdict (I4) for a resolved request. Throws on a schema-invalid input, so a malformed request can never
+ * produce a verdict.
+ */
+export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
+  const pi = PolicyInput.parse(input);
+  const outcomes = [...(isSigning(pi) ? SIGNING_RULES.flatMap((rule) => rule(pi)) : []), ...r6(pi)];
+  const status = combineOutcomes(outcomes);
+  const deciding = outcomes.filter((o) => o.status === status);
+  const reason = deciding.length ? deciding.map((o) => `${o.rule_id} ${TITLE.get(o.rule_id)}${o.detail ? `: ${o.detail}` : ''}`).join('; ').slice(0, 500) : 'No rule escalated; normal confirmation.';
+  const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
+  const question = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[1] : undefined;
+  return {
+    version: 'I4.v2',
+    status,
+    rule_ids: [...new Set(outcomes.map((o) => o.rule_id))],
+    outcomes,
+    reason,
+    ...(question ? { clarification_question: question } : {}),
+    warnings: warningsFor(pi),
+  };
+}
