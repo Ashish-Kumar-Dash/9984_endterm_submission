@@ -253,9 +253,10 @@ New hidden-reason strings: `pdf:transparent`, `pdf:covered`, `pdf:color-matches-
 **Replace with / add:**
 
 ```markdown
-- **`LOOKALIKE_OF_KNOWN`:** a different address sharing (case-insensitively) **≥ 3 leading and ≥ 3 trailing** hex
-  characters with a saved or own address, or **≥ 6 at one end**. Vanity generators match 4 + 4 in seconds and wallets
-  truncate differently, so 4 + 4 alone is too narrow. Chance of a random match ≈ 16⁻⁶ per known address. The rule lives
+- **`LOOKALIKE_OF_KNOWN`:** a different address sharing (case-insensitively) **≥ 6 hex characters across its two
+  ends** with a saved or own address, in any split (3 + 3, 2 + 4, 6 + 0, ...; D-022). A vanity generator's cost depends
+  only on the total, and wallets truncate differently, so 4 + 4 alone is too narrow. Chance of a random match ≈ 3.9e-7
+  per known address. The rule lives
   in `@acl/lookalike` (`isLookalike`, `findLookalike`), shared with the resolver's R15 (§5.6) so the two cannot drift.
 - **Units:** a registry symbol may also stand right before the number (`USDC 45.00`) or be glued to it (`50.00USDC`).
 - **Chains:** every ordinary-English chain name needs context, not just "Base": "on Optimism", "Network: Polygon",
@@ -293,8 +294,8 @@ New hidden-reason strings: `pdf:transparent`, `pdf:covered`, `pdf:color-matches-
 ```markdown
 - **Look-alike detector (I-D2):** every recipient and spender, whatever its provenance (user-typed and pasted addresses
   too), is compared with the address book and the user's past counterparties using the shared rule in `@acl/lookalike`
-  (the same one [1c] uses for `LOOKALIKE_OF_KNOWN`, §5.2c): a different address sharing ≥ 3 leading and ≥ 3 trailing hex
-  characters, or ≥ 6 at one end → R15 BLOCK. `findLookalike(candidate, known)` returns the closest known address (longest
+  (the same one [1c] uses for `LOOKALIKE_OF_KNOWN`, §5.2c): a different address sharing ≥ 6 hex characters across its two
+  ends, in any split (D-022) → R15 BLOCK. `findLookalike(candidate, known)` returns the closest known address (longest
   shared prefix + suffix) so R15's message can name it (v2.1 M9): "This looks like Alice (0x5aAe…BeAed) but is a different
   address. If it is really new, add it from the address book." (`lookalikeMessage`). Levenshtein distance is used for ENS
   names. This is the address-poisoning pattern, and it is why "type the last 4 characters" is not used as a confirmation.

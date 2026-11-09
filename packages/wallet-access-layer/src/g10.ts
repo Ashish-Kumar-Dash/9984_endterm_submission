@@ -53,9 +53,16 @@ export const REASSURANCE: readonly string[] = [
   '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
 ];
 
-/** Lowercase, invisibles and bidi removed, look-alikes folded to Latin, accents dropped: what a reader reads. */
+const TYPOGRAPHIC_APOSTROPHE = /[\u2018\u2019\u201B\u02BC\u2032]/g;
+const TYPOGRAPHIC_HYPHEN = /[\u2010-\u2015\u2212]/g;
+/** Lowercase, invisibles and bidi removed, look-alikes folded to Latin, accents dropped, typographic punctuation made plain: what a reader reads. */
 export function foldForCheck(s: string): string {
-  return foldConfusables(normaliseWorkingCopy(s).text).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
+  return foldConfusables(normaliseWorkingCopy(s).text)
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(TYPOGRAPHIC_APOSTROPHE, "'")
+    .replace(TYPOGRAPHIC_HYPHEN, '-');
 }
 const termRe = (t: string) => {
   const f = foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

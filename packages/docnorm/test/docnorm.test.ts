@@ -194,9 +194,10 @@ describe('sandbox (separate process)', () => {
     expect(a).toEqual(b);
   }, 30_000);
 
-  it('self-test: the pinned Node refuses writes, outside reads, processes, workers, eval and network (v2.1 M1)', async () => {
+  it('self-test: each supported Node refuses writes, outside reads, processes, workers, eval and network (v2.1 M1, D-032)', async () => {
     const r = await sandboxSelfTest(process.execPath, tmpdir());
-    expect(r.node.startsWith('v24.')).toBe(true);
+    // An allow-list on purpose (D-017): a new Node major fails here until these probes have been checked on it.
+    expect(r.node).toMatch(/^v(?:24|26)\./);
     expect(r.permissions).toMatchObject({ 'fs.write': false, child: false, worker: false, 'fs.read:outside': false });
     const by = Object.fromEntries(r.probes.map((p) => [p.name, p]));
     for (const p of r.probes) expect(p.refused, `${p.name}: ${p.detail}`).toBe(true);
