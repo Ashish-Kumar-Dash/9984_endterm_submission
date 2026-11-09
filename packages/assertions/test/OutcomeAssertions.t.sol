@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {OutcomeAssertions} from "../contracts/OutcomeAssertions.sol";
 import {MockERC20} from "./MockERC20.sol";
+import {FeeOnTransferToken} from "../contracts/test/FeeOnTransferToken.sol";
 
 interface Vm {
     function prank(address) external;
@@ -271,5 +272,32 @@ contract OutcomeAssertionsTest {
 
         userAccount.executeApprove(spec, address(tokenA), SPENDER, 0);
         require(tokenA.allowance(address(userAccount), SPENDER) == 0, "Revoke allowance mismatch");
+    }
+
+    // =========================================================================
+    // 5. Adversarial Scenarios (§11.3, BC1 C5, BC2)
+    // =========================================================================
+
+    function test_adversarial_feeOnTransfer_detectedAndReverted() public {
+        FeeOnTransferToken feeToken = new FeeOnTransferToken();
+        feeToken.mint(address(userAccount), 1000 ether);
+
+        OutcomeAssertions.AllowancePair[] memory watched = new OutcomeAssertions.AllowancePair[](0);
+
+        OutcomeAssertions.AssertionSpec memory spec = OutcomeAssertions.AssertionSpec({
+            taskKind: 1,
+            user: address(userAccount),
+            token: address(feeToken),
+            recipientOrSpender: RECIPIENT,
+            expectedAmount: 100 ether,
+            ethGasBudgetWei: 0,
+            expectedUserCodeHash: address(userAccount).codehash,
+            watchedAllowances: watched
+        });
+
+        // Recipient will only receive 90 ether due to 10% transfer fee
+        // OutcomeAssertions MUST detect the delta mismatch and revert!
+        vm.expectRevert();
+        userAccount.executeErc20Transfer(spec, address(feeToken), RECIPIENT, 100 ether);
     }
 }
