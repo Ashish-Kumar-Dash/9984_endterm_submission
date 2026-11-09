@@ -8,5 +8,9 @@
   },
   "dependencies": {
     "@acl/interfaces": "workspace:*"
+  },
+  "devDependencies": {
+    "@acl/harness": "workspace:*",
+    "fast-check": "4.10.2"
   }
 }
