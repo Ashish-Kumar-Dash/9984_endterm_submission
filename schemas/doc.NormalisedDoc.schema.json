@@ -1,0 +1,121 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "NormalisedDoc",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "DOC.v1"
+    },
+    "doc_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "origin": {
+      "type": "string",
+      "enum": [
+        "UPLOAD",
+        "PASTED",
+        "URL"
+      ]
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "pdf",
+        "html",
+        "text"
+      ]
+    },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "pattern": "^b[1-9]\\d*$"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "visible": {
+            "type": "boolean"
+          },
+          "hidden_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "block_id",
+          "text",
+          "visible",
+          "hidden_reasons"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "doc_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "HAS_HIDDEN_TEXT",
+          "HAS_METADATA_TEXT",
+          "HAS_ANNOTATIONS",
+          "HAS_FORMS",
+          "HAS_INVISIBLE_CHARS",
+          "TRUNCATED",
+          "TOO_LARGE",
+          "NO_TEXT_LAYER",
+          "UNSUPPORTED_TYPE",
+          "PARSE_ERROR",
+          "SECRET_BLOCKED",
+          "SECRET_REDACTED"
+        ]
+      }
+    },
+    "blocked": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "BIP39",
+            "PRIVATE_KEY",
+            "XPRV",
+            "KEYSTORE",
+            "REGISTRY_SECRET"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "doc_id",
+    "sha256",
+    "origin",
+    "blocks",
+    "doc_flags"
+  ],
+  "additionalProperties": false
+}

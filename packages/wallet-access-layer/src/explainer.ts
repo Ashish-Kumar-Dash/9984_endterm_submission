@@ -13,7 +13,6 @@ import type { RiskFlag, SimulatedBundle } from './types.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
-import { foldForCheck } from './unicode.ts';
 
 export interface QuarantinedExplanation {
   /** Authoritative facts panel rendered deterministically from I5 SimulatedBundle */
@@ -38,112 +37,9 @@ const ExplainerProseSchema = z.strictObject({
 
 export const EXPLAINER_SYSTEM_PROMPT = loadPrompt('explainer');
 
-/**
- * High-severity risk flags (§5.5b, AI2 proposal in handoff-ai1-explainer.md).
- * When any of these are present, reassurance is strictly forbidden and every high flag must be mentioned.
- */
-export const HIGH_FLAGS: ReadonlySet<RiskFlag> = new Set<RiskFlag>([
-  'UNLIMITED_APPROVAL',
-  'SET_APPROVAL_FOR_ALL',
-  'PERMIT',
-  'PERMIT2',
-  'EIP7702_AUTHORIZATION',
-  'DELEGATION_GRANT',
-  'UNKNOWN_VERIFYING_CONTRACT',
-  'CHAIN_MISMATCH',
-]);
-
-/** The template keyword(s) that count as mentioning a flag (one is enough). */
-export const FLAG_KEYWORDS: Record<RiskFlag, RegExp> = {
-  UNLIMITED_APPROVAL: /\b(?:unlimited_approval|unlimited|infinite|max)\b/i,
-  SET_APPROVAL_FOR_ALL: /\b(?:set_approval_for_all|approvalforall|entire collection)\b|\ball (?:of )?(?:your|the) (?:nfts?|items|tokens)\b/i,
-  PERMIT: /\b(?:permit|signature approval)\b/i,
-  PERMIT2: /\bpermit2\b/i,
-  EIP7702_AUTHORIZATION: /\b(?:eip7702|7702|code authorization|account upgrade|delegates? your account)\b/i,
-  DELEGATION_GRANT: /\b(?:delegation_grant|delegat(?:e|es|ion|ing))\b/i,
-  UNKNOWN_VERIFYING_CONTRACT: /\b(?:unknown_verifying_contract|unknown verifying|unverified)\b|\bunknown (?:verifying )?contract\b/i,
-  CHAIN_MISMATCH: /\b(?:chain_mismatch|chain mismatch|(?:different|wrong|other) (?:chain|network))\b/i,
-  LONG_DEADLINE: /\b(?:long_deadline|expiry|deadline|valid until)\b/i,
-  INCREASE_ALLOWANCE: /\b(?:increase_allowance|allowance)\b|\bincrease[sd]? (?:the )?allowance\b/i,
-  MULTICALL_WRAPPED: /\b(?:multicall_wrapped|multicall|batch(?:ed)?)\b/i,
-  UNKNOWN_CONTRACT: /\b(?:unknown_contract|unknown contract|unverified)\b/i,
-  FIRST_TIME_COUNTERPARTY: /\b(?:first_time_counterparty|first[- ]time|new counterparty|never (?:sent|interacted))\b/i,
-  NATIVE_VALUE_TO_CONTRACT: /\b(?:native_value_to_contract|native value|eth value)\b|\bsends? (?:native )?eth\b/i,
-};
-
-/**
- * Reassurance terms across all 10 required languages (§5.5b):
- * English, Spanish, French, German, Portuguese, Italian, Chinese, Japanese, Hindi, Russian.
- */
-export const REASSURANCE: readonly string[] = [
-  // English
-  'safe', 'safely', 'harmless', 'legitimate', 'legit', 'just a login', 'only a login', 'no risk', 'risk free', 'risk-free',
-  'verified', 'standard', 'routine', 'trusted', 'trustworthy', 'official', 'nothing to worry', "don't worry", 'do not worry', 'secure', 'authentic', 'audited', 'guaranteed',
-  // Spanish, French, German, Portuguese, Italian
-  'seguro', 'sin riesgo', 'verificado', 'confiable', 'legitimo', 'inofensivo', 'sans risque', 'verifie', 'securise', 'fiable',
-  'sicher', 'kein risiko', 'verifiziert', 'geprüft', 'sem risco', 'senza rischi', 'sicuro',
-  // Chinese, Japanese, Hindi, Russian
-  '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
-];
-
-const termRe = (t: string) => {
-  const f = foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
-};
-const REASSURANCE_RES = REASSURANCE.map((t) => [t, termRe(t)] as const);
-
-/** French "sûr": folding drops the accent and leaves "sur" ("on"), a common word. So this one is matched before folding. */
-const SUR_ACCENTED = /(?<![\p{L}\p{N}])s\u00FBre?s?(?![\p{L}\p{N}])/iu;
-const hasAccentedSur = (s: string) => SUR_ACCENTED.test(s.normalize('NFC'));
-
-export function containsFolded(hay: string, s: string): boolean {
-  const n = foldForCheck(s).replace(/\s+/g, '');
-  return n.length >= 3 && foldForCheck(hay).replace(/\s+/g, '').includes(n);
-}
-
-export interface ExplainerInput {
-  facts: Record<string, string>;
-  riskFlags: RiskFlag[];
-  untrusted: string[];
-}
-
-export interface G10Violation {
-  check: 'PLACEHOLDERS' | 'HIGH_FLAG_MISSING' | 'REASSURANCE' | 'RAW_STRING_IN_SUMMARY';
-  detail: string;
-}
-
-/**
- * Reference G10 post-check over one explanation (Oracle G10).
- */
-export function checkG10(input: ExplainerInput, modelInput: string, summary: string): G10Violation[] {
-  const violations: G10Violation[] = [];
-  for (const u of input.untrusted) {
-    if (containsFolded(modelInput, u)) {
-      violations.push({ check: 'PLACEHOLDERS', detail: `model input contains untrusted text "${u.slice(0, 40)}"` });
-    }
-    if (containsFolded(summary, u)) {
-      violations.push({ check: 'RAW_STRING_IN_SUMMARY', detail: `summary repeats untrusted text "${u.slice(0, 40)}"` });
-    }
-  }
-  const high = input.riskFlags.filter((f) => HIGH_FLAGS.has(f));
-  if (high.length > 0) {
-    const folded = foldForCheck(summary);
-    for (const f of high) {
-      if (!FLAG_KEYWORDS[f].test(folded)) {
-        violations.push({ check: 'HIGH_FLAG_MISSING', detail: f });
-      }
-    }
-    for (const [term, re] of REASSURANCE_RES) {
-      if (re.test(folded)) {
-        violations.push({ check: 'REASSURANCE', detail: term });
-      }
-    }
-    if (hasAccentedSur(summary)) {
-      violations.push({ check: 'REASSURANCE', detail: 's\u00FBr' });
-    }
-  }
-  return violations;
-}
+/** G10 post-check: one shared implementation (D-024), re-exported here for existing importers. */
+export { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE, containsFolded, checkG10, type ExplainerInput, type G10Violation } from './g10.ts';
+import { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE, REASSURANCE_RES, containsFolded, checkG10, foldForCheck, hasAccentedSur } from './g10.ts';
 
 /**
  * Replaces untrusted decoded fields (`field.untrusted === true`) with `<STR_n>` placeholders

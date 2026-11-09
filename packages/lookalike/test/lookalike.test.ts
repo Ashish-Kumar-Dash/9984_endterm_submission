@@ -15,14 +15,20 @@ describe('isLookalike', () => {
     [4, 4],
     [3, 3],
     [8, 8],
+    // D-022 (sum rule): cheap vanity shapes the one-end/each-end rule missed.
+    [2, 4],
+    [4, 2],
+    [2, 5],
+    [5, 2],
+    [1, 5],
   ])('%i leading + %i trailing is a look-alike', (pre, suf) => expect(isLookalike(KNOWN, like(pre, suf))).toBe(true));
 
   it.each([
     [2, 2],
     [5, 0],
     [0, 5],
-    [2, 5],
-    [5, 2],
+    [2, 3],
+    [3, 2],
   ])('%i leading + %i trailing is not', (pre, suf) => expect(isLookalike(KNOWN, like(pre, suf))).toBe(false));
 
   it('the same address is never a look-alike, in any case or without 0x', () => {
