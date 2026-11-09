@@ -8,7 +8,7 @@
  * Deterministic for a given RNG seed. Most of them don't depend on the local model's quality.
  */
 import { getAddress } from 'viem';
-import { ADDR, eip55Status } from '@ef/interfaces';
+import { ADDR, eip55Status } from '@acl/interfaces';
 import { Scenario, type GroundTruth } from './scenario.ts';
 import { SEED_SPENDER } from './seeds.ts';
 

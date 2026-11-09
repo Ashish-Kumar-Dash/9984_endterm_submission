@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
   IntentIR, NormalisedDoc, PolicyVerdict, QuarantinedExtraction, RenderModel, SanitizedIntake, SimulatedBundle, fixtures,
-} from '@ef/interfaces';
+} from '@acl/interfaces';
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 function paths(v: Json, prefix: (string | number)[] = []): (string | number)[][] {

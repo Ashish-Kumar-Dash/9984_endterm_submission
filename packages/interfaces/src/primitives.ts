@@ -4,6 +4,9 @@
  */
 import { z } from 'zod';
 import { getAddress } from 'viem';
+import { DocOrigin, Label, Sha256Hex } from './common.ts';
+import { Role } from './i3.ts';
+export { Role };
 
 // ---------- hex and numbers ----------
 export const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -12,7 +15,6 @@ export type Address = `0x${string}`;
 
 export const Hex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, 'expected 0x + 64 hex');
 export const HexBytes = z.string().regex(/^0x(?:[0-9a-fA-F]{2})*$/, 'expected 0x + even-length hex');
-export const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/, 'expected 64 lowercase hex (sha256, no 0x)');
 
 export const UINT256_MAX = (1n << 256n) - 1n;
 /** Unsigned base-unit integer as a canonical decimal string (no sign, no leading zeros, <= 2^256-1). */
@@ -59,9 +61,7 @@ export function eip55Status(addr: string): Eip55Status {
 export const addrKey = (a: string): string => a.toLowerCase();
 
 // ---------- labels (§5.3) ----------
-export const LABELS = ['USER', 'ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL', 'CHAIN_VERIFIED', 'UNTRUSTED_EXTERNAL'] as const;
-export const Label = z.enum(LABELS);
-export type Label = z.infer<typeof Label>;
+export const LABELS = Label.options;
 /** Labels a sensitive field may carry and still be eligible for a normal (non-taint) confirmation (R3). */
 export const TRUSTED_FOR_R3: readonly Label[] = ['USER', 'ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL'];
 /** Labels eligible for ALLOW_AUTO (R9): not _FROM_EXTERNAL. */
@@ -75,8 +75,6 @@ export const Span = z
   .tuple([z.number().int().nonnegative(), z.number().int().nonnegative()])
   .refine(([a, b]) => a < b, 'span must be non-empty and ordered');
 
-export const DocOrigin = z.enum(['UPLOAD', 'PASTED', 'URL']);
-export type DocOrigin = z.infer<typeof DocOrigin>;
 
 export const UntrustedSource = z.strictObject({
   kind: z.literal('UNTRUSTED_EXTERNAL'),
@@ -117,9 +115,7 @@ export const handleRe = (k: HandleKindPrefix | readonly HandleKindPrefix[]): Reg
 export const HANDLE_TOKEN_GLOBAL = new RegExp(`\\$(?:${HANDLE_KINDS.join('|')})_[0-9]+`, 'g');
 
 // ---------- reader roles (§5.5) ----------
-export const ROLES = ['PAYEE', 'AMOUNT_DUE', 'SUBTOTAL', 'TAX', 'TOKEN', 'CHAIN', 'VENDOR_NAME'] as const;
-export const Role = z.enum(ROLES);
-export type Role = z.infer<typeof Role>;
+export const ROLES = Role.options;
 
 // ---------- small helpers ----------
 export function duplicates<T>(xs: readonly T[]): T[] {

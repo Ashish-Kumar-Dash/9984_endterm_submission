@@ -587,6 +587,14 @@
         ]
       }
     },
+    "untrusted_strings": {
+      "maxItems": 64,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "simulation_mode": {
       "type": "string",
       "enum": [
@@ -665,6 +673,7 @@
     "cast_decode_match",
     "atomic_capability",
     "risk_flags",
+    "untrusted_strings",
     "simulation_mode",
     "checks",
     "verified"

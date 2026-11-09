@@ -8,6 +8,10 @@
       "type": "string",
       "const": "I4.v2"
     },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
     "status": {
       "type": "string",
       "enum": [
@@ -115,6 +119,7 @@
   },
   "required": [
     "version",
+    "request_id",
     "status",
     "rule_ids",
     "outcomes",

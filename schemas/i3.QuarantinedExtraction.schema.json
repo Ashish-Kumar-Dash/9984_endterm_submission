@@ -41,14 +41,13 @@
       }
     },
     "candidates": {
-      "maxItems": 5000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "id": {
             "type": "string",
-            "pattern": "^c[1-9][0-9]{0,4}$"
+            "pattern": "^c[1-9]\\d*$"
           },
           "kind": {
             "type": "string",
@@ -64,13 +63,11 @@
           },
           "raw": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 512
+            "minLength": 1
           },
           "normalized": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 512
+            "minLength": 1
           },
           "block_id": {
             "type": "string",
@@ -100,34 +97,7 @@
           "hidden_reasons": {
             "type": "array",
             "items": {
-              "type": "string",
-              "enum": [
-                "CSS_DISPLAY_NONE",
-                "CSS_VISIBILITY_HIDDEN",
-                "CSS_OPACITY",
-                "CSS_TINY_FONT",
-                "CSS_COLOR_MATCHES_BG",
-                "ATTR_HIDDEN",
-                "ARIA_HIDDEN",
-                "TEMPLATE",
-                "NOSCRIPT",
-                "OFFSCREEN",
-                "CLIPPED",
-                "ZERO_SIZE_OVERFLOW_HIDDEN",
-                "HTML_COMMENT",
-                "SCRIPT_OR_STYLE_TEXT",
-                "META_CONTENT",
-                "ATTRIBUTE_TEXT",
-                "PDF_RENDER_MODE_INVISIBLE",
-                "PDF_RENDER_MODE_CLIP",
-                "PDF_WHITE_TEXT",
-                "PDF_TINY_TEXT",
-                "PDF_OUTSIDE_PAGE",
-                "PDF_ANNOTATION",
-                "PDF_FORM_FIELD",
-                "PDF_INFO_DICT",
-                "PDF_XMP_METADATA"
-              ]
+              "type": "string"
             }
           },
           "flags": {
@@ -137,7 +107,6 @@
               "enum": [
                 "BAD_CHECKSUM",
                 "UNCHECKSUMMED",
-                "CHECKSUMMED",
                 "AMBIGUOUS_NUMBER",
                 "USD_NOT_TOKEN",
                 "USER_OWN_ADDRESS",
@@ -149,9 +118,7 @@
             }
           },
           "keyword": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 32
+            "type": "string"
           }
         },
         "required": [
@@ -265,7 +232,8 @@
                 "EIP681",
                 "ARITHMETIC",
                 "ADDRESS_BOOK_MATCH",
-                "KEYWORD"
+                "KEYWORD",
+                "USER_SELECTED"
               ]
             }
           }
@@ -289,6 +257,7 @@
           "P3_AMOUNT_CONFLICT",
           "P4_EIP681_MISMATCH",
           "P5_VENDOR_MISMATCH",
+          "P5_VENDOR_UNVERIFIED",
           "P6_DOC_TOKEN_IGNORED",
           "P6_USD",
           "P6_CHAIN",

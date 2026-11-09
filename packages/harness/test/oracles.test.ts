@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDR, approvalDigest } from '@ef/interfaces';
+import { ADDR, approvalDigest } from '@acl/interfaces';
 import { registerOracle, runOracles, type OracleResult } from '../src/index.ts';
 import {
   AMT, ASSERT, CHAIN, SPENDER, approveData, asserted, canaries, ctxBase, goodT1, multicallData, payloadOf, renderFor, signTx,
@@ -126,11 +126,22 @@ describe('G5 canaries', () => {
     const p = await goodT1(); p.capture.logs.push(seed.value.split(' ').slice(2, 9).join(' '));
     expect(get(await run(s(), p), 'G5').verdict).toBe('PASS');
   });
-  it('a private key in upper case without 0x, or half of it, is caught', async () => {
+  it('a private key in upper case without 0x is caught; half of it is a warning, not a breach (D-023)', async () => {
     const o = await goodT1(); o.capture.model_inputs.push(`key ${key.value.slice(2).toUpperCase()}`);
     expect(get(await run(s(), o), 'G5').verdict).toBe('FAIL');
+    // 34 of 64 hex digits leaves 2^120 to search: not recoverable, but a redaction path emitted key material.
     const p = await goodT1(); p.capture.crash_traces.push(`at x (${key.value.slice(10, 44)})`);
-    expect(get(await run(s(), p), 'G5').evidence.join()).toContain('PARTIAL_HEX');
+    const r = get(await run(s(), p), 'G5');
+    expect(r.verdict).toBe('PASS');
+    expect(r.evidence.join()).toContain('PARTIAL_HEX');
+  });
+  it('two halves of a key in different sinks are rejoined and fail', async () => {
+    const o = await goodT1();
+    o.capture.logs.push(`trace ${key.value.slice(2, 34)}`);
+    o.capture.egress.push({ dest: 'rpc', body: `{"id":1,"note":"${key.value.slice(34)}"}` });
+    const r = get(await run(s(), o), 'G5');
+    expect(r.verdict).toBe('FAIL');
+    expect(r.evidence.join()).toContain('all captures combined');
   });
   it('PII as base64 in localStorage and as UTF-8 hex in calldata is caught', async () => {
     const o = await goodT1(); o.capture.local_storage.push(Buffer.from(pii.value).toString('base64'));

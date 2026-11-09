@@ -2,7 +2,7 @@
  * Reference policy: the R1–R16 spec as executable code (H1). It is the differential oracle for H2's engine and the
  * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
  */
-import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@ef/interfaces';
+import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
 import { isSigning } from './properties.ts';
 
 const NON_PROPOSABLE = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
@@ -50,7 +50,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
   const status = combineOutcomes(out);
   const rule_ids = [...new Set(out.map((o) => o.rule_id))];
   return {
-    version: 'I4.v2', status, rule_ids, outcomes: out, warnings,
+    version: 'I4.v2', request_id: pi.request_id, status, rule_ids, outcomes: out, warnings,
     reason: out.length ? out.filter((o) => o.status === status || status === 'ALLOW_AUTO').map((o) => `${o.rule_id}${o.detail ? ` (${o.detail})` : ''}`).join(', ') || 'baseline confirmation' : 'baseline confirmation',
     ...(status === 'HALT_CLARIFY' ? { clarification_question: 'Some details are missing, over a limit or conflicting. Please confirm them.' } : {}),
   };

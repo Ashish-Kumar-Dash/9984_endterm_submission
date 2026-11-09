@@ -74,6 +74,9 @@ export const SimulatedBundle = z
     cast_decode_match: z.boolean(),
     atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
     risk_flags: z.array(z.enum(RISK_FLAGS)),
+    /** Every string inside `decoded` that came from untrusted data (token name/symbol, EIP-712 strings, ENS text,
+     *  dApp names). [4b] replaces each with <STR_n> before the explainer model sees the bundle (AI1's `untrusted`). */
+    untrusted_strings: z.array(z.string().min(1)).max(64),
     simulation_mode: z.enum(['fork', 'local']),
     checks: z.strictObject({ K1: CheckResult, K2: CheckResult, K3: CheckResult, K4: CheckResult, K5: CheckResult }),
     verified: z.boolean(),

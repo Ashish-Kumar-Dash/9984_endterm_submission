@@ -698,6 +698,7 @@
           "P3_AMOUNT_CONFLICT",
           "P4_EIP681_MISMATCH",
           "P5_VENDOR_MISMATCH",
+          "P5_VENDOR_UNVERIFIED",
           "P6_DOC_TOKEN_IGNORED",
           "P6_USD",
           "P6_CHAIN",

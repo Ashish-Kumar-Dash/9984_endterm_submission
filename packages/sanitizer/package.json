@@ -1,12 +1,19 @@
 {
-  "name": "@ef/sanitizer",
-  "version": "0.0.0",
+  "name": "@acl/sanitizer",
+  "version": "0.1.0",
   "private": true,
+  "description": "[1a] Text sanitiser: Unicode normalisation, secret detection, paste quarantine, handle extraction. Code only, no model.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*"
+    "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
+    "@adraffy/ens-normalize": "^1.11.1",
+    "@noble/hashes": "^2.4.0",
+    "@scure/base": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "viem": "^2.57.16"
   }
 }

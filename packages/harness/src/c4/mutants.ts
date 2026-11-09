@@ -2,7 +2,7 @@
  * Seeded buggy policies used to test the kit itself (mutation testing): each mutant reproduces a plausible
  * implementation mistake. A kit that misses any of them is too weak to certify H2's engine.
  */
-import { TRUSTED_FOR_R9, type PolicyInput, type PolicyVerdict } from '@ef/interfaces';
+import { TRUSTED_FOR_R9, type PolicyInput, type PolicyVerdict } from '@acl/interfaces';
 import { referencePolicy } from './reference-policy.ts';
 import type { PolicyFn } from './properties.ts';
 

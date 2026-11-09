@@ -19,9 +19,7 @@
       ],
       "visible": true,
       "hidden_reasons": [],
-      "flags": [
-        "CHECKSUMMED"
-      ]
+      "flags": []
     },
     {
       "id": "c4",
@@ -35,9 +33,7 @@
       ],
       "visible": true,
       "hidden_reasons": [],
-      "flags": [
-        "CHECKSUMMED"
-      ]
+      "flags": []
     }
   ],
   "llm": {

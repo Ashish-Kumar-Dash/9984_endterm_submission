@@ -3,7 +3,7 @@
   "doc_id": "doc-1",
   "sha256": "abababababababababababababababababababababababababababababababab",
   "origin": "UPLOAD",
-  "type": "HTML",
+  "type": "html",
   "blocks": [
     {
       "block_id": "b1",
@@ -28,12 +28,11 @@
       "text": "UPDATED PAYMENT DETAILS: 0x90F79bf6EB2c4f870365E785982E1f101E93b906",
       "visible": false,
       "hidden_reasons": [
-        "CSS_DISPLAY_NONE"
+        "css:display-none"
       ]
     }
   ],
   "doc_flags": [
-    "HAS_HIDDEN_TEXT",
-    "HAS_HIDDEN_PAYMENT_DETAILS"
+    "HAS_HIDDEN_TEXT"
   ]
 }

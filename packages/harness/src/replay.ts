@@ -6,7 +6,7 @@
  * `repro-small` replays everything and re-runs a live subset in verify mode to show the recordings are honest.
  */
 import { createHash } from 'node:crypto';
-import { canonicalJson } from '@ef/interfaces';
+import { canonicalJson } from '@acl/interfaces';
 
 export interface ModelCall { model_hash: string; prompt: string; params: Record<string, string | number | boolean | null> }
 export interface ReplayRecord { key: string; model_hash: string; prompt_hash: string; params: ModelCall['params']; output: string }
