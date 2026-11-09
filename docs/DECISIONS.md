@@ -224,5 +224,9 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Decision.** `engines >=24.15 <27`. The self-test checks an allow-list of majors (24, 26), so D-017's gate stands: a
   new major fails until its probes have been checked.
 
+## D-033 AI2 signs off D-022
+- D-022's look-alike rule (shared prefix + suffix >= 6, any split) is accepted by AI2, its owner. The sign-off D-022 left
+  pending is closed. It flags every shape the earlier rule did, and the 3.9e-7 chance rate per known address was rechecked.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
