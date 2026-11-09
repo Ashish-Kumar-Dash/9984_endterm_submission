@@ -13,6 +13,7 @@
     "@acl/interfaces": "workspace:*",
     "@acl/lookalike": "workspace:*",
     "@acl/sanitizer": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*",
     "@scure/bip39": "^2.4.0",
     "viem": "^2.57.16"
   }

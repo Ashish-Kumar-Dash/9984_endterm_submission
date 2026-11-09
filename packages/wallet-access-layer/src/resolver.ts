@@ -73,6 +73,8 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
   P6_DOC_TOKEN_IGNORED: 'CLARIFY',
   P6_USD: 'CLARIFY',
   P6_CHAIN: 'CLARIFY',
+  /** The reader LLM disagrees with the deterministic heuristic (D-019): ask, never pick. */
+  LLM_HEURISTIC_DISAGREE: 'CLARIFY',
   P1_HIDDEN_ONLY: 'INFO',
 };
 

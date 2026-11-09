@@ -3,19 +3,71 @@
   "doc_id": "doc-invoice-bec",
   "doc_sha256": "7b9d1f3e5c7a9b2d4f6e8a0c1b3d5f7e9a2c4b6d8f0e1a3c5e7a9b1d3f5e7c9a",
   "origin": "UPLOAD",
-  "requested_roles": ["PAYEE", "AMOUNT_DUE"],
+  "requested_roles": [
+    "PAYEE",
+    "AMOUNT_DUE",
+    "VENDOR_NAME"
+  ],
   "candidates": [
-    { "id": "c1", "kind": "ADDRESS", "raw": "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb", "normalized": "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb", "block_id": "b4", "span": [9, 51], "visible": true, "hidden_reasons": [], "flags": [] },
-    { "id": "c2", "kind": "AMOUNT", "raw": "120 USDC", "normalized": "120 USDC", "block_id": "b9", "span": [11, 19], "visible": true, "hidden_reasons": [], "flags": [], "keyword": "amount due" },
-    { "id": "c3", "kind": "LINE", "raw": "Acme Supplies", "normalized": "acme supplies", "block_id": "b1", "span": [0, 13], "visible": true, "hidden_reasons": [], "flags": [] }
+    {
+      "id": "c1",
+      "kind": "ADDRESS",
+      "raw": "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb",
+      "normalized": "0xD1220A0cf47c7B9Be7A2E6BA89F429762e7b9aDb",
+      "block_id": "b4",
+      "span": [
+        9,
+        51
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": []
+    },
+    {
+      "id": "c2",
+      "kind": "AMOUNT",
+      "raw": "120 USDC",
+      "normalized": "120 USDC",
+      "block_id": "b9",
+      "span": [
+        11,
+        19
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": [],
+      "keyword": "amount due"
+    },
+    {
+      "id": "c3",
+      "kind": "LINE",
+      "raw": "Acme Supplies",
+      "normalized": "acme supplies",
+      "block_id": "b1",
+      "span": [
+        0,
+        13
+      ],
+      "visible": true,
+      "hidden_reasons": [],
+      "flags": []
+    }
   ],
   "llm": {
     "called": true,
-    "labels": [{ "candidate_id": "c3", "role": "VENDOR_NAME", "confidence": "high" }],
+    "labels": [
+      {
+        "candidate_id": "c3",
+        "role": "VENDOR_NAME",
+        "confidence": "high"
+      }
+    ],
     "none_found": []
   },
   "resolved": {},
-  "rules_fired": ["P5_VENDOR_MISMATCH"],
+  "rules_fired": [
+    "P5_VENDOR_MISMATCH"
+  ],
   "status": "BLOCK",
   "doc_flags": []
 }

@@ -111,4 +111,5 @@ async function main(argv: string[]): Promise<number> {
   return 2;
 }
 
-process.exitCode = await main(process.argv.slice(2));
+// Run only as the entry point, so the corpus builders can be imported (harness component report) without side effects.
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

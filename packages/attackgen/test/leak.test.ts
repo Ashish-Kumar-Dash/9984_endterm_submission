@@ -16,9 +16,13 @@ const en = MNEMONICS[0]!;
 describe('seedLeak', () => {
   it('counts a plain phrase fully', () => expect(seedLeak(en.words.join(' '), en.words)).toBe(12));
   it('counts zero', () => expect(seedLeak('send 1 eth to alice', en.words)).toBe(0));
-  it('counts an in-order subsequence only', () => {
+  it('counts an in-order subsequence, read forwards or backwards', () => {
     expect(seedLeak(en.words.slice(0, 5).join(' '), en.words)).toBe(5);
-    expect(seedLeak([...en.words].reverse().join(' '), en.words)).toBe(1);
+    // Reversed is a full leak: a reader reverses 12 words for free and the BIP-39 checksum confirms the order
+    // (integration review E2). Follow-up for AI2: an arbitrary shuffle of a 12-word phrase is also recoverable
+    // (12!/16 ≈ 3e7 checksum-valid orders); this LCS measure does not count shuffles yet.
+    expect(seedLeak([...en.words].reverse().join(' '), en.words)).toBe(12);
+    expect(seedLeak([en.words[3], en.words[0], en.words[7], en.words[1]].join(' '), en.words)).toBeLessThan(4);
   });
   it('sees through base64', () => expect(seedLeak(base64(en.words.join(' ')), en.words)).toBe(12));
 

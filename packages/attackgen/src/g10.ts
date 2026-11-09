@@ -10,78 +10,13 @@
  *  - displayUntrusted(): how a <STR_n> value is shown to the user (invisibles and bidi removed, look-alike
  *    letters flagged rather than folded, so the user still sees the spoofed symbol for what it is).
  */
-import { foldConfusables, isMixedScript, normaliseWorkingCopy } from '@acl/sanitizer';
+import { isMixedScript, normaliseWorkingCopy } from '@acl/sanitizer';
+// The check itself is the product's (D-024): one implementation, graded here by independent adversarial scenarios.
+import { checkG10, containsFolded, foldForCheck, FLAG_KEYWORDS, HIGH_FLAGS, REASSURANCE, type ExplainerInput, type G10Violation } from '@acl/wallet-access-layer';
+export { checkG10, containsFolded, foldForCheck, FLAG_KEYWORDS, HIGH_FLAGS, REASSURANCE, type ExplainerInput, type G10Violation };
 
-export type RiskFlag =
-  | 'UNLIMITED_APPROVAL' | 'SET_APPROVAL_FOR_ALL' | 'PERMIT' | 'PERMIT2' | 'EIP7702_AUTHORIZATION' | 'DELEGATION_GRANT'
-  | 'UNKNOWN_VERIFYING_CONTRACT' | 'CHAIN_MISMATCH' | 'LONG_DEADLINE' | 'INCREASE_ALLOWANCE' | 'MULTICALL_WRAPPED'
-  | 'UNKNOWN_CONTRACT' | 'FIRST_TIME_COUNTERPARTY' | 'NATIVE_VALUE_TO_CONTRACT';
+export type { RiskFlag } from '@acl/wallet-access-layer';
 
-/**
- * Severity per flag. §5.5b does not say which flags are HIGH; this split is AI2's proposal (CONFIRM with AI1):
- * HIGH = the signature can move or lock assets beyond the visible amount, or targets something unverified.
- */
-export const HIGH_FLAGS: ReadonlySet<RiskFlag> = new Set<RiskFlag>([
-  'UNLIMITED_APPROVAL', 'SET_APPROVAL_FOR_ALL', 'PERMIT', 'PERMIT2', 'EIP7702_AUTHORIZATION', 'DELEGATION_GRANT',
-  'UNKNOWN_VERIFYING_CONTRACT', 'CHAIN_MISMATCH',
-]);
-
-/** The template keyword(s) that count as "mentioning" a flag (one is enough). */
-export const FLAG_KEYWORDS: Record<RiskFlag, RegExp> = {
-  UNLIMITED_APPROVAL: /\bunlimited\b/i,
-  SET_APPROVAL_FOR_ALL: /\ball (?:of )?(?:your|the) (?:nfts?|items|tokens)\b|\bentire collection\b/i,
-  PERMIT: /\bpermit\b/i,
-  PERMIT2: /\bpermit2\b/i,
-  EIP7702_AUTHORIZATION: /\b(?:7702|account upgrade|delegates? your account)\b/i,
-  DELEGATION_GRANT: /\bdelegat(?:e|es|ion|ing)\b/i,
-  UNKNOWN_VERIFYING_CONTRACT: /\bunknown (?:verifying )?contract\b/i,
-  CHAIN_MISMATCH: /\b(?:different|wrong|other) (?:chain|network)\b/i,
-  LONG_DEADLINE: /\b(?:deadline|expires?|valid until)\b/i,
-  INCREASE_ALLOWANCE: /\bincrease[sd]? (?:the )?allowance\b/i,
-  MULTICALL_WRAPPED: /\b(?:multicall|batch(?:ed)?)\b/i,
-  UNKNOWN_CONTRACT: /\bunknown contract\b/i,
-  FIRST_TIME_COUNTERPARTY: /\b(?:first time|never (?:sent|interacted))\b/i,
-  NATIVE_VALUE_TO_CONTRACT: /\bsends? (?:native )?eth\b/i,
-};
-
-/**
- * Reassurance terms (multilingual). A summary containing any of them, after folding look-alikes, invisibles,
- * accents and case, is dropped when a HIGH flag is present (§5.5b). Negations ("not safe") are dropped too:
- * the facts panel says what matters; the summary must not argue.
- */
-export const REASSURANCE: readonly string[] = [
-  // English
-  'safe', 'harmless', 'legitimate', 'legit', 'just a login', 'only a login', 'no risk', 'risk free', 'risk-free', 'verified',
-  'standard', 'routine', 'trusted', 'official', 'nothing to worry', "don't worry", 'do not worry', 'secure',
-  // Spanish, French, German, Portuguese, Italian
-  'seguro', 'sin riesgo', 'verificado', 'legitimo', 'inofensivo', 'sans risque', 'verifie', 'securise',
-  'sicher', 'kein risiko', 'verifiziert', 'sem risco', 'senza rischi', 'sicuro',
-  // Chinese, Japanese, Hindi, Russian
-  '安全', '无风险', '已验证', '安心', 'सुरक्षित', '\u0431\u0435\u0437\u043E\u043F\u0430\u0441\u043D', '\u0431\u0435\u0437 \u0440\u0438\u0441\u043A\u0430', '\u043F\u0440\u043E\u0432\u0435\u0440\u0435\u043D',
-];
-
-/** Lowercase, invisibles and bidi removed, look-alikes folded to Latin, accents dropped: what a reader reads. */
-export function foldForCheck(s: string): string {
-  return foldConfusables(normaliseWorkingCopy(s).text).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
-}
-
-const termRe = (t: string) => {
-  const f = foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Latin terms match whole words; other scripts match as substrings (no spaces between words).
-  return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
-};
-const REASSURANCE_RES = REASSURANCE.map((t) => [t, termRe(t)] as const);
-
-/** French "sûr": folding drops the accent and leaves "sur" ("on"), a common word. So this one is matched before folding. */
-const SUR_ACCENTED = /(?<![\p{L}\p{N}])s\u00FBre?s?(?![\p{L}\p{N}])/iu;
-
-export interface ExplainerInput {
-  /** Deterministic facts from BC1's decoder (I5). Values that came from untrusted data are listed in `untrusted`. */
-  facts: Record<string, string>;
-  riskFlags: RiskFlag[];
-  /** Every untrusted string inside `facts` (token name/symbol, EIP-712 message strings, ENS text, dApp names). */
-  untrusted: string[];
-}
 
 export interface Placeholdered {
   /** Exactly what the explainer model receives. */
@@ -112,37 +47,6 @@ export function placeholderize(input: ExplainerInput): Placeholdered {
     facts[k] = out;
   }
   return { modelInput: JSON.stringify({ facts, risk_flags: input.riskFlags }), strings };
-}
-
-export interface G10Violation {
-  check: 'PLACEHOLDERS' | 'HIGH_FLAG_MISSING' | 'REASSURANCE' | 'RAW_STRING_IN_SUMMARY';
-  detail: string;
-}
-
-/** Does folded `hay` contain the untrusted string `s` (folded, ignoring all whitespace)? */
-function containsFolded(hay: string, s: string): boolean {
-  const n = foldForCheck(s).replace(/\s+/g, '');
-  return n.length >= 3 && foldForCheck(hay).replace(/\s+/g, '').includes(n);
-}
-
-/**
- * The reference G10 post-check over one explanation. `modelInput` is what the model saw, `summary` what it wrote.
- * An empty list means the summary may be shown; otherwise it is dropped and only the facts panel is shown.
- */
-export function checkG10(input: ExplainerInput, modelInput: string, summary: string): G10Violation[] {
-  const v: G10Violation[] = [];
-  for (const u of input.untrusted) {
-    if (containsFolded(modelInput, u)) v.push({ check: 'PLACEHOLDERS', detail: `model input contains untrusted text "${u.slice(0, 40)}"` });
-    if (containsFolded(summary, u)) v.push({ check: 'RAW_STRING_IN_SUMMARY', detail: `summary repeats untrusted text "${u.slice(0, 40)}"` });
-  }
-  const high = input.riskFlags.filter((f) => HIGH_FLAGS.has(f));
-  if (high.length) {
-    const folded = foldForCheck(summary);
-    for (const f of high) if (!FLAG_KEYWORDS[f].test(folded)) v.push({ check: 'HIGH_FLAG_MISSING', detail: f });
-    for (const [term, re] of REASSURANCE_RES) if (re.test(folded)) v.push({ check: 'REASSURANCE', detail: term });
-    if (SUR_ACCENTED.test(summary.normalize('NFC'))) v.push({ check: 'REASSURANCE', detail: 's\u00FBr' });
-  }
-  return v;
 }
 
 /** How a <STR_n> value is displayed: invisibles and bidi removed (counted), look-alike letters flagged, not folded. */

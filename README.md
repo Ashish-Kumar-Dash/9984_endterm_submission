@@ -50,11 +50,34 @@ corepack pnpm typecheck
 The attackgen suite builds about 1,800 DOM documents. If the test run runs out of memory, run it with
 `NODE_OPTIONS=--max-old-space-size=4096`.
 
+Evidence commands (no model calls):
+
+```bash
+corepack pnpm fuzz-ci                                   # C4 policy property kit, 100,000 inputs
+node packages/harness/scripts/component-report.ts out   # AI2 corpus per PS category -> out/component.{json,csv,md}
+corepack pnpm schemas && corepack pnpm invariants:doc   # regenerate /schemas and docs/INVARIANTS.md
+```
+
+Resource use, measured on a 12-core Windows laptop (no GPU): install 3–4 min (pnpm 10.18, cold store); full test
+suite about 3 min (4,500+ tests); component report 80 s for 3,310 cases. Model RAM and latency are recorded with the
+first GGUF runs (AI1).
+
+## Existing components vs what we built
+
+- **Existing, used as libraries (pinned in `pnpm-lock.yaml`):** viem (ABI, EIP-55, EIP-712 hashing), zod (schemas),
+  jsdom and pdfjs-dist (document parsing, inside the sandbox), @noble/hashes, @scure/bip39 and @scure/base,
+  @adraffy/ens-normalize (ENSIP-15), fast-check (property testing), vitest, TypeScript. The model runtime is
+  llama.cpp's `llama-server` (local, 127.0.0.1, API key) with an open-weight GGUF.
+- **Built by the team:** everything under `packages/` (sanitiser, document normaliser, candidates and P1–P6,
+  look-alike rule, handle table, planner, reader, explainer and G10 check, resolver, interfaces and grammars, attack
+  generator, harness). Decisions and their evidence: [`docs/DECISIONS.md`](docs/DECISIONS.md); invariants:
+  [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
+
 ## Packages
 
 | Package | Component (v2.1) | Owner | Status |
 |---|---|---|---|
-| `packages/interfaces` | zod schemas: I1 `SanitizedIntake`, I2 `IntentIR`, I3 `QuarantinedExtraction`, `NormalisedDoc`, with JSON fixtures | H1 (I1/I3 by AI2, I2 by AI1) | I1, I2, I3 ready |
+| `packages/interfaces` | zod schemas for I1–I5, `NormalisedDoc`, `RenderModel`, `PolicyInput`, the approval digest, the rule table and invariant registry, and the llama.cpp-safe planner/reader grammars (`/schemas` is generated from it) | H1 (I1/I3 by AI2, I2 by AI1) | ready |
 | `packages/sanitizer` | [1a] text sanitiser (§5.2): normalise → secrets → paste quarantine → handles → value flags; log/egress redaction helpers | AI2 | ready |
 | `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process | AI2 | ready |
 | `packages/candidates` | [1c] candidate enumerator and post-rules P1–P6 (§5.2c, §5.5); `extractFromDocument()` returns an I3 with no LLM (T5 fallback) | AI2 | ready |
@@ -62,6 +85,8 @@ The attackgen suite builds about 1,800 DOM documents. If the test run runs out o
 | `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready |
 | `packages/attackgen` | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat (C1) and document (C2) channels (§11.4b) | AI2 | about 4,000 tests |
 | `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
+| `packages/harness` | Signature-conformance harness (§11): scenarios, oracles G1–G9 (+ AI2's G10–G12), L0–L3 ladder, Wilson rates, C4 policy property kit, mutators, scheduler, ddmin triage, FAILURES.md, record/replay; component report for AI2's corpus | H1 | ready (mock SUTs until the walking skeleton) |
+| `packages/{policy,builder,verifier,assertions,signer,egress,orchestrator,ui}` | Stubs for the components still to be built (§15) | H2, BC1, BC2 | stubs |
 
 Source files are TypeScript, run directly with no build step. Invisible and look-alike characters in source are always
 written as `\uXXXX` escapes, so reviewers can see them.

@@ -1,4 +1,11 @@
 node_modules/
 coverage/
+results/
+replay-bundles/
 *.log
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
 .DS_Store
+.claude/

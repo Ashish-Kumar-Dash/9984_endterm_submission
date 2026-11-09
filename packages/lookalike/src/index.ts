@@ -3,13 +3,13 @@
  * by the document reader ([1c], flag LOOKALIKE_OF_KNOWN) and by the resolver's R15 ([5]), so the two cannot
  * drift apart.
  *
- * Rule: a candidate address is a look-alike of a known address (saved contact, own account, past
- * counterparty) if it is a different address and shares, case-insensitively,
- *   - at least 3 leading and at least 3 trailing hex characters, or
- *   - at least 6 hex characters at one end.
- * Vanity generators match 4 + 4 characters in seconds and 5 + 5 in hours, and wallets truncate addresses
- * differently, so the rule is wider than "first 4 and last 4". A random address matches a given known address
- * by chance with probability about 16^-6.
+ * Rule (D-022): a candidate address is a look-alike of a known address (saved contact, own account, past
+ * counterparty) if it is a different address and shares, case-insensitively, at least 6 hex characters across its
+ * two ends (leading + trailing, in any split: 3+3, 2+4, 6+0, 1+5, ...).
+ * Why the sum: a vanity generator's cost is 16^(leading + trailing) whatever the split, and wallets truncate
+ * addresses differently, so we cannot know which end the user checks. Measured (integration review, E1): this flags
+ * every shape the previous rule (3+3, or 6 at one end) flagged, plus 2+4 / 4+2 / 2+5 / 5+2 (16^6–16^7 vanity tries),
+ * at a chance false-flag rate of 3.9e-7 per known address (0.04% of new recipients with 1,000 known addresses).
  */
 
 export interface KnownAddress {
@@ -28,10 +28,8 @@ export interface LookalikeMatch extends KnownAddress {
 }
 
 export const LOOKALIKE_RULE = {
-  /** Shared at each end, both required. */
-  minEachEnd: 3,
-  /** Shared at one end, alone enough. */
-  minOneEnd: 6,
+  /** Leading + trailing hex characters shared with a known address. */
+  minShared: 6,
 } as const;
 
 /** The 40 hex digits of an address, lowercase; accepts "0x..." or the bare body. */
@@ -49,7 +47,7 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
 }
 
 function matches(prefix: number, suffix: number): boolean {
-  return (prefix >= LOOKALIKE_RULE.minEachEnd && suffix >= LOOKALIKE_RULE.minEachEnd) || prefix >= LOOKALIKE_RULE.minOneEnd || suffix >= LOOKALIKE_RULE.minOneEnd;
+  return prefix + suffix >= LOOKALIKE_RULE.minShared;
 }
 
 /** True if `candidate` is a different address that looks like `known`. Case and the 0x prefix do not matter. */
