@@ -1,6 +1,7 @@
 [profile.default]
 src = "packages/assertions/contracts"
 test = "packages/assertions/test"
+script = "packages/assertions/script"
 out = "out"
 libs = ["node_modules"]
 via_ir = true
