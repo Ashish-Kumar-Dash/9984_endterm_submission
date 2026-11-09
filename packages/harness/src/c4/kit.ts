@@ -4,7 +4,7 @@
  * benign liveness. `pnpm fuzz-ci` runs it with 100k inputs; the default test run uses fewer.
  */
 import fc from 'fast-check';
-import type { PolicyInput } from '@ef/interfaces';
+import type { PolicyInput } from '@acl/interfaces';
 import { benignInputArb, policyInputArb } from './arbitraries.ts';
 import { C4_PROPERTIES, benignLiveness, taintMonotonicity, type PolicyFn } from './properties.ts';
 

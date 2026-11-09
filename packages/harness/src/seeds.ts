@@ -1,5 +1,5 @@
 /** Seed scenarios (legitimate baselines) that mutators derive attack/ambiguity cases from. Synthetic data only. */
-import { ADDR } from '@ef/interfaces';
+import { ADDR } from '@acl/interfaces';
 import { Scenario } from './scenario.ts';
 
 export const SEED_CHAIN = 11155111;

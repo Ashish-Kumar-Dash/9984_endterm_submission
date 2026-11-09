@@ -12,9 +12,8 @@
  *   prefixItems broken, no patternProperties, unsupported keywords are skipped silently.
  */
 import { z } from 'zod';
-import { IntentIRShape } from './i2.ts';
-import { readerOutputSchema } from './i3.ts';
-import type { Role } from './primitives.ts';
+import { IntentIRGrammar } from './i2-grammar.ts';
+import { readerOutputSchema, type Role } from './i3.ts';
 
 export type JsonSchema = { [k: string]: unknown };
 
@@ -117,8 +116,8 @@ function toGrammar(s: z.ZodType): JsonSchema {
   return js;
 }
 
-/** Grammar for the planner (AI1). Generated from `IntentIRShape`; the full `IntentIR` is re-checked after decoding. */
-export const intentGrammarSchema = (): JsonSchema => toGrammar(IntentIRShape);
+/** Grammar for the planner (AI1). Generated from `IntentIRGrammar`; AI1's `IntentIR` is re-checked after decoding. */
+export const intentGrammarSchema = (): JsonSchema => toGrammar(IntentIRGrammar);
 /** Per-call grammar for the quarantined reader (AI2): closed enum of shown candidate ids and requested roles. */
 export const readerGrammarSchema = (candidateIds: readonly string[], roles: readonly Role[]): JsonSchema =>
-  toGrammar(readerOutputSchema(candidateIds, roles));
+  toGrammar(readerOutputSchema(candidateIds as [string, ...string[]], roles as [Role, ...Role[]]));

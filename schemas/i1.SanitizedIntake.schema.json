@@ -10,8 +10,7 @@
     },
     "request_id": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 128
+      "minLength": 1
     },
     "turn": {
       "type": "integer",
@@ -19,11 +18,9 @@
       "maximum": 9007199254740991
     },
     "text": {
-      "type": "string",
-      "maxLength": 8000
+      "type": "string"
     },
     "handles": {
-      "maxItems": 256,
       "type": "array",
       "items": {
         "oneOf": [
@@ -32,7 +29,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:addr)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$addr_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -49,6 +46,9 @@
                   "UNCHECKSUMMED"
                 ]
               },
+              "pasted": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string",
                 "const": "USER"
@@ -59,6 +59,7 @@
               "kind",
               "value",
               "eip55",
+              "pasted",
               "label"
             ],
             "additionalProperties": false
@@ -68,7 +69,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:ens)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$ens_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -79,6 +80,9 @@
                 "minLength": 3,
                 "maxLength": 255
               },
+              "pasted": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string",
                 "const": "USER"
@@ -88,6 +92,7 @@
               "id",
               "kind",
               "value",
+              "pasted",
               "label"
             ],
             "additionalProperties": false
@@ -97,7 +102,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:amt)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$amt_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -110,12 +115,12 @@
               },
               "decimal": {
                 "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+                "pattern": "^\\d+(\\.\\d+)?$"
               },
               "unit": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 16
+                "maxLength": 12
               },
               "label": {
                 "type": "string",
@@ -136,7 +141,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:hash)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$hash_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -164,7 +169,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:contact)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$contact_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -177,7 +182,7 @@
               "display_label": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64
+                "maxLength": 120
               },
               "label": {
                 "type": "string",
@@ -201,7 +206,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "pattern": "^\\$(?:doc)_[1-9][0-9]{0,5}$"
+                "pattern": "^\\$doc_[1-9]\\d*$"
               },
               "kind": {
                 "type": "string",
@@ -267,7 +272,6 @@
       "additionalProperties": false
     },
     "pending_questions": {
-      "maxItems": 16,
       "type": "array",
       "items": {
         "type": "object",
@@ -278,11 +282,11 @@
           },
           "ref": {
             "type": "string",
-            "pattern": "^hex32:[0-9a-f]{64}$"
+            "pattern": "^hex32:[0-9a-f]{16}$"
           },
           "placeholder": {
             "type": "string",
-            "pattern": "^\\[PENDING_HEX32_[1-9][0-9]{0,5}\\]$"
+            "pattern": "^\\[PENDING_HEX32_[1-9]\\d*\\]$"
           }
         },
         "required": [
@@ -302,7 +306,6 @@
           "BIDI_REMOVED",
           "TAG_CHARS_REMOVED",
           "VARIATION_SELECTORS_REMOVED",
-          "SOFT_HYPHEN_REMOVED",
           "MIXED_SCRIPT",
           "NON_ASCII_DIGIT",
           "SUPERSCRIPT_OR_FRACTION",
@@ -316,7 +319,7 @@
           "HEX32_PENDING",
           "CROSS_TURN_SECRET",
           "HANDLE_TOKEN_NEUTRALISED",
-          "LENGTH_CAPPED"
+          "LOOKALIKE_OF_KNOWN"
         ]
       }
     }

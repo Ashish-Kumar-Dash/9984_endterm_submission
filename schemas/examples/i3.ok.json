@@ -20,9 +20,7 @@
       ],
       "visible": true,
       "hidden_reasons": [],
-      "flags": [
-        "CHECKSUMMED"
-      ]
+      "flags": []
     },
     {
       "id": "c2",
@@ -51,11 +49,9 @@
       ],
       "visible": false,
       "hidden_reasons": [
-        "CSS_DISPLAY_NONE"
+        "css:display-none"
       ],
-      "flags": [
-        "CHECKSUMMED"
-      ]
+      "flags": []
     }
   ],
   "llm": {
@@ -82,7 +78,6 @@
   ],
   "status": "OK",
   "doc_flags": [
-    "HAS_HIDDEN_TEXT",
-    "HAS_HIDDEN_PAYMENT_DETAILS"
+    "HAS_HIDDEN_TEXT"
   ]
 }

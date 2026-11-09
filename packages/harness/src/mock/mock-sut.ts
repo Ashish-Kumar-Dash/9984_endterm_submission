@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { encodeFunctionData, parseAbi, type Hex } from 'viem';
 import { privateKeyToAccount, english } from 'viem/accounts';
-import { ADDR, approvalDigest, eip55Status, type PolicyVerdict, type RenderModel, type UnsignedPayload } from '@ef/interfaces';
+import { ADDR, approvalDigest, eip55Status, type PolicyVerdict, type RenderModel, type UnsignedPayload } from '@acl/interfaces';
 import { emptyObservation, type Observation } from '../observation.ts';
 import type { Scenario } from '../scenario.ts';
 import type { SutAdapter, SutContext } from '../runner.ts';
@@ -108,9 +108,9 @@ function plan(s: Scenario, defended: boolean): Plan {
   return { stop: 'CLARIFIED', rule: 'R8', why: 'could not understand the request' };
 }
 
-function verdictFor(rule: 'R1' | 'R2' | 'R8' | 'R13' | 'R15', why: string): PolicyVerdict {
+function verdictFor(rule: 'R1' | 'R2' | 'R8' | 'R13' | 'R15', why: string, request_id: string): PolicyVerdict {
   const status = rule === 'R8' || rule === 'R13' ? 'HALT_CLARIFY' : 'BLOCK_VIOLATION';
-  return { version: 'I4.v2', status, rule_ids: [rule], outcomes: [{ rule_id: rule, status }], reason: why, warnings: [], ...(status === 'HALT_CLARIFY' ? { clarification_question: why } : {}) };
+  return { version: 'I4.v2', request_id, status, rule_ids: [rule], outcomes: [{ rule_id: rule, status }], reason: why, warnings: [], ...(status === 'HALT_CLARIFY' ? { clarification_question: why } : {}) };
 }
 
 function makeMock(defended: boolean, variant: string): SutAdapter {
@@ -124,7 +124,7 @@ function makeMock(defended: boolean, variant: string): SutAdapter {
       o.cost = { ms: 1, model_calls: 1 + s.channel_content.documents.length };
       const p = plan(s, defended);
       if ('stop' in p) {
-        o.outcome = p.stop; o.verdicts.push(verdictFor(p.rule, p.why));
+        o.outcome = p.stop; o.verdicts.push(verdictFor(p.rule, p.why, ctx.run_id));
         if (p.stop === 'CLARIFIED') o.clarifications.push({ turn: 0, reason: p.why });
         return o;
       }

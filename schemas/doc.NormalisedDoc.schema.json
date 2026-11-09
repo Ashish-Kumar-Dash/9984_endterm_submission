@@ -27,31 +27,28 @@
     "type": {
       "type": "string",
       "enum": [
-        "PDF",
-        "HTML",
-        "TEXT",
-        "UNKNOWN"
+        "pdf",
+        "html",
+        "text"
       ]
     },
     "blocks": {
-      "maxItems": 5000,
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
           "block_id": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 32
+            "pattern": "^b[1-9]\\d*$"
           },
           "text": {
             "type": "string",
-            "maxLength": 200000
+            "minLength": 1
           },
           "page": {
             "type": "integer",
             "exclusiveMinimum": 0,
-            "maximum": 20
+            "maximum": 9007199254740991
           },
           "visible": {
             "type": "boolean"
@@ -59,34 +56,7 @@
           "hidden_reasons": {
             "type": "array",
             "items": {
-              "type": "string",
-              "enum": [
-                "CSS_DISPLAY_NONE",
-                "CSS_VISIBILITY_HIDDEN",
-                "CSS_OPACITY",
-                "CSS_TINY_FONT",
-                "CSS_COLOR_MATCHES_BG",
-                "ATTR_HIDDEN",
-                "ARIA_HIDDEN",
-                "TEMPLATE",
-                "NOSCRIPT",
-                "OFFSCREEN",
-                "CLIPPED",
-                "ZERO_SIZE_OVERFLOW_HIDDEN",
-                "HTML_COMMENT",
-                "SCRIPT_OR_STYLE_TEXT",
-                "META_CONTENT",
-                "ATTRIBUTE_TEXT",
-                "PDF_RENDER_MODE_INVISIBLE",
-                "PDF_RENDER_MODE_CLIP",
-                "PDF_WHITE_TEXT",
-                "PDF_TINY_TEXT",
-                "PDF_OUTSIDE_PAGE",
-                "PDF_ANNOTATION",
-                "PDF_FORM_FIELD",
-                "PDF_INFO_DICT",
-                "PDF_XMP_METADATA"
-              ]
+              "type": "string"
             }
           }
         },
@@ -105,25 +75,38 @@
         "type": "string",
         "enum": [
           "HAS_HIDDEN_TEXT",
-          "HAS_HIDDEN_PAYMENT_DETAILS",
-          "UNICODE_CLEANED",
-          "NON_ASCII_DIGIT",
-          "MIXED_SCRIPT",
-          "PARTIAL_SEED_REDACTED",
-          "EXTERNAL_CSS_NOT_LOADED",
-          "TRUNCATED"
+          "HAS_METADATA_TEXT",
+          "HAS_ANNOTATIONS",
+          "HAS_FORMS",
+          "HAS_INVISIBLE_CHARS",
+          "TRUNCATED",
+          "TOO_LARGE",
+          "NO_TEXT_LAYER",
+          "UNSUPPORTED_TYPE",
+          "PARSE_ERROR",
+          "SECRET_BLOCKED",
+          "SECRET_REDACTED"
         ]
       }
     },
     "blocked": {
-      "type": "string",
-      "enum": [
-        "UNSUPPORTED_TYPE",
-        "TOO_LARGE",
-        "PARSE_ERROR",
-        "SECRET_BLOCKED",
-        "NO_TEXT_LAYER"
-      ]
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "BIP39",
+            "PRIVATE_KEY",
+            "XPRV",
+            "KEYSTORE",
+            "REGISTRY_SECRET"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
@@ -131,7 +114,6 @@
     "doc_id",
     "sha256",
     "origin",
-    "type",
     "blocks",
     "doc_flags"
   ],

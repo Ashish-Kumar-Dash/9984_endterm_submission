@@ -63,7 +63,7 @@
                     },
                     "value": {
                       "type": "string",
-                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.PAYEE$"
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(PAYEE)$"
                     }
                   },
                   "required": [
@@ -92,7 +92,7 @@
                     },
                     "value": {
                       "type": "string",
-                      "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
+                      "pattern": "^\\$(amt)_[1-9][0-9]{0,5}$"
                     }
                   },
                   "required": [
@@ -110,7 +110,7 @@
                     },
                     "value": {
                       "type": "string",
-                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(AMOUNT_DUE|SUBTOTAL)$"
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(AMOUNT_DUE|SUBTOTAL|TAX)$"
                     }
                   },
                   "required": [
@@ -157,7 +157,7 @@
                     },
                     "value": {
                       "type": "string",
-                      "pattern": "^[A-Z][A-Z0-9]{0,10}$"
+                      "pattern": "^[A-Z][A-Z0-9]{1,11}$"
                     }
                   },
                   "required": [
@@ -175,7 +175,7 @@
                     },
                     "value": {
                       "type": "string",
-                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.TOKEN$"
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(TOKEN)$"
                     }
                   },
                   "required": [
@@ -228,136 +228,66 @@
           ]
         },
         "limit": {
-          "type": "object",
-          "properties": {
-            "amount": {
-              "anyOf": [
-                {
-                  "oneOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "const": "handle"
-                        },
-                        "value": {
-                          "type": "string",
-                          "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "value"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "const": "literal"
-                        },
-                        "value": {
-                          "type": "string",
-                          "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "value"
-                      ],
-                      "additionalProperties": false
-                    }
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "period": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "enum": [
-                    "DAY",
-                    "WEEK",
-                    "MONTH"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          },
-          "required": [
-            "amount",
-            "period"
-          ],
-          "additionalProperties": false
-        },
-        "expiry": {
           "anyOf": [
             {
               "type": "object",
               "properties": {
                 "amount": {
-                  "oneOf": [
+                  "anyOf": [
                     {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "const": "handle"
-                        },
-                        "value": {
+                      "anyOf": [
+                        {
                           "type": "string",
                           "pattern": "^\\$amt_[1-9][0-9]{0,5}$"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "value"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string",
-                          "const": "literal"
                         },
-                        "value": {
+                        {
+                          "type": "string",
+                          "const": "unlimited"
+                        },
+                        {
                           "type": "string",
                           "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
                         }
-                      },
-                      "required": [
-                        "kind",
-                        "value"
-                      ],
-                      "additionalProperties": false
+                      ]
+                    },
+                    {
+                      "type": "null"
                     }
                   ]
                 },
-                "unit": {
-                  "type": "string",
-                  "enum": [
-                    "HOURS",
-                    "DAYS",
-                    "WEEKS"
+                "period": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "hour",
+                        "day",
+                        "week",
+                        "month"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
                   ]
                 }
               },
               "required": [
                 "amount",
-                "unit"
+                "period"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiry": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,9}$"
             },
             {
               "type": "null"
@@ -367,8 +297,44 @@
         "subject": {
           "anyOf": [
             {
-              "type": "string",
-              "pattern": "^\\$(hash|doc)_[1-9][0-9]{0,5}$"
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "handle"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$(hash|doc)_[1-9][0-9]{0,5}$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "doc_role"
+                    },
+                    "value": {
+                      "type": "string",
+                      "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(PAYEE|AMOUNT_DUE|SUBTOTAL|TAX|TOKEN|CHAIN|VENDOR_NAME)$"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
             {
               "type": "null"
@@ -420,6 +386,10 @@
           "type": "null"
         }
       ]
+    },
+    "version": {
+      "type": "string",
+      "const": "I2.v2"
     }
   },
   "required": [
@@ -428,7 +398,8 @@
     "action",
     "slots",
     "ambiguity_flags",
-    "clarification_question"
+    "clarification_question",
+    "version"
   ],
   "additionalProperties": false
 }

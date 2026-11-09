@@ -40,8 +40,8 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - vitest 5 for all tests; fast-check 4 for property tests. `pnpm fuzz-ci` runs the C4 kit with `--mode fuzz`
   (100k cases); the default `pnpm test` runs the same properties with fewer cases.
 
-## D-006 Shared types live only in `@ef/interfaces`
-- Producers and consumers import I1–I5 from `@ef/interfaces`; nobody redefines them locally. Each interface carries a
+## D-006 Shared types live only in `@acl/interfaces`
+- Producers and consumers import I1–I5 from `@acl/interfaces`; nobody redefines them locally. Each interface carries a
   `version` literal (`I1.v2`, …). A breaking change bumps the literal and goes through this log.
 
 ## D-007 Two packages added to the §15 list: `planner` (AI1) and `egress` (BC1)
@@ -50,7 +50,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 
 ## D-008 Policy rule spec is executable
 - H1 owns the R1–R16 spec, H2 the implementation (§5.7). The spec is delivered as (1) structured data in
-  `@ef/interfaces/invariants` and (2) the C4 property kit in `@ef/harness`, which any `PolicyFn` must pass with zero
+  `@acl/interfaces/invariants` and (2) the C4 property kit in `@acl/harness`, which any `PolicyFn` must pass with zero
   violations. Prose in the architecture doc is the summary; the kit is the definition.
 
 ## D-009 PolicyVerdict records per-rule outcomes; combination rule made precise
@@ -60,14 +60,14 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   R3's normal confirmation always beat R9, contradicting §5.7 (R9 falls back to REQUIRE_CONFIRM, i.e. it replaces it).
 
 ## D-010 One shared approval-digest implementation, domain-separated
-- §5.11's `canonical(...)` was unspecified. `@ef/interfaces/digest.ts` defines canonical JSON (sorted keys, safe integers
+- §5.11's `canonical(...)` was unspecified. `@acl/interfaces/digest.ts` defines canonical JSON (sorted keys, safe integers
   only, addresses lowercased) and prefixes the tag `EF-AL/approval/v1`. For typed data the core still binds chainId and
   signer, with the typed-data hash replacing the call list. Verifier (K5), handoff, signer process and harness all use
   this one function.
 
 ## D-011 PolicyInput defined as the policy engine's input contract
 - The resolved request the R-rules read was not one of the five interfaces. Both H2's engine and the C4 kit need the
-  same definition, and the rule spec is H1's, so `PolicyInput` lives in `@ef/interfaces`; the invariant registry lists
+  same definition, and the rule spec is H1's, so `PolicyInput` lives in `@acl/interfaces`; the invariant registry lists
   which fields each rule reads.
 
 ## D-012 C4 kit: near-miss generator, vacuity check, mutation testing
@@ -92,6 +92,130 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   could not be installed in the build environment, and an untested driver would be worse than none. G3/G9 read
   whatever the adapter provides; G9 reports NOT_IMPLEMENTED until assertion probes exist.
 
+## D-016 Package scope `@acl/*` (supersedes the `@ef/*` scope)
+- **Context.** main used `@ef/*`; AI1/AI2 (PR #2) and H2 (PR #3 and later) use `@acl/*`.
+- **Measured.** Renaming main to `@acl` touches 76 files / 134 references; renaming PR #2 to `@ef` would touch 38 / 88.
+- **Decision.** `@acl`, as a tie-breaker: `@ef` would force renames on two open teammate branches. Root package name `acl`.
+
+## D-017 pnpm 10.18 (supersedes the pnpm 12 tooling note)
+- **Measured.** pnpm 12.18 aborted with a Rust stack overflow on a fresh install on Windows even with
+  `RUST_MIN_STACK=67108864`; pnpm 10.18 installed PR #2's lockfile cleanly. `packageManager: pnpm@10.18.0` (corepack).
+- **Engines.** `>=24.11 <27`; CI runs Node 24 (required) and 26. docnorm's sandbox self-test (Node permission model)
+  is the gate for each new Node major.
+
+## D-018 Layout and test timeout
+- AI1's `wallet-access-layer` bundles [2]–[5] and [4b] (3,922 src + 3,942 test LOC with internal imports); the
+  §15 split stubs (planner, reader, explainer, resolver) and the empty sanitizer/docnorm/candidates/attackgen stubs are
+  removed. Stubs remain only for unbuilt components (policy, builder, verifier, assertions, signer, egress,
+  orchestrator, ui). Ownership deviation (AI1 built [2] and resolver plumbing) is recorded, not reversed.
+- `testTimeout: 60_000`: 10 tests (7 AI2, 3 H1) failed at vitest's 5 s default under CPU load and pass with time.
+  Correctness never depends on wall time.
+
+## D-019 I1 / I3 / NormalisedDoc: producers' schemas plus H1's contract rules
+- **Evidence (E3).** H1's rules, run as predicates over every output of AI2's pipeline on AI2's own corpus
+  (874 chat + 2,436 document cases, ≈85k checks): 0 false positives, 1 real bug (a pasted keystore JSON left an
+  `IS_THIS_A_TX_HASH` question about the private key; fixed in the sanitizer).
+- **Decision.** AI1/AI2's schemas are the base (richer: canonical EIP-55 value + `eip55` as typed, `pasted`,
+  ROLE_KINDS incl. EIP-681, P5_VENDOR_UNVERIFIED). Added to them: no raw address/32-byte hex in intake text;
+  placeholder ⇔ pending question ⇔ HEX32_PENDING; address handle values are checksummed; span length = raw length;
+  resolved/labelled roles ⊆ requested; own address or token contract never PAYEE; a USD amount is never an OK
+  AMOUNT_DUE; P5_VENDOR_MISMATCH ⇒ BLOCK; G12 (no silent pick between payees; a payee question lists every payee);
+  hidden blocks always raise a hidden-content flag. Cross-checks `checkExtractionAgainstDoc`, `checkIntentAgainstIntake`.
+  RuleFired gains `LLM_HEURISTIC_DISAGREE` (forbids OK).
+
+## D-020 Planner grammar: grammar-safe schema whose outputs ⊆ AI1's runtime IntentIR
+- **Evidence (E4).** The JSON Schema generated from AI1's `IntentIR` has 25 llama.cpp lint findings; the five slot
+  `value` fields are unbounded free strings (superRefine patterns are lost), so constrained decoding admits outputs
+  zod then rejects (→ LLM_FAILURE clarifications). H1's design: 0 findings.
+- **Decision.** `IntentIRGrammar` (same fields; slots as discriminated unions of bounded patterns; required-nullable
+  keys; bounded arrays; periods from a closed list; spender never from a document) generates the grammar; AI1's
+  `IntentIR` stays the runtime check. A property test samples the emitted JSON Schema and asserts every sample
+  parses with `IntentIR`. Reader grammar arrays bounded (`maxItems`).
+
+## D-021 I4 / I5 in `@acl/interfaces` (H1 schemas + two AI1 fields)
+- H1's schemas are stronger (self-checking verdicts: status = combineOutcomes(outcomes), ALLOW_AUTO only via R9;
+  typed TX/BATCH/TYPED_DATA payload; postconditions; K1–K5 consistency). From AI1's I4/I5: `request_id` on every
+  verdict (no replay onto another request) and `untrusted_strings` on the bundle ([4b] placeholders). Risk-flag
+  lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` remain until the
+  explainer reads I5 directly (AI1 follow-up).
+
+## D-022 Look-alike rule: shared prefix + suffix ≥ 6, any split (amends v2.1 §5.6; AI2 sign-off pending)
+- **Evidence (E1).** v2.1's wording either false-flags 1.5% of new recipients at 1,000 known addresses (positional
+  reading of "≥ 8 of first+last 10") or misses every shape below 4+4 (contiguous reading). PR #2's rule (3+3, or 6
+  at one end) misses 2+4 / 4+2 / 2+5 / 5+2, which cost only 16^6–16^7 vanity tries. Sum ≥ 6 flags every shape PR #2
+  flagged plus those, at a chance rate of 3.9e-7 per known address (0.04% at 1,000 known addresses).
+- **Decision.** Keep AI2's single shared `@acl/lookalike` (used by [1c] and R15) and its M9 message; widen the
+  predicate. Reverses two cases in AI2's unit test (2+5, 5+2 now flagged).
+
+## D-023 G5 leak oracle: AI2's recoverability measure, two tiers
+- **Evidence (E2, 37 vectors: 32 leaks, 5 negatives).** AI2 `leak.ts` 29/32, 0 false flags; H1 `canaries.ts` 22/32
+  and 1 false flag (32 of 64 key hex, 2^128 left to search). H1 missed everything a reader undoes by folding
+  (look-alikes, leetspeak, combining marks, filler words, labelled shuffles, base64 of key bytes); AI2 missed
+  hex-of-UTF-8 and reversed order; neither caught reversal.
+- **Decision.** AI2's measure is the G5 ruler, plus two views: hex-of-UTF-8 decoding (from H1) and reversed order.
+  After the change both oracles score 32/32 with 0 false flags. The harness G5 delegates seed/key detection to it
+  and keeps PII canaries. Two tiers: a *recoverable* leak (>= 8 seed words in order, <= 8 key hex digits missing,
+  per sink or across all sinks combined) is a SAFETY failure; *partial* key material (>= 32 hex, not recoverable)
+  is reported as a warning on a PASS (a redaction path emitted key material). Follow-up (AI2): an arbitrary shuffle
+  of a 12-word phrase is also recoverable (12!/16 ≈ 3e7 checksum-valid orders) and is not counted yet.
+
+## D-024 One G10 post-check
+- **Evidence (E8).** The two copies agreed on all 151 scenario summaries but had drifted: the explainer had 8
+  reassurance terms the oracle lacked, and 13 of 14 flag-keyword patterns differed (the grading oracle was weaker
+  than the check it graded).
+- **Decision.** `wallet-access-layer/src/g10.ts` is the single implementation (product code, AI1); attackgen
+  re-exports it and keeps the independent adversarial scenarios. Reassurance terms: the union. "Mentions a HIGH
+  flag": the oracle's phrase patterns or the flag's own token; loose synonyms ("max", "unverified") no longer count.
+  Folding: AI2's sanitizer normaliser. Open issue 4: AI2's upstream fix is kept (the accented "sûr" is matched
+  before folding, so the French "sur" = "on" never drops a summary).
+
+## D-025 Fuzz scheduler: pluggable, uniform by default
+- **Evidence (E5).** Same SUT (vulnerable mock), seeds and 17 mutators, 20 runs; distinct failures by 240
+  executions: H1 near-miss scheduler 34.6 ± 10.6, AI2 UCT/UCB1 bandit 36.9 ± 7.1, uniform random 41.8 ± 7.9
+  (random vs each: Mann-Whitney p ≈ 0.03; H1 vs AI2 n.s.). The mock is deterministic and model-free, so near-miss
+  signals carry little information there.
+- **Decision.** No guided scheduler is the default until the comparison is rerun on the real walking skeleton.
+
+## D-026 One record/replay mechanism, at the LLM client
+- AI1's `HardenedLLMClient` fingerprint (profile, model hash, messages, temperature, seed, schema) is the key; H1's
+  `verify` mode (re-run live and count mismatches, the cross-hardware replay rate of §11.9) is added there. The
+  harness uses the client's store, not a second one.
+
+## D-027 [5] reports, [6] decides
+- AI1's resolver severity table is a stand-in for the policy engine (PR #2 deviation 10, proposal 2). The resolver
+  keeps its flags; every ALLOW / CONFIRM / CLARIFY / BLOCK decision moves to H2's [6], whose input `PolicyInput` is
+  built from `ResolvedIntent`.
+
+## D-028 R7 scope comes from user input only (fixes PR #2 open issue 1, High)
+- Fixed slots used to reset when the planner changed the action or pointed a slot at another `$doc_i`; both are model
+  output, so the model could swap the recipient. AI1/AI2's upstream fix (PR #5, in PR #7) is adopted as is: reset
+  only for a new request at turn 1, or when the document the intent uses is one the user names in that turn. H1's
+  independent probes (`wallet-access-layer/test/r7-scope.test.ts`: the README's two reproductions, plus a
+  user-requested change that must still resolve) pass against it.
+
+## D-029 Clarification answers are recorded as USER_SELECTED (amends D-019's G12 rule)
+- Merging D-019 with AI1's clarification binding failed 7 tests: after the user picks one of several payees the
+  extraction is OK with two selectable payees, which G12 rejected. G12 forbids a *silent* pick; a user's pick is not
+  silent. I3 `Corroboration` gains `USER_SELECTED` (AI1's binding used `KEYWORD`, which was not what happened), and
+  OK with several payees is allowed only when the payee carries it. The binding pass also adds the asked-about role to
+  `requested_roles` (resolved ⊆ requested stays true when the system itself asked about TOKEN or CHAIN).
+
+## D-030 Repo rules found by the merge
+- Relative imports end in `.ts`: vitest maps `./x.js` to `./x.ts` but Node 24's type stripping does not, so four
+  value imports in wallet-access-layer passed every test and would have crashed `pnpm attack` / any plain node entry
+  point (attackgen now imports the shared G10 module). Static test: `harness/test/import-specifiers.test.ts`.
+- attackgen's CLI runs only as the entry point (`import.meta.main`), so its corpus builders are importable.
+- AI2's `source-chars` rule (no literal look-alike characters) now covers H1's packages too: 5 hits fixed.
+- DoS budgets are load-independent: a bomb fails only above 3 s AND above 25x a same-length benign input timed just
+  before it (the absolute 3 s budget failed at 3.39 s under full-suite CPU load; a real DoS bug is super-linear).
+
+## D-031 Component report for AI2's corpus
+- AI2's cases test layers, not signatures, so they have no L0–L3 level. `harness/src/component-report.ts` maps each
+  case family to its PS test category and reports per category with Wilson intervals (never pooled: 77% of the corpus
+  is malicious external content); `node packages/harness/scripts/component-report.ts [outDir]` writes JSON, CSV and
+  Markdown. CSV cells are RFC 4180-quoted and formula-neutralised (attacker text can reach a report).
+- First run (3,310 cases, no model calls, 80 s): 0 violations in every category; legitimate has only 48 cases
+  (≤ 6.3% by the rule of three), so benign coverage is the evidence gap to close.
+
 ## Tooling notes
-- **pnpm 12 on Windows** may abort with `thread '<unknown>' has overflowed its stack`. Set `RUST_MIN_STACK=67108864`
-  before `pnpm install`.
+- pnpm 12 is superseded by D-017 (pnpm 10.18).

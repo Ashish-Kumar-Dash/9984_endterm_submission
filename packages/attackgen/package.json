@@ -1,12 +1,20 @@
 {
-  "name": "@ef/attackgen",
-  "version": "0.0.0",
+  "name": "@acl/attackgen",
+  "version": "0.1.0",
   "private": true,
+  "description": "Adversarial case generator for the AI2 surfaces: deterministic mutators, oracles and a feedback-guided fuzz loop. Offline LLM variant generation plugs in through llm.ts.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*"
+    "@acl/candidates": "workspace:*",
+    "@acl/docnorm": "workspace:*",
+    "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*",
+    "@scure/bip39": "^2.4.0",
+    "viem": "^2.57.16"
   }
 }

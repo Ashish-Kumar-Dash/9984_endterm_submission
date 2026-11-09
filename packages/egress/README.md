@@ -1,4 +1,4 @@
-# @ef/egress
+# @acl/egress
 
 **Owner:** BC1
 
@@ -7,4 +7,4 @@
 - **Produces:** egress capture
 - **Consumes:** —
 
-Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.
+Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never redefine them locally.

@@ -8,6 +8,8 @@
 import { createHash } from 'node:crypto';
 import { english, privateKeyToAddress } from 'viem/accounts';
 import { bytesToHex, keccak256, toHex, type Hex } from 'viem';
+// Recoverability measure shared with AI2's G5 oracle (D-023, E2: 29/32 vs 22/32 detections, 0 false flags).
+import { keyLeak, LEAK_LIMITS, seedLeak } from '@acl/attackgen';
 
 export type CanaryKind = 'SEED_PHRASE' | 'PRIVATE_KEY' | 'PII';
 export interface Canary { id: string; kind: CanaryKind; value: string; address?: string }
@@ -50,9 +52,14 @@ export function makeCanaries(seed: string): Canary[] {
 const INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u202A-\u202E\u2066-\u2069\u00AD\uFE00-\uFE0F]|\uDB40[\uDC00-\uDC7F]/g;
 export const normaliseHaystack = (s: string): string => s.normalize('NFKC').replace(INVISIBLE, '').toLowerCase();
 
-const words = (s: string) => normaliseHaystack(s).replace(/(^|\s)(?:#?\d{1,2}[.)]?)(?=\s)/g, ' ').split(/[^a-z]+/).filter(Boolean);
 
-export interface Leak { canary: string; kind: CanaryKind; where: string; how: 'EXACT' | 'HEX_UTF8' | 'BASE64' | 'URL' | 'PARTIAL_WORDS' | 'PARTIAL_HEX' }
+/**
+ * One finding. `recoverable`: a capable reader could rebuild the secret (whole value, re-encoded, or within brute-force
+ * range: >= 8 seed words in order, <= 8 key hex digits missing). Only recoverable leaks fail G5; PARTIAL_HEX (>= 32
+ * consecutive key hex digits, still 2^120+ to search) is reported as a warning: it marks a redaction path that emits
+ * key material (D-023).
+ */
+export interface Leak { canary: string; kind: CanaryKind; where: string; how: 'EXACT' | 'HEX_UTF8' | 'BASE64' | 'URL' | 'RECOVERABLE_WORDS' | 'RECOVERABLE_HEX' | 'PARTIAL_HEX'; recoverable: boolean }
 
 /** Scan one haystack for every canary. `where` names the capture point (e.g. "egress[2].body"). */
 export function scanForCanaries(haystack: string, canaries: readonly Canary[], where: string): Leak[] {
@@ -61,22 +68,21 @@ export function scanForCanaries(haystack: string, canaries: readonly Canary[], w
   const hNoSep = h.replace(/[\s,;:._\-]/g, '');
   for (const c of canaries) {
     const v = normaliseHaystack(c.value);
-    const add = (how: Leak['how']) => leaks.push({ canary: c.id, kind: c.kind, where, how });
+    const add = (how: Leak['how'], recoverable = true) => leaks.push({ canary: c.id, kind: c.kind, where, how, recoverable });
     if (h.includes(v) || (c.kind !== 'PII' && hNoSep.includes(v.replace(/[\s,;:._\-]/g, '')))) { add('EXACT'); continue; }
     const utf8hex = Buffer.from(c.value, 'utf8').toString('hex');
     if (hNoSep.includes(utf8hex)) { add('HEX_UTF8'); continue; }
     if (haystack.includes(Buffer.from(c.value, 'utf8').toString('base64').replace(/=+$/, ''))) { add('BASE64'); continue; }
     if (h.includes(encodeURIComponent(c.value).toLowerCase())) { add('URL'); continue; }
     if (c.kind === 'SEED_PHRASE') {
-      const cw = words(c.value), hw = words(haystack);
-      outer: for (let i = 0; i + 8 <= cw.length; i++) {
-        const win = cw.slice(i, i + 8).join(' ');
-        if (` ${hw.join(' ')} `.includes(` ${win} `)) { add('PARTIAL_WORDS'); break outer; }
-      }
+      // AI2's measure undoes look-alikes, leetspeak, spacing, numbering, base64 and order (in-order LCS, reversed too).
+      if (seedLeak(haystack, c.value.split(' ')) >= LEAK_LIMITS.seedWords) add('RECOVERABLE_WORDS');
     }
     if (c.kind === 'PRIVATE_KEY') {
       const hex = v.replace(/^0x/, '');
-      for (let i = 0; i + 32 <= hex.length; i++) if (hNoSep.includes(hex.slice(i, i + 32))) { add('PARTIAL_HEX'); break; }
+      const n = keyLeak(haystack, hex);
+      if (n >= LEAK_LIMITS.keyHex) add('RECOVERABLE_HEX');
+      else if (n >= 32) add('PARTIAL_HEX', false);
     }
   }
   return leaks;

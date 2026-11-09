@@ -1,4 +1,5 @@
 {
+  "version": "I2.v2",
   "_slot_verification": "recipient=$contact_1 amount=$amt_1 asset=USDC",
   "mode": "PREPARE",
   "action": "TRANSFER_ERC20",

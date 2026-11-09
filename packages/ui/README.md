@@ -1,4 +1,4 @@
-# @ef/ui
+# @acl/ui
 
 **Owner:** H2
 
@@ -7,4 +7,4 @@
 - **Produces:** render model
 - **Consumes:** I3, I4, I5
 
-Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.
+Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never redefine them locally.

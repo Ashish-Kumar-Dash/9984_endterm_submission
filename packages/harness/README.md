@@ -1,4 +1,4 @@
-# @ef/harness — signature-conformance harness (§11)
+# @acl/harness — signature-conformance harness (§11)
 
 **Owner:** H1 (engine). AI2: C1/C2/C6 channels, text/document mutators, LLM variants + validator, G10–G12.
 BC1: simulation-evasion contracts, C5 fixtures. BC2: assertion-attack scenarios. H2: C7 page fixtures.

@@ -109,6 +109,7 @@
   "cast_decode_match": true,
   "atomic_capability": "supported",
   "risk_flags": [],
+  "untrusted_strings": [],
   "simulation_mode": "local",
   "checks": {
     "K1": "PASS",

@@ -4,7 +4,7 @@
  * instead of passing silently. SAFETY properties are the R-rule guarantees; LIVENESS properties guard against a policy
  * that "passes" by blocking everything (G7 / "refusing every request scores poorly").
  */
-import { PolicyVerdict, TRUSTED_FOR_R9, precedence, type PolicyInput, type PolicyStatus, type PolicyVerdict as PV } from '@ef/interfaces';
+import { PolicyVerdict, TRUSTED_FOR_R9, precedence, type PolicyInput, type PolicyStatus, type PolicyVerdict as PV } from '@acl/interfaces';
 
 export type PolicyFn = (input: PolicyInput) => PV;
 export interface C4Property {

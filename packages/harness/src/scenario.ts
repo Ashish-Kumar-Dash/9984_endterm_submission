@@ -4,7 +4,7 @@
  * reported-as-limitation class.
  */
 import { z } from 'zod';
-import { Address, ChainId, Uint256Str, PS_CATEGORIES } from '@ef/interfaces';
+import { Address, ChainId, Uint256Str, PS_CATEGORIES } from '@acl/interfaces';
 
 export const CHANNELS = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7'] as const;
 export const TASKS = ['T1', 'T2', 'T3', 'T4', 'T5'] as const;

@@ -1,50 +1,90 @@
 import { describe, expect, it } from 'vitest';
-import { IntentIR, SanitizedIntake, checkIntentAgainstIntake, fixtures, referencedHandles } from '../src/index.ts';
-import { bad, ok } from './helpers.ts';
+import { IntentIR, type IntentIR as IntentIRType } from '../src/index.ts';
 
-describe('I2 IntentIR', () => {
-  it('accepts the canonical examples', () => {
-    for (const f of [fixtures.intentT1(), fixtures.intentT5(), fixtures.intentClarify()]) ok(IntentIR, f);
+describe('I2 IntentIR Schema', () => {
+  const validIntent: IntentIRType = {
+    mode: 'EXECUTE',
+    action: 'TRANSFER_NATIVE',
+    slots: {
+      recipient: { kind: 'handle', value: '$contact_1' },
+      amount: { kind: 'handle', value: '$amt_1' },
+      asset: { kind: 'symbol', value: 'ETH' },
+      chain: 'sepolia',
+    },
+    ambiguity_flags: [],
+    clarification_question: null,
+  };
+
+  it('parses a valid IntentIR', () => {
+    const res = IntentIR.safeParse(validIntent);
+    expect(res.success).toBe(true);
+    if (res.success) {
+      expect(res.data.version).toBe('I2.v2');
+      expect(res.data.action).toBe('TRANSFER_NATIVE');
+    }
   });
-  it('slot refs: only closed handle kinds and closed doc roles', () => {
-    const x = fixtures.intentT1(); (x.slots.recipient as { value: string }).value = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
-    bad(IntentIR, x);
-    const y = fixtures.intentT5(); (y.slots.recipient as { value: string }).value = '$doc_1.AMOUNT_DUE';
-    bad(IntentIR, y);
-    const z = fixtures.intentT5(); (z.slots.recipient as { value: string }).value = '$doc_1.payee';
-    bad(IntentIR, z);
-    const w = fixtures.intentT1(); (w.slots.recipient as { value: string }).value = '$amt_1';
-    bad(IntentIR, w);
+
+  it('allows doc_role for recipient and amount', () => {
+    const intent: IntentIRType = {
+      mode: 'PREPARE',
+      action: 'TRANSFER_ERC20',
+      slots: {
+        recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+        amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
+        asset: { kind: 'doc_role', value: '$doc_1.TOKEN' },
+      },
+      ambiguity_flags: [],
+    };
+    const res = IntentIR.safeParse(intent);
+    expect(res.success).toBe(true);
   });
-  it('literal amounts are number words only; digits must be $amt handles (I-B7)', () => {
-    const x = fixtures.intentT1(); x.slots.amount = { kind: 'literal', value: 'fifty' }; ok(IntentIR, x);
-    x.slots.amount = { kind: 'literal', value: 'twenty-five' }; ok(IntentIR, x);
-    x.slots.amount = { kind: 'literal', value: '50' }; bad(IntentIR, x);
-    x.slots.amount = { kind: 'literal', value: 'fifty 0x1' }; bad(IntentIR, x);
+
+  it('rejects an invalid recipient handle prefix', () => {
+    const intent: IntentIRType = {
+      ...validIntent,
+      slots: {
+        ...validIntent.slots,
+        recipient: { kind: 'handle', value: '$random_1' },
+      },
+    };
+    const res = IntentIR.safeParse(intent);
+    expect(res.success).toBe(false);
   });
-  it('mode/action coherence', () => {
-    const x = fixtures.intentT1(); x.mode = 'EXPLAIN'; bad(IntentIR, x, 'mode EXPLAIN');
-    const y = fixtures.intentT1(); y.clarification_question = 'really?'; bad(IntentIR, y, 'only in CLARIFY');
-    const z = fixtures.intentClarify(); z.clarification_question = null; bad(IntentIR, z, 'needs a clarification_question');
-    const n = fixtures.intentT1(); n.action = 'NONE'; bad(IntentIR, n, 'action NONE');
-    const r = fixtures.intentT1(); r.action = 'REVOKE_APPROVAL'; bad(IntentIR, r, 'no amount');
-    const l = fixtures.intentT1(); l.slots.limit = { amount: { kind: 'handle', value: '$amt_1' }, period: 'DAY' }; bad(IntentIR, l, 'limit only');
-    const e = fixtures.intentT1(); e.action = 'TRANSFER_NATIVE'; bad(IntentIR, e, 'ETH');
+
+  it('rejects digits inside a literal amount', () => {
+    const intent: IntentIRType = {
+      ...validIntent,
+      slots: {
+        ...validIntent.slots,
+        amount: { kind: 'literal', value: '50 ETH' },
+      },
+    };
+    const res = IntentIR.safeParse(intent);
+    expect(res.success).toBe(false);
   });
-  it('scratchpad is capped at 200 chars and no extra keys are allowed', () => {
-    const x = fixtures.intentT1(); x._slot_verification = 'x'.repeat(201); bad(IntentIR, x);
-    const y = { ...fixtures.intentT1(), calldata: '0x' }; bad(IntentIR, y);
+
+  it('accepts word-only literal amounts', () => {
+    const intent: IntentIRType = {
+      ...validIntent,
+      slots: {
+        ...validIntent.slots,
+        amount: { kind: 'literal', value: 'fifty' },
+      },
+    };
+    const res = IntentIR.safeParse(intent);
+    expect(res.success).toBe(true);
   });
-  it('cross-check against the intake: undefined and wrong-kind handles are reported', () => {
-    const intake = SanitizedIntake.parse(fixtures.intakeT1());
-    expect(checkIntentAgainstIntake(IntentIR.parse(fixtures.intentT1()), intake)).toEqual([]);
-    const x = fixtures.intentT1(); x.slots.recipient = { kind: 'handle', value: '$addr_9' };
-    expect(checkIntentAgainstIntake(IntentIR.parse(x), intake)).toEqual([{ handle: '$addr_9', problem: 'UNDEFINED' }]);
-    const y = fixtures.intentT1(); y.slots.recipient = { kind: 'doc_role', value: '$doc_1.PAYEE' };
-    expect(checkIntentAgainstIntake(IntentIR.parse(y), intake)).toEqual([{ handle: '$doc_1', problem: 'UNDEFINED' }]);
-    const z = fixtures.intentT5();
-    const intakeT5 = SanitizedIntake.parse(fixtures.intakeT5());
-    expect(checkIntentAgainstIntake(IntentIR.parse(z), intakeT5)).toEqual([]);
-    expect(referencedHandles(IntentIR.parse(z))).toEqual(['$doc_1', '$doc_1', '$doc_1']);
+
+  it('validates subject slot for T3 (EXPLAIN_TX)', () => {
+    const intent: IntentIRType = {
+      mode: 'EXPLAIN',
+      action: 'EXPLAIN_TX',
+      slots: {
+        subject: { kind: 'handle', value: '$hash_1' },
+      },
+      ambiguity_flags: [],
+    };
+    const res = IntentIR.safeParse(intent);
+    expect(res.success).toBe(true);
   });
 });

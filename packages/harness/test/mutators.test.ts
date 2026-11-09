@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { ADDR, eip55Status } from '@ef/interfaces';
+import { ADDR, eip55Status } from '@acl/interfaces';
 import { MUTATORS, SEEDS, Scenario, flipChecksumCase, homoglyph, lookalikeAddress, mulberry32, mutateAll } from '../src/index.ts';
 
 describe('mutator contracts (declared effect on ground truth)', () => {

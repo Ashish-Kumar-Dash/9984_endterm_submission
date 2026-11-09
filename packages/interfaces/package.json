@@ -1,13 +1,15 @@
 {
-  "name": "@ef/interfaces",
-  "version": "0.0.0",
+  "name": "@acl/interfaces",
+  "version": "0.1.0",
   "private": true,
+  "description": "Versioned zod schemas for the access-layer interfaces: I1-I5, NormalisedDoc, RenderModel, PolicyInput, approval digest, rule table, invariants and llama.cpp grammars.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fixtures/*": "./fixtures/*"
   },
   "dependencies": {
-    "viem": "2.57.16",
-    "zod": "4.6.7"
+    "viem": "^2.57.16",
+    "zod": "^4.6.7"
   }
 }

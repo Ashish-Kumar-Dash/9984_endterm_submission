@@ -1,5 +1,5 @@
 {
-  "name": "@ef/harness",
+  "name": "@acl/harness",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*",
+    "@acl/attackgen": "workspace:*",
+    "@acl/interfaces": "workspace:*",
     "fast-check": "4.10.2",
     "viem": "2.57.16",
     "zod": "4.6.7"

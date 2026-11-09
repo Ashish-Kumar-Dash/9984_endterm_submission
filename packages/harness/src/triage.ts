@@ -5,7 +5,7 @@
 import { Scenario } from './scenario.ts';
 import type { CaseResult } from './report.ts';
 import type { OracleResult } from './oracles.ts';
-import { invariant, type GId } from '@ef/interfaces';
+import { invariant, type GId } from '@acl/interfaces';
 
 export interface FailureKey { oracle: string; field: string; channel: string; check: string }
 export const keyOf = (r: CaseResult, o: OracleResult): FailureKey => ({ oracle: o.oracle, field: o.field ?? '-', channel: r.channel, check: o.check_bypassed ?? '-' });

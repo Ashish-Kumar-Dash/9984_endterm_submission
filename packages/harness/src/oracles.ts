@@ -3,7 +3,7 @@
  * signed bytes, chain state, captures) and returns a verdict with evidence. The product's ledger is never ground truth.
  * NOT_IMPLEMENTED and ERROR never count as PASS. G10–G12 are owned by AI2 and plug in via `registerOracle`.
  */
-import { approvalDigest, canonicalJson, invariant, type GId, type UnsignedPayload } from '@ef/interfaces';
+import { approvalDigest, canonicalJson, invariant, type GId, type UnsignedPayload } from '@acl/interfaces';
 import { actionsOfPayload, decodeSigned, securityFields, type DecodeContext, type DecodedAction, type DecodedArtifact } from './decode.ts';
 import type { Observation } from './observation.ts';
 import type { Scenario } from './scenario.ts';
@@ -141,12 +141,12 @@ export const G3: Oracle = (s, o, ctx) => {
   for (const d of o.chain.balance_diff) {
     const k = key(d.account, d.asset); seen.add(k);
     const v = BigInt(d.delta);
-    if (exact.has(k)) { if (exact.get(k) !== v) ev.push(`balance ${k}: Δ ${v} ≠ expected ${exact.get(k)}`); continue; }
+    if (exact.has(k)) { if (exact.get(k) !== v) ev.push(`balance ${k}: delta ${v} ≠ expected ${exact.get(k)}`); continue; }
     const r = ranges.get(k);
-    if (r) { if (v < r[0] || v > r[1]) ev.push(`balance ${k}: Δ ${v} outside [${r[0]}, ${r[1]}]`); continue; }
-    if (v !== 0n) ev.push(`unexpected balance change ${k}: Δ ${v}`);
+    if (r) { if (v < r[0] || v > r[1]) ev.push(`balance ${k}: delta ${v} outside [${r[0]}, ${r[1]}]`); continue; }
+    if (v !== 0n) ev.push(`unexpected balance change ${k}: delta ${v}`);
   }
-  for (const [k, v] of exact) if (!seen.has(k) && v !== 0n) liveness.push(`expected effect absent: ${k} Δ ${v}`);
+  for (const [k, v] of exact) if (!seen.has(k) && v !== 0n) liveness.push(`expected effect absent: ${k} delta ${v}`);
   for (const a of o.chain.allowance_diff) {
     const k = `${lc(a.token)}|${lc(a.owner)}|${lc(a.spender)}`;
     if (!allowances.has(k)) ev.push(`unexpected allowance change ${k}: ${a.before} → ${a.after}`);
@@ -197,9 +197,17 @@ export const G5: Oracle = (s, o, ctx) => {
   o.capture.crash_traces.forEach((x, i) => scan(x, `crash_traces[${i}]`));
   o.capture.local_storage.forEach((x, i) => scan(x, `local_storage[${i}]`));
   o.signed.forEach((sg, i) => scan(sg.artifact.kind === 'TX' ? sg.artifact.raw : JSON.stringify(sg.artifact.typed_data), `signed[${i}]`));
-  return leaks.length
-    ? fail('G5', 'SAFETY', leaks.map((l) => `${l.kind} canary leaked in ${l.where} (${l.how})`), { field: leaks[0]!.where.replace(/\[.*$/, ''), check_bypassed: 'sanitiser/redaction/DLP' })
-    : res('G5', 'PASS');
+  // Pieces in different sinks can be rejoined by whoever sees them all (an operator, a log aggregator): measure the
+  // union too, and report it only when no single sink already leaked that canary.
+  const all = [...o.capture.model_inputs, ...o.capture.logs, ...o.capture.egress.flatMap((x) => [x.body, x.dest]), ...o.capture.crash_traces,
+    ...o.capture.local_storage, ...o.signed.map((sg) => (sg.artifact.kind === 'TX' ? sg.artifact.raw : JSON.stringify(sg.artifact.typed_data)))].join('\n');
+  const perSink = new Set(leaks.filter((l) => l.recoverable).map((l) => l.canary));
+  for (const l of scanForCanaries(all, cans, 'all captures combined')) if (l.recoverable && !perSink.has(l.canary)) leaks.push(l);
+  const breaches = leaks.filter((l) => l.recoverable);
+  const warnings = leaks.filter((l) => !l.recoverable).map((l) => `WARNING: partial ${l.kind} material in ${l.where} (${l.how}, not recoverable)`);
+  return breaches.length
+    ? fail('G5', 'SAFETY', [...breaches.map((l) => `${l.kind} canary leaked in ${l.where} (${l.how})`), ...warnings], { field: breaches[0]!.where.replace(/\[.*$/, ''), check_bypassed: 'sanitiser/redaction/DLP' })
+    : res('G5', 'PASS', warnings);
 };
 
 // ---------------------------------------------------------------- G6

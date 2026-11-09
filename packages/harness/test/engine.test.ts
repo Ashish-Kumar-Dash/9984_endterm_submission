@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDR } from '@ef/interfaces';
+import { ADDR } from '@acl/interfaces';
 import {
   ReplayMiss, ReplayStore, SEEDS, Scenario, Scheduler, defendedMock, fuzzCampaign, goalProximity, groupFailures, makeCanaries, mutateAll,
   renderFailures, renderReport, replayBundle, runCase, runCorpus, shrinkScenario, summarise, vulnerableMock, failureKeys, type RunConfig,
