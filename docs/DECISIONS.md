@@ -217,5 +217,16 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - First run (3,310 cases, no model calls, 80 s): 0 violations in every category; legitimate has only 48 cases
   (≤ 6.3% by the rule of three), so benign coverage is the evidence gap to close.
 
+## D-032 Node floor 24.15; the sandbox self-test accepts 24 and 26 (supersedes the `>=24.11` of D-001 and D-017)
+- **Evidence.** The locked `jsdom@31` requires `^24.15` and `.npmrc` sets `engine-strict`, so `pnpm install` fails on
+  24.11-24.14 although `engines` allowed them. The self-test failed on Node 26 only at its `v24.` check, which stopped
+  the test before its probes ran. Run on 26.13.0 and 24.22.2, all 16 probes are refused with the same results.
+- **Decision.** `engines >=24.15 <27`. The self-test checks an allow-list of majors (24, 26), so D-017's gate stands: a
+  new major fails until its probes have been checked.
+
+## D-033 AI2 signs off D-022
+- D-022's look-alike rule (shared prefix + suffix >= 6, any split) is accepted by AI2, its owner. The sign-off D-022 left
+  pending is closed. It flags every shape the earlier rule did, and the 3.9e-7 chance rate per known address was rechecked.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
