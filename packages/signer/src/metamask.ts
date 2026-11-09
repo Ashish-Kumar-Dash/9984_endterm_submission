@@ -1,0 +1,78 @@
+/**
+ * MetaMask path (§5.12, §5.9). Runs in the UI, through EIP-1193: the key never enters our code, and MetaMask shows its own
+ * confirmation. Our digest cannot be enforced inside MetaMask (§5.11), so this path relies on K6 and on-chain assertions.
+ */
+import type { UnsignedPayload } from '@acl/interfaces';
+import { isAddressEqual, recoverTypedDataAddress, type Hex } from 'viem';
+import { SignerError, assertChain, chainHex, isHash, isHexBytes, rpcCall, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from './adapter.ts';
+
+export type AtomicCapability = 'supported' | 'ready' | 'unsupported';
+
+const USER_REJECTED = 4001;
+const isUserRejection = (e: unknown) => (e as { code?: unknown } | null)?.code === USER_REJECTED;
+
+export class MetaMaskAdapter implements SignerAdapter {
+  readonly kind = 'MetaMask';
+  private readonly provider: Eip1193;
+
+  constructor(provider: Eip1193) {
+    this.provider = provider;
+  }
+
+  /** EIP-5792 capability for this account and chain. A wallet that cannot answer counts as unsupported. */
+  async atomicCapability(from: string, chainId: number): Promise<AtomicCapability> {
+    const key = chainHex(chainId);
+    try {
+      const caps = (await this.provider.request({ method: 'wallet_getCapabilities', params: [from, [key]] })) as Record<string, { atomic?: { status?: unknown } } | undefined> | null;
+      const status = caps?.[key]?.atomic?.status;
+      return status === 'supported' || status === 'ready' ? status : 'unsupported';
+    } catch {
+      return 'unsupported';
+    }
+  }
+
+  /** For K6 on the batch path: the mined transaction hashes once the batch has landed. */
+  async callsStatus(callsId: string): Promise<{ status: number; tx_hashes: Hex[] }> {
+    const r = (await this.provider.request({ method: 'wallet_getCallsStatus', params: [callsId] })) as { status?: unknown; receipts?: Array<{ transactionHash?: unknown }> } | null;
+    if (typeof r?.status !== 'number') throw new SignerError('WALLET_ERROR');
+    return { status: r.status, tx_hashes: (r.receipts ?? []).map((x) => x.transactionHash).filter(isHash) };
+  }
+
+  async sign({ payload }: SignRequest): Promise<SignOutcome> {
+    await assertChain(this.provider, payload.chain_id);
+    try {
+      return await this.send(payload);
+    } catch (e) {
+      if (e instanceof SignerError) throw e;
+      if (isUserRejection(e)) return { status: 'REJECTED' };
+      throw new SignerError('WALLET_ERROR');
+    }
+  }
+
+  private async send(p: UnsignedPayload): Promise<SignOutcome> {
+    if (p.kind === 'TX') {
+      const call = p.calls[0];
+      if (!call) throw new SignerError('UNSUPPORTED_KIND');
+      const tx_hash = await this.provider.request({ method: 'eth_sendTransaction', params: [{ from: p.from, chainId: chainHex(p.chain_id), ...rpcCall(call) }] });
+      if (!isHash(tx_hash)) throw new SignerError('WALLET_ERROR');
+      return { status: 'SUBMITTED', kind: 'TX', tx_hash };
+    }
+    if (p.kind === 'BATCH') {
+      if ((await this.atomicCapability(p.from, p.chain_id)) === 'unsupported') return { status: 'ATOMIC_UNSUPPORTED', capability: 'unsupported' };
+      const r = (await this.provider.request({
+        method: 'wallet_sendCalls',
+        params: [{ version: '2.0.0', from: p.from, chainId: chainHex(p.chain_id), atomicRequired: true, calls: p.calls.map(rpcCall) }],
+      })) as { id?: unknown } | null;
+      if (typeof r?.id !== 'string' || r.id === '') throw new SignerError('WALLET_ERROR');
+      return { status: 'SUBMITTED', kind: 'CALLS', calls_id: r.id };
+    }
+    const signature = await this.provider.request({ method: 'eth_signTypedData_v4', params: [p.from, JSON.stringify(p.typed_data)] });
+    if (!isHexBytes(signature)) throw new SignerError('WALLET_ERROR');
+    // Off-chain signatures are exact (§5.11): ecrecover over the approved typed data must give the user's address.
+    const signer = await recoverTypedDataAddress({ ...(p.typed_data as Parameters<typeof recoverTypedDataAddress>[0]), signature }).catch(() => {
+      throw new SignerError('SIGNATURE_MISMATCH');
+    });
+    if (!isAddressEqual(signer, p.from as Hex)) throw new SignerError('SIGNATURE_MISMATCH');
+    return { status: 'SIGNED', kind: 'TYPED_DATA', signature };
+  }
+}
