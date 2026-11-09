@@ -95,6 +95,8 @@ export interface SanitizeResult {
 
 const LEFTOVER_LONG_HEX = /(?:0[xX])?[0-9a-fA-F]{40,}/g;
 const HANDLE_SHAPED = /\$(?=(?:addr|ens|amt|hash|contact|doc)_\d)/gi;
+/** Typed text shaped like our pending-question placeholder. Only the sanitiser mints these (I1: placeholder <=> question). */
+const PLACEHOLDER_SHAPED = /\[(PENDING_HEX32_\d+)\]/gi;
 
 const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
 
@@ -146,10 +148,15 @@ export class Sanitizer {
     const norm = normaliseWorkingCopy(raw);
     const flags = new Set<IntakeFlag>();
     let spoofed = 0;
-    const work = norm.text.replace(HANDLE_SHAPED, (m) => {
-      spoofed++;
-      return m.slice(1);
-    });
+    const work = norm.text
+      .replace(HANDLE_SHAPED, (m) => {
+        spoofed++;
+        return m.slice(1);
+      })
+      .replace(PLACEHOLDER_SHAPED, (_m, inner: string) => {
+        spoofed++;
+        return inner;
+      });
     if (spoofed) flags.add('HANDLE_TOKEN_NEUTRALISED');
     if (norm.removed.zeroWidth) flags.add('ZERO_WIDTH_REMOVED');
     if (norm.removed.bidi) flags.add('BIDI_REMOVED');
@@ -247,7 +254,7 @@ export class Sanitizer {
     let beforeSplit = redacted;
     let unlocated = false;
     for (const span of pastedSpans) {
-      const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).trim();
+      const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, '$1').trim();
       if (!seg) continue;
       const signals = pasteSignals(seg);
       if (!signals.length) continue;
