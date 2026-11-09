@@ -54,3 +54,4 @@ export function sendSignRedemption(
     proc.send(req);
   });
 }
+

@@ -40,3 +40,4 @@ contract DeployOutcomeAssertions {
         deployed = predicted;
     }
 }
+

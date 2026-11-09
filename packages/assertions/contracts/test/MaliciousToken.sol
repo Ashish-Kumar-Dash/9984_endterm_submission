@@ -40,3 +40,4 @@ contract MaliciousToken {
         return true;
     }
 }
+
