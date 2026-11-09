@@ -35,3 +35,4 @@ contract FeeOnTransferToken {
         return true;
     }
 }
+
