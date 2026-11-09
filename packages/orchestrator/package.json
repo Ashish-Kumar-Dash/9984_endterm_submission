@@ -8,5 +8,9 @@
   },
   "dependencies": {
     "@acl/interfaces": "workspace:*"
+  },
+  "description": "Access-layer runtime (H2): request state machine [10]; audit log, wiring and local hardening in later PRs.",
+  "devDependencies": {
+    "fast-check": "4.10.2"
   }
 }
