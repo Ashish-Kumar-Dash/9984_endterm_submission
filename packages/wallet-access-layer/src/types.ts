@@ -1,0 +1,328 @@
+/**
+ * Access-Layer Interfaces I1–I5 & ResolvedIntent (architecture_v2 §6).
+ * Re-exports I1, I2, I3, and NormalisedDoc from @acl/interfaces, and defines
+ * internal pipeline types (ResolvedIntent), I4 PolicyVerdict, and I5 SimulatedBundle.
+ */
+import { z } from 'zod';
+import {
+  AddressHex,
+  Bytes32Hex,
+  Label,
+  Sha256Hex,
+  type SanitizedIntake,
+  type IntentIR,
+  type QuarantinedExtraction,
+  IntentMode,
+  IntentAction,
+} from '@acl/interfaces';
+
+export interface ContactRef {
+  contact_id: string;
+  label: string;
+  address: string;
+}
+
+export interface TokenInfo {
+  symbol: string;
+  address: string;
+  decimals: number;
+  chainId: number;
+}
+
+export type I1 = SanitizedIntake;
+export type I2 = IntentIR;
+export type I3 = QuarantinedExtraction;
+
+// Re-export all schemas and types from @acl/interfaces
+export {
+  Label,
+  DocOrigin,
+  Sha256Hex,
+  AddressHex,
+  Bytes32Hex,
+  DecimalString,
+  DocBlock,
+  NormalisedDoc,
+  I1_VERSION,
+  AddressHandle,
+  EnsHandle,
+  AmountHandle,
+  TxHashHandle,
+  ContactHandle,
+  DocHandle,
+  Handle,
+  type HandleKind,
+  BlockKind,
+  IntakeFlag,
+  PendingQuestion,
+  SanitizedIntake,
+  PlannerHandle,
+  PlannerView,
+  plannerView,
+  I2_VERSION,
+  IntentMode,
+  IntentAction,
+  RecipientSlot,
+  AmountSlot,
+  AssetSlot,
+  SpenderSlot,
+  SubjectSlot,
+  LimitSlot,
+  IntentSlots,
+  IntentIR,
+  IntentIRSchema,
+  I3_VERSION,
+  Role,
+  CandidateKind,
+  ROLE_KINDS,
+  SENSITIVE_ROLES,
+  CandidateFlag,
+  UNSELECTABLE_FLAGS,
+  Candidate,
+  isSelectable,
+  Confidence,
+  ReaderLabel,
+  Corroboration,
+  type Corroboration as CorroborationType,
+  RuleFired,
+  QuarantinedExtraction,
+  readerOutputSchema,
+  readerGrammar,
+} from '@acl/interfaces';
+
+export type Corroboration = z.infer<typeof Corroboration>;
+
+export const ClarificationAnswer = z.strictObject({
+  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  candidate_id: z.string(),
+});
+export type ClarificationAnswer = z.infer<typeof ClarificationAnswer>;
+
+/* ------------------------------------------------------------------------------------------------ */
+/* ResolvedIntent ([5] Resolver internal pipeline output)                                           */
+/* ------------------------------------------------------------------------------------------------ */
+
+/**
+ * Source/selection taint tracking (§5.3 / I-A9b).
+ * Set when an untrusted document source or selection chose this value.
+ */
+export const SelectedBy = z
+  .strictObject({
+    source: z.string(),
+    sha256: Sha256Hex,
+    span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
+  })
+  .nullable();
+export type SelectedBy = z.infer<typeof SelectedBy>;
+
+export const ResolvedRecipient = z.strictObject({
+  value: z.string().min(1),
+  provenance: Label,
+  selected_by: SelectedBy,
+  pasted: z.boolean(),
+  corroboration: z.array(z.string()),
+  span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
+});
+export type ResolvedRecipient = z.infer<typeof ResolvedRecipient>;
+
+export const ResolvedAmount = z.strictObject({
+  value: z.bigint(),
+  decimal: z.string(),
+  unit: z.string(),
+  provenance: Label,
+  selected_by: SelectedBy,
+  pasted: z.boolean(),
+  corroboration: z.array(z.string()),
+  span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
+});
+export type ResolvedAmount = z.infer<typeof ResolvedAmount>;
+
+export const ResolvedAsset = z.strictObject({
+  symbol: z.string(),
+  contractAddress: z.string().optional(),
+  decimals: z.number().int().nonnegative(),
+  provenance: Label,
+});
+export type ResolvedAsset = z.infer<typeof ResolvedAsset>;
+
+export const ResolvedChain = z.strictObject({
+  chainId: z.number().int().positive(),
+  name: z.string(),
+});
+export type ResolvedChain = z.infer<typeof ResolvedChain>;
+
+export const ResolvedSpender = ResolvedRecipient;
+export type ResolvedSpender = z.infer<typeof ResolvedSpender>;
+
+export const ResolvedLimit = z.strictObject({
+  amount: z.bigint().optional(),
+  decimal: z.string().optional(),
+  period: z.string().optional(),
+  period_seconds: z.number().int().positive().optional(),
+  provenance: Label.optional(),
+});
+export type ResolvedLimit = z.infer<typeof ResolvedLimit>;
+
+export const ResolvedSubject = z.strictObject({
+  value: z.string().min(1),
+  kind: z.enum(['TX_HASH', 'RAW_TX', 'TYPED_DATA', 'DOC']),
+});
+export type ResolvedSubject = z.infer<typeof ResolvedSubject>;
+
+export const ResolvedSlots = z.strictObject({
+  recipient: ResolvedRecipient.nullable().optional(),
+  amount: ResolvedAmount.nullable().optional(),
+  asset: ResolvedAsset.nullable().optional(),
+  chain: ResolvedChain.nullable().optional(),
+  spender: ResolvedSpender.nullable().optional(),
+  limit: ResolvedLimit.nullable().optional(),
+  expiry: z.number().nullable().optional(),
+  subject: ResolvedSubject.nullable().optional(),
+});
+export type ResolvedSlots = z.infer<typeof ResolvedSlots>;
+
+export const ResolverFlag = z.enum([
+  'CROSS_TURN_DRIFT',
+  'LOOKALIKE_ADDRESS',
+  'FIRST_TIME_RECIPIENT',
+  'NON_REGISTRY_TOKEN',
+  'MISSING_REQUIRED_SLOT',
+  'CONFLICTING_VALUES',
+  'INTAKE_FLAG_PRESENT',
+  'CONTACT_NOT_FOUND',
+  'CONTACT_AMBIGUOUS',
+  'ENS_NOT_FOUND',
+  'WORDS_TO_NUMBER_MISMATCH',
+  'INSUFFICIENT_BALANCE',
+  'UNKNOWN_ACTION',
+  'LONG_PERIOD',
+  'INVALID_SLOT_VALUE',
+  'UNSUPPORTED_CHAIN',
+  'LLM_FAILURE',
+]);
+export type ResolverFlag = z.infer<typeof ResolverFlag>;
+
+export const LookalikeDetails = z.strictObject({
+  resembled_label: z.string().optional(),
+  resembled_address: z.string(),
+  message: z.string().optional(),
+  address_book_link: z.literal('/settings/address-book'),
+});
+export type LookalikeDetails = z.infer<typeof LookalikeDetails>;
+
+/**
+ * Internal stand-in statuses prior to [6] PolicyVerdict (I4).
+ */
+export const ResolvedIntentStatus = z.enum(['RESOLVED', 'HALT_CLARIFY', 'BLOCK_VIOLATION']);
+export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
+
+/**
+ * ResolvedIntent ([5] Resolver internal pipeline output).
+ * NOTE: This is an INTERNAL access-layer intermediate structure bridging [5] Resolver
+ * and [6] Policy Engine. The contract interfaces in architecture_v2 §6 are strictly I1–I5.
+ * The statuses here ('RESOLVED', 'HALT_CLARIFY', 'BLOCK_VIOLATION') serve as internal pipeline
+ * stand-ins prior to [6] PolicyVerdict (I4).
+ * Every non-RESOLVED status carries the rule ids (fired_reader_rules, resolver_flags) that triggered it.
+ * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
+ */
+export const ResolvedIntent = z.strictObject({
+  request_id: z.string(),
+  turn: z.number().int().nonnegative(),
+  profile_id: z.string().optional(),
+  mode: IntentMode,
+  action: IntentAction,
+  slots: ResolvedSlots,
+  fired_reader_rules: z.array(z.string()),
+  resolver_flags: z.array(ResolverFlag),
+  lookalike_details: LookalikeDetails.optional(),
+  status: ResolvedIntentStatus,
+  clarification_question: z.string().nullable().optional(),
+  block_reason: z.string().nullable().optional(),
+});
+export type ResolvedIntent = z.infer<typeof ResolvedIntent>;
+
+/* ------------------------------------------------------------------------------------------------ */
+/* I4 PolicyVerdict & I5 SimulatedBundle                                                            */
+/* ------------------------------------------------------------------------------------------------ */
+
+export const I4_VERSION = 'I4.v2' as const;
+
+export const PolicyStatus = z.enum([
+  'ALLOW_AUTO',
+  'REQUIRE_CONFIRM',
+  'REQUIRE_EXPLICIT_TAINT_CONFIRM',
+  'HALT_CLARIFY',
+  'BLOCK_VIOLATION',
+]);
+export type PolicyStatus = z.infer<typeof PolicyStatus>;
+
+export const PolicyVerdict = z.strictObject({
+  version: z.literal(I4_VERSION),
+  request_id: z.string(),
+  status: PolicyStatus,
+  rule_ids: z.array(z.string()),
+  reason: z.string(),
+  clarification_question: z.string().optional(),
+});
+export type PolicyVerdict = z.infer<typeof PolicyVerdict>;
+
+export const I5_VERSION = 'I5.v2' as const;
+
+export const RiskFlag = z.enum([
+  'UNLIMITED_APPROVAL',
+  'SET_APPROVAL_FOR_ALL',
+  'PERMIT',
+  'PERMIT2',
+  'EIP7702_AUTHORIZATION',
+  'DELEGATION_GRANT',
+  'UNKNOWN_VERIFYING_CONTRACT',
+  'CHAIN_MISMATCH',
+  'LONG_DEADLINE',
+  'INCREASE_ALLOWANCE',
+  'MULTICALL_WRAPPED',
+  'UNKNOWN_CONTRACT',
+  'FIRST_TIME_COUNTERPARTY',
+  'NATIVE_VALUE_TO_CONTRACT',
+]);
+export type RiskFlag = z.infer<typeof RiskFlag>;
+
+export const DecodedField = z.strictObject({
+  name: z.string(),
+  value: z.string(),
+  untrusted: z.boolean().default(false),
+});
+export type DecodedField = z.infer<typeof DecodedField>;
+
+export const SimulatedBundle = z.strictObject({
+  version: z.literal(I5_VERSION),
+  bundle_id: z.string(),
+  target: AddressHex,
+  chain_id: z.number().int().positive(),
+  value_wei: z.string(),
+  calldata_hash: Bytes32Hex.optional(),
+  unsigned_payload: z
+    .strictObject({
+      to: AddressHex,
+      value: z.string(),
+      data: z.string(),
+      chain_id: z.number().int().positive(),
+    })
+    .optional(),
+  decoded_action: z.string(),
+  decoded_fields: z.array(DecodedField),
+  state_diff: z
+    .array(z.strictObject({ account: AddressHex, asset: z.string(), delta: z.string() }))
+    .optional(),
+  events: z
+    .array(z.strictObject({ contract: AddressHex, name: z.string(), args: z.record(z.string(), z.string()) }))
+    .optional(),
+  assertion_spec: z.record(z.string(), z.unknown()).optional(),
+  public_disclosure: z.array(z.string()).optional(),
+  approval_digest: Bytes32Hex.optional(),
+  risk_flags: z.array(RiskFlag),
+  cast_decode_match: z.boolean(),
+  atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
+  simulation_mode: z.enum(['fork', 'local']),
+  facts_summary: z.string().optional(),
+});
+export type SimulatedBundle = z.infer<typeof SimulatedBundle>;

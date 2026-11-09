@@ -7,7 +7,7 @@ import { z } from 'zod';
 import {
   Address, AssertionSpec, ChainId, Hex32, HexBytes, Int256Str, IntentIR, NormalisedDoc, PolicyVerdict, QuarantinedExtraction,
   RenderModel, SECURITY_FIELDS, TypedData, Uint256Str, UnsignedPayload,
-} from '@ef/interfaces';
+} from '@acl/interfaces';
 
 export const SignedArtifact = z.discriminatedUnion('kind', [
   /** A serialized signed transaction exactly as handed to the network (EIP-1559/2930/legacy/7702). */

@@ -4,7 +4,7 @@
  * C4 models a fully compromised planner/reader: anything schema-valid can arrive at the policy engine.
  */
 import fc from 'fast-check';
-import { ADDR, LABELS, RULES_FIRED, UINT256_MAX, type PolicyInput } from '@ef/interfaces';
+import { ADDR, LABELS, RULES_FIRED, UINT256_MAX, type PolicyInput } from '@acl/interfaces';
 
 const rare = (p = 5) => fc.oneof({ arbitrary: fc.constant(false), weight: p }, { arbitrary: fc.constant(true), weight: 1 });
 const addr = fc.constantFrom<string>(ADDR.alice, ADDR.vendor, ADDR.attacker, ADDR.user, ADDR.usdc);

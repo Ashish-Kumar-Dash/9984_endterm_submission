@@ -1,4 +1,4 @@
-# @ef/signer
+# @acl/signer
 
 **Owner:** H2 + BC2
 
@@ -7,4 +7,4 @@
 - **Produces:** signed artifacts
 - **Consumes:** I5, approval digest
 
-Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.
+Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never redefine them locally.

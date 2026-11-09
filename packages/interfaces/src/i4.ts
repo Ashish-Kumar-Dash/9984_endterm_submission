@@ -15,6 +15,8 @@ export const RuleIdSchema = z.enum(RULE_IDS);
 export const PolicyVerdict = z
   .strictObject({
     version: z.literal('I4.v2'),
+    /** The request this verdict decides (AI1's I4 field): a verdict can never be replayed onto another request. */
+    request_id: z.string().min(1),
     status: PolicyStatusSchema,
     rule_ids: z.array(RuleIdSchema),
     outcomes: z.array(z.strictObject({ rule_id: RuleIdSchema, status: PolicyStatusSchema, detail: z.string().max(200).optional() })),

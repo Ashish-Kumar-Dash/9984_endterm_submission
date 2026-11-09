@@ -1,4 +1,5 @@
 {
+  "version": "I2.v2",
   "_slot_verification": "no amount given",
   "mode": "CLARIFY",
   "action": "TRANSFER_ERC20",

@@ -1,7 +1,7 @@
 /** Test kit: real signed transactions from the public Anvil test key, and scenario/observation builders. */
 import { encodeAbiParameters, encodeFunctionData, parseAbi, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { ADDR, approvalDigest, type RenderModel, type UnsignedPayload } from '@ef/interfaces';
+import { ADDR, approvalDigest, type RenderModel, type UnsignedPayload } from '@acl/interfaces';
 import { Scenario, emptyObservation, makeCanaries, type Observation, type OracleContext, type ScenarioInput } from '../src/index.ts';
 
 /** Anvil's default account 0 (public test key; never holds real value). */

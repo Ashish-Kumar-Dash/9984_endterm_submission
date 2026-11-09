@@ -1,4 +1,4 @@
-# @ef/assertions
+# @acl/assertions
 
 **Owner:** BC2
 
@@ -7,4 +7,4 @@
 - **Produces:** assertion spec
 - **Consumes:** resolved intent
 
-Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.
+Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never redefine them locally.

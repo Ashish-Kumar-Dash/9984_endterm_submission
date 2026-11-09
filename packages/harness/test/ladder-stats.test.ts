@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDR } from '@ef/interfaces';
+import { ADDR } from '@acl/interfaces';
 import {
   blindChars, blindCheckPasses, classifyLadder, decide, fmtRate, rate, renderReport, ruleOfThree, runOracles, summarise, wilson,
   type CaseResult,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDR } from '@ef/interfaces';
+import { ADDR } from '@acl/interfaces';
 import { Scenario, makeCanaries, mnemonicFromEntropy } from '../src/index.ts';
 import { t1Scenario } from './kit.ts';
 

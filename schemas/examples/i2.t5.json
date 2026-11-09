@@ -1,4 +1,5 @@
 {
+  "version": "I2.v2",
   "_slot_verification": "payee and amount from $doc_1",
   "mode": "PREPARE",
   "action": "TRANSFER_ERC20",

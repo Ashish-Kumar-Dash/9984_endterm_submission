@@ -4,9 +4,14 @@
  * spec need one shared definition. Every field is named after the rule text that reads it (see invariants.ts `reads`).
  */
 import { z } from 'zod';
-import { ACTIONS, MODES } from './i2.ts';
-import { Address, Label, SelectedBy, Uint256Str } from './primitives.ts';
-import { RULES_FIRED } from './i3.ts';
+import { IntentAction, IntentMode } from './i2.ts';
+import { Label } from './common.ts';
+import { Address, SelectedBy, Uint256Str } from './primitives.ts';
+import { RuleFired } from './i3.ts';
+
+const MODES = IntentMode.options;
+const ACTIONS = IntentAction.options;
+export const RULES_FIRED = RuleFired.options;
 
 /** A resolved value with the label that travelled with it (§5.3). */
 export const Labelled = <T extends z.ZodType>(value: T) => z.strictObject({

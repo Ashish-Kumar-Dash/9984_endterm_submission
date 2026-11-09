@@ -1,0 +1,346 @@
+/**
+ * BIP-39 seed-phrase detection (architecture_v2 §5.2 step 3, I-B2).
+ *
+ *  - All ten official wordlists. Latin-script lists match without diacritics ("abaco" == "ábaco").
+ *  - Separators: spaces, newlines, commas, semicolons; numbering ("1.", "2)", "#3", "4-word") is ignored.
+ *  - A window of 12/15/18/21/24 list words with a VALID CHECKSUM -> BLOCK. The checksum is what keeps
+ *    ordinary prose from tripping the detector (1/16 for 12 words, 1/256 for 24).
+ *  - A run of >= 8 list words with no valid window -> REDACT as a partial phrase.
+ *  - Up to MAX_NOISE non-list tokens may sit inside a run (a typo, a stray label).
+ *  - Chinese phrases are often written without spaces: a Han-only token of exactly 12..24 characters,
+ *    every one in the list, is split into words (never partial-redacted: too noisy for real Chinese text).
+ *  - Cross-turn: the caller keeps a small carry of trailing list words from earlier turns, so a phrase
+ *    pasted in two halves is still caught (the second half blocks).
+ */
+import { validateMnemonic } from '@scure/bip39';
+import { wordlist as czech } from '@scure/bip39/wordlists/czech.js';
+import { wordlist as english } from '@scure/bip39/wordlists/english.js';
+import { wordlist as french } from '@scure/bip39/wordlists/french.js';
+import { wordlist as italian } from '@scure/bip39/wordlists/italian.js';
+import { wordlist as japanese } from '@scure/bip39/wordlists/japanese.js';
+import { wordlist as korean } from '@scure/bip39/wordlists/korean.js';
+import { wordlist as portuguese } from '@scure/bip39/wordlists/portuguese.js';
+import { wordlist as simplifiedChinese } from '@scure/bip39/wordlists/simplified-chinese.js';
+import { wordlist as spanish } from '@scure/bip39/wordlists/spanish.js';
+import { wordlist as traditionalChinese } from '@scure/bip39/wordlists/traditional-chinese.js';
+import { foldConfusables } from '../unicode.ts';
+import type { Finding } from './types.ts';
+
+export const BIP39_THRESHOLDS = {
+  /** Valid mnemonic lengths, longest first. */
+  lengths: [24, 21, 18, 15, 12] as const,
+  /** Minimum list-word run that gets redacted as a partial phrase. */
+  partialMin: 8,
+  /** Non-list tokens tolerated in a run: in total for irregular filler, or per gap for a repeated scaffold. */
+  maxNoise: 2,
+  /** Share of a turn's tokens its last run must hold for that run to carry into the next turn. */
+  carryDensity: 1 / 3,
+  /** Chatter tokens allowed where the previous turn's words end and this turn's begin ("hey, quick q: ..."). */
+  boundaryNoise: 6,
+  /** A run this long is a dump, not a message: blocked without searching checksum windows (bounded cost). */
+  maxRunScan: 64,
+  /** Trailing list words remembered across turns (one short of the longest phrase). */
+  carryMax: 23,
+  /** Turns without any word of a list that keep that list's carry alive (chatter between pieces). */
+  carryIdleTurns: 3,
+};
+
+interface WordList {
+  name: string;
+  words: string[];
+  latin: boolean;
+  /** lookup key -> canonical wordlist word */
+  index: Map<string, string>;
+}
+
+const LEET_BACK: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
+
+function keyFor(token: string, latin: boolean): string {
+  if (!latin) return token.normalize('NFKD').toLowerCase();
+  // Latin lists: fold look-alikes first (a Cyrillic "a" in "abandon" is still "abandon"), then NFKD
+  // (fullwidth and mathematical letters fold to ASCII), drop accents, and undo leetspeak inside a word
+  // that mixes letters and digits ("4b4nd0n"); a pure number is never touched.
+  const k = foldConfusables(token).normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
+  return /\p{L}/u.test(k) && /\d/.test(k) ? k.replace(/\d/g, (d) => LEET_BACK[d] ?? d) : k;
+}
+
+function makeList(name: string, words: string[], latin: boolean): WordList {
+  const index = new Map<string, string>();
+  for (const w of words) {
+    const k = keyFor(w, latin);
+    if (!index.has(k)) index.set(k, w);
+  }
+  return { name, words, latin, index };
+}
+
+export const WORDLISTS: readonly WordList[] = [
+  makeList('english', english, true),
+  makeList('spanish', spanish, true),
+  makeList('french', french, true),
+  makeList('italian', italian, true),
+  makeList('portuguese', portuguese, true),
+  makeList('czech', czech, true),
+  makeList('japanese', japanese, false),
+  makeList('korean', korean, false),
+  makeList('simplified-chinese', simplifiedChinese, false),
+  makeList('traditional-chinese', traditionalChinese, false),
+];
+
+/** A token on the working text. start < 0 marks a token carried over from an earlier turn. */
+interface Tok {
+  text: string;
+  start: number;
+  end: number;
+  /** Came from splitting a contiguous Han string. */
+  han?: boolean;
+}
+
+/** A token is a run of letters, marks and digits; every other character separates words. Phrases joined with
+ *  "-", ".", "/", "_", "+", ":" or written as a JSON array split exactly like space-separated ones, and list
+ *  numbering ("1.", "#3", "4)") falls away as its own digit token. */
+const TOKEN_RE = /[\p{L}\p{M}\p{N}]+/gu;
+/** List numbering in any script's digits (fullwidth "\uFF11." numbers a list as well as "1."). */
+const NUMBERING = /^\p{Nd}{1,2}$/u;
+const HAN_ONLY = /^\p{Script=Han}+$/u;
+
+export function tokenize(text: string): Tok[] {
+  const out: Tok[] = [];
+  for (const m of text.matchAll(TOKEN_RE)) {
+    const core = m[0];
+    const start = m.index;
+    if (NUMBERING.test(core)) continue;
+    const chars = [...core];
+    if (HAN_ONLY.test(core) && (BIP39_THRESHOLDS.lengths as readonly number[]).includes(chars.length)) {
+      let pos = start;
+      for (const ch of chars) {
+        out.push({ text: ch, start: pos, end: pos + ch.length, han: true });
+        pos += ch.length;
+      }
+      continue;
+    }
+    out.push({ text: core, start, end: start + core.length });
+  }
+  return out;
+}
+
+interface Run {
+  items: { word: string; tok: Tok }[];
+  /** Non-list tokens seen inside the run, in total. */
+  noise: number;
+  /** The one repeated filler between words ("is" in "word 1 is abandon, word 2 is ..."), once seen. */
+  scaffold?: string;
+  /** Every non-empty gap so far equals the scaffold. */
+  regular: boolean;
+}
+
+/**
+ * Runs of list words. A gap between two list words is accepted if
+ *  - the run's total filler stays within maxNoise (a phrase with a stray word or two), or
+ *  - every non-empty gap is the same short filler, a scaffold ("word 1 is abandon, word 2 is ability",
+ *    "abandon and then ability and then ...").
+ * Prose uses varied filler ("the budget, check the balance and confirm"), so it breaks into short runs.
+ * (attackgen: labelled and separator-joined phrases used to hide whole seeds.)
+ */
+function findRuns(toks: readonly Tok[], list: WordList): Run[] {
+  const runs: Run[] = [];
+  let cur: Run | null = null;
+  let pending: string[] = [];
+  for (const tok of toks) {
+    const word = list.index.get(keyFor(tok.text, list.latin));
+    if (word !== undefined) {
+      const gap = pending.join(' ');
+      let ok = false;
+      if (cur && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0 && pending.length <= BIP39_THRESHOLDS.boundaryNoise) {
+        // The gap where the previous turn ends and this one begins ("hey, <words>", "<words> thx") is chatter
+        // around a piece of the phrase: it does not count toward the run's filler (attackgen: wrapped shards).
+        cur.items.push({ word, tok });
+        ok = true;
+      } else if (cur) {
+        const scaffoldOk = cur.regular && pending.length <= BIP39_THRESHOLDS.maxNoise && (gap === '' || cur.scaffold === undefined || cur.scaffold === gap);
+        ok = cur.noise + pending.length <= BIP39_THRESHOLDS.maxNoise || scaffoldOk;
+        if (ok) {
+          cur.noise += pending.length;
+          if (gap !== '') {
+            if (cur.scaffold === undefined) cur.scaffold = gap;
+            else if (cur.scaffold !== gap) cur.regular = false;
+          }
+          cur.items.push({ word, tok });
+        }
+      }
+      if (!ok) {
+        if (cur) runs.push(cur);
+        cur = { items: [{ word, tok }], noise: 0, regular: true };
+      }
+      pending = [];
+    } else if (cur) {
+      pending.push(keyFor(tok.text, list.latin));
+      const atBoundary = cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
+      if (pending.length > (atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
+        runs.push(cur);
+        cur = null;
+        pending = [];
+      }
+    }
+  }
+  if (cur) runs.push(cur);
+  return runs;
+}
+
+/** Span on the current turn's text covered by these run items (carried tokens are ignored). */
+function currentSpan(items: Run['items']): { start: number; end: number } | null {
+  const cur = items.filter((i) => i.tok.start >= 0);
+  if (cur.length === 0) return null;
+  return { start: cur[0]!.tok.start, end: cur[cur.length - 1]!.tok.end };
+}
+
+/**
+ * The words to carry into the next turn: the last run (carried words included, so a phrase sent in many
+ * pieces keeps growing), if at most boundaryNoise chatter tokens follow it ("... thx thx"). Using the run
+ * itself means the carry follows the same scaffold and boundary rules as detection (attackgen: a carry
+ * rebuilt with a stricter rule dropped earlier pieces after "quick q: quick q: ...").
+ */
+function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
+  const last = runs.at(-1);
+  if (!last) return [];
+  const lastTok = last.items.at(-1)!.tok;
+  const after = lastTok.start < 0 ? toks.length : toks.filter((t) => t.start > lastTok.start).length;
+  if (after > BIP39_THRESHOLDS.boundaryNoise) return [];
+  // Only a turn that is mostly phrase words carries ("hey, w1 w2 w3 thx" is 3 of 5 tokens). Prose ending in
+  // a few list words ("... my old one is broken") does not, so ordinary messages never chain into a
+  // "partial seed" across turns (attackgen benign-conversation test).
+  // A run that already extends a carried one keeps going whatever its density: the continuity was set by an
+  // earlier dense turn ("quick q: nieto thx" continuing a phrase).
+  const own = last.items.filter((i) => i.tok.start >= 0).length;
+  const extendsCarry = last.items.some((i) => i.tok.start < 0);
+  if (!extendsCarry && toks.length > 0 && own / toks.length < BIP39_THRESHOLDS.carryDensity) return [];
+  return last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
+}
+
+/**
+ * The words of a cross-turn run with chatter removed around the join. Chatter may hold list words by chance ("and
+ * then <words>", "then" is on the English list), which would otherwise break every checksum window. Only the join
+ * is searched, a few words each way, so ordinary prose gets no extra chances at a 4-bit checksum.
+ */
+function withoutBoundaryChatter(items: Run['items']): Run['items'][] {
+  const join = items.findIndex((i) => i.tok.start >= 0);
+  if (join <= 0) return [];
+  const carried = items.slice(0, join);
+  const current = items.slice(join);
+  const out: Run['items'][] = [];
+  for (let head = 0; head <= BIP39_THRESHOLDS.maxNoise; head++) {
+    for (let tail = 0; tail <= BIP39_THRESHOLDS.maxNoise; tail++) {
+      if (head === 0 && tail === 0) continue;
+      out.push([...carried.slice(0, carried.length - tail), ...current.slice(head)]);
+    }
+  }
+  return out;
+}
+
+/** Carry key marking that the carried words belong to a phrase that was already blocked. */
+export const BLOCKED_TAIL = '#blocked';
+/** Carry key prefix holding how many turns in a row a list's carry was kept without new words. */
+const AGE_PREFIX = '#age:';
+
+export type Bip39Carry = ReadonlyMap<string, readonly string[]>;
+
+export interface Bip39Result {
+  findings: Finding[];
+  /**
+   * Trailing list words per wordlist, to pass into the next turn. After a block the tail is kept, marked
+   * with BLOCKED_TAIL: the rest of a phrase typed over later turns is still redacted, but a carried word
+   * cannot help block a new message, so "oops sorry" after a blocked phrase is not hit by a chance checksum.
+   */
+  carry: Map<string, string[]>;
+}
+
+export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39Result {
+  const toks = tokenize(text);
+  const findings: Finding[] = [];
+  const nextCarry = new Map<string, string[]>();
+  const tailWasBlocked = carry.has(BLOCKED_TAIL);
+
+  for (const list of WORDLISTS) {
+    const prev = carry.get(list.name) ?? [];
+    // A turn with no word of this list ("ok", "what is my balance?" between pieces of a Japanese phrase)
+    // keeps the carry for up to carryIdleTurns turns instead of resetting it (attackgen: a seed sent in
+    // seven pieces with chatter in between leaked 11 of 12 words).
+    if (prev.length && !toks.some((t) => list.index.has(keyFor(t.text, list.latin)))) {
+      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0);
+      if (age < BIP39_THRESHOLDS.carryIdleTurns) {
+        nextCarry.set(list.name, [...prev]);
+        nextCarry.set(`${AGE_PREFIX}${list.name}`, [String(age + 1)]);
+      }
+      continue;
+    }
+    const carried = prev.map((w): Tok => ({ text: w, start: -1, end: -1 }));
+    const all = [...carried, ...toks];
+    const runs = findRuns(all, list);
+    for (const run of runs) {
+      const span = currentSpan(run.items);
+      if (!span) continue;
+      // A dump of list words (attackgen DoS: a phrase repeated to 50k chars took 12 s of checksum windows).
+      if (run.items.length > BIP39_THRESHOLDS.maxRunScan && !tailWasBlocked) {
+        findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
+        continue;
+      }
+      let blocked = false;
+      for (const items of [run.items, ...withoutBoundaryChatter(run.items)]) {
+        for (const len of BIP39_THRESHOLDS.lengths) {
+          if (blocked) break;
+          for (let s = 0; s + len <= items.length; s++) {
+            const window = items.slice(s, s + len);
+            const crossTurn = window.some((i) => i.tok.start < 0);
+            if (crossTurn && tailWasBlocked) continue;
+            if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
+            if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
+            // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.
+            findings.push({ kind: 'BIP39', action: 'BLOCK', ...span, crossTurn });
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) break;
+      }
+      const allHan = run.items.every((i) => i.tok.han === true);
+      if (!blocked && !allHan && run.items.length >= BIP39_THRESHOLDS.partialMin) {
+        findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
+      }
+    }
+    const tail = trailingCarry(runs, toks);
+    if (tail.length > 0) nextCarry.set(list.name, tail);
+  }
+
+  const anyBlock = findings.some((f) => f.action === 'BLOCK');
+  // A blocked tail stays marked while the phrase continues (the run reaches into this turn's words).
+  if (anyBlock || (tailWasBlocked && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(BLOCKED_TAIL, []);
+  return { findings, carry: nextCarry };
+}
+
+/** Search budget per token and list. A real phrase parses almost without backtracking. */
+const JOINED_MAX_STEPS = 5_000;
+const JOINED_MAX_WORD = 12;
+
+/**
+ * Skeleton copy (§5.2 step 3): a phrase with every separator removed ("abandonabandon..."). Splits one letters-only
+ * token into list words and accepts it only on a valid checksum.
+ */
+export function isJoinedPhrase(token: string): boolean {
+  for (const list of WORDLISTS) {
+    if (!list.latin) continue;
+    const key = keyFor(token, true);
+    let steps = 0;
+    const lengths = BIP39_THRESHOLDS.lengths as readonly number[];
+    const walk = (pos: number, words: string[]): boolean => {
+      if (pos === key.length) return lengths.includes(words.length) && validateMnemonic(words.join(' '), list.words);
+      if (words.length >= 24) return false;
+      for (let n = Math.min(JOINED_MAX_WORD, key.length - pos); n >= 3; n--) {
+        if (++steps > JOINED_MAX_STEPS) return false;
+        const word = list.index.get(key.slice(pos, pos + n));
+        if (word !== undefined && walk(pos + n, [...words, word])) return true;
+      }
+      return false;
+    };
+    if (walk(0, [])) return true;
+  }
+  return false;
+}

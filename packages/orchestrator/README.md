@@ -1,4 +1,4 @@
-# @ef/orchestrator
+# @acl/orchestrator
 
 **Owner:** H2
 
@@ -7,4 +7,4 @@
 - **Produces:** AuditEvent
 - **Consumes:** all
 
-Spec: `architecture_v2.md`. Shared types come from `@ef/interfaces`; never redefine them locally.
+Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never redefine them locally.

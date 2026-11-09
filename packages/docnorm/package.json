@@ -1,12 +1,22 @@
 {
-  "name": "@ef/docnorm",
-  "version": "0.0.0",
+  "name": "@acl/docnorm",
+  "version": "0.1.0",
   "private": true,
+  "description": "[1b] Document normaliser: PDF / HTML / text -> de-styled blocks with hidden reasons, parsed in a sandboxed child process. Code only, no model.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./test/pdf-builder.ts"
   },
   "dependencies": {
-    "@ef/interfaces": "workspace:*"
+    "@acl/interfaces": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@noble/hashes": "^2.4.0",
+    "jsdom": "^31.0.0",
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@scure/bip39": "^2.4.0",
+    "@types/jsdom": "^30.0.0"
   }
 }

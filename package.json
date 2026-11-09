@@ -1,24 +1,27 @@
 {
-  "name": "ef-access-layer",
+  "name": "acl",
   "private": true,
+  "description": "User-controlled AI access layer for Ethereum wallets (Inter IIT 15.0, Ethereum Foundation PS)",
   "type": "module",
-  "description": "Private, user-controlled AI access layer for Ethereum wallets (Inter IIT 15.0, EF PS)",
-  "packageManager": "pnpm@12.18.0",
+  "packageManager": "pnpm@10.18.0",
   "engines": {
-    "node": ">=24.11.0 <27"
+    "node": ">=24.11 <27"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json",
     "fuzz-ci": "vitest run --mode fuzz packages/harness/test/c4",
     "schemas": "node packages/interfaces/scripts/export-schemas.ts",
     "invariants:doc": "node packages/interfaces/scripts/invariants-doc.ts",
-    "check": "pnpm typecheck && pnpm test"
+    "check": "pnpm typecheck && pnpm test",
+    "tui": "node packages/devtui/src/main.ts",
+    "attack": "node packages/attackgen/src/cli.ts"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
-    "typescript": "7.0.2",
-    "vitest": "5.1.0"
+    "@types/node": "^24.0.0",
+    "fast-check": "^4.10.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
   }
 }
