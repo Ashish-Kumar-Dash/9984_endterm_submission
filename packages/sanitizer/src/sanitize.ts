@@ -285,13 +285,18 @@ export class Sanitizer {
     const text = ext.text.replace(LEFTOVER_LONG_HEX, '[UNPARSED_HEX]').trim();
 
     const handles = [...ext.handles, ...docHandles].sort((a, b) => text.indexOf(a.id) - text.indexOf(b.id));
+    // A 32-byte value inside text that was then quarantined as a pasted $doc left the user's words: never ask the user
+    // about it (E3: a pasted keystore JSON asked "is this a transaction hash?" about the private key; a "yes" would have
+    // made the key a $hash for RPC lookups). The value stays redacted to its placeholder inside the quarantined doc.
+    const livePending = pending.filter((p) => text.includes(p.placeholder));
+    if (livePending.length === 0) flags.delete('HEX32_PENDING');
     const intake = SanitizedIntake.parse({
       version: I1_VERSION,
       request_id: input.request_id,
       turn: input.turn,
       text,
       handles,
-      pending_questions: pending,
+      pending_questions: livePending,
       flags: [...flags],
     });
     return { intake, quarantine, audit };

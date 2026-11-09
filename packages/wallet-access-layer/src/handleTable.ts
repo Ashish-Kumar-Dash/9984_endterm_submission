@@ -11,7 +11,7 @@ import {
   type PlannerView,
   type Role,
   type SanitizedIntake,
-} from './types.js';
+} from './types.ts';
 import { parseWordsToNumber } from './words.ts';
 
 export type ProvenanceLabel = Label;

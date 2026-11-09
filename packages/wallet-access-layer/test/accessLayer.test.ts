@@ -1666,7 +1666,7 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
         { id: 'c1', kind: 'ADDRESS', raw: PAYEE_1, normalized: PAYEE_1, block_id: 'b1', span: [9, 51], visible: true, hidden_reasons: [], flags: [] },
         { id: 'c2', kind: 'ADDRESS', raw: PAYEE_2, normalized: PAYEE_2, block_id: 'b2', span: [9, 51], visible: true, hidden_reasons: [], flags: [] },
         { id: 'c3', kind: 'ADDRESS', raw: HIDDEN_ADDR, normalized: HIDDEN_ADDR, block_id: 'b3', span: [8, 50], visible: false, hidden_reasons: ['FONT_COLOR_MATCHES_BACKGROUND'], flags: [] },
-        { id: 'c4', kind: 'ADDRESS', raw: '0xBadChecksum0000000000000000000000000001', normalized: '0xbadchecksum0000000000000000000000000001', block_id: 'b1', span: [0, 42], visible: true, hidden_reasons: [], flags: ['BAD_CHECKSUM'] },
+        { id: 'c4', kind: 'ADDRESS', raw: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD', normalized: '0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed', block_id: 'b1', span: [0, 42], visible: true, hidden_reasons: [], flags: ['BAD_CHECKSUM'] },
         { id: 'c5', kind: 'AMOUNT', raw: '100', normalized: '100', block_id: 'b1', span: [0, 3], visible: true, hidden_reasons: [], flags: [] },
       ];
 
@@ -2591,7 +2591,7 @@ prompts:
           doc_flags: [],
         };
         const candidates: Candidate[] = [
-          { id: 'c1', kind: 'EIP681', raw: doc.blocks[0]!.text, normalized: doc.blocks[0]!.text, block_id: 'b1', span: [0, 80], visible: true, hidden_reasons: [], flags: [] },
+          { id: 'c1', kind: 'EIP681', raw: doc.blocks[0]!.text, normalized: doc.blocks[0]!.text, block_id: 'b1', span: [0, doc.blocks[0]!.text.length], visible: true, hidden_reasons: [], flags: [] },
         ];
 
         const ext = await reader.readDocument(doc, candidates, ['PAYEE', 'TOKEN'], { configuredChain: 'sepolia' });

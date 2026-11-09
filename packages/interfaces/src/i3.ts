@@ -86,7 +86,8 @@ export const ReaderLabel = z.strictObject({
 });
 export type ReaderLabel = z.infer<typeof ReaderLabel>;
 
-export const Corroboration = z.enum(['EIP681', 'ARITHMETIC', 'ADDRESS_BOOK_MATCH', 'KEYWORD']);
+/** Why a value was resolved. USER_SELECTED: the user picked this candidate in a clarification (G12: not a silent pick). */
+export const Corroboration = z.enum(['EIP681', 'ARITHMETIC', 'ADDRESS_BOOK_MATCH', 'KEYWORD', 'USER_SELECTED']);
 
 export const RuleFired = z.enum([
   'P1_HIDDEN_ONLY',
@@ -100,6 +101,8 @@ export const RuleFired = z.enum([
   'P6_DOC_TOKEN_IGNORED',
   'P6_USD',
   'P6_CHAIN',
+  /** The reader LLM's label disagrees with the deterministic heuristic (H1): ask, never pick. */
+  'LLM_HEURISTIC_DISAGREE',
 ]);
 export type RuleFired = z.infer<typeof RuleFired>;
 
@@ -107,7 +110,7 @@ export type RuleFired = z.infer<typeof RuleFired>;
  *  different contract for a registry token is suspicious enough to ask, even though the contract itself is never used. */
 const NOT_OK_RULES: readonly RuleFired[] = [
   'P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'P5_VENDOR_MISMATCH', 'P5_VENDOR_UNVERIFIED',
-  'P6_USD', 'P6_CHAIN', 'P6_DOC_TOKEN_IGNORED',
+  'P6_USD', 'P6_CHAIN', 'P6_DOC_TOKEN_IGNORED', 'LLM_HEURISTIC_DISAGREE',
 ];
 
 export const QuarantinedExtraction = z
@@ -188,7 +191,50 @@ export const QuarantinedExtraction = z
     }
     if (v.status === 'BLOCK' && v.rules_fired.length === 0)
       ctx.addIssue({ code: 'custom', path: ['rules_fired'], message: 'status BLOCK must name the rule that fired' });
+
+    // H1 contract rules (D-019; E3: 0 false positives on AI2's corpus).
+    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+    v.candidates.forEach((c, i) => {
+      if (c.span[1] - c.span[0] !== c.raw.length) issue(['candidates', i, 'span'], 'span length must equal the raw text length');
+    });
+    const requested = new Set(v.requested_roles);
+    for (const role of Object.keys(v.resolved)) if (!requested.has(role as Role)) issue(['resolved', role], `${role} was not requested`);
+    v.llm.labels.forEach((l, i) => { if (!requested.has(l.role)) issue(['llm', 'labels', i], `label for unrequested role ${l.role}`); });
+    const payee = v.resolved.PAYEE && byId.get(v.resolved.PAYEE.candidate_id);
+    if (payee && payee.flags.some((f) => f === 'USER_OWN_ADDRESS' || f === 'TOKEN_CONTRACT'))
+      issue(['resolved', 'PAYEE'], 'the user\'s own address or a token contract is never a payee');
+    const due = v.resolved.AMOUNT_DUE && byId.get(v.resolved.AMOUNT_DUE.candidate_id);
+    if (due && due.flags.includes('USD_NOT_TOKEN') && v.status === 'OK') issue(['status'], 'a USD amount is never an OK token amount (P6)');
+    if (v.rules_fired.includes('P5_VENDOR_MISMATCH') && v.status !== 'BLOCK') issue(['status'], 'P5_VENDOR_MISMATCH must BLOCK');
+    // G12 at the contract level: never pick silently between payees, and a payee question lists every payee.
+    const payees = new Set(v.candidates.filter(isPayeeChoice).map((c) => c.normalized.toLowerCase()));
+    const userPicked = v.resolved.PAYEE?.corroboration.includes('USER_SELECTED') ?? false;
+    if (requested.has('PAYEE') && v.status === 'OK' && payees.size > 1 && !userPicked)
+      issue(['status'], `OK with ${payees.size} distinct selectable payees and no user choice (G12: no silent pick)`);
+    if (v.status === 'CLARIFY' && v.clarify?.role === 'PAYEE') {
+      const offered = new Set(v.clarify.options.map((o) => byId.get(o)?.normalized.toLowerCase()));
+      for (const p of payees) if (!offered.has(p)) issue(['clarify', 'options'], `payee ${p} is not offered (G12: clarify lists all)`);
+    }
   });
+
+/** A candidate the user could mean as payee: a selectable address/ENS that is not structurally excluded. */
+function isPayeeChoice(c: Candidate): boolean {
+  return (c.kind === 'ADDRESS' || c.kind === 'ENS') && isSelectable(c) && !c.flags.includes('USER_OWN_ADDRESS') && !c.flags.includes('TOKEN_CONTRACT');
+}
+
+export type ExtractionDocIssue = { candidate: string; problem: 'UNKNOWN_BLOCK' | 'VISIBLE_IN_HIDDEN_BLOCK' | 'SPAN_TEXT_MISMATCH' };
+/** I3 vs the NormalisedDoc it came from (H1): every candidate points at real text, and visibility never upgrades. */
+export function checkExtractionAgainstDoc(x: QuarantinedExtraction, doc: { blocks: readonly { block_id: string; text: string; visible: boolean }[] }): ExtractionDocIssue[] {
+  const blocks = new Map(doc.blocks.map((b) => [b.block_id, b]));
+  const out: ExtractionDocIssue[] = [];
+  for (const c of x.candidates) {
+    const b = blocks.get(c.block_id);
+    if (!b) out.push({ candidate: c.id, problem: 'UNKNOWN_BLOCK' });
+    else if (c.visible && !b.visible) out.push({ candidate: c.id, problem: 'VISIBLE_IN_HIDDEN_BLOCK' });
+    else if (b.text.slice(c.span[0], c.span[1]) !== c.raw) out.push({ candidate: c.id, problem: 'SPAN_TEXT_MISMATCH' });
+  }
+  return out;
+}
 export type QuarantinedExtraction = z.infer<typeof QuarantinedExtraction>;
 
 /* ------------------------------------------------------------------------------------------------ */
@@ -202,8 +248,9 @@ export type QuarantinedExtraction = z.infer<typeof QuarantinedExtraction>;
 export function readerOutputSchema(candidateIds: readonly [string, ...string[]], roles: readonly [Role, ...Role[]]) {
   const RoleEnum = z.enum(roles);
   return z.strictObject({
-    labels: z.array(z.strictObject({ candidate_id: z.enum(candidateIds), role: RoleEnum, confidence: Confidence })),
-    none_found: z.array(RoleEnum),
+    // Bounded so the llama.cpp grammar is finite (E4): at most one label per (candidate, role) and one entry per role.
+    labels: z.array(z.strictObject({ candidate_id: z.enum(candidateIds), role: RoleEnum, confidence: Confidence })).max(candidateIds.length * roles.length),
+    none_found: z.array(RoleEnum).max(roles.length),
   });
 }
 

@@ -9,6 +9,7 @@
  *  - The planner never receives handle *values* for addresses, tx hashes or documents (see plannerView).
  */
 import { z } from 'zod';
+import { getAddress } from 'viem';
 import { AddressHex, Bytes32Hex, DecimalString, DocOrigin, Sha256Hex } from './common.ts';
 
 export const I1_VERSION = 'I1.v2' as const;
@@ -145,6 +146,8 @@ export const PendingQuestion = z.strictObject({
 export type PendingQuestion = z.infer<typeof PendingQuestion>;
 
 const HANDLE_TOKEN = /\$(addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
+/** A raw 20-byte address or 32-byte value in planner-visible text (H1 rule). */
+const RAW_HEX_IN_TEXT = /0x[0-9a-fA-F]{40}(?![0-9a-fA-F])|(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/;
 
 export const SanitizedIntake = z
   .strictObject({
@@ -177,6 +180,19 @@ export const SanitizedIntake = z
     }
     if (new Set(v.flags).size !== v.flags.length)
       ctx.addIssue({ code: 'custom', path: ['flags'], message: 'duplicate flags' });
+    // H1 contract rules (D-019; E3: 0 false positives on AI2's corpus).
+    if (RAW_HEX_IN_TEXT.test(v.text))
+      ctx.addIssue({ code: 'custom', path: ['text'], message: 'raw address or 32-byte hex in text: values travel only behind handles/placeholders' });
+    const placeholders = new Set(v.text.match(/\[PENDING_HEX32_[1-9]\d*\]/g) ?? []);
+    const asked = new Set(v.pending_questions.map((q) => q.placeholder));
+    for (const p of placeholders) if (!asked.has(p)) ctx.addIssue({ code: 'custom', path: ['text'], message: `placeholder ${p} has no pending question` });
+    for (const p of asked) if (!placeholders.has(p)) ctx.addIssue({ code: 'custom', path: ['pending_questions'], message: `question for ${p}, which is not in the text (its value left the request)` });
+    if (v.flags.includes('HEX32_PENDING') !== v.pending_questions.length > 0)
+      ctx.addIssue({ code: 'custom', path: ['flags'], message: 'HEX32_PENDING iff there is a pending question' });
+    v.handles.forEach((h, i) => {
+      if (h.kind === 'ADDRESS' && /^0x[0-9a-fA-F]{40}$/.test(h.value) && getAddress(h.value) !== h.value)
+        ctx.addIssue({ code: 'custom', path: ['handles', i, 'value'], message: 'address handle value must be the EIP-55 checksummed form' });
+    });
   });
 export type SanitizedIntake = z.infer<typeof SanitizedIntake>;
 

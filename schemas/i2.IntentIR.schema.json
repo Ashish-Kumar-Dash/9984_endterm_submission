@@ -1,0 +1,243 @@
+{
+  "$comment": "GENERATED from packages/interfaces (zod). Do not edit; run `pnpm schemas`. Cross-field rules are enforced by zod only.",
+  "title": "I2 IntentIR",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "version": {
+      "default": "I2.v2",
+      "type": "string",
+      "const": "I2.v2"
+    },
+    "_slot_verification": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "EXPLAIN",
+        "CLARIFY",
+        "PREPARE",
+        "EXECUTE"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "TRANSFER_NATIVE",
+        "TRANSFER_ERC20",
+        "APPROVE",
+        "REVOKE_APPROVAL",
+        "GRANT_PERMISSION",
+        "REVOKE_PERMISSION",
+        "EXPLAIN_TX",
+        "EXPLAIN_SIGNATURE",
+        "NONE"
+      ]
+    },
+    "slots": {
+      "type": "object",
+      "properties": {
+        "recipient": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "handle",
+                    "doc_role"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "amount": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "handle",
+                    "doc_role",
+                    "literal"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "asset": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "symbol",
+                    "doc_role"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chain": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spender": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "handle",
+                    "doc_role"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "amount": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "period": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expiry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "handle",
+                    "doc_role"
+                  ]
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "kind",
+                "value"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ambiguity_flags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clarification_question": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "mode",
+    "action",
+    "slots",
+    "ambiguity_flags"
+  ],
+  "additionalProperties": false
+}

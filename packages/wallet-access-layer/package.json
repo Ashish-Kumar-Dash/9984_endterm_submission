@@ -11,6 +11,7 @@
     "@acl/candidates": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "@acl/lookalike": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
     "@adraffy/ens-normalize": "^1.11.1",
     "viem": "^2.57.16",
     "zod": "^4.6.7"

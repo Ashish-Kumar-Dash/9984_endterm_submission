@@ -5,7 +5,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { ModelProfile } from './profile.js';
+import type { ModelProfile } from './profile.ts';
 
 export type PromptRole = 'planner' | 'reader' | 'explainer';
 

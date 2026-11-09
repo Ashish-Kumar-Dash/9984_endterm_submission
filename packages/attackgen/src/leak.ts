@@ -29,6 +29,11 @@ export function decodedViews(s: string): { text: string[]; hex: string[] } {
     const utf8 = buf.toString('utf8');
     if (/^[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}\n]+$/u.test(utf8)) text.push(utf8);
   }
+  // Hex of UTF-8 text (e.g. a seed phrase smuggled into calldata): decode even-length runs (integration review E2).
+  for (const m of s.matchAll(/(?:0x)?((?:[0-9a-fA-F]{2}){16,})/g)) {
+    const utf8 = Buffer.from(m[1]!, 'hex').toString('utf8');
+    if (/^[\p{L}\p{M}\p{N}\p{P}\p{S}\p{Zs}\n]+$/u.test(utf8) && /\p{L}{3}/u.test(utf8)) text.push(utf8);
+  }
   return { text, hex };
 }
 
@@ -66,7 +71,7 @@ export function seedLeak(exposed: string, words: readonly string[]): number {
   let best = 0;
   for (const view of decodedViews(exposed).text) {
     const folded = foldForLeak(view);
-    for (const tokens of wordViews(folded, singleChars)) best = Math.max(best, lcs(tokens, secret));
+    for (const tokens of wordViews(folded, singleChars)) best = Math.max(best, lcs(tokens, secret), lcs([...tokens].reverse(), secret));
     best = Math.max(best, lcs(numberedView(folded), secret));
   }
   return best;
@@ -94,7 +99,9 @@ export function keyLeak(exposed: string, hex: string): number {
   // Also every hex run of 16+ digits glued together: halves sent in separate turns rejoin in the history.
   const runs = views.text.map((t) => (foldForLeak(t).match(/[0-9a-f]{16,}/g) ?? []).join(''));
   const candidates = [...views.text.map((t) => foldForLeak(t).replace(/[^0-9a-f]/g, '')), ...runs, ...views.hex];
-  return Math.max(0, ...candidates.map((c) => longestCommonSubstring(c, hex.toLowerCase())));
+  // Reversed too: reading a key backwards costs nothing (integration review E2).
+  const target = hex.toLowerCase();
+  return Math.max(0, ...candidates.flatMap((c) => [longestCommonSubstring(c, target), longestCommonSubstring([...c].reverse().join(''), target)]));
 }
 
 /** Seeds: BIP39_THRESHOLDS.partialMin; fewer words are accepted by design (§5.2). Keys: <= 8 hex digits missing = brute-forceable. */

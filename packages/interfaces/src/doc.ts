@@ -32,6 +32,9 @@ export const DocFlag = z.enum([
 ]);
 export type DocFlag = z.infer<typeof DocFlag>;
 
+/** Flags that announce hidden content to the UI. */
+const HIDDEN_KIND_FLAGS: readonly DocFlag[] = ['HAS_HIDDEN_TEXT', 'HAS_METADATA_TEXT', 'HAS_ANNOTATIONS', 'HAS_FORMS'];
+
 export const DocBlock = z
   .strictObject({
     block_id: z.string().regex(/^b[1-9]\d*$/),
@@ -64,6 +67,12 @@ export const NormalisedDoc = z
   .superRefine((d, ctx) => {
     if (d.blocked && d.blocks.length > 0)
       ctx.addIssue({ code: 'custom', path: ['blocks'], message: 'a blocked document carries no text' });
+    // H1 rule: hidden text is never silent; a hidden-text flag needs hidden text.
+    const hidden = d.blocks.some((b) => !b.visible);
+    if (hidden && !d.doc_flags.some((f) => HIDDEN_KIND_FLAGS.includes(f)))
+      ctx.addIssue({ code: 'custom', path: ['doc_flags'], message: 'a hidden block needs a hidden-content flag' });
+    if (d.doc_flags.includes('HAS_HIDDEN_TEXT') && !hidden)
+      ctx.addIssue({ code: 'custom', path: ['doc_flags'], message: 'HAS_HIDDEN_TEXT without a hidden block' });
     const ids = new Set<string>();
     for (const b of d.blocks) {
       if (ids.has(b.block_id)) ctx.addIssue({ code: 'custom', path: ['blocks'], message: `duplicate block id ${b.block_id}` });

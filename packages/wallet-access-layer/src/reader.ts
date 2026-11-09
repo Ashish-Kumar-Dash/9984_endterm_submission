@@ -24,10 +24,10 @@ import {
   type Role,
   type TokenInfo,
 } from './types.ts';
-import type { HardenedLLMClient, LLMMessage } from './llm.js';
-import { loadPrompt } from './prompts.js';
-import { type ModelProfile, loadModelProfile } from './profile.js';
-import { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY } from './resolver.js';
+import type { HardenedLLMClient, LLMMessage } from './llm.ts';
+import { loadPrompt } from './prompts.ts';
+import { type ModelProfile, loadModelProfile } from './profile.ts';
+import { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY } from './resolver.ts';
 
 export const READER_SYSTEM_PROMPT = loadPrompt('reader');
 

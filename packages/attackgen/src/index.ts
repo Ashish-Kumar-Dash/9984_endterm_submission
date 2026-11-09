@@ -1,5 +1,6 @@
 export * from './c1.ts';
 export * from './c2.ts';
+export { userCases, docCases } from './cli.ts';
 export * from './fixtures.ts';
 export * from './fuzz.ts';
 export * from './g10.ts';

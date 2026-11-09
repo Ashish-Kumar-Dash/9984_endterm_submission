@@ -375,10 +375,13 @@ export async function runAccessLayer(
             doc_flags: doc?.doc_flags ?? [],
           };
         }
+        // The system asked about this role, so it is in scope for this extraction (I3: resolved ⊆ requested).
+        if (!extractions[key].requested_roles.includes(expectedRole)) extractions[key].requested_roles.push(expectedRole);
         extractions[key].resolved[expectedRole] = {
           candidate_id: cand.id,
           value: cand.normalized,
-          corroboration: ['KEYWORD'],
+          // The user picked it (G12: an explicit choice, not a silent pick). Was KEYWORD, which was not what happened.
+          corroboration: ['USER_SELECTED'],
         };
 
         const roleToRule: Partial<Record<Role, RuleFired[]>> = {
