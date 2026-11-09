@@ -22,6 +22,7 @@ import {
   verifyK1Calldata,
   computeK5ApprovalDigest,
 } from '../../verifier/src/verifier.js';
+import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.js';
 import { getSignerForNetwork } from '../../signer/src/signerWorker.js';
 
 // Anvil default funded account #0 private key
@@ -188,7 +189,25 @@ export async function runEndToEndPipeline(network: NetworkConfig) {
   }
 
   // ==========================================================================
-  // [STAGE 5]: [12] Four-Column Ledger View (§5.13)
+  // [STAGE 5]: [9] K6 Post-Verification (§5.13 event: post_verified(K6))
+  // ==========================================================================
+  console.log('\n📌 STAGE 5: [9] K6 POST-VERIFICATION & MINED TX AUDIT');
+  const simulatedMinedTx = {
+    chainId: network.chainId,
+    to: userAddress,
+    value: 0n,
+    input: '0x' as Hex,
+  };
+  const k6Result = verifyK6MinedTransaction(
+    simulatedMinedTx,
+    network.chainId,
+    builtBatch.calls,
+    builtBatch.calls
+  );
+  console.log(`   -> K6 Post-Verification: ${k6Result.k6Pass ? 'PASSED ✅' : 'FAILED ❌'}`);
+
+  // ==========================================================================
+  // [STAGE 6]: [12] Four-Column Ledger View (§5.13)
   // ==========================================================================
   console.log('\n========================================================================');
   console.log('📜 FOUR-COLUMN AUDIT LEDGER ENTRY (§5.13)');
@@ -208,6 +227,7 @@ export async function runEndToEndPipeline(network: NetworkConfig) {
       batch_calls_count: builtBatch.calls.length,
       action: 'Native Transfer 0.05 ETH',
       assertions_enforced: 'Δbalance(recipient) == 0.05 ETH && codehash invariant',
+      k6_post_verified: k6Result.k6Pass,
     },
     disclosed_egress_and_public: {
       egress_destination: network.rpcUrl,
