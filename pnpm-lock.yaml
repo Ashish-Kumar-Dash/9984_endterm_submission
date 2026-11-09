@@ -165,6 +165,10 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+    devDependencies:
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   packages/policy:
     dependencies:
