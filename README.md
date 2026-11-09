@@ -21,19 +21,19 @@ The older [`architecture_v2.md`](architecture_v2.md) is kept for history; sectio
   | [4b] explainer | AI1 |
   | [5] resolver | AI1 |
 
-- **Also built:** interfaces I1, I2 and I3, the shared look-alike rule, the C1/C2 attack channels and oracles (§11.4b),
+- **Also built:** interfaces I1 to I5, the shared look-alike rule, the C1/C2 attack channels and oracles (§11.4b),
   and a developer terminal UI.
 - **Not built yet:** [U] UI, [6] policy, [7] builder, [8] assertions, [9] verifier, [10–11] signer, [12] audit log,
   [13] egress.
   - H2's request state machine (§4.2) and approval digest (§5.11) are in the upstream stacked PR
     (`Ashish-Kumar-Dash/MP2#3`).
-- **Tests:** 4,399 pass, plus 1 skipped as a spec question for H1; the typecheck is clean.
+- **Tests:** 4,562 pass, plus 1 skipped as a spec question for H1; the typecheck is clean.
 - **Review findings:** all fixed. Two known limits remain. See [Known limits](#known-limits).
 
 ## Quick start
 
-Requires Node 24 LTS (pinned in `package.json` and `.nvmrc`; the document sandbox relies on Node 24 permission-model
-behaviour). pnpm is pinned in `package.json`; run it through corepack, so no global install is needed:
+Requires Node 24.15 or newer on the 24 LTS line (`.nvmrc`); CI also runs Node 26. The document sandbox relies on the
+Node permission model, and its self-test must pass on each major (D-032). pnpm is pinned in `package.json`; run it through corepack, so no global install is needed:
 
 ```bash
 corepack pnpm install
@@ -176,11 +176,11 @@ written as `\uXXXX` escapes, so reviewers can see them.
 - Amendments M1 (Node 24), M3 (paste events, `pasted`), M6 (AI1 owns the explainer and the resolver intent checks) and
   M9 (the R15 message names the look-alike's match) are implemented.
 
-**Changed from v2.1** (not yet in the document; each needs H1's sign-off):
+**Changed from v2.1** (not yet in the document; H1's decisions so far are in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
 
 | # | Where | v2.1 says | The code does | Owner |
 |---|---|---|---|---|
-| 1 | §5.6 look-alike rule | Same first 4 and last 4 hex, or ≥ 8 of the first+last 10 | One wider rule in `@acl/lookalike`: ≥ 3 leading and ≥ 3 trailing, or ≥ 6 at one end | AI2 |
+| 1 | §5.6 look-alike rule | Same first 4 and last 4 hex, or ≥ 8 of the first+last 10 | One wider rule in `@acl/lookalike`: shared leading + trailing hex ≥ 6, in any split (D-022) | AI2, H1 |
 | 2 | §6.1 I1 | `pasted` on the address handle | `pasted` on ENS handles too; new `IntakeFlag` `LOOKALIKE_OF_KNOWN` | AI2 |
 | 3 | §5.2 step 3.2 | [1a] makes a 32-byte value a `$hash` "when the action is T3" | [1a] cannot know the action. Without a "tx hash"/"txid" cue it adds a `pending_questions` entry (`IS_THIS_A_TX_HASH`); the resolver refuses `$hash` outside T3 | AI2, AI1 |
 | 4 | §5.2 step 5 | Amounts parsed from ASCII | `1.234` and `1,234` are `AMBIGUOUS_NUMBER` unless a number format is set | AI2 |
@@ -190,14 +190,14 @@ written as `\uXXXX` escapes, so reviewers can see them.
 | 8 | §5.5b | Does not say which risk flags are HIGH | HIGH = `UNLIMITED_APPROVAL`, `SET_APPROVAL_FOR_ALL`, `PERMIT`, `PERMIT2`, `EIP7702_AUTHORIZATION`, `DELEGATION_GRANT`, `UNKNOWN_VERIFYING_CONTRACT`, `CHAIN_MISMATCH` | AI2 proposed, AI1 implemented |
 | 9 | §18.1, M6 | AI2 owns [4]; H2 owns the resolver plumbing and the handle table | AI1 built [2], the [4] LLM wiring and the resolver plumbing (contacts, ENS, units, look-alike, query hygiene). The P1–P6 rules stay AI2's | AI1 |
 | 10 | §5.6 / §5.7 | [5] resolves; [6] policy decides ALLOW / CONFIRM / CLARIFY / BLOCK | `ResolvedIntent` (`RESOLVED` / `HALT_CLARIFY` / `BLOCK_VIOLATION`) is an internal [5]→[6] type. Until [6] exists, the resolver itself blocks look-alikes (R15), non-registry transfers, unsupported chains and `$hash` outside T3, through a severity table | AI1 |
-| 11 | §6 | All interface schemas live in `packages/interfaces` | The I4 `PolicyVerdict` and I5 `SimulatedBundle` zod schemas live in `wallet-access-layer/src/types.ts` | AI1 |
+| 11 | §6 | All interface schemas live in `packages/interfaces` | Schemas are now in `packages/interfaces` (D-021). `wallet-access-layer/src/types.ts` keeps internal I4/I5 copies until the explainer reads I5 directly | AI1 |
 | 12 | §5.6 | ENS on-chain through the verified RPC; non-registry decimals from a Helios-verified `eth_call` | ENS names and balances come from an injected `ResolverEnvironment` map (no RPC yet). Non-registry tokens are blocked rather than looked up | AI1 |
 | 13 | §5.6 R7 | A slot fixed in turn n can change only if the user's message contains the new value | Also resets on a new request at turn 1, or when the payment moves to a `$doc_i` the user names in that turn, so separate invoices don't count as drift. Never on the model's output | AI1 |
 | 14 | §5.6 | A chain mismatch is a policy question | An intent chain different from the configured chain → BLOCK (`UNSUPPORTED_CHAIN`); aliases (`mainnet` = `ethereum`) are compared by chainId | AI1 |
 | 15 | §5.4, I-F4 | The model file's hash is recorded | `model_hash` in the built-in profiles is a model name, not a file hash | AI1 |
 | 16 | §5.2b, §6 `DocFlag` | Secrets in a document block it | New flag `SECRET_REDACTED`: 32-byte values, partial seed phrases and xpubs are replaced in the blocks, because a document has nobody to ask. Secrets that block chat still block the document. A scanned page next to a text page also sets `NO_TEXT_LAYER`, which never resolves | AI2 |
 | 17 | §5.5 clarification | — | Answers are kept per request and applied again each turn. A chain question has its own `chain` slot; naming another chain gives `UNSUPPORTED_CHAIN`, it never switches | AI1, AI2 |
-| 18 | §11.4b, §5.5b | One G10 post-check | Two copies: `attackgen/src/g10.ts` `checkG10` and `wallet-access-layer/src/explainer.ts` `checkG10` | AI1, AI2 |
+| 18 | §11.4b, §5.5b | One G10 post-check | Resolved (D-024): `wallet-access-layer/src/g10.ts`, which attackgen re-exports | AI1, AI2 |
 
 ## Proposed changes to architecture v2.1 (short)
 
@@ -206,13 +206,11 @@ For H1 to fold into v2.2. The AI2 items have paste-ready text in [`docs/ai2-doc-
 1. **§5.6, §6.1, §5.2 step 3.2, §5.5, §6.2, §5.5b:** write down rows 1–8 of the table above as the spec.
 2. **§6: add `ResolvedIntent` as a contract between [5] and [6].**
    - The resolver should only report flags. [6] should own every ALLOW / CONFIRM / CLARIFY / BLOCK decision, including
-     the severity table that now lives in the resolver.
-   - Move the I4/I5 schemas into `packages/interfaces`.
+     the severity table that now lives in the resolver (accepted, D-027; waits on [6]).
 3. **§5.6 R7: write down where one payment ends and the next begins** (row 13). It comes from user input only.
 4. **§18.1:** record who built what. Either confirm AI1 as owner of [2] and the resolver plumbing, or plan a hand-over
    to H2 (CONFIRM).
 5. **I-F4:** profiles must carry the real GGUF sha256. The record/replay fingerprint already includes it.
-6. **§5.5b / §11.4b:** keep one G10 post-check, used by both the explainer and the harness.
 
 ## Known limits
 
@@ -230,7 +228,7 @@ remain on purpose; both fail closed.
 
 ### H1 (architecture, interfaces, harness)
 
-- **Please fold the changes above and `docs/ai2-doc-sync.md` into v2.2.** Decide on proposals 2–6, and confirm the HIGH
+- **Please fold the changes above and `docs/ai2-doc-sync.md` into v2.2.** Decide on proposals 3–5, and confirm the HIGH
   flag list.
 - **Interface changes in `packages/interfaces`:**
   - I1: `pasted` on ADDRESS and ENS handles; new `IntakeFlag` `LOOKALIKE_OF_KNOWN`.
@@ -292,8 +290,7 @@ remain on purpose; both fail closed.
 
 - **Branch from `ai/integration` on the lead's repo** and raise one PR per finished block.
 - **Record the real GGUF sha256 in each profile** (I-F4).
-- **Keep one G10 post-check.** Either use `attackgen`'s `checkG10`, or move one shared copy into a package both sides
-  import.
+- **G10:** `wallet-access-layer/src/g10.ts` is the one post-check (D-024); the explainer's own check uses its tables.
 - **Planner input:** stays `plannerView(intake)`. You will see `[PENDING_HEX32_n]`, `[REDACTED:hex]`,
   `[REDACTED:bip39-partial]` and `$doc_n` in the text.
 - **The reader shares your `llama-server` client.** Keep `HardenedLLMClient` importable.
