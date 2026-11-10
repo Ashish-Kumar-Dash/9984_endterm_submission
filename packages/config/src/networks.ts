@@ -1,0 +1,157 @@
+import { Address, Hex } from 'viem';
+
+export interface TokenMetadata {
+  address: Address;
+  symbol: string;
+  decimals: number;
+}
+
+export interface SpenderMetadata {
+  address: Address;
+  label: string;
+}
+
+export interface NetworkConfig {
+  networkId: 'anvil' | 'sepolia';
+  name: string;
+  chainId: number;
+  rpcUrl: string;
+  explorerUrl?: string;
+  isLocal: boolean;
+  outcomeAssertionsAddress: Address;
+  registryTokens: Record<string, TokenMetadata>;
+  allowlistedSpenders: Record<string, SpenderMetadata>;
+  policyLimits: {
+    perTxLimitBaseUnits: bigint;
+    dailyLimitBaseUnits: bigint;
+    hardCapBaseUnits: bigint;
+    maxApproveBaseUnits: bigint;
+  };
+}
+
+/**
+ * 1. Anvil Local Configuration (100% Offline / Harness Testing)
+ * Chain ID: 31337
+ * Used for Deliverable #3, #4, fast CI, and offline un-plug test.
+ */
+export const ANVIL_CONFIG: NetworkConfig = {
+  networkId: 'anvil',
+  name: 'Foundry Anvil Local',
+  chainId: 31337,
+  rpcUrl: process.env.ANVIL_RPC_URL || 'http://127.0.0.1:8545',
+  isLocal: true,
+  outcomeAssertionsAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+  registryTokens: {
+    USDC: {
+      address: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0',
+      symbol: 'USDC',
+      decimals: 6,
+    },
+    WETH: {
+      address: '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9',
+      symbol: 'WETH',
+      decimals: 18,
+    },
+  },
+  allowlistedSpenders: {
+    Permit2: {
+      address: '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+      label: 'Canonical Permit2',
+    },
+    DelegationManager: {
+      address: '0xDc64a140Aa3E981100a9becA4E685f962f0cF6C9',
+      label: 'MetaMask Delegation Framework (Local)',
+    },
+    UniswapRouter: {
+      address: '0x5FC8d32690cc91D4c39d9d3abcBD16989F875707',
+      label: 'Local Router Mock',
+    },
+  },
+  policyLimits: {
+    perTxLimitBaseUnits: 1000000000000000000n, // 1.0 ETH
+    dailyLimitBaseUnits: 5000000000000000000n, // 5.0 ETH
+    hardCapBaseUnits: 10000000000000000000n,   // 10.0 ETH
+    maxApproveBaseUnits: 1000000000n,           // 1000 USDC
+  },
+};
+
+/**
+ * 2. Sepolia Testnet Configuration (Public Testnet / MetaMask Demo)
+ * Chain ID: 11155111
+ * Used for Deliverable #1 (MetaMask EIP-7702 atomic batches, real OutcomeAssertions, Helios verification).
+ */
+export const SEPOLIA_CONFIG: NetworkConfig = {
+  networkId: 'sepolia',
+  name: 'Ethereum Sepolia Testnet',
+  chainId: 11155111,
+  rpcUrl: process.env.SEPOLIA_RPC_URL || 'https://rpc.sepolia.org',
+  explorerUrl: 'https://sepolia.etherscan.io',
+  isLocal: false,
+  outcomeAssertionsAddress: '0x42906E668616127E382A4E08B39B27357A684C23',
+  registryTokens: {
+    USDC: {
+      address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', // Official Sepolia USDC (Circle)
+      symbol: 'USDC',
+      decimals: 6,
+    },
+    WETH: {
+      address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', // Official Sepolia WETH
+      symbol: 'WETH',
+      decimals: 18,
+    },
+  },
+  allowlistedSpenders: {
+    Permit2: {
+      address: '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+      label: 'Canonical Permit2',
+    },
+    MetaMaskDelegationManager: {
+      address: '0xDb6f1920A889355780Af7570498428a801B65896', // Official Sepolia MetaMask DelegationManager
+      label: 'MetaMask Delegation Framework (Sepolia)',
+    },
+    UniswapRouter: {
+      address: '0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E', // Official Sepolia SwapRouter02
+      label: 'Uniswap SwapRouter02',
+    },
+  },
+  policyLimits: {
+    perTxLimitBaseUnits: 1000000000000000000n, // 1.0 ETH
+    dailyLimitBaseUnits: 5000000000000000000n, // 5.0 ETH
+    hardCapBaseUnits: 10000000000000000000n,   // 10.0 ETH
+    maxApproveBaseUnits: 1000000000n,           // 1000 USDC
+  },
+};
+
+export const SUPPORTED_NETWORKS: Record<number, NetworkConfig> = {
+  31337: ANVIL_CONFIG,
+  11155111: SEPOLIA_CONFIG,
+};
+
+/**
+ * Resolves active network configuration from environment variable `CHAIN_ENV` ('anvil' | 'sepolia')
+ * or fallback to Anvil local node.
+ */
+export function getActiveNetwork(requestedEnv?: string): NetworkConfig {
+  const env = (requestedEnv || process.env.CHAIN_ENV || 'anvil').toLowerCase();
+  if (env === 'sepolia' || env === '11155111') {
+    return SEPOLIA_CONFIG;
+  }
+  return ANVIL_CONFIG;
+}
+
+/**
+ * Returns PolicyConfig derived from the chosen network
+ */
+export function getPolicyConfigForNetwork(network: NetworkConfig, spentToday: bigint = 0n) {
+  const allowlisted = Object.values(network.allowlistedSpenders).map((s) => s.address);
+  return {
+    configuredChainId: network.chainId,
+    perTxLimitBaseUnits: network.policyLimits.perTxLimitBaseUnits,
+    dailyLimitBaseUnits: network.policyLimits.dailyLimitBaseUnits,
+    hardCapBaseUnits: network.policyLimits.hardCapBaseUnits,
+    spentTodayBaseUnits: spentToday,
+    maxApproveBaseUnits: network.policyLimits.maxApproveBaseUnits,
+    allowlistedSpenders: allowlisted,
+  };
+}
+
