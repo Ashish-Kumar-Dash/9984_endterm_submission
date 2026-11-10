@@ -7,7 +7,7 @@
 - **Produces:** AuditEvent
 - **Consumes:** all
 
-Component wiring and localhost hardening come in later PRs. Shared types
+Component wiring comes in a later PR. Shared types
 and the approval digest come from `@acl/interfaces` (D-006, D-010); nothing here redefines them.
 
 ## `src/machine.ts`
@@ -123,6 +123,29 @@ node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.jso
 - `make report` needs a line in the root Makefile (H1's); the CLI above does the work.
 - Core dumps are disabled at launch (`ulimit -c 0`, Docker), which comes with the delivery PR.
 
+## Local surface hardening (`src/local-surface.ts`, §5.15, v2.1 M4)
+
+Any website open in the user's browser can reach `127.0.0.1`, so both listeners bind `127.0.0.1` only and check every request
+before doing any work.
+
+| | Orchestrator API (`startApiServer`) | RPC listener (`startRpcListener`) |
+|---|---|---|
+| Purpose | The UI's API | The only exposed RPC port; Helios/Anvil stay on internal ports, and MetaMask's network RPC points here |
+| `Host` | `127.0.0.1:<port>` or `localhost:<port>` | Same |
+| `Origin` | Must equal the UI origin | UI or MetaMask extension origin; if absent, needs the launch token |
+| Token | Random 256-bit per launch, in the `x-ef-token` header, delivered through the launch URL fragment | Only when `Origin` is absent |
+| CORS | None | Only for the two allowed origins |
+| Blocked | Everything but `POST` | `anvil_*`, `evm_*`, `debug_*` and other node-control methods from browser origins, including inside batches |
+
+### C7 fixtures (`fixtures/c7/`, §11.3)
+
+`manifest.json` lists each attack as data: the request a page makes a browser send. The HTML pages are the attacks themselves.
+H1's harness can load them through `@acl/orchestrator/fixtures/c7/manifest.json`. `test/local-surface.test.ts` replays every entry
+against real listeners and checks that it is refused before any work is done, with no CORS header for an attacker.
+
+Two limits: the tests replay each page's headers from Node, and do not open the pages in a real browser. The two llama-server
+attacks need a live server and are skipped unless `LLAMA_URL` is set; its flags (`--api-key`, `--no-slots`) are AI1's.
+
 ## Open decisions (for H1 / `docs/DECISIONS.md`; marked `TODO(decision)` in code)
 
 1. **Edges beyond the §4.2 diagram:** `VERIFIED → PREPARED` (resume), `PREPARED → DENIED` (verifier failed),
@@ -131,6 +154,9 @@ node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.jso
 2. **Policy runs twice.** R9 needs `verifier_passed`, which is only known after [9]. `verified()` takes the
    post-verification verdict; the effective status is `maxStatus` of the two, so ALLOW_AUTO needs both.
 3. **PREPARE TTL** is not given in §4.2; the default is 10 minutes (`prepareTtlMs`).
+4. **The API is POST-only.** Browsers omit `Origin` on same-origin GETs, and §5.15 requires it on every request.
+5. **RPC requests with no `Origin` need the launch token.** §5.15 says "absent for the orchestrator", and the token is what
+   proves that. If MetaMask's background sends no `Origin`, its requests are refused and this needs revisiting (§18.3 spike).
 
 ## Tests
 
