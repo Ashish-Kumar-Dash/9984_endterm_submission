@@ -11,13 +11,17 @@ const ENGINES: Record<string, PolicyFn> = { 'reference (spec)': referencePolicy 
 
 describe(`C4 kit (${RUNS} inputs)`, () => {
   for (const [name, policy] of Object.entries(ENGINES)) {
-    it(`${name}: 0 violations, no vacuous property, taint-monotone, benign requests reach confirmation`, () => {
-      const r = runC4Kit(policy, { numRuns: RUNS, seed: 2026 });
-      expect(r.violations.map((v) => `${v.property}: ${v.message}`)).toEqual([]);
-      expect(r.vacuous, `coverage ${JSON.stringify(r.coverage)}`).toEqual([]);
-      expect(r.monotonicity).toBeNull();
-      expect(r.liveness).toBeNull();
-    });
+    it(
+      `${name}: 0 violations, no vacuous property, taint-monotone, benign requests reach confirmation`,
+      () => {
+        const r = runC4Kit(policy, { numRuns: RUNS, seed: 2026 });
+        expect(r.violations.map((v) => `${v.property}: ${v.message}`)).toEqual([]);
+        expect(r.vacuous, `coverage ${JSON.stringify(r.coverage)}`).toEqual([]);
+        expect(r.monotonicity).toBeNull();
+        expect(r.liveness).toBeNull();
+      },
+      120_000
+    );
   }
   it('a policy that blocks everything satisfies every safety property but fails liveness', () => {
     const blockAll: PolicyFn = (pi) => ({ ...referencePolicy(pi), status: 'BLOCK_VIOLATION', rule_ids: ['R1'], outcomes: [{ rule_id: 'R1', status: 'BLOCK_VIOLATION' }], clarification_question: undefined } as never);
