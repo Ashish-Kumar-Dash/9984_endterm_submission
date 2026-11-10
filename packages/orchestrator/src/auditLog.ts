@@ -1,8 +1,8 @@
 import Database from 'better-sqlite3-multiple-ciphers';
-import { keccak256, toBytes, Hex } from 'viem';
+import { keccak256, toBytes, type Hex } from 'viem';
 
 export class EncryptedAuditLedger {
-  private db: Database.Database;
+  private db: InstanceType<typeof Database>;
   private secretRegistry: Set<string>;
 
   constructor(dbPath: string, sqlCipherKeyHex: string, secretsToBlock: string[]) {

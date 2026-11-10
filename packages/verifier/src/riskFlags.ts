@@ -1,13 +1,12 @@
 import type { Address } from 'viem';
 import {
   type UnsignedPayload,
-  DecodedField as DecodedFieldSchema,
+  type DecodedField,
   type SecurityField,
   type RISK_FLAGS,
 } from '@acl/interfaces';
-import type { z } from 'zod';
 
-export type DecodedField = z.infer<typeof DecodedFieldSchema>;
+export type { DecodedField };
 export type RiskFlag = (typeof RISK_FLAGS)[number];
 
 export interface RiskEvaluationConfig {
@@ -212,6 +211,9 @@ export function decodeActionFields(
   const calls = payload.calls;
   // If batch with assertPre/action/assertPost, find the main action call
   const actionCall = calls.length === 3 ? calls[1] : calls[0];
+  if (!actionCall) {
+    return Array.from(fields.values());
+  }
 
   if (actionCall.data === '0x') {
     // Native transfer
