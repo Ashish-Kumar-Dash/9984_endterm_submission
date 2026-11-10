@@ -183,6 +183,16 @@ importers:
         specifier: 4.10.2
         version: 4.10.2
 
+  packages/resolver-bridge:
+    dependencies:
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+    devDependencies:
+      '@acl/harness':
+        specifier: workspace:*
+        version: link:../harness
+
   packages/sanitizer:
     dependencies:
       '@acl/interfaces':
