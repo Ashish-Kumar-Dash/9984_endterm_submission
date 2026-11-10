@@ -1,15 +1,15 @@
-import { evaluatePolicy, ResolvedPolicyInput, PolicyConfig } from './policyEngine.js';
+import { evaluatePolicy, type ResolvedPolicyInput, type PolicyConfig } from './policyEngine.ts';
 import {
   ANVIL_CONFIG,
   SEPOLIA_CONFIG,
-  NetworkConfig,
+  type NetworkConfig,
   getActiveNetwork,
   getPolicyConfigForNetwork,
-} from '../../config/src/networks.js';
+} from '../../config/src/networks.ts';
 
 function createSampleScenarios(network: NetworkConfig) {
   const chainId = network.chainId;
-  const tokenAddress = network.registryTokens.USDC.address;
+  const tokenAddress = network.registryTokens.USDC!.address;
 
   const samples: Array<{ name: string; input: ResolvedPolicyInput }> = [
     // 1. Standard Native Transfer (User Origin) -> REQUIRE_CONFIRM

@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
 import fs from 'node:fs';
-import { Hex, Address } from 'viem';
+import type { Hex, Address } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { computeK5ApprovalDigest } from '../../verifier/src/verifier.js';
+import { computeK5ApprovalDigest } from '../../verifier/src/verifier.ts';
 
 export interface SignRedemptionRequest {
   type: 'SIGN_REDEMPTION';

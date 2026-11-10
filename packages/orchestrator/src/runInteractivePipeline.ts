@@ -1,10 +1,10 @@
 import * as readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { spawn, ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import http from 'node:http';
 import {
-  Address,
-  Hex,
+  type Address,
+  type Hex,
   formatEther,
   parseEther,
   createPublicClient,
@@ -12,12 +12,12 @@ import {
   http as viemHttp,
 } from 'viem';
 import { localhost } from 'viem/chains';
-import { ANVIL_CONFIG, getPolicyConfigForNetwork } from '../../config/src/networks.js';
-import { evaluatePolicy, ResolvedPolicyInput } from '../../policy/src/policyEngine.js';
-import { compileAndBuildAction } from '../../builder/src/builder.js';
-import { verifyK1Calldata, computeK5ApprovalDigest } from '../../verifier/src/verifier.js';
-import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.js';
-import { getSignerForNetwork } from '../../signer/src/signerWorker.js';
+import { ANVIL_CONFIG, getPolicyConfigForNetwork } from '../../config/src/networks.ts';
+import { evaluatePolicy, type ResolvedPolicyInput } from '../../policy/src/policyEngine.ts';
+import { compileAndBuildAction } from '../../builder/src/builder.ts';
+import { verifyK1Calldata, computeK5ApprovalDigest } from '../../verifier/src/verifier.ts';
+import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.ts';
+import { getSignerForNetwork } from '../../signer/src/signerWorker.ts';
 
 const ANVIL_DEFAULT_KEY: Hex =
   '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -476,10 +476,11 @@ async function executeOnChainTransaction(
     knownSpenders: Object.values(ANVIL_CONFIG.allowlistedSpenders).map((s) => s.address),
     atomicSupported: false, // Direct EOA transfer for local demonstration
   });
-  console.log(`   -> Built Action Call to: ${built.calls[0].to} | value: ${formatEther(built.calls[0].value)} ETH`);
+  const actionCall = built.calls[0]!;
+  console.log(`   -> Built Action Call to: ${actionCall.to} | value: ${formatEther(actionCall.value)} ETH`);
 
   console.log('⚙️ [STAGE 3: INDEPENDENT VERIFIER (K1)]');
-  const k1 = await verifyK1Calldata(built.calls[0], action, '0x0000000000000000000000000000000000000000', recipient, amountWei);
+  const k1 = await verifyK1Calldata(actionCall, action, '0x0000000000000000000000000000000000000000', recipient, amountWei);
   console.log(`   -> K1 Calldata Verification: ${k1.k1Pass ? 'PASSED ✅' : 'FAILED ❌'}`);
 
   const approvalDigest = computeK5ApprovalDigest(
