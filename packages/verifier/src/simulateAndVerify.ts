@@ -1,0 +1,191 @@
+import type { Address, Hex } from 'viem';
+import {
+  type UnsignedPayload,
+  type AssertionSpec,
+  SimulatedBundle,
+} from '@acl/interfaces';
+import {
+  verifyK1Calldata,
+  verifyK1TypedDataDigest,
+  computeK5ApprovalDigest,
+  checkK2StateDiff,
+  checkK3EventInvariants,
+  checkK4AssertionPresent,
+} from './verifier.ts';
+import { computeRiskFlags, decodeActionFields } from './riskFlags.ts';
+
+export interface SimulateAndVerifyInput {
+  requestId: string;
+  payload: UnsignedPayload;
+  action: 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL';
+  user: Address;
+  token: Address;
+  target: Address;
+  amount: bigint;
+  ethGasBudgetWei?: bigint;
+  assertionSpec: AssertionSpec | null;
+  assertionContractAddress?: Address;
+  configuredChainId: number;
+  knownContracts: Address[];
+  atomicCapability: 'supported' | 'ready' | 'unsupported';
+  renderModelJson: string;
+  simulatedStateDiff?: Array<{
+    account: Address;
+    asset: Address | 'ETH';
+    before: string;
+    after: string;
+    delta: string;
+  }>;
+  simulatedAllowanceDiff?: Array<{
+    token: Address;
+    owner: Address;
+    spender: Address;
+    before: string;
+    after: string;
+  }>;
+  simulatedEvents?: Array<{ address: Address; name: string; args: Record<string, string> }>;
+  publicDisclosure?: string[];
+}
+
+/**
+ * Executes the complete verification pipeline [9] (§5.10):
+ * Runs K1–K5 checks, computes risk flags, and produces a validated SimulatedBundle (I5).
+ */
+export async function simulateAndVerify(
+  input: SimulateAndVerifyInput
+): Promise<SimulatedBundle> {
+  const payload = input.payload;
+  const isTypedData = payload.kind === 'TYPED_DATA';
+  const k4Skippable = isTypedData || input.atomicCapability === 'unsupported';
+
+  // 1. K1 Calldata / TypedData Verification
+  let k1Pass = false;
+  let castDecodeMatch = true;
+
+  if (payload.kind === 'TYPED_DATA') {
+    const k1 = verifyK1TypedDataDigest(payload.typed_data);
+    k1Pass = k1.k1Pass;
+    castDecodeMatch = true;
+  } else {
+    const actionCall =
+      payload.calls.length === 3
+        ? payload.calls[1]
+        : payload.calls[0];
+
+    const k1 = await verifyK1Calldata(
+      {
+        to: actionCall.to as Address,
+        value: BigInt(actionCall.value),
+        data: actionCall.data as Hex,
+      },
+      input.action,
+      input.token,
+      input.target,
+      input.amount
+    );
+    k1Pass = k1.k1Pass;
+    castDecodeMatch = k1.castDecodeMatch;
+  }
+
+  // 2. K2 State Diff Verification
+  const stateDiff = input.simulatedStateDiff || [];
+  const maxDecrease =
+    input.action === 'TRANSFER_NATIVE'
+      ? input.amount + (input.ethGasBudgetWei ?? 0n)
+      : input.amount;
+  const k2Result = checkK2StateDiff(
+    stateDiff,
+    input.user,
+    input.action === 'TRANSFER_NATIVE' ? 'ETH' : input.token,
+    maxDecrease
+  );
+
+  // 3. K3 Event Invariant Verification
+  const events = input.simulatedEvents || [];
+  const k3Result = checkK3EventInvariants(events, input.action);
+
+  // 4. K4 Assertion Check
+  let k4Result: 'PASS' | 'FAIL' | 'SKIPPED' = 'SKIPPED';
+  if (payload.kind === 'BATCH') {
+    if (input.assertionContractAddress) {
+      k4Result = checkK4AssertionPresent(
+        payload.calls.map((c) => ({
+          to: c.to as Address,
+          value: BigInt(c.value),
+          data: c.data as Hex,
+        })),
+        input.assertionContractAddress,
+        input.atomicCapability
+      );
+    } else {
+      k4Result = 'FAIL';
+    }
+  } else if (payload.kind === 'TX') {
+    k4Result = input.atomicCapability === 'unsupported' ? 'SKIPPED' : 'FAIL';
+  } else {
+    // TYPED_DATA
+    k4Result = 'SKIPPED';
+  }
+
+  // 5. K5 Approval Digest
+  const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
+  const callsForDigest =
+    payload.kind === 'TYPED_DATA'
+      ? []
+      : payload.calls.map((c) => ({
+          to: c.to as Address,
+          value: BigInt(c.value),
+          data: c.data as Hex,
+        }));
+
+  const approvalDigest = computeK5ApprovalDigest(
+    input.configuredChainId,
+    input.user,
+    callsForDigest,
+    specJson,
+    input.renderModelJson
+  );
+
+  // 6. Decoded fields & Risk Flags
+  const decoded = decodeActionFields(payload, [input.token]);
+  const riskFlags = computeRiskFlags(payload, {
+    configuredChainId: input.configuredChainId,
+    knownContracts: input.knownContracts,
+  });
+
+  const checks = {
+    K1: (k1Pass ? 'PASS' : 'FAIL') as 'PASS' | 'FAIL',
+    K2: k2Result,
+    K3: k3Result,
+    K4: k4Result,
+    K5: 'PASS' as const,
+  };
+
+  const verified =
+    checks.K1 === 'PASS' &&
+    checks.K2 === 'PASS' &&
+    checks.K3 === 'PASS' &&
+    checks.K5 === 'PASS' &&
+    (checks.K4 === 'PASS' || (checks.K4 === 'SKIPPED' && k4Skippable));
+
+  const bundleData = {
+    version: 'I5.v2' as const,
+    request_id: input.requestId,
+    payload,
+    decoded,
+    state_diff: stateDiff,
+    allowance_diff: input.simulatedAllowanceDiff || [],
+    events,
+    assertion_spec: input.assertionSpec,
+    public_disclosure: input.publicDisclosure || [],
+    approval_digest: approvalDigest,
+    cast_decode_match: castDecodeMatch,
+    atomic_capability: input.atomicCapability,
+    risk_flags: riskFlags,
+    simulation_mode: 'local' as const,
+    checks,
+    verified,
+  };
+
+  return SimulatedBundle.parse(bundleData);
+}

@@ -4,7 +4,7 @@ import {
   DecodedField as DecodedFieldSchema,
   type SecurityField,
   type RISK_FLAGS,
-} from '@ef/interfaces';
+} from '@acl/interfaces';
 import type { z } from 'zod';
 
 export type DecodedField = z.infer<typeof DecodedFieldSchema>;
