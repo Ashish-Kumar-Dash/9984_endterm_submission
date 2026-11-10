@@ -1,0 +1,9 @@
+{
+  "sanitizer": "stub",
+  "planner": "stub",
+  "resolver": "stub",
+  "assertions": "stub",
+  "builder": "stub",
+  "verifier": "stub",
+  "postVerify": "stub"
+}

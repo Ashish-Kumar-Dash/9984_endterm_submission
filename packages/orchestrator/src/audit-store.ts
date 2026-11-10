@@ -4,7 +4,7 @@
  * Storage is SQLCipher via better-sqlite3-multiple-ciphers. The database key comes from the caller (key hierarchy, §5.12).
  * Calls are synchronous; each write is one small row on the local disk.
  */
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import Database, { type Db } from 'better-sqlite3-multiple-ciphers';
 import { canonicalEvent, chainHash, AuditEvent, GENESIS_HASH, SecretRegistry, flowEventToAudit, redactDeep, verifyChain, type AuditInput, type ChainResult, type ChainRow } from './audit.ts';
 import type { AuditSink } from './machine.ts';
@@ -43,6 +43,7 @@ const NO_DELETE = `CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN S
 
 export class AuditLog {
   private readonly db: Db;
+  private readonly hmacKey: Buffer;
   private readonly registry: SecretRegistry;
   private readonly detector: (s: string) => string;
   private readonly keepRawText: boolean;
@@ -51,6 +52,7 @@ export class AuditLog {
 
   constructor(opts: AuditLogOptions) {
     if (!/^[0-9a-fA-F]{64}$/.test(opts.keyHex)) throw new Error('keyHex must be 64 hex characters');
+    this.hmacKey = Buffer.from(opts.keyHex, 'hex');
     this.registry = opts.registry ?? new SecretRegistry();
     this.detector = opts.detector ?? ((s) => s);
     this.keepRawText = opts.keepRawText ?? false;
@@ -130,6 +132,11 @@ export class AuditLog {
       if (hits.has('honeytoken')) this.insert({ request_id: input.request_id, event: 'alert.honeytoken', data: { source: 'log' } }, (s) => s);
     })();
     if (hits.has('honeytoken')) this.onAlert({ source: 'log', request_id: input.request_id });
+  }
+
+  /** What the log stores instead of the user's words. Keyed, because short messages could be guessed from a plain hash. */
+  textHash(text: string): string {
+    return createHmac('sha256', this.hmacKey).update(text).digest('hex');
   }
 
   /** Audit sink for `RequestFlow`. */
