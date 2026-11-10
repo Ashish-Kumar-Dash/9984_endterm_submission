@@ -1,3 +1,3 @@
 // @acl/config
 export const PACKAGE = '@acl/config' as const;
-export * from './networks.js';
+export * from './networks.ts';
