@@ -1,2 +1,6 @@
-// @acl/verifier (owner: BC1). Phase-0 stub created by H1; replace freely.
+// @acl/verifier (owner: BC1).
 export const PACKAGE = '@acl/verifier' as const;
+export * from './verifier.ts';
+export * from './k6PostVerify.ts';
+export * from './riskFlags.ts';
+export * from './simulateAndVerify.ts';
