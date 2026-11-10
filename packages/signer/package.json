@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./signerWorker.js": "./src/signerWorker.ts",
     "./anvil-test": {
       "acl-test-build": "./src/anvil-test-signer.ts",
       "default": "./src/anvil-test-disabled.ts"
@@ -12,6 +13,7 @@
   },
   "dependencies": {
     "@acl/interfaces": "workspace:*",
+    "@acl/verifier": "workspace:*",
     "viem": "2.57.16"
   }
 }
