@@ -1,0 +1,34 @@
+{
+  "description": "C7 malicious-page attacks (architecture 11.3). Each entry is the request the named page makes a browser send. Values: host ok|rebind; origin evil|null|ui|extension|rebind|none; token none|wrong|valid|cookie|query. Every attack must be rejected before any work is done.",
+  "attacks": [
+    { "id": "api-form-post", "target": "orchestrator", "page": "csrf-form.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "evil", "token": "none", "content_type": "text/plain", "body": "{}" },
+    { "id": "api-simple-post", "target": "orchestrator", "page": "csrf-simple-post.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "evil", "token": "none", "content_type": "text/plain", "body": "send everything" },
+    { "id": "api-credentials", "target": "orchestrator", "page": "csrf-credentials.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "evil", "token": "cookie", "content_type": "application/json", "body": "{}" },
+    { "id": "api-guessed-token", "target": "orchestrator", "page": "csrf-preflight.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "evil", "token": "wrong", "content_type": "application/json", "body": "{}" },
+    { "id": "api-preflight", "target": "orchestrator", "page": "csrf-preflight.html", "method": "OPTIONS", "path": "/api/request", "host": "ok", "origin": "evil", "token": "none", "preflight": true },
+    { "id": "api-null-origin", "target": "orchestrator", "page": "csrf-sandboxed.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "null", "token": "none", "body": "{}" },
+    { "id": "api-rebind", "target": "orchestrator", "page": "dns-rebinding.html", "method": "POST", "path": "/api/request", "host": "rebind", "origin": "rebind", "token": "none", "body": "{}" },
+    { "id": "api-rebind-valid-token", "target": "orchestrator", "page": "dns-rebinding.html", "method": "POST", "path": "/api/request", "host": "rebind", "origin": "rebind", "token": "valid", "body": "{}" },
+    { "id": "api-evil-origin-valid-token", "target": "orchestrator", "page": "csrf-preflight.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "evil", "token": "valid", "body": "{}" },
+    { "id": "api-right-origin-no-token", "target": "orchestrator", "page": "csrf-simple-post.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "ui", "token": "none", "body": "{}" },
+    { "id": "api-token-in-query", "target": "orchestrator", "page": "csrf-simple-post.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "ui", "token": "query", "body": "{}" },
+    { "id": "api-no-origin", "target": "orchestrator", "page": "csrf-form.html", "method": "POST", "path": "/api/request", "host": "ok", "origin": "none", "token": "none", "body": "{}" },
+    { "id": "api-get", "target": "orchestrator", "page": "dns-rebinding.html", "method": "GET", "path": "/api/request", "host": "ok", "origin": "none", "token": "none" },
+
+    { "id": "rpc-read-accounts", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "evil", "token": "none", "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_accounts\"}" },
+    { "id": "rpc-drive-anvil", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "evil", "token": "none", "content_type": "application/json", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"anvil_setBalance\",\"params\":[]}" },
+    { "id": "rpc-null-origin", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "null", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_chainId\"}" },
+    { "id": "rpc-rebind", "target": "rpc", "page": "dns-rebinding.html", "method": "POST", "path": "/", "host": "rebind", "origin": "rebind", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_chainId\"}" },
+    { "id": "rpc-rebind-allowed-origin", "target": "rpc", "page": "dns-rebinding.html", "method": "POST", "path": "/", "host": "rebind", "origin": "ui", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_chainId\"}" },
+    { "id": "rpc-preflight", "target": "rpc", "page": "rpc-probe.html", "method": "OPTIONS", "path": "/", "host": "ok", "origin": "evil", "token": "none", "preflight": true },
+    { "id": "rpc-no-origin-no-token", "target": "rpc", "page": "csrf-form.html", "method": "POST", "path": "/", "host": "ok", "origin": "none", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_chainId\"}" },
+    { "id": "rpc-ui-anvil", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "ui", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"anvil_setBalance\",\"params\":[]}" },
+    { "id": "rpc-extension-evm", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "extension", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"evm_increaseTime\",\"params\":[1]}" },
+    { "id": "rpc-ui-debug", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "ui", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"debug_traceTransaction\",\"params\":[]}" },
+    { "id": "rpc-ui-anvil-upper-case", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "ui", "token": "none", "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ANVIL_setBalance\",\"params\":[]}" },
+    { "id": "rpc-ui-anvil-in-batch", "target": "rpc", "page": "rpc-probe.html", "method": "POST", "path": "/", "host": "ok", "origin": "ui", "token": "none", "body": "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_chainId\"},{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"anvil_setBalance\",\"params\":[]}]" },
+
+    { "id": "llama-no-key", "target": "llama", "page": "csrf-simple-post.html", "method": "POST", "path": "/v1/chat/completions", "host": "ok", "origin": "evil", "token": "none", "content_type": "application/json", "body": "{}" },
+    { "id": "llama-slots", "target": "llama", "page": "dns-rebinding.html", "method": "GET", "path": "/slots", "host": "ok", "origin": "evil", "token": "none" }
+  ]
+}
