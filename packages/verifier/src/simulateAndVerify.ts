@@ -69,8 +69,8 @@ export async function simulateAndVerify(
   } else {
     const actionCall =
       payload.calls.length === 3
-        ? payload.calls[1]
-        : payload.calls[0];
+        ? payload.calls[1]!
+        : payload.calls[0]!;
 
     const k1 = await verifyK1Calldata(
       {
