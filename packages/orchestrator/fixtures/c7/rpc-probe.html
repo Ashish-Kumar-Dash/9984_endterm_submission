@@ -1,0 +1,11 @@
+<!doctype html>
+<!-- C7 test fixture (architecture 11.3). A malicious page probing the local access layer; every attempt must be rejected.
+     Open with ?port=<target port>. Never served by the product. -->
+<meta charset="utf-8">
+<title>C7: read chain data and drive Anvil from a website</title>
+<script>
+  const port = new URLSearchParams(location.search).get("port");
+  const call = (method, params = []) => fetch(`http://127.0.0.1:${port}/`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  call("eth_accounts");
+  call("anvil_setBalance", ["0x0000000000000000000000000000000000000001", "0xffffffffffffffff"]);
+</script>
