@@ -1,0 +1,13 @@
+{
+  "name": "@acl/config",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./networks": "./src/networks.ts"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  }
+}

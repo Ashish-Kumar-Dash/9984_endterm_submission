@@ -3,9 +3,31 @@ coverage/
 results/
 replay-bundles/
 *.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
 .env
 .env.*
 !.env.example
 *.tsbuildinfo
 .DS_Store
+Thumbs.db
 .claude/
+
+package-lock.json.bak
+pnpm-lock.yaml.bak
+
+# Production & Build outputs
+dist/
+out/
+cache/
+artifacts/
+
+# Foundry / Solc
+broadcast/
+
+# SQLite databases & temp files
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal

@@ -49,6 +49,7 @@ export const DecodedField = z.strictObject({
   canonical: z.string().min(1),
   display: z.string().min(1),
 });
+export type DecodedField = z.infer<typeof DecodedField>;
 
 export const RISK_FLAGS = [
   'UNLIMITED_APPROVAL', 'SET_APPROVAL_FOR_ALL', 'PERMIT', 'PERMIT2', 'EIP7702_AUTHORIZATION', 'DELEGATION_GRANT',
