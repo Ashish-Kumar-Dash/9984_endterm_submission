@@ -1,2 +1,4 @@
-// @acl/builder (owner: BC1). Phase-0 stub created by H1; replace freely.
+// @acl/builder (owner: BC1).
 export const PACKAGE = '@acl/builder' as const;
+export * from './builder.ts';
+export * from './delegation.ts';
