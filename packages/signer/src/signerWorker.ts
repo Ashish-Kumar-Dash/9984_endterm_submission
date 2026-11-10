@@ -1,9 +1,10 @@
-import { createDecipheriv } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import fs from 'node:fs';
 import { Hex, Address } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { computeK5ApprovalDigest } from '../../verifier/src/verifier.js';
 
-interface SignRedemptionRequest {
+export interface SignRedemptionRequest {
   type: 'SIGN_REDEMPTION';
   chainId: number;
   sessionAddress: Address;
@@ -24,8 +25,64 @@ interface SignRedemptionRequest {
 
 let decryptedSessionPrivateKey: Hex | null = null;
 
+export function getDecryptedSessionPrivateKey(): Hex | null {
+  return decryptedSessionPrivateKey;
+}
+
 /**
- * Unlocks the AES-256-GCM encrypted session key file using the Argon2id-derived KEK.
+ * Derives a 256-bit Key Encryption Key (KEK) from passphrase + salt (§5.12).
+ * Uses Node's scrypt (N=131072, r=8, p=1) matching standard memory-hard KDF.
+ */
+export async function deriveKekFromPassphrase(
+  passphrase: string,
+  salt: Buffer
+): Promise<Buffer> {
+  const derived = scryptSync(passphrase, salt, 32, {
+    N: 131072,
+    r: 8,
+    p: 1,
+    maxmem: 256 * 1024 * 1024,
+  });
+  return derived;
+}
+
+/**
+ * Generates a fresh random 32-byte private key.
+ */
+export function generateSessionKey(): Hex {
+  return `0x${randomBytes(32).toString('hex')}` as Hex;
+}
+
+/**
+ * Encrypts a private key using AES-256-GCM and writes JSON to filePath.
+ */
+export function saveEncryptedSessionKey(
+  privateKey: Hex,
+  kek: Buffer,
+  filePath: string
+): void {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', kek, iv);
+  const rawKeyHex = privateKey.startsWith('0x') ? privateKey.slice(2) : privateKey;
+  const encrypted = Buffer.concat([
+    cipher.update(Buffer.from(rawKeyHex, 'hex')),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+
+  const blob = {
+    iv: `0x${iv.toString('hex')}` as Hex,
+    authTag: `0x${authTag.toString('hex')}` as Hex,
+    ciphertext: `0x${encrypted.toString('hex')}` as Hex,
+  };
+
+  fs.writeFileSync(filePath, JSON.stringify(blob, null, 2), {
+    mode: 0o600, // Strict user-only permissions (I-E6)
+  });
+}
+
+/**
+ * Unlocks the AES-256-GCM encrypted session key file using the derived KEK.
  * The raw key stays strictly inside this isolated child process [S] (§5.12).
  */
 export function unlockSessionKeyWithKek(
@@ -43,6 +100,19 @@ export function unlockSessionKeyWithKek(
     decipher.final(),
   ]);
   decryptedSessionPrivateKey = `0x${decrypted.toString('hex')}` as Hex;
+}
+
+/**
+ * Loads and decrypts an encrypted session key from disk.
+ */
+export function loadEncryptedSessionKey(kek: Buffer, filePath: string): Hex {
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const blob = JSON.parse(content);
+  unlockSessionKeyWithKek(kek, blob);
+  if (!decryptedSessionPrivateKey) {
+    throw new Error('FAILED_TO_DECRYPT_SESSION_KEY');
+  }
+  return decryptedSessionPrivateKey;
 }
 
 process.on('message', async (msg: SignRedemptionRequest) => {
