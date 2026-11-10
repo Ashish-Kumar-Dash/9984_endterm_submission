@@ -1,0 +1,127 @@
+import { Address, Hex, encodeFunctionData, parseAbi } from 'viem';
+
+export const ERC20_ABI = parseAbi([
+  'function transfer(address to, uint256 amount) returns (bool)',
+  'function approve(address spender, uint256 amount) returns (bool)',
+]);
+
+export const OUTCOME_ASSERTIONS_ABI = parseAbi([
+  'struct AllowancePair { address token; address spender; }',
+  'struct AssertionSpec { uint8 taskKind; address user; address token; address recipientOrSpender; uint256 expectedAmount; uint256 ethGasBudgetWei; bytes32 expectedUserCodeHash; AllowancePair[] watchedAllowances; }',
+  'function assertPre(AssertionSpec spec)',
+  'function assertPost(AssertionSpec spec)',
+]);
+
+export interface CallObject {
+  to: Address;
+  value: bigint;
+  data: Hex;
+}
+
+export interface BuilderInput {
+  action: 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL';
+  user: Address;
+  tokenAddress: Address; // 0x0000...0000 for native ETH
+  recipientOrSpender: Address;
+  amountBaseUnits: bigint;
+  ethGasBudgetWei: bigint;
+  expectedUserCodeHash: Hex;
+  assertionContractAddress: Address;
+  registryTokens: Address[];
+  knownSpenders: Address[];
+  atomicSupported: boolean;
+}
+
+export function compileAndBuildAction(input: BuilderInput) {
+  // 1. Enumerate (registryTokens x knownSpenders) from intent + registry (I-E2: never from simulation)
+  const watchedAllowances: Array<{ token: Address; spender: Address }> = [];
+  for (const token of input.registryTokens) {
+    for (const spender of input.knownSpenders) {
+      watchedAllowances.push({ token, spender });
+    }
+  }
+
+  const isApproveOrRevoke =
+    input.action === 'APPROVE' || input.action === 'REVOKE_APPROVAL';
+  const effectiveAmount =
+    input.action === 'REVOKE_APPROVAL' ? 0n : input.amountBaseUnits;
+
+  const assertionSpec = {
+    taskKind: isApproveOrRevoke ? 2 : 1,
+    user: input.user,
+    token: input.tokenAddress,
+    recipientOrSpender: input.recipientOrSpender,
+    expectedAmount: effectiveAmount,
+    ethGasBudgetWei: input.action === 'TRANSFER_NATIVE' ? input.ethGasBudgetWei : 0n,
+    expectedUserCodeHash: input.expectedUserCodeHash,
+    watchedAllowances: isApproveOrRevoke ? [] : watchedAllowances,
+  };
+
+  // 2. Construct core action call (Model never writes calldata - §3.4, §5.8)
+  let actionCall: CallObject;
+  if (input.action === 'TRANSFER_NATIVE') {
+    actionCall = {
+      to: input.recipientOrSpender,
+      value: effectiveAmount,
+      data: '0x', // R10: Strictly empty calldata on native transfers
+    };
+  } else if (input.action === 'TRANSFER_ERC20') {
+    actionCall = {
+      to: input.tokenAddress,
+      value: 0n,
+      data: encodeFunctionData({
+        abi: ERC20_ABI,
+        functionName: 'transfer',
+        args: [input.recipientOrSpender, effectiveAmount],
+      }),
+    };
+  } else {
+    // APPROVE or REVOKE_APPROVAL (approve(spender, 0))
+    actionCall = {
+      to: input.tokenAddress,
+      value: 0n,
+      data: encodeFunctionData({
+        abi: ERC20_ABI,
+        functionName: 'approve',
+        args: [input.recipientOrSpender, effectiveAmount],
+      }),
+    };
+  }
+
+  // If plain EOA fallback (atomic_capability == 'unsupported'), return single call + spec for reporting (§5.9.5)
+  if (!input.atomicSupported) {
+    return {
+      calls: [actionCall],
+      assertionSpec,
+      atomicRequired: false,
+    };
+  }
+
+  // 3. Wrap in [assertPre, action, assertPost] atomic batch
+  const preCall: CallObject = {
+    to: input.assertionContractAddress,
+    value: 0n,
+    data: encodeFunctionData({
+      abi: OUTCOME_ASSERTIONS_ABI,
+      functionName: 'assertPre',
+      args: [assertionSpec],
+    }),
+  };
+
+  const postCall: CallObject = {
+    to: input.assertionContractAddress,
+    value: 0n,
+    data: encodeFunctionData({
+      abi: OUTCOME_ASSERTIONS_ABI,
+      functionName: 'assertPost',
+      args: [assertionSpec],
+    }),
+  };
+
+  return {
+    calls: [preCall, actionCall, postCall],
+    assertionSpec,
+    atomicRequired: true, // I-E1: Must pass atomicRequired: true to wallet_sendCalls
+  };
+}
+

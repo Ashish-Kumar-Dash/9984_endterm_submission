@@ -1,0 +1,132 @@
+import { createDecipheriv } from 'node:crypto';
+import { Hex, Address } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { computeK5ApprovalDigest } from '../../verifier/src/verifier.js';
+
+interface SignRedemptionRequest {
+  type: 'SIGN_REDEMPTION';
+  chainId: number;
+  sessionAddress: Address;
+  delegationManagerAddress: Address;
+  redemptionCall: { to: Address; value: string; data: Hex };
+  approvalDigest: Hex;
+  assertionSpecJson: string;
+  renderModelJson: string;
+  policySnapshot: {
+    status: string;
+    withinDelegationScope: boolean;
+    allowedTarget: Address;
+    maxPeriodSpend: string;
+    currentPeriodSpend: string;
+    requestedAmount: string;
+  };
+}
+
+let decryptedSessionPrivateKey: Hex | null = null;
+
+/**
+ * Unlocks the AES-256-GCM encrypted session key file using the Argon2id-derived KEK.
+ * The raw key stays strictly inside this isolated child process [S] (§5.12).
+ */
+export function unlockSessionKeyWithKek(
+  kek: Buffer,
+  encryptedBlob: { iv: Hex; authTag: Hex; ciphertext: Hex }
+): void {
+  const decipher = createDecipheriv(
+    'aes-256-gcm',
+    kek,
+    Buffer.from(encryptedBlob.iv.slice(2), 'hex')
+  );
+  decipher.setAuthTag(Buffer.from(encryptedBlob.authTag.slice(2), 'hex'));
+  const decrypted = Buffer.concat([
+    decipher.update(Buffer.from(encryptedBlob.ciphertext.slice(2), 'hex')),
+    decipher.final(),
+  ]);
+  decryptedSessionPrivateKey = `0x${decrypted.toString('hex')}` as Hex;
+}
+
+process.on('message', async (msg: SignRedemptionRequest) => {
+  try {
+    if (msg.type !== 'SIGN_REDEMPTION') throw new Error('Invalid IPC message type');
+    if (!decryptedSessionPrivateKey) throw new Error('SIGNER_LOCKED: Session key not unlocked');
+
+    // 1. Re-verify Policy Snapshot R9 inside [S] (§5.12)
+    if (
+      msg.policySnapshot.status !== 'ALLOW_AUTO' ||
+      !msg.policySnapshot.withinDelegationScope
+    ) {
+      throw new Error('SIGNER_POLICY_REJECT: Request is not ALLOW_AUTO within delegation scope');
+    }
+
+    const postSpend =
+      BigInt(msg.policySnapshot.currentPeriodSpend) + BigInt(msg.policySnapshot.requestedAmount);
+    if (postSpend > BigInt(msg.policySnapshot.maxPeriodSpend)) {
+      throw new Error('SIGNER_CAP_REJECT: Period spend cap exceeded inside signer process');
+    }
+
+    // 2. Re-verify Approval Digest (TOCTOU guard inside [S])
+    const recomputedDigest = computeK5ApprovalDigest(
+      msg.chainId,
+      msg.sessionAddress,
+      [{ to: msg.redemptionCall.to, value: BigInt(msg.redemptionCall.value), data: msg.redemptionCall.data }],
+      msg.assertionSpecJson,
+      msg.renderModelJson
+    );
+    if (recomputedDigest.toLowerCase() !== msg.approvalDigest.toLowerCase()) {
+      throw new Error('SIGNER_DIGEST_MISMATCH: Payload does not match approved digest');
+    }
+
+    // 3. Sign transaction with isolated session EOA
+    const account = privateKeyToAccount(decryptedSessionPrivateKey);
+    const signedTx = await account.signTransaction({
+      chainId: msg.chainId,
+      to: msg.delegationManagerAddress,
+      value: BigInt(msg.redemptionCall.value),
+      data: msg.redemptionCall.data,
+    });
+
+    process.send?.({ status: 'SIGNED', rawTransaction: signedTx });
+  } catch (err: any) {
+    // Never log arguments or secrets (§5.12)
+    process.send?.({ status: 'ERROR', error: err.message });
+  }
+});
+
+/**
+ * AnvilTestSigner Guard (§5.12, I-E5):
+ * Excluded from production builds and hard-rejects any chainId other than 31337.
+ */
+export function getAnvilTestSigner(chainId: number, anvilPrivateKey: Hex) {
+  if (process.env.BUILD_TARGET !== 'test') {
+    throw new Error('SECURITY_VIOLATION: AnvilTestSigner is disabled outside test builds (I-E5).');
+  }
+  if (chainId !== 31337) {
+    throw new Error(`SECURITY_VIOLATION: AnvilTestSigner refuses chainId ${chainId} (must be 31337).`);
+  }
+  return privateKeyToAccount(anvilPrivateKey);
+}
+
+/**
+ * SepoliaTestSigner Guard (§5.12):
+ * Strictly validates chainId is 11155111 (Sepolia) to prevent accidental mainnet broadcasting.
+ */
+export function getSepoliaTestSigner(chainId: number, sepoliaPrivateKey: Hex) {
+  if (chainId !== 11155111) {
+    throw new Error(`SECURITY_VIOLATION: SepoliaTestSigner refuses chainId ${chainId} (must be 11155111).`);
+  }
+  return privateKeyToAccount(sepoliaPrivateKey);
+}
+
+/**
+ * Dual-Network Signer Factory:
+ * Routes automatically to AnvilTestSigner (31337) or SepoliaTestSigner (11155111).
+ */
+export function getSignerForNetwork(chainId: number, privateKey: Hex) {
+  if (chainId === 31337) {
+    return getAnvilTestSigner(chainId, privateKey);
+  }
+  if (chainId === 11155111) {
+    return getSepoliaTestSigner(chainId, privateKey);
+  }
+  throw new Error(`UNSUPPORTED_NETWORK: Chain ID ${chainId} is not supported. Use 31337 (Anvil) or 11155111 (Sepolia).`);
+}
