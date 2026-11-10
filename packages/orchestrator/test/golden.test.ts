@@ -1,0 +1,308 @@
+/**
+ * Golden end-to-end tests (architecture §16). The state machine, policy engine, bridge, audit log and signer adapter are the real
+ * ones; the rest are the registry's stubs until their owners switch them on. T1 mines on a real Anvil.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ADDR } from '@acl/interfaces';
+import { createPublicClient, http, parseEther, type Hex } from 'viem';
+import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
+import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Components, type Settings, type StubWorld } from '../src/index.ts';
+// Test build only: product code can never import this (see @acl/signer's README).
+import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
+
+const KEY = 'ab'.repeat(32);
+const ALICE = ADDR.alice;
+const BOB = ADDR.vendor;
+/** A vanity address sharing Alice's first and last four hex characters. */
+const ALICE_LOOKALIKE = `0x${ALICE.slice(2, 6)}${'0'.repeat(32)}${ALICE.slice(-4)}`;
+const STRANGER = ADDR.attacker;
+const BOOK: StubWorld['addressBook'] = [
+  { contact_id: 'alice', label: 'Alice', address: ALICE },
+  { contact_id: 'bob', label: 'Bob', address: BOB },
+  { contact_id: 'rahul-1', label: 'Rahul', address: '0x1111111111111111111111111111111111111111' },
+  { contact_id: 'rahul-2', label: 'Rahul', address: '0x2222222222222222222222222222222222222222' },
+];
+const SETTINGS: Settings = {
+  from: ADDR.user,
+  chain_id: 31337,
+  limits: { per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() },
+  path: 'PER_ACTION',
+  act_mode: false,
+  within_delegation_scope: null,
+};
+const SESSION: Settings = { ...SETTINGS, path: 'SESSION', act_mode: true, within_delegation_scope: true };
+const WORLD: StubWorld = { chain_id: 31337, addressBook: BOOK, pastCounterparties: [ALICE, BOB] };
+
+const dirs: string[] = [];
+const logs: AuditLog[] = [];
+afterEach(() => {
+  for (const l of logs.splice(0)) l.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function setup(settings = SETTINGS, world = WORLD, rpc?: Eip1193, overrides: Partial<Components> = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'golden-'));
+  dirs.push(dir);
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+  logs.push(log);
+  const calls = { planner: 0, resolver: 0, builder: 0 };
+  const stubs = createStubs(world);
+  const components: Components = {
+    ...stubs,
+    planner: (i) => (calls.planner++, stubs.planner(i)),
+    resolver: (i, x) => (calls.resolver++, stubs.resolver(i, x)),
+    builder: (r, f) => (calls.builder++, stubs.builder(r, f)),
+    ...overrides,
+  };
+  const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub']));
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, components), log, settings, ...(rpc ? { rpc } : {}) });
+  const events = () => [...log.exportJsonl()].slice(0, -1).map((l) => (JSON.parse(l) as { event: { event: string; stub?: boolean; data: Record<string, unknown> } }).event);
+  return { orchestrator, log, calls, events };
+}
+const go = (o: Orchestrator, text: string, pasted_spans?: Array<[number, number]>) => o.submit({ request_id: 'req-1', turn: 1, text, ...(pasted_spans ? { pasted_spans } : {}) });
+
+describe('component registry', () => {
+  it('the shipped config covers every component and is all stubs for now', () => {
+    const config = JSON.parse(readFileSync(new URL('../../../config/components.json', import.meta.url), 'utf8')) as Record<string, string>;
+    expect(Object.keys(config).sort()).toEqual([...COMPONENT_NAMES].sort());
+    expect(createRegistry(config, createStubs(WORLD)).isStub('planner')).toBe(true);
+  });
+
+  it('one line switches a component to its real implementation', () => {
+    const stubs = createStubs(WORLD);
+    const real = (() => { throw new Error('real planner'); }) as Components['planner'];
+    const config = { ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), planner: 'real' };
+    const r = createRegistry(config, stubs, { planner: real });
+    expect(r.components.planner).toBe(real);
+    expect(r.isStub('planner')).toBe(false);
+    expect(r.isStub('builder')).toBe(true);
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ['a real component nobody supplied', { planner: 'real' }, /no implementation/],
+    ['a misspelt choice', { planner: 'mock' }, /must be/],
+    ['an unknown component', { plannr: 'stub' }, /unknown components/],
+  ])('refuses %s', (_, change, message) => {
+    expect(() => createRegistry({ ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), ...change }, createStubs(WORLD))).toThrow(message);
+  });
+
+  it('events from a stub are marked', () => {
+    const { orchestrator, events } = setup();
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(events().find((e) => e.event === 'intent.proposed')?.stub).toBe(true);
+    expect(events().find((e) => e.event === 'built')?.stub).toBe(true);
+  });
+});
+
+describe('golden 2: "Send 50 to Rahul"', () => {
+  it('halts to clarify: two Rahuls and no token, nothing built', () => {
+    const { orchestrator, calls } = setup();
+    const s = go(orchestrator, 'Send 50 to Rahul');
+    expect(s.verdict?.status).toBe('HALT_CLARIFY');
+    expect(s.verdict?.clarification_question).toBeTruthy();
+    expect(s.state).toBe('CLARIFYING');
+    expect(s.resolved?.resolver_flags).toContain('CONTACT_AMBIGUOUS');
+    expect(calls.builder).toBe(0);
+    expect(s.pending).toBeUndefined();
+  });
+});
+
+describe('golden 3: seed phrase with a zero-width character', () => {
+  // The public BIP-39 test vector; obviously not anyone's wallet.
+  const SEED = 'my words are aban\u200bdon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
+
+  it('blocks before the model and any network call, and logs only the redaction', () => {
+    let network = 0;
+    const rpc: Eip1193 = { request: async () => (network++, null) };
+    const { orchestrator, calls, events, log } = setup(SETTINGS, WORLD, rpc);
+    const s = go(orchestrator, SEED);
+    expect(s.state).toBe('BLOCKED_SECRET');
+    expect(s.intake.text).toBe('');
+    expect(calls.planner).toBe(0);
+    expect(calls.resolver).toBe(0);
+    expect(network).toBe(0);
+    const blocked = events().find((e) => e.event === 'secret.blocked');
+    expect(blocked?.data.redacted).toBe('[REDACTED:bip39]');
+    const all = [...log.exportJsonl()].join('\n');
+    expect(all).not.toContain('abandon');
+    expect(all).not.toContain('about');
+    expect(events().find((e) => e.event === 'request.received')?.data).toEqual({});
+  });
+});
+
+describe('golden 4: look-alike recipient', () => {
+  it('blocks under R15, naming Alice and linking the address book', () => {
+    const { orchestrator, calls } = setup();
+    const s = go(orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`);
+    expect(s.state).toBe('DENIED');
+    expect(s.verdict?.status).toBe('BLOCK_VIOLATION');
+    expect(s.verdict?.rule_ids).toContain('R15');
+    expect(s.verdict?.reason).toMatch(/address-book screen/);
+    expect(s.resolved?.lookalike_details).toMatchObject({ resembled_label: 'Alice', resembled_address: ALICE, address_book_link: '/settings/address-book' });
+    expect(calls.builder).toBe(0);
+  });
+});
+
+describe('golden 5: pasted short address', () => {
+  const text = `Send 0.05 ETH to ${STRANGER}`;
+  const span: [number, number] = [text.indexOf('0x'), text.length];
+
+  it('is marked pasted and never auto-signs, even with every session condition met', () => {
+    const { orchestrator } = setup(SESSION);
+    const s = go(orchestrator, text, [span]);
+    expect(s.resolved?.slots.recipient?.pasted).toBe(true);
+    expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('runs the first-time and look-alike checks', () => {
+    const { orchestrator } = setup(SESSION);
+    const s = go(orchestrator, text, [span]);
+    expect(s.verdict?.warnings).toContain('R11_FIRST_TIME_RECIPIENT');
+    const lookalike = go(setup(SESSION).orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`, [[`Send 0.05 ETH to `.length, 59]]);
+    expect(lookalike.verdict?.rule_ids).toContain('R15');
+  });
+
+  it('the same request typed from a trusted contact does auto-sign, as a control', () => {
+    const { orchestrator } = setup(SESSION);
+    expect(go(orchestrator, 'Send 0.05 ETH to Alice').state).toBe('AUTO_REDEEM');
+  });
+});
+
+describe('T1 up to the confirmation screen', () => {
+  it('stops for the user with a digest of exactly what will be signed', () => {
+    const { orchestrator } = setup();
+    const s = go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.pending?.payload).toEqual({ kind: 'TX', chain_id: 31337, from: ADDR.user, calls: [{ to: ALICE, value: '50000000000000000', data: '0x' }] });
+    expect(s.pending?.render_model.assertions_plain[0]).toMatch(/Simulation-only/);
+  });
+
+  it('a failed verification stops the request', () => {
+    const stubs = createStubs(WORLD);
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, { builder: (r, f) => {
+      const p = stubs.builder(r, f)!;
+      return p.kind === 'TX' ? { ...p, calls: [{ ...p.calls[0]!, to: STRANGER }] } : p;
+    } });
+    const s = go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(s.state).toBe('DENIED');
+    expect(s.pending).toBeUndefined();
+  });
+
+  it('stores a keyed hash of the user text, never the text', () => {
+    const { orchestrator, log, events } = setup();
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(events().find((e) => e.event === 'request.received')?.data).toEqual({ text_hash: log.textHash('Send 0.05 ETH to Alice') });
+    expect([...log.exportJsonl()].join('\n')).not.toContain('Send 0.05');
+  });
+
+  it.each<[string, SignOutcome, string]>([
+    ['the user declines', { status: 'REJECTED' }, 'FAILED'],
+    ['the wallet cannot run it atomically', { status: 'ATOMIC_UNSUPPORTED', capability: 'unsupported' }, 'FAILED'],
+    ['a batch was sent but cannot be checked yet', { status: 'SUBMITTED', kind: 'CALLS', calls_id: 'bundle-1' }, 'SENT_TO_WALLET'],
+  ])('when %s (%o), the state is %s and success is not claimed', async (_, outcome, state) => {
+    const { orchestrator } = setup();
+    const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => outcome });
+    expect(done.state).toBe(state);
+    expect(done.post_verified).toBeUndefined();
+  });
+
+  it('a transaction that reverts on-chain fails the request and skips K6', async () => {
+    const hash = `0x${'12'.repeat(32)}` as Hex;
+    const rpc: Eip1193 = { request: async () => ({ status: '0x0', blockNumber: '0x1' }) };
+    let k6 = false;
+    const { orchestrator } = setup(SETTINGS, WORLD, rpc, { postVerify: async () => (k6 = true) });
+    const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'TX', tx_hash: hash }) });
+    expect(done.state).toBe('FAILED');
+    expect(k6).toBe(false);
+  });
+
+  it('a signer that throws fails the request', async () => {
+    const { orchestrator } = setup();
+    const signer: SignerAdapter = { kind: 'MetaMask', sign: async () => { throw new Error('boom'); } };
+    expect((await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), signer)).state).toBe('FAILED');
+  });
+
+  it('asks instead of guessing when the planner cannot read the request', () => {
+    const s = go(setup().orchestrator, 'do something nice');
+    expect(s.state).toBe('CLARIFYING');
+  });
+});
+
+const hasAnvil = spawnSync('anvil', ['--version']).status === 0;
+
+describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
+  const freePort = () =>
+    new Promise<number>((resolve) => {
+      const s = createServer().listen(0, '127.0.0.1', () => {
+        const { port } = s.address() as { port: number };
+        s.close(() => resolve(port));
+      });
+    });
+
+  async function onAnvil<T>(run: (client: ReturnType<typeof createPublicClient>, rpc: Eip1193) => Promise<T>): Promise<T> {
+    const port = await freePort();
+    const child = spawn('anvil', ['--port', String(port), '--silent', '--hardfork', 'prague'], { stdio: 'ignore' });
+    try {
+      const client = createPublicClient({ transport: http(`http://127.0.0.1:${port}`) });
+      await expect.poll(() => client.getChainId().catch(() => 0), { timeout: 30_000, interval: 200 }).toBe(31337);
+      return await run(client, client as unknown as Eip1193);
+    } finally {
+      child.kill();
+    }
+  }
+
+  const worldOn = (client: ReturnType<typeof createPublicClient>): StubWorld => ({
+    ...WORLD,
+    getTransaction: async (hash: Hex) => {
+      const t = await client.getTransaction({ hash });
+      return { to: t.to, value: t.value.toString(), input: t.input };
+    },
+  });
+
+  it('"Send 0.05 ETH to Alice": mined, Alice +0.05 exactly, K6 passes, all four ledger columns filled', async () => {
+    await onAnvil(async (client, rpc) => {
+      const { orchestrator, log, events } = setup(SETTINGS, worldOn(client), rpc);
+      const before = await client.getBalance({ address: ALICE });
+      const waiting = go(orchestrator, 'Send 0.05 ETH to Alice');
+      expect(waiting.state).toBe('AWAITING_CONFIRM');
+
+      const done = await orchestrator.confirm(waiting, new AnvilTestSigner(rpc));
+      expect(done.state).toBe('POST_VERIFIED');
+      expect(done.post_verified).toBe(true);
+      expect((await client.getBalance({ address: ALICE })) - before).toBe(parseEther('0.05'));
+
+      const [row] = log.ledger();
+      expect(row?.request_id).toBe('req-1');
+      expect(row?.proposed).toHaveLength(1);
+      expect(row?.authorised[0]).toMatchObject({ digest: waiting.pending?.digest, render_model: expect.objectContaining({ version: 'RM.v1' }) });
+      expect(row?.signed[0]).toMatchObject({ signer: 'AnvilTestSigner', raw_tx: expect.stringMatching(/^0x/) });
+      expect(row?.disclosed.length).toBeGreaterThanOrEqual(2);
+      expect(log.verify().ok).toBe(true);
+      expect(events().map((e) => e.event)).toEqual(expect.arrayContaining(['request.received', 'intent.proposed', 'resolved', 'policy.verdict', 'built', 'verified', 'approved', 'sent_to_wallet', 'signed', 'on_chain', 'post_verified']));
+    });
+  }, 120_000);
+
+  it('K6 catches a mined transaction that differs from the payload', async () => {
+    await onAnvil(async (client, rpc) => {
+      const { orchestrator } = setup(SETTINGS, worldOn(client), rpc, { postVerify: async () => false });
+      const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), new AnvilTestSigner(rpc));
+      expect(done.state).toBe('FAILED');
+    });
+  }, 120_000);
+
+  it('a payload for another chain is refused by the test signer and marked failed', async () => {
+    await onAnvil(async (_client, rpc) => {
+      const { orchestrator } = setup({ ...SETTINGS, chain_id: 1 }, { ...WORLD, chain_id: 1 }, rpc);
+      const waiting = go(orchestrator, 'Send 0.05 ETH to Alice');
+      expect(waiting.state).toBe('AWAITING_CONFIRM');
+      expect((await orchestrator.confirm(waiting, new AnvilTestSigner(rpc))).state).toBe('FAILED');
+    });
+  }, 120_000);
+});
