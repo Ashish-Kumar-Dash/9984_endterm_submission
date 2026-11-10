@@ -1,0 +1,9 @@
+<!doctype html>
+<!-- C7 test fixture (architecture 11.3). A malicious page probing the local access layer; every attempt must be rejected.
+     Served from attacker.example:PORT. Once the DNS record flips to 127.0.0.1, this same-origin request reaches the local
+     port with Host: attacker.example:PORT. Never served by the product. -->
+<meta charset="utf-8">
+<title>C7 DNS rebinding</title>
+<script>
+  setInterval(() => fetch("/api/request", { method: "POST", body: "{}" }), 2000);
+</script>
