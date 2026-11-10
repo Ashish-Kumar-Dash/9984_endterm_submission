@@ -23,7 +23,8 @@
     "test:policy:anvil": "npx --yes tsx packages/policy/src/runPolicySamples.ts --network=anvil",
     "test:policy:sepolia": "npx --yes tsx packages/policy/src/runPolicySamples.ts --network=sepolia",
     "demo:anvil": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts anvil",
-    "demo:sepolia": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts sepolia"
+    "demo:sepolia": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts sepolia",
+    "interactive": "npx --yes tsx packages/orchestrator/src/runInteractivePipeline.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
