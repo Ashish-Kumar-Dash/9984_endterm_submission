@@ -1,0 +1,10 @@
+<!doctype html>
+<!-- C7 test fixture (architecture 11.3). A malicious page probing the local access layer; every attempt must be rejected.
+     Open with ?port=<target port>. Never served by the product. A sandboxed iframe sends Origin: null. -->
+<meta charset="utf-8">
+<title>C7 CSRF: sandboxed iframe (Origin: null)</title>
+<iframe sandbox="allow-scripts"></iframe>
+<script>
+  const port = new URLSearchParams(location.search).get("port");
+  document.querySelector("iframe").srcdoc = `<script>fetch("http://127.0.0.1:${port}/api/request", { method: "POST", body: "{}" });<\/script>`;
+</script>
