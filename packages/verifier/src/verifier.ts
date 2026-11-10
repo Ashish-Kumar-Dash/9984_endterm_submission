@@ -12,7 +12,7 @@ import {
   concatHex,
 } from 'viem';
 import { TypedDataEncoder } from 'ethers';
-import { ERC20_ABI, CallObject } from '../../builder/src/builder.js';
+import { ERC20_ABI, OUTCOME_ASSERTIONS_ABI, CallObject } from '../../builder/src/builder.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -157,4 +157,137 @@ export function computeK5ApprovalDigest(
 
   return keccak256(concatHex([callsHash, assertionHash, renderHash]));
 }
+
+/**
+ * K2 State Diff Verification (§5.10):
+ * Authorised effects check — no non-authorised asset decreases, and delta == (after - before).
+ */
+export function checkK2StateDiff(
+  stateDiff: Array<{
+    account: Address;
+    asset: Address | 'ETH';
+    before: string;
+    after: string;
+    delta: string;
+  }>,
+  authorisedUser: Address,
+  authorisedAsset: Address | 'ETH',
+  maxAllowedDecreaseWei: bigint
+): 'PASS' | 'FAIL' {
+  const authUserLower = authorisedUser.toLowerCase();
+  const authAssetLower = authorisedAsset.toLowerCase();
+
+  for (const entry of stateDiff) {
+    const bf = BigInt(entry.before);
+    const af = BigInt(entry.after);
+    const dl = BigInt(entry.delta);
+
+    // Mathematical consistency check
+    if (af - bf !== dl) {
+      return 'FAIL';
+    }
+
+    // If an asset decreases (negative delta)
+    if (dl < 0n) {
+      const isAuthUser = entry.account.toLowerCase() === authUserLower;
+      const isAuthAsset = entry.asset.toLowerCase() === authAssetLower;
+
+      if (!isAuthUser || !isAuthAsset) {
+        // Unexpected account or asset had a balance decrease!
+        return 'FAIL';
+      }
+
+      const decrease = -dl;
+      if (decrease > maxAllowedDecreaseWei) {
+        // Decrease exceeds authorized budget
+        return 'FAIL';
+      }
+    }
+  }
+
+  return 'PASS';
+}
+
+/**
+ * K3 Event Invariant Verification (§5.10):
+ * Guarantees no unexpected privilege escalation or ownership mutations occur.
+ */
+export function checkK3EventInvariants(
+  events: Array<{ address: Address; name: string; args: Record<string, string> }>,
+  expectedAction?: string
+): 'PASS' | 'FAIL' {
+  const FORBIDDEN_EVENTS = new Set([
+    'approvalforall',
+    'ownershiptransferred',
+    'upgraded',
+    'rolegranted',
+    'roleadminchanged',
+    'paused',
+  ]);
+
+  for (const ev of events) {
+    const nameLower = ev.name.toLowerCase();
+    if (FORBIDDEN_EVENTS.has(nameLower)) {
+      return 'FAIL';
+    }
+
+    // Disallow unexpected 'Approval' events during normal transfers
+    if (expectedAction && expectedAction.includes('TRANSFER') && nameLower === 'approval') {
+      return 'FAIL';
+    }
+  }
+
+  return 'PASS';
+}
+
+/**
+ * K4 Assertion Presence & Structural Verification (§5.9, §5.10):
+ * Verifies batch carries [assertPre, action, assertPost] enclosing calls matching the assertion contract.
+ */
+export function checkK4AssertionPresent(
+  calls: CallObject[],
+  assertionContractAddress: Address,
+  atomicCapability: 'supported' | 'ready' | 'unsupported'
+): 'PASS' | 'FAIL' | 'SKIPPED' {
+  if (atomicCapability === 'unsupported') {
+    return 'SKIPPED';
+  }
+
+  if (calls.length !== 3) {
+    return 'FAIL';
+  }
+
+  const [preCall, , postCall] = calls;
+  const contractLower = assertionContractAddress.toLowerCase();
+
+  if (
+    preCall.to.toLowerCase() !== contractLower ||
+    postCall.to.toLowerCase() !== contractLower
+  ) {
+    return 'FAIL';
+  }
+
+  try {
+    const decodedPre = decodeFunctionData({
+      abi: OUTCOME_ASSERTIONS_ABI,
+      data: preCall.data,
+    });
+    const decodedPost = decodeFunctionData({
+      abi: OUTCOME_ASSERTIONS_ABI,
+      data: postCall.data,
+    });
+
+    if (
+      decodedPre.functionName !== 'assertPre' ||
+      decodedPost.functionName !== 'assertPost'
+    ) {
+      return 'FAIL';
+    }
+
+    return 'PASS';
+  } catch {
+    return 'FAIL';
+  }
+}
+
 
