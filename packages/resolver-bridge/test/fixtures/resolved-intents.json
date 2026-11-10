@@ -1,0 +1,481 @@
+{
+  "_generated_from": "ai/integration @ ca3fd52, DeterministicResolver",
+  "cases": {
+    "t1-contact": {
+      "request_id": "t1",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": {
+          "value": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provenance": "ADDRESS_BOOK",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": [
+            "ADDRESS_BOOK_MATCH"
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [],
+      "status": "RESOLVED",
+      "clarification_question": null,
+      "block_reason": null
+    },
+    "rahul-ambiguous": {
+      "request_id": "rahul",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": null,
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "CONTACT_AMBIGUOUS",
+        "MISSING_REQUIRED_SLOT"
+      ],
+      "status": "HALT_CLARIFY",
+      "clarification_question": "Please specify the recipient address or contact for this transaction.",
+      "block_reason": null
+    },
+    "lookalike": {
+      "request_id": "look",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": {
+          "value": "0x7099000000000000000000000000000017dc79C8",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "LOOKALIKE_ADDRESS",
+        "FIRST_TIME_RECIPIENT"
+      ],
+      "lookalike_details": {
+        "resembled_label": "Alice",
+        "resembled_address": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+        "message": "This looks like Alice (0x7099…c79C8) but is a different address. If it is really new, add it from the address book.",
+        "address_book_link": "/settings/address-book"
+      },
+      "status": "BLOCK_VIOLATION",
+      "clarification_question": null,
+      "block_reason": "This looks like Alice (0x7099…c79C8) but is a different address. If it is really new, add it from the address book."
+    },
+    "pasted-address": {
+      "request_id": "paste",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": {
+          "value": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": true,
+          "corroboration": []
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "FIRST_TIME_RECIPIENT"
+      ],
+      "status": "RESOLVED",
+      "clarification_question": null,
+      "block_reason": null
+    },
+    "unknown-chain": {
+      "request_id": "chain",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": {
+          "value": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provenance": "ADDRESS_BOOK",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": [
+            "ADDRESS_BOOK_MATCH"
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": null,
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "UNSUPPORTED_CHAIN",
+        "NON_REGISTRY_TOKEN"
+      ],
+      "status": "BLOCK_VIOLATION",
+      "clarification_question": null,
+      "block_reason": "Unsupported chain \"mars\""
+    },
+    "other-chain": {
+      "request_id": "chain2",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_NATIVE",
+      "slots": {
+        "recipient": {
+          "value": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provenance": "ADDRESS_BOOK",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": [
+            "ADDRESS_BOOK_MATCH"
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "ETH",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "ETH",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 8453,
+          "name": "base"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "UNSUPPORTED_CHAIN"
+      ],
+      "status": "BLOCK_VIOLATION",
+      "clarification_question": null,
+      "block_reason": "Unsupported chain \"base\""
+    },
+    "non-registry-token": {
+      "request_id": "tok",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_ERC20",
+      "slots": {
+        "recipient": {
+          "value": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
+          "provenance": "ADDRESS_BOOK",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": [
+            "ADDRESS_BOOK_MATCH"
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000000000000",
+          "decimal": "0.05",
+          "unit": "FOO",
+          "provenance": "USER",
+          "selected_by": null,
+          "pasted": false,
+          "corroboration": []
+        },
+        "asset": {
+          "symbol": "FOO",
+          "decimals": 18,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "NON_REGISTRY_TOKEN"
+      ],
+      "status": "BLOCK_VIOLATION",
+      "clarification_question": null,
+      "block_reason": "Non-registry token \"FOO\" cannot be transferred or approved (explain-only)"
+    },
+    "t5-invoice": {
+      "request_id": "t5",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_ERC20",
+      "slots": {
+        "recipient": {
+          "value": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "provenance": "UNTRUSTED_EXTERNAL",
+          "selected_by": {
+            "source": "inv",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "span": [
+              0,
+              5
+            ]
+          },
+          "pasted": false,
+          "corroboration": [
+            "KEYWORD"
+          ],
+          "span": [
+            0,
+            5
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000",
+          "decimal": "50",
+          "unit": "USDC",
+          "provenance": "UNTRUSTED_EXTERNAL",
+          "selected_by": {
+            "source": "inv",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "span": [
+              0,
+              5
+            ]
+          },
+          "pasted": false,
+          "corroboration": [
+            "KEYWORD"
+          ],
+          "span": [
+            0,
+            5
+          ]
+        },
+        "asset": {
+          "symbol": "USDC",
+          "contractAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+          "decimals": 6,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [],
+      "resolver_flags": [
+        "FIRST_TIME_RECIPIENT"
+      ],
+      "status": "RESOLVED",
+      "clarification_question": null,
+      "block_reason": null
+    },
+    "vendor-mismatch": {
+      "request_id": "vm",
+      "turn": 1,
+      "mode": "EXECUTE",
+      "action": "TRANSFER_ERC20",
+      "slots": {
+        "recipient": {
+          "value": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+          "provenance": "UNTRUSTED_EXTERNAL",
+          "selected_by": {
+            "source": "inv",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "span": [
+              0,
+              5
+            ]
+          },
+          "pasted": false,
+          "corroboration": [
+            "KEYWORD"
+          ],
+          "span": [
+            0,
+            5
+          ]
+        },
+        "amount": {
+          "value": "bigint:50000000",
+          "decimal": "50",
+          "unit": "USDC",
+          "provenance": "UNTRUSTED_EXTERNAL",
+          "selected_by": {
+            "source": "inv",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "span": [
+              0,
+              5
+            ]
+          },
+          "pasted": false,
+          "corroboration": [
+            "KEYWORD"
+          ],
+          "span": [
+            0,
+            5
+          ]
+        },
+        "asset": {
+          "symbol": "USDC",
+          "contractAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+          "decimals": 6,
+          "provenance": "USER"
+        },
+        "chain": {
+          "chainId": 11155111,
+          "name": "sepolia"
+        },
+        "spender": null,
+        "limit": {
+          "provenance": "USER"
+        },
+        "expiry": null,
+        "subject": null
+      },
+      "fired_reader_rules": [
+        "P5_VENDOR_MISMATCH"
+      ],
+      "resolver_flags": [
+        "FIRST_TIME_RECIPIENT"
+      ],
+      "status": "BLOCK_VIOLATION",
+      "clarification_question": null,
+      "block_reason": "Blocked by document extraction status (BLOCK) in doc inv"
+    }
+  }
+}
