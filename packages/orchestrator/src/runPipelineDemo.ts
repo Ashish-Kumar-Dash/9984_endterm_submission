@@ -1,6 +1,6 @@
 import {
-  Address,
-  Hex,
+  type Address,
+  type Hex,
   keccak256,
   toBytes,
   formatEther,
@@ -12,18 +12,18 @@ import { sepolia } from 'viem/chains';
 import {
   ANVIL_CONFIG,
   SEPOLIA_CONFIG,
-  NetworkConfig,
+  type NetworkConfig,
   getActiveNetwork,
   getPolicyConfigForNetwork,
-} from '../../config/src/networks.js';
-import { evaluatePolicy, ResolvedPolicyInput } from '../../policy/src/policyEngine.js';
-import { compileAndBuildAction } from '../../builder/src/builder.js';
+} from '../../config/src/networks.ts';
+import { evaluatePolicy, type ResolvedPolicyInput } from '../../policy/src/policyEngine.ts';
+import { compileAndBuildAction } from '../../builder/src/builder.ts';
 import {
   verifyK1Calldata,
   computeK5ApprovalDigest,
-} from '../../verifier/src/verifier.js';
-import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.js';
-import { getSignerForNetwork } from '../../signer/src/signerWorker.js';
+} from '../../verifier/src/verifier.ts';
+import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.ts';
+import { getSignerForNetwork } from '../../signer/src/signerWorker.ts';
 
 // Anvil default funded account #0 private key
 const ANVIL_DEFAULT_KEY: Hex =
@@ -113,10 +113,13 @@ export async function runEndToEndPipeline(network: NetworkConfig) {
     atomicSupported: true,
   });
 
+  const call0 = builtBatch.calls[0]!;
+  const call1 = builtBatch.calls[1]!;
+  const call2 = builtBatch.calls[2]!;
   console.log(`   -> Calls in Atomic Batch: ${builtBatch.calls.length}`);
-  console.log(`      [1] assertPre:   to ${builtBatch.calls[0].to.slice(0, 10)}... (EIP-1153 snapshot)`);
-  console.log(`      [2] Action Call: to ${builtBatch.calls[1].to} | value: ${formatEther(builtBatch.calls[1].value)} ETH`);
-  console.log(`      [3] assertPost:  to ${builtBatch.calls[2].to.slice(0, 10)}... (EIP-1153 delta assertion)`);
+  console.log(`      [1] assertPre:   to ${call0.to.slice(0, 10)}... (EIP-1153 snapshot)`);
+  console.log(`      [2] Action Call: to ${call1.to} | value: ${formatEther(call1.value)} ETH`);
+  console.log(`      [3] assertPost:  to ${call2.to.slice(0, 10)}... (EIP-1153 delta assertion)`);
   console.log(`   -> Atomic Required: ${builtBatch.atomicRequired}`);
 
   // ==========================================================================
@@ -126,7 +129,7 @@ export async function runEndToEndPipeline(network: NetworkConfig) {
 
   // Verify K1 calldata
   const k1Result = await verifyK1Calldata(
-    builtBatch.calls[1],
+    call1,
     'TRANSFER_NATIVE',
     '0x0000000000000000000000000000000000000000',
     recipientAddress,
@@ -226,7 +229,7 @@ export async function runEndToEndPipeline(network: NetworkConfig) {
     signed_decoded_payload: {
       batch_calls_count: builtBatch.calls.length,
       action: 'Native Transfer 0.05 ETH',
-      assertions_enforced: 'Δbalance(recipient) == 0.05 ETH && codehash invariant',
+      assertions_enforced: 'delta_balance(recipient) == 0.05 ETH && codehash invariant',
       k6_post_verified: k6Result.k6Pass,
     },
     disclosed_egress_and_public: {

@@ -1,4 +1,4 @@
-import { Address, Hex, encodeFunctionData, parseAbi } from 'viem';
+import { type Address, type Hex, encodeFunctionData, parseAbi } from 'viem';
 
 export const ERC20_ABI = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',

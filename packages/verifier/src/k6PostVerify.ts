@@ -1,5 +1,5 @@
-import { Address, Hex, decodeFunctionData, parseAbi } from 'viem';
-import { CallObject } from '../../builder/src/builder.js';
+import { type Address, type Hex, decodeFunctionData, parseAbi } from 'viem';
+import type { CallObject } from '../../builder/src/builder.ts';
 
 const ERC7579_BATCH_ABI = parseAbi([
   'struct Execution { address target; uint256 value; bytes callData; }',
@@ -18,7 +18,7 @@ export function verifyK6MinedTransaction(
 
   // Case 1: Plain EOA single-call fallback
   if (expectedCalls.length === 1 && !decodedBatchCallsFromSmartAccount) {
-    const exp = expectedCalls[0];
+    const exp = expectedCalls[0]!;
     const ok =
       minedTx.to?.toLowerCase() === exp.to.toLowerCase() &&
       minedTx.value === exp.value &&
@@ -35,8 +35,8 @@ export function verifyK6MinedTransaction(
   }
 
   for (let i = 0; i < expectedCalls.length; i++) {
-    const exp = expectedCalls[i];
-    const act = decodedBatchCallsFromSmartAccount[i];
+    const exp = expectedCalls[i]!;
+    const act = decodedBatchCallsFromSmartAccount[i]!;
     if (
       act.to.toLowerCase() !== exp.to.toLowerCase() ||
       act.value !== exp.value ||

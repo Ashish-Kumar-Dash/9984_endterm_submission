@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import {
-  Address,
-  Hex,
+  type Address,
+  type Hex,
   decodeFunctionData,
   hashTypedData,
   keccak256,
@@ -12,7 +12,7 @@ import {
   concatHex,
 } from 'viem';
 import { TypedDataEncoder } from 'ethers';
-import { ERC20_ABI, OUTCOME_ASSERTIONS_ABI, CallObject } from '../../builder/src/builder.js';
+import { ERC20_ABI, OUTCOME_ASSERTIONS_ABI, type CallObject } from '../../builder/src/builder.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -41,7 +41,7 @@ export async function decodeWithCastSubprocess(
     return stdout
       .trim()
       .split('\n')
-      .map((line) => line.trim().split(' ')[0]); // Strip cast's "[1.5e7]" scientific suffix
+      .map((line) => line.trim().split(' ')[0] ?? ''); // Strip cast's "[1.5e7]" scientific suffix
   } catch (err: any) {
     throw new Error(`CAST_DECODE_FAILED: ${err.message}`);
   }
@@ -85,8 +85,8 @@ export async function verifyK1Calldata(
   let castDecodeMatch = false;
   try {
     const castLines = await decodeWithCastSubprocess(registrySig, actionCall.data);
-    const castTarget = castLines[0] as Address;
-    const castAmount = BigInt(castLines[1]);
+    const castTarget = (castLines[0] ?? '') as Address;
+    const castAmount = BigInt(castLines[1] ?? '0');
 
     castDecodeMatch =
       viemTarget.toLowerCase() === castTarget.toLowerCase() && viemAmount === castAmount;
@@ -257,7 +257,8 @@ export function checkK4AssertionPresent(
     return 'FAIL';
   }
 
-  const [preCall, , postCall] = calls;
+  const preCall = calls[0]!;
+  const postCall = calls[2]!;
   const contractLower = assertionContractAddress.toLowerCase();
 
   if (
