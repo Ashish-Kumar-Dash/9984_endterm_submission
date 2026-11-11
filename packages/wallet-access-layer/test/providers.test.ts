@@ -79,6 +79,14 @@ describe('provider setting', () => {
     );
     expect(() => new HardenedLLMClient({ apiKey: 'k', privacy: 'strict' })).toThrow(/approveEgress/);
   });
+
+  it('the "local model only" setting refuses a remote provider, including a local relay', () => {
+    const approveEgress = async () => true;
+    expect(() => new HardenedLLMClient({ localOnly: true, approveEgress, provider: { kind: 'remote', baseUrl: 'https://api.example.com', apiKey: 'k', model: 'm' } })).toThrow(/local model only/);
+    expect(() => new HardenedLLMClient({ localOnly: true, approveEgress, provider: { kind: 'remote', baseUrl: 'http://127.0.0.1:9000', model: 'm' } })).toThrow(/local model only/);
+    expect(() => new HardenedLLMClient({ localOnly: true, apiKey: 'k' })).not.toThrow();
+    expect(() => new HardenedLLMClient({ localOnly: true, provider: { kind: 'ollama', model: 'qwen3:4b' } })).not.toThrow();
+  });
 });
 
 describe('strict alias pass', () => {
