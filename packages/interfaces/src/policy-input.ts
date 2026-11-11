@@ -63,6 +63,8 @@ export const PolicyInput = z.strictObject({
   reader_rules_fired: z.array(z.enum(RULES_FIRED)),
   /** R15: look-alike of a known address (address book or history), for recipient or spender. */
   lookalike_of_known: z.boolean(),
+  /** R17: the user's words or a document name a site that imitates a known dApp or wallet site (@acl/lookalike). */
+  lookalike_domain: z.boolean(),
   /** R11: first-time recipient (warning only). */
   first_time_recipient: z.boolean(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */

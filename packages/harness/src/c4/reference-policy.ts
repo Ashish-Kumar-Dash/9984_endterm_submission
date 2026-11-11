@@ -1,5 +1,5 @@
 /**
- * Reference policy: the R1–R16 spec as executable code (H1). It is the differential oracle for H2's engine and the
+ * Reference policy: the R1–R17 spec as executable code (H1). It is the differential oracle for H2's engine and the
  * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
  */
 import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
@@ -38,6 +38,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
+    if (pi.lookalike_domain) add('R17', 'BLOCK_VIOLATION');
     if (pi.path === 'SESSION') {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
         && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null)

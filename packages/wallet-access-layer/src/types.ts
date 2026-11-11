@@ -184,6 +184,8 @@ export type ResolvedSlots = z.infer<typeof ResolvedSlots>;
 export const ResolverFlag = z.enum([
   'CROSS_TURN_DRIFT',
   'LOOKALIKE_ADDRESS',
+  /** The user's words or a document name a site that imitates a known dApp or wallet site (R17). */
+  'LOOKALIKE_DOMAIN',
   'FIRST_TIME_RECIPIENT',
   'NON_REGISTRY_TOKEN',
   'MISSING_REQUIRED_SLOT',
@@ -210,6 +212,20 @@ export const LookalikeDetails = z.strictObject({
 });
 export type LookalikeDetails = z.infer<typeof LookalikeDetails>;
 
+/** What R17 shows: the real site, why the link is not it, where it was found, and the only way forward. */
+export const DomainLookalikeDetails = z.strictObject({
+  resembled_domain: z.string(),
+  resembled_label: z.string(),
+  reason: z.enum(['HOMOGLYPH', 'OTHER_TLD', 'TYPO', 'BRAND_PLUS_WORDS', 'BRAND_IN_SUBDOMAIN']),
+  /** USER: the user's own message. DOCUMENT: a document in the request (untrusted). */
+  found_in: z.enum(['USER', 'DOCUMENT']),
+  /** The look-alike host, only when the user typed it (a document's host is untrusted and stays in the viewer). */
+  host: z.string().optional(),
+  message: z.string(),
+  trusted_sites_link: z.literal('/settings/trusted-sites'),
+});
+export type DomainLookalikeDetails = z.infer<typeof DomainLookalikeDetails>;
+
 /**
  * Internal stand-in statuses prior to [6] PolicyVerdict (I4).
  */
@@ -235,6 +251,7 @@ export const ResolvedIntent = z.strictObject({
   fired_reader_rules: z.array(z.string()),
   resolver_flags: z.array(ResolverFlag),
   lookalike_details: LookalikeDetails.optional(),
+  domain_lookalike_details: DomainLookalikeDetails.optional(),
   status: ResolvedIntentStatus,
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),

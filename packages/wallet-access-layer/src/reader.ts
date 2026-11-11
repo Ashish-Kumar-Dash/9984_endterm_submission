@@ -42,6 +42,8 @@ export interface QuarantinedReaderOptions {
   knownAddressBookAddresses?: string[];
   profile?: ModelProfile | string;
   systemPrompt?: string;
+  /** Sites the user trusts (settings): never flagged by R17. */
+  trustedDomains?: readonly string[];
 }
 
 /**
@@ -178,6 +180,7 @@ export class QuarantinedReader {
       userAddresses: options.userAddresses ?? [],
       addressBook,
       registry: options.registry ?? BUNDLED_TOKEN_REGISTRY,
+      ...(options.trustedDomains ? { trustedDomains: options.trustedDomains } : {}),
     };
 
     const autoEn = enumerate(doc, candidateOpts);

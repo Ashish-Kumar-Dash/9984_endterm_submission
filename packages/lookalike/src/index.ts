@@ -12,6 +12,8 @@
  * at a chance false-flag rate of 3.9e-7 per known address (0.04% of new recipients with 1,000 known addresses).
  */
 
+export * from './domains.ts';
+
 export interface KnownAddress {
   /** 0x-prefixed address, any case. */
   address: string;
