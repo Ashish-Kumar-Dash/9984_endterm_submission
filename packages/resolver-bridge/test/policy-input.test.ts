@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ADDR, PolicyInput, UINT256_MAX, type PolicyStatus, type RuleId } from '@acl/interfaces';
 import { referencePolicy } from '@acl/harness';
-import { UNKNOWN_CHAIN_ID, hiddenOnlyValues, toPolicyInput, type PolicyContext, type ResolvedIntentLike } from '../src/index.ts';
+import { UNKNOWN_CHAIN_ID, hiddenOnlyValues, limitsFor, toPolicyInput, type PolicyContext, type ResolvedIntentLike } from '../src/index.ts';
 
 /** Real output of AI1's DeterministicResolver (#7), so these tests hold the bridge to what it actually emits. */
 const generated = JSON.parse(readFileSync(new URL('fixtures/resolved-intents.json', import.meta.url), 'utf8'), (_k, v) => (typeof v === 'string' && v.startsWith('bigint:') ? BigInt(v.slice(7)) : v)) as { cases: Record<string, ResolvedIntentLike> };
@@ -18,7 +18,10 @@ const CTX: PolicyContext = {
   imperative: true,
   prescheduled: false,
   configured_chain_id: 11155111,
-  limits: { per_tx: '1000000000000000000', daily_remaining: '1000000000000000000', hard_cap: '9000000000000000000', approve_max: '1000000000000000000' },
+  limits: [
+    { token: 'ETH', per_tx: '1000000000000000000', daily_remaining: '1000000000000000000', hard_cap: '9000000000000000000', approve_max: '1000000000000000000' },
+    { token: ADDR.usdc, per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '100000000' },
+  ],
   within_delegation_scope: null,
   verifier_passed: null,
   contract_unknown: false,
@@ -88,9 +91,66 @@ describe('a pasted address never auto-signs (R9, v2.1 M3)', () => {
     expect(verdict(pasted, SESSION).status).toBe('REQUIRE_CONFIRM');
   });
 
+  it('carries pasted on the slot itself, so R9 sees it on the session path', () => {
+    const pi = toPolicyInput(real('pasted-address'), SESSION);
+    expect(pi.path).toBe('SESSION');
+    expect(pi.recipient?.pasted).toBe(true);
+  });
+
   it('applies to a pasted spender too', () => {
     const r = on({ action: 'APPROVE', slots: { ...BASE.slots, recipient: null, spender: slot(ADDR.vendor, { pasted: true }) } });
-    expect(toPolicyInput(r, SESSION).path).toBe('PER_ACTION');
+    expect(toPolicyInput(r, SESSION).spender?.pasted).toBe(true);
+    expect(verdict(r, SESSION).status).not.toBe('ALLOW_AUTO');
+  });
+});
+
+describe('per-token limits (R4)', () => {
+  const usdc = (value: bigint): ResolvedIntentLike =>
+    on({ action: 'TRANSFER_ERC20', slots: { ...BASE.slots, amount: { provenance: 'USER', selected_by: null, pasted: false, value }, asset: { symbol: 'USDC', contractAddress: ADDR.usdc } } });
+
+  it('takes the limits set for the token the request moves', () => {
+    expect(toPolicyInput(on({}), CTX).limits).toMatchObject({ token: 'ETH', per_tx: '1000000000000000000' });
+    expect(toPolicyInput(usdc(5n), CTX).limits).toMatchObject({ token: ADDR.usdc, per_tx: '100000000' });
+  });
+
+  it('an ETH limit does not cover a USDC amount: 2 USDC is over a 1 USDC limit even though 2e6 wei is tiny', () => {
+    const ctx: PolicyContext = { ...CTX, limits: [{ ...CTX.limits[0]!, token: 'ETH' }, { ...CTX.limits[1]!, per_tx: '1000000', daily_remaining: '1000000' }] };
+    expect(verdict(usdc(2_000_000n), ctx).status).toBe('HALT_CLARIFY');
+  });
+
+  it('a token with no limits set gets zero limits, so the request asks the user to set one', () => {
+    const ctx: PolicyContext = { ...CTX, limits: [CTX.limits[0]!] };
+    expect(toPolicyInput(usdc(1n), ctx).limits).toMatchObject({ token: ADDR.usdc, per_tx: '0', daily_remaining: '0', approve_max: '0' });
+    const v = verdict(usdc(1n), ctx);
+    expect(v.status).toBe('HALT_CLARIFY');
+    expect(v.rule_ids).toContain('R4');
+  });
+
+  it('matches the token address whatever its case', () => {
+    expect(limitsFor(CTX.limits, ADDR.usdc.toLowerCase() as typeof ADDR.usdc).per_tx).toBe('100000000');
+  });
+
+  it('never passes the auto-sign threshold on to the policy input', () => {
+    const ctx: PolicyContext = { ...CTX, limits: [{ ...CTX.limits[0]!, auto_sign_max: '10' }] };
+    expect(toPolicyInput(on({}), ctx).limits).not.toHaveProperty('auto_sign_max');
+  });
+});
+
+describe('auto-sign threshold (confirm above a limit)', () => {
+  const ctx = (max: string): PolicyContext => ({ ...SESSION, limits: [{ ...CTX.limits[0]!, auto_sign_max: max }] });
+
+  it('at or below the threshold the session path auto-signs', () => {
+    expect(verdict(on({}), ctx('1000')).status).toBe('ALLOW_AUTO');
+  });
+
+  it('above it the request leaves the session path and the wallet asks', () => {
+    const pi = toPolicyInput(on({}), ctx('999'));
+    expect(pi.path).toBe('PER_ACTION');
+    expect(referencePolicy(pi).status).toBe('REQUIRE_CONFIRM');
+  });
+
+  it('never moves a per-action request onto the session path', () => {
+    expect(toPolicyInput(on({}), { ...CTX, limits: [{ ...CTX.limits[0]!, auto_sign_max: '999999999' }] }).path).toBe('PER_ACTION');
   });
 });
 
