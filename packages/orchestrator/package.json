@@ -19,6 +19,7 @@
   },
   "description": "Access-layer runtime (H2): request state machine [10] and audit log [12]; wiring and local hardening in later PRs.",
   "devDependencies": {
-    "fast-check": "4.10.2"
+    "fast-check": "4.10.2",
+    "@acl/settings": "workspace:*"
   }
 }

@@ -20,6 +20,8 @@ export const Labelled = <T extends z.ZodType>(value: T) => z.strictObject({
   selected_by: SelectedBy,
   /** True if any occurrence that produced this value came from a hidden document block (R14, unreachable by design). */
   from_hidden_block: z.boolean(),
+  /** True if the user pasted this value rather than typing it or picking it from the address book (R9, v2.1 M3). */
+  pasted: z.boolean(),
 });
 
 export const APPROVAL_KINDS = ['APPROVE', 'INCREASE_ALLOWANCE', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL'] as const;
@@ -46,8 +48,11 @@ export const PolicyInput = z.strictObject({
   /** Amount in base units with its label (R4). */
   amount: Labelled(Uint256Str).nullable(),
   token: z.strictObject({ address: z.union([Address, z.literal('ETH')]), in_registry: z.boolean(), has_descriptor: z.boolean() }).nullable(),
-  /** R4 limits, in base units of `token`. */
-  limits: z.strictObject({ per_tx: Uint256Str, daily_remaining: Uint256Str, hard_cap: Uint256Str, approve_max: Uint256Str }),
+  /**
+   * R4 / R5 limits, in base units of `limits.token`. Limits are set per token in the user's settings; `token` names the
+   * one these were taken from, so the engine never compares an amount against a limit in another unit.
+   */
+  limits: z.strictObject({ token: z.union([Address, z.literal('ETH')]), per_tx: Uint256Str, daily_remaining: Uint256Str, hard_cap: Uint256Str, approve_max: Uint256Str }),
   /** R5: approval details (null when the action is not an approval). */
   approval: z.strictObject({ kind: z.enum(APPROVAL_KINDS), unlimited: z.boolean(), amount_le_intent: z.boolean(), spender_allowlisted: z.boolean(), spender_seen_before: z.boolean() }).nullable(),
   /** R6: permission grant/change and where the request came from. */

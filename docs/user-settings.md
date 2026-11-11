@@ -1,0 +1,87 @@
+# User settings: permission preset, limits and privacy level
+
+The user decides how much the agent may do on their behalf. A first-run step asks three questions and writes the
+answers to a settings file. Every later start reads that file. The policy engine is unchanged: each choice maps onto
+inputs it already reads (`path`, `act_mode`, `limits`), so R4 and R9 still decide every request.
+
+```bash
+corepack pnpm settings            # first run: ask; later: show the saved settings
+corepack pnpm settings -- --reset # ask again and overwrite
+```
+
+The file is `$ACL_SETTINGS`, or `~/.acl/settings.json` by default. It is written readable by the owner only, and it
+holds no keys or secrets. The token list comes from the active network (`CHAIN_ENV=anvil|sepolia`). A file that does
+not validate is an error; it is never silently reset to defaults.
+
+## 1. How transactions are signed
+
+| Preset | Maps to | What happens |
+| --- | --- | --- |
+| `CONFIRM_ALL` (default) | `path: PER_ACTION`, `act_mode: false` | Every transaction opens the wallet for confirmation. |
+| `CONFIRM_ABOVE_LIMIT` | `path: SESSION`, `act_mode: true`, per-token `auto_sign_max` | Amounts up to `auto_sign_max` are signed by the session key. Anything above it goes to the wallet. |
+| `SESSION_AUTO` | `path: SESSION`, `act_mode: true` | Everything within the delegation and the per-transaction limit is signed by the session key. |
+
+The session presets only auto-sign when R9 holds:
+
+- an active delegation (`within_delegation_scope`);
+- a passed verifier;
+- every address typed or picked from the address book, so not pasted, not from a document, and not saved from external content.
+
+When any of these fails, the request gets a normal wallet confirmation. Without a delegation, the session presets behave
+like `CONFIRM_ALL`.
+
+The auto-sign threshold is applied in the bridge (`@acl/resolver-bridge`). A request above it is moved off the session
+path, so the wallet asks. The bridge only ever moves a request off the session path, never onto it.
+
+## 2. Limits, per token
+
+Limits are set for each token separately, in that token's units, and stored in base units. The step asks for two
+values per token. It derives the other two so the step stays short:
+
+- **Asked:** the per-transaction limit and the daily limit.
+- **Hard cap:** equals the daily limit. A single transfer above the whole day's budget is blocked, not queried.
+- **Approval maximum:** equals the per-transaction limit.
+
+`PolicyInput.limits.token` names the token the limits were set for. R4 blocks when the limits belong to another token,
+so an amount is never compared against a limit in another unit (1 USDC = 10^6 base units; 1 ETH = 10^18).
+
+A token with no limits gets zero limits: every amount is over the limit, R4 halts, and the clarification asks the user
+to set a limit in settings.
+
+`daily_remaining` is the daily limit minus what was already sent today in that token (`policySettings(settings, spentToday)`).
+
+## 3. Privacy level
+
+| Setting | Options | Where it is enforced |
+| --- | --- | --- |
+| Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
+| Broadcast | `DIRECT` (default), `TOR` | `broadcastRoute(settings)` gives the SOCKS proxy (`socks5h://127.0.0.1:9050` by default). Tor without a proxy fails closed; it never falls back to direct. The audit log records `via` on every broadcast. |
+| Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
+
+**Not done yet:** the RPC transport that dials through the SOCKS proxy. The setting, its validation and the fail-closed
+route exist, but no Tor client is wired in. Until it is, the `TOR` setting should not be offered in a demo.
+
+## Using it from code
+
+```ts
+import { AuditLog, Orchestrator } from '@acl/orchestrator';
+import { auditLogOptions, ensureSettings, policySettings, tokenChoices } from '@acl/settings';
+
+const user = await ensureSettings(path, prompt, tokenChoices());
+const log = new AuditLog({ path: dbPath, keyHex, ...auditLogOptions(user.privacy) });
+const orchestrator = new Orchestrator({
+  registry, log, rpc,
+  settings: { from, chain_id, within_delegation_scope, privacy: user.privacy, ...policySettings(user, spentToday) },
+});
+```
+
+`Prompt` is `{ ask(question): Promise<string>; say(text): void }`, so the same step runs in the terminal, in a UI, or in
+a test.
+
+## PolicyInput changes (proposal 1 in `INTERFACE_CHANGES.md`)
+
+- `pasted: boolean` on every labelled value. R9 refuses ALLOW_AUTO when any sensitive slot was pasted. The bridge no
+  longer moves pasted requests off the session path; R9 now sees the field directly.
+- `limits.token`: the token the limits are for. R4 blocks a mismatch.
+- The C4 kit generates both fields. It has a property for the token mismatch, an R9 clause for `pasted`, and two new
+  mutants ("R9 ignores pasted addresses", "R4 ignores which token the limits are for") that the kit must catch.
