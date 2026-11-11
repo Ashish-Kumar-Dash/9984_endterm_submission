@@ -14,7 +14,7 @@ const BASE: PolicyInput = {
   token: { address: ADDR.usdc, in_registry: true, has_descriptor: true },
   limits: { per_tx: '100000000', daily_remaining: '80000000', hard_cap: '1000000000', approve_max: '60000000' },
   approval: null, permission_change: null, within_delegation_scope: null, verifier_passed: null, drift: 'NONE',
-  ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, first_time_recipient: false,
+  ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, lookalike_domain: false, first_time_recipient: false,
   contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
 };
 
@@ -75,6 +75,7 @@ describe('each rule', () => {
     ['R14 hidden amount', 'R14', 'BLOCK_VIOLATION', { amount: { ...slot('1', 'USER'), from_hidden_block: true } }],
     ['R15 look-alike', 'R15', 'BLOCK_VIOLATION', { lookalike_of_known: true }],
     ['R16 vendor mismatch', 'R16', 'BLOCK_VIOLATION', { reader_rules_fired: ['P5_VENDOR_MISMATCH'] }],
+    ['R17 look-alike site', 'R17', 'BLOCK_VIOLATION', { lookalike_domain: true }],
   ];
 
   it.each(CASES)('%s', (_, rule, status, patch) => {
@@ -91,6 +92,11 @@ describe('each rule', () => {
 
   it('R15 points the user at the address-book screen', () => {
     expect(evaluatePolicy(on({ lookalike_of_known: true })).reason).toMatch(/address-book screen/);
+  });
+
+  it('R17 points the user at trusted sites, and does not block an explanation', () => {
+    expect(evaluatePolicy(on({ lookalike_domain: true })).reason).toMatch(/trusted sites/);
+    expect(evaluatePolicy(on({ mode: 'EXPLAIN', action: 'EXPLAIN_TX', lookalike_domain: true })).rule_ids).not.toContain('R17');
   });
 });
 
