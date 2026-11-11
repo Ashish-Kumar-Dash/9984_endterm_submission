@@ -233,6 +233,7 @@ export class QuarantinedReader {
           schema,
           schemaName: 'ReaderOutput',
           channel: 'AI2_READER',
+          sensitiveTerms: addressBook.map((c) => c.label),
         });
 
         const outputData = resp.data as {
