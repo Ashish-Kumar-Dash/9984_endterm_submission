@@ -1,0 +1,67 @@
+# Model providers
+
+The planner [3], reader [4] and explainer [4b] all call one client, `HardenedLLMClient`
+(`packages/wallet-access-layer/src/llm.ts`). Its provider setting decides where those calls go. Swapping it never changes
+what the model may do: outputs are grammar-constrained, re-validated with zod, and every decision stays in deterministic
+code. It only changes who can read the prompt.
+
+| `kind` | Where | Key | Prompt leaves the device? |
+|---|---|---|---|
+| `llamacpp` (default) | llama-server on `127.0.0.1:8080` | required (§5.15) | no |
+| `ollama` | Ollama on `127.0.0.1:11434`, needs `model` (e.g. `qwen3:4b`) | none | no |
+| `remote` | any OpenAI-compatible API over `https`, or a relay on `127.0.0.1` that forwards to one (e.g. a zkAPI client, §9.6); needs `model` | required unless the relay is local | yes |
+
+```ts
+new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:4b' } });
+new HardenedLLMClient({
+  provider: { kind: 'remote', baseUrl: 'https://api.example.com/v1', apiKey, model: 'some-model' },
+  approveEgress: (preview) => ui.confirm(preview), // required
+});
+```
+
+Or from the environment, with `providerFromEnv()`:
+`ACL_LLM_PROVIDER=llamacpp|ollama|remote`, `ACL_LLM_URL`, `ACL_LLM_API_KEY`, `ACL_LLM_MODEL`.
+
+`llamacpp` and `ollama` refuse any host other than `127.0.0.1` / `localhost`. Anything else must be declared `remote`.
+
+## Remote and closed models: strict privacy
+
+A `remote` provider is always strict. A closed-weight model running locally can opt in with `privacy: 'strict'`. In strict
+mode, every request goes through `aliasForRemote` (`remote-filter.ts`) before it is sent:
+
+1. **Secrets block the request.** A seed phrase, private key, xprv, keystore or registry secret in any message stops it
+   (`EgressBlockedError`). The user is not asked, and nothing is sent.
+2. **Values become aliases.** Addresses, other long hex values, ENS names, email addresses, URLs and numbers of two or
+   more digits become `<ADDR_1>`, `<HEX_1>`, `<ENS_1>`, `<EMAIL_1>`, `<URL_1>` and `<NUM_1>`.
+3. **Contact labels become aliases.** The planner passes the address-book labels the user named, and the reader passes
+   the address book, so they become `<NAME_1>`. This also works inside the reader's datamarked windows.
+
+The same value gets the same alias within one request, so the model can still tell two payees apart. Handles (`$amt_1`),
+candidate ids (`c12`) and single digits are left alone. The model's job is to pick handles and candidate ids, never to
+copy values, so it loses nothing it needs.
+
+## The preview
+
+Strict mode needs an `approveEgress(preview)` callback; without one, the client cannot be built. Before each request,
+the callback receives:
+- the provider, endpoint, model and channel;
+- the exact request body and its size in bytes;
+- the alias table, i.e. what was hidden and what each alias stands for. The table stays local and is never in the body.
+
+The callback returns `true` to send. Anything else throws `EgressDeclinedError`, and nothing is sent. The body that goes
+out is byte-for-byte the one in the preview. `previewRequest(request)` builds the same preview without sending, so a UI
+can show it ahead of time.
+
+When the planner's call fails (declined, blocked or a provider error), the planner falls back to a clarification
+question, as for any other model failure.
+
+## Limits
+
+- **What the provider still sees.** It sees the user's own words, apart from contact labels and the values above: the
+  reason for a payment, names that are not in the address book, and writing style. That is why the preview exists.
+- **What the provider reveals about you.** A remote provider learns your IP and timing. Use Tor or a zkAPI relay for
+  that (§9.6).
+- **Strict JSON-schema mode.** Remote providers that enforce strict JSON-schema mode may reject schemas with optional
+  fields. The request then fails and the planner asks a clarification question; nothing unsafe is sent or accepted.
+- **Recordings.** A recording made against a non-default provider has its own fingerprint (provider and model are part
+  of it). llama-server recordings keep their old fingerprints.

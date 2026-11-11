@@ -160,6 +160,8 @@ export class IntentCompiler {
         schema: IntentIRSchema,
         schemaName: 'IntentIR',
         channel: 'AI1_PLANNER',
+        // Contact labels are the user's private data: a remote provider sees <NAME_n> instead.
+        sensitiveTerms: intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : [])),
       });
     } catch {
       const fallback: IntentIR = {
