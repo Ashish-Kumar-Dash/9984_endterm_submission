@@ -7,7 +7,7 @@
  */
 import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
-import { toPolicyInput, type PolicyContext } from '@acl/resolver-bridge';
+import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import type { Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
@@ -15,14 +15,21 @@ import type { AuditLog } from './audit-store.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
 import type { ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
 
+/**
+ * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
+ * (`policySettings` in @acl/settings); `within_delegation_scope` from the wallet's delegation state.
+ */
 export interface Settings {
   /** The user's account. */
   from: string;
   chain_id: number;
-  limits: PolicyInput['limits'];
+  /** Per-token limits. A token with no entry is treated as having no allowance (R4 halts). */
+  limits: readonly TokenLimits[];
   path: PolicyInput['path'];
   act_mode: boolean;
   within_delegation_scope: boolean | null;
+  /** Privacy choices that change what the orchestrator writes or how it broadcasts. Defaults: no transcripts, direct. */
+  privacy?: { transcripts: 'OFF' | 'ON'; broadcast: 'DIRECT' | 'TOR' };
 }
 
 export interface Submission {
@@ -98,7 +105,10 @@ export class Orchestrator {
     const flow = new RequestFlow(request_id, sink);
 
     const intake = c.sanitizer(input);
-    this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text) } });
+    // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
+    // auditLogOptions in @acl/settings), and never for a request the sanitiser blocked.
+    const keepText = this.settings.privacy?.transcripts === 'ON';
+    this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text), ...(keepText ? { text: input.text } : {}) } });
     flow.sanitised(intake.blocked);
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
@@ -161,7 +171,7 @@ export class Orchestrator {
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
     // TODO: batches and typed data are out but have no K6 yet (BC1, BC2), so they stay in SENT_TO_WALLET rather than claim a result.
     if (outcome.status !== 'SUBMITTED' || outcome.kind !== 'TX') return { ...s, state: s.flow.state };
-    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', tx_hash: outcome.tx_hash } });
+    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash: outcome.tx_hash } });
 
     const receipt = await this.waitForReceipt(outcome.tx_hash);
     if (receipt?.status !== '0x1') {

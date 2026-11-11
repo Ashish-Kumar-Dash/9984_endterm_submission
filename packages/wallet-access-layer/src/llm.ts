@@ -70,6 +70,11 @@ export interface LLMRuntimeConfig {
   privacy?: 'standard' | 'strict';
   /** Required whenever privacy is strict: shows the preview and returns true to send. */
   approveEgress?: EgressApproval;
+  /**
+   * The user's "local model only" privacy setting (@acl/settings). Refuses any provider that sends the prompt off this
+   * machine, including a local relay that forwards to a remote model.
+   */
+  localOnly?: boolean;
 }
 
 export interface LLMCompletionRequest<T> {
@@ -138,6 +143,9 @@ export class HardenedLLMClient {
           ...(config.apiKey !== undefined ? { apiKey: config.apiKey } : {}),
           ...(config.modelName ? { model: config.modelName } : {}),
         });
+    if (config.localOnly && this.provider.leavesDevice) {
+      throw new Error(`Privacy setting "local model only": the ${this.provider.kind} provider sends prompts off this machine`);
+    }
     this.strict = this.provider.leavesDevice || config.privacy === 'strict';
     if (this.strict && !config.approveEgress) {
       throw new Error('Strict privacy (remote or closed model) needs approveEgress, so the user sees each request before it is sent');
