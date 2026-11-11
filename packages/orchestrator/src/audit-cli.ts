@@ -5,7 +5,7 @@
  *   node packages/orchestrator/src/audit-cli.ts export <db>
  *   node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AuditLog, ledgerMarkdown } from './audit-store.ts';
 
@@ -13,6 +13,12 @@ const [command, path, arg] = process.argv.slice(2);
 const keyHex = process.env.AUDIT_DB_KEY;
 if (!command || !path || !keyHex) {
   console.error('usage: AUDIT_DB_KEY=<64 hex> audit-cli.ts verify|export|report <db> [arg]');
+  process.exit(2);
+}
+
+// Opening a missing path would create an empty database and report it as valid.
+if (!existsSync(path)) {
+  console.error(`no such database: ${path}`);
   process.exit(2);
 }
 

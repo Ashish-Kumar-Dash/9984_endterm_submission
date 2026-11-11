@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3-multiple-ciphers';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fixtures } from '@acl/interfaces';
@@ -280,7 +281,8 @@ describe('ledger and tools', () => {
   it('the CLI verifies a good database and fails a tampered one, with the key from the environment', () => {
     const path = dbPath();
     sample(path).close();
-    const cli = new URL('../src/audit-cli.ts', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+    // fileURLToPath, not URL.pathname: pathname keeps %20 for a space, so the path would not exist.
+    const cli = fileURLToPath(new URL('../src/audit-cli.ts', import.meta.url));
     const run = () => spawnSync(process.execPath, [cli, 'verify', path], { env: { ...process.env, AUDIT_DB_KEY: KEY }, encoding: 'utf8' });
     const good = run();
     expect(good.status, good.stderr).toBe(0);

@@ -249,7 +249,8 @@ export class RequestFlow {
     }
     this.boundDigest = null; // one use
     this.go('SENT_TO_WALLET', { digest: sent });
-    return structuredClone(payload);
+    // Hand over the verified copy, never the caller's object: fields the digest does not cover cannot ride along.
+    return structuredClone(this.payload ?? payload);
   }
 
   /** The digest the session signer process must re-check at AUTO_REDEEM (signRedemption, §5.12). */
