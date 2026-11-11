@@ -277,6 +277,10 @@ remain on purpose; both fail closed.
   `normaliseDocument(bytes, { origin: 'URL' })`.
 - **Explainer facts:** the explainer reads I5 `SimulatedBundle`. Keep the §5.5b risk flag names, or tell AI1 and AI2 if
   they change.
+- **Internal ports:** the Helios proxy now refuses any request without the per-launch internal secret, so the checking
+  listener cannot be bypassed. Start it with `internalSecret`, and give the same secret to the listener
+  (`upstreamHeaders` or `internalSecret`). Anvil cannot check a secret; `pnpm ports:check` reports it as open. See
+  [docs/compromised-device.md](docs/compromised-device.md) for what still holds when the user's machine is compromised.
 
 ### BC2 (scoped authority, session keys)
 
