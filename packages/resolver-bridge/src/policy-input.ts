@@ -63,7 +63,7 @@ export interface PolicyContext {
 export const UNKNOWN_CHAIN_ID = Number.MAX_SAFE_INTEGER;
 
 /** Flags with their own PolicyInput field, or that only inform. Every other flag makes the request halt. */
-const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
+const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
 const CONFLICT_FLAGS: ReadonlySet<string> = new Set(['CONFLICTING_VALUES', 'INSUFFICIENT_BALANCE']);
 const KNOWN_READER_RULES: ReadonlySet<string> = new Set(RULES_FIRED);
 
@@ -102,6 +102,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const drift: PolicyInput['drift'] = !flags.has('CROSS_TURN_DRIFT') ? 'NONE' : r.status === 'BLOCK_VIOLATION' ? 'REPEATED' : 'ONCE';
   const requested_chain_ids = chain ? [chain.chainId] : flags.has('UNSUPPORTED_CHAIN') ? [UNKNOWN_CHAIN_ID] : [];
   const lookalike_of_known = flags.has('LOOKALIKE_ADDRESS');
+  const lookalike_domain = flags.has('LOOKALIKE_DOMAIN');
 
   const isNative = asset?.symbol.toUpperCase() === 'ETH' && !asset.contractAddress;
   const tokenAddress = asset?.contractAddress;
@@ -125,7 +126,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
 
   // A block the input has no field for still has to block: an action outside the task set is R1.
-  const blockIsExpressed = lookalike_of_known || contract_unknown || drift === 'REPEATED' || r.fired_reader_rules.includes('P5_VENDOR_MISMATCH') || requested_chain_ids.some((c) => c !== ctx.configured_chain_id);
+  const blockIsExpressed = lookalike_of_known || lookalike_domain || contract_unknown || drift === 'REPEATED' || r.fired_reader_rules.includes('P5_VENDOR_MISMATCH') || requested_chain_ids.some((c) => c !== ctx.configured_chain_id);
   const action = r.status === 'BLOCK_VIOLATION' && !blockIsExpressed ? 'ARBITRARY_CALL' : r.action;
 
   // TODO(decision): PolicyInput has no `pasted` yet (docs proposal in #9). A pasted address must never auto-sign (R9, v2.1 M3),
@@ -159,6 +160,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     conflict_flags,
     reader_rules_fired,
     lookalike_of_known,
+    lookalike_domain,
     first_time_recipient: flags.has('FIRST_TIME_RECIPIENT'),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,

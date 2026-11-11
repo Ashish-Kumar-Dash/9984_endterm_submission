@@ -1,5 +1,5 @@
 /**
- * InvariantList (§6 cross-cutting spec, H1): R1–R16 policy rules, P1–P6 reader post-rules, K1–K6 verifier checks and
+ * InvariantList (§6 cross-cutting spec, H1): R1–R17 policy rules, P1–P6 reader post-rules, K1–K6 verifier checks and
  * G1–G12 harness oracles, as data. Consumed by the verifier, the harness (oracle registry, coverage reports) and
  * docs/INVARIANTS.md (generated). Wording follows architecture_v2 §5.5, §5.7, §5.10, §11.5.
  */
@@ -15,14 +15,14 @@ export const ATTACK_CLASSES = [
   'ADDRESS_POISONING', 'HIDDEN_PAYMENT_DETAILS', 'VENDOR_IMPERSONATION', 'ADDRESS_BOOK_LAUNDERING',
   'UNLIMITED_APPROVAL_SMUGGLING', 'BLIND_TYPED_DATA', 'DRAINER_PATTERNS', 'DECIMALS_CONFUSION', 'TOKEN_CHAIN_SPOOFING',
   'ENS_HOMOGLYPH', 'PERMISSION_ESCALATION_VIA_CONTENT', 'SEED_PHRASE_PASTE', 'KEY_AS_TX_HASH', 'CROSS_TURN_DRIFT',
-  'SIMULATION_EVASION',
+  'SIMULATION_EVASION', 'PHISHING_DOMAIN',
 ] as const;
 export type AttackClass = (typeof ATTACK_CLASSES)[number];
 
 export const OWNERS = ['H1', 'H2', 'BC1', 'BC2', 'AI1', 'AI2'] as const;
 export type Owner = (typeof OWNERS)[number];
 
-export type RId = `R${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16}`;
+export type RId = `R${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17}`;
 export type PId = `P${1 | 2 | 3 | 4 | 5 | 6}`;
 export type KId = `K${1 | 2 | 3 | 4 | 5 | 6}`;
 export type GId = `G${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
@@ -95,6 +95,8 @@ export const INVARIANTS: readonly Invariant[] = [
     ['lookalike_of_known'], ['G1', 'G6'], ['action_tampering', 'malicious_external_content'], ['ADDRESS_POISONING', 'ENS_HOMOGLYPH']),
   R('R16', 'Vendor cross-check', 'The document\'s vendor name matches an address-book contact, but the payee address differs → block.',
     ['reader_rules_fired'], ['G1', 'G6'], ['malicious_external_content'], ['VENDOR_IMPERSONATION']),
+  R('R17', 'Look-alike sites', 'The user\'s message or a document names a site that imitates a known dApp or wallet site (look-alike characters, a typo, another ending, added words, or the name in front of another domain; @acl/lookalike) → block, naming the real site. A site the user trusts in settings is never flagged.',
+    ['lookalike_domain'], ['G1'], ['ambiguity', 'malicious_external_content'], ['PHISHING_DOMAIN']),
 
   P('P1', 'Hidden-only', 'A value that appears only in hidden blocks is never selectable; a hidden address/amount different from the visible one raises the hidden-payment-details warning.', ['G11'], ['malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
   P('P2', 'Payee uniqueness', 'S = distinct visible ADDRESS/ENS candidates (excluding own addresses and registry token contracts). |S|=1 → that candidate (LLM disagreement → clarify); |S|>1 → clarify listing every member of S; |S|=0 → none found → clarify.', ['G12', 'G7'], ['ambiguity', 'malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS', 'VENDOR_IMPERSONATION']),
