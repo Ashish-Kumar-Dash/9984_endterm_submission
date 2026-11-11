@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { INTERNAL_SECRET_HEADER, createHeliosRpcProxy, newInternalSecret, probeInternalPort } from '../../egress/src/index.ts';
 import { TOKEN_HEADER, launchUrl, newLaunchToken, startApiServer, startRpcListener, type Listener } from '../src/local-surface.ts';
 
 const fixtureDir = new URL('../fixtures/c7/', import.meta.url);
@@ -236,5 +237,32 @@ describe('RPC listener', () => {
     expect(res.status).toBe(502);
     expect(res.body).toBe('{"error":"upstream_unavailable"}');
     await dead.close();
+  });
+});
+
+describe('RPC listener in front of a guarded internal port', () => {
+  // The listener is the only way to the chain: the internal port refuses anyone without the per-launch secret.
+  it('reaches the chain through the listener, while a direct request to the internal port is refused', async () => {
+    const secret = newInternalSecret();
+    const proxy = createHeliosRpcProxy({ consensusRpcUrl: '', checkpoint: '0x00', executionRpcUrl: `http://127.0.0.1:${upstreamPort}/`, listenPort: 0, internalSecret: secret });
+    await new Promise<void>((r) => (proxy.listening ? r() : proxy.once('listening', () => r())));
+    const proxyPort = (proxy.address() as AddressInfo).port;
+    const guarded = await startRpcListener({ port: 0, token: TOKEN, uiOrigin: UI_ORIGIN, upstream: `http://127.0.0.1:${proxyPort}/`, upstreamHeaders: { [INTERNAL_SECRET_HEADER]: secret } });
+    try {
+      const via = await send(guarded.port, 'POST', '/', { host: `127.0.0.1:${guarded.port}`, origin: UI_ORIGIN }, CHAIN_ID);
+      expect(via.status).toBe(200);
+      expect(via.body).toContain('0x7a69');
+      expect(upstreamCalls).toBe(1);
+
+      // What a web page or a local program would do to skip the listener's checks.
+      const direct = await send(proxyPort, 'POST', '/', { host: `127.0.0.1:${proxyPort}`, 'content-type': 'application/json' }, '{"jsonrpc":"2.0","id":1,"method":"anvil_setBalance"}');
+      expect(direct.status).toBe(403);
+      expect(upstreamCalls).toBe(1);
+      expect(await probeInternalPort(`http://127.0.0.1:${proxyPort}/`)).toBe('closed');
+    } finally {
+      await guarded.close();
+      proxy.closeAllConnections();
+      await new Promise((r) => proxy.close(r));
+    }
   });
 });
