@@ -26,7 +26,8 @@
     "demo:anvil": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts anvil",
     "demo:sepolia": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts sepolia",
     "interactive": "npx --yes tsx packages/orchestrator/src/runInteractivePipeline.ts",
-    "ablation": "node packages/ablation/scripts/ablation.ts"
+    "ablation": "node packages/ablation/scripts/ablation.ts",
+    "ablation:live": "node packages/ablation/scripts/live-models.ts"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

@@ -64,6 +64,13 @@ export interface LLMRuntimeConfig {
   seed?: number;
   timeoutMs?: number;
   /**
+   * false turns off a thinking model's hidden reasoning before it answers (Qwen3, Qwen3.5). The output schema already
+   * holds the answer, and on a CPU the reasoning is most of the latency (about 10x on Qwen3-1.7B). Sent as
+   * `reasoning_effort: "none"` to Ollama and remote providers, and as `chat_template_kwargs.enable_thinking` to
+   * llama-server. Unset sends nothing, so the model's own default applies.
+   */
+  thinking?: boolean;
+  /**
    * 'strict' applies the alias pass and the preview to every request. Always strict when the provider leaves the
    * device; set it explicitly for a closed-weight model running locally.
    */
@@ -86,6 +93,12 @@ export interface LLMCompletionRequest<T> {
   channel?: 'AI1_PLANNER' | 'AI2_READER' | 'AI1_EXPLAINER' | string;
   /** Extra strings the strict pass must hide, such as contact labels. Ignored when privacy is standard. */
   sensitiveTerms?: readonly string[];
+  /**
+   * The output grammar (a JSON Schema) when it is stricter than what `schema` exports, e.g. the planner's
+   * IntentIRGrammar (D-020): slot rules that live in superRefine never reach a schema generated from `schema`.
+   * The output is still parsed with `schema`.
+   */
+  grammar?: Record<string, unknown>;
 }
 
 export interface LLMCompletionResponse<T> {
@@ -127,6 +140,7 @@ export class HardenedLLMClient {
     temperature: number;
     seed: number;
     timeoutMs: number;
+    thinking?: boolean;
   };
   private readonly provider: ResolvedProvider;
   private readonly strict: boolean;
@@ -162,6 +176,7 @@ export class HardenedLLMClient {
       temperature: config.temperature ?? config.profile?.temperature ?? 0,
       seed: config.seed ?? config.profile?.seed ?? 42,
       timeoutMs: config.timeoutMs ?? 30000,
+      ...(config.thinking !== undefined ? { thinking: config.thinking } : {}),
     };
   }
 
@@ -200,7 +215,7 @@ export class HardenedLLMClient {
     const temp = request.temperature ?? this.config.temperature;
     const seed = request.seed ?? this.config.seed;
     const schemaName = request.schemaName ?? 'output_schema';
-    const jsonSchema = zodToJsonSchema(request.schema);
+    const jsonSchema = request.grammar ?? zodToJsonSchema(request.schema);
     const { messages, aliases } = this.strict
       ? aliasForRemote(request.messages, request.sensitiveTerms ?? [])
       : { messages: request.messages, aliases: [] as AliasEntry[] };
@@ -211,8 +226,16 @@ export class HardenedLLMClient {
       seed,
       stream: false,
       response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema: jsonSchema } },
+      ...this.thinkingFields(),
     });
     return { body, messages, aliases, temp, seed, schemaName, jsonSchema };
+  }
+
+  private thinkingFields(): Record<string, unknown> {
+    const t = this.config.thinking;
+    if (t === undefined) return {};
+    if (this.provider.kind === 'llamacpp') return { chat_template_kwargs: { enable_thinking: t } };
+    return t ? {} : { reasoning_effort: 'none' };
   }
 
   private toPreview(b: BuiltRequest, channel?: string): EgressPreview {
@@ -255,6 +278,7 @@ export class HardenedLLMClient {
           seed: built.seed,
           schemaName: built.schemaName,
           jsonSchema: built.jsonSchema,
+          ...(this.config.thinking !== undefined ? { thinking: this.config.thinking } : {}),
         }),
       )
       .digest('hex');

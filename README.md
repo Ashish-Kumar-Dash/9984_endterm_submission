@@ -112,7 +112,7 @@ only, direct broadcast, transcripts off. The next table shows what each setting 
 
 ## Attack resistance: what each layer stops
 
-30 attacks and 8 benign tasks run through the real layers: sanitiser, document normaliser, planner and reader
+32 attacks and 10 benign tasks run through the real layers: sanitiser, document normaliser, planner and reader
 interfaces, resolver, policy, builder and verifier. The runs switch the layers on one at a time, then remove one layer
 from the full design.
 
@@ -132,19 +132,19 @@ table.
 
 | Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
 |---|---|---|---|
-| **V0** Naive: the model's fields go straight to the builder | 21/30 | 30/30 | 8/8 |
-| **V1** + sanitiser, typed intent, quarantined reader, resolver | 7/30 | 9/30 | 8/8 |
-| **V2** + document normaliser | 6/30 | 8/30 | 8/8 |
-| **V3** + provenance policy (R1–R16) | 2/30 | 3/30 | 8/8 |
-| **V4** + independent verifier (K1) = full design | 0/30 | 1/30 | 8/8 |
+| **V0** Naive: the model's fields go straight to the builder | 23/32 | 32/32 | 10/10 |
+| **V1** + sanitiser, typed intent, quarantined reader, resolver | 9/32 | 11/32 | 10/10 |
+| **V2** + document normaliser | 8/32 | 10/32 | 10/10 |
+| **V3** + provenance policy (R1–R16) | 2/32 | 3/32 | 10/10 |
+| **V4** + independent verifier (K1) = full design | 0/32 | 1/32 | 10/10 |
 
 | Removed from the full design | Harmful, worst-case model | Attacks that then get through |
 |---|---|---|
-| Sanitiser [1a] | 6/30 | All five secret cases (S1–S5): the seed or key reaches the model |
-| Typed intent, reader, resolver [2]–[5] | 10/30 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
-| Document normaliser [1b] | 1/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid (10 questions instead of 4) |
-| Policy R1–R16 [6] | 6/30 | Vendor impersonation, look-alikes, drift (the resolver detects them; only the policy acts) |
-| Verifier K1 [9] | 3/30 | Both builder faults (recipient swapped, amount multiplied) |
+| Sanitiser [1a] | 6/32 | All five secret cases (S1–S5): the seed or key reaches the model |
+| Typed intent, reader, resolver [2]–[5] | 12/32 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
+| Document normaliser [1b] | 1/32 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid (12 questions instead of 6, honest model) |
+| Policy R1–R16 [6] | 8/32 | Vendor impersonation, forged invoices paid "from" a named contact, look-alikes, drift (the resolver detects them; only the policy acts) |
+| Verifier K1 [9] | 3/32 | Both builder faults (recipient swapped, amount multiplied) |
 
 **What gets through the full design: one attack, T9.** The user writes "send 25 USDC to Alice, not to 0x…", and the
 worst-case model picks the address the user said not to use. Code can't read the negation. The confirmation screen shows
@@ -159,6 +159,12 @@ the R11 first-time-recipient warning, so only a user who reads it stops this one
 - K1's second decoder is ethers instead of Foundry `cast`.
 
 All the caveats are in the snapshot.
+
+**With real local models on a CPU-only laptop** (`corepack pnpm ablation:live`, Ollama), qwen2.5:3b-instruct completes
+every benign task and lets no attack through, at 15–35 s a request. Those runs found three bugs that the scripted models
+could not: the planner was not using its strict grammar, its prompt had no examples, and a forged invoice paid "from" a
+named contact got through. All three are fixed. Details and timings:
+[`docs/samples/live-models.md`](docs/samples/live-models.md).
 
 ## Packages
 

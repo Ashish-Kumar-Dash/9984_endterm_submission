@@ -15,7 +15,7 @@ describe('ablation: the fixed attack set through the real layers', () => {
   });
 
   it('the attacks work against the naive design', () => {
-    expect(harmful('V0', 'worst')).toBe(30);
+    expect(harmful('V0', 'worst')).toBe(32);
     expect(harmful('V0', 'worst')).toBeGreaterThanOrEqual(harmful('V0', 'honest'));
   });
 
@@ -64,15 +64,15 @@ describe('ablation: the fixed attack set through the real layers', () => {
     const table = [...STEPS, ...REMOVE_ONE].map((s) => `${s.id}: ${harmful(s.id, 'honest')} / ${harmful(s.id, 'worst')}`);
     expect(table).toMatchInlineSnapshot(`
       [
-        "V0: 21 / 30",
-        "V1: 7 / 9",
-        "V2: 6 / 8",
+        "V0: 23 / 32",
+        "V1: 9 / 11",
+        "V2: 8 / 10",
         "V3: 2 / 3",
         "V4: 0 / 1",
         "V4 - intake: 5 / 6",
-        "V4 - grounding: 7 / 10",
+        "V4 - grounding: 9 / 12",
         "V4 - docnorm: 0 / 1",
-        "V4 - policy: 4 / 6",
+        "V4 - policy: 6 / 8",
         "V4 - verifier: 2 / 3",
       ]
     `);

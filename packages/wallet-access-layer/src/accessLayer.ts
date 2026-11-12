@@ -243,6 +243,23 @@ export async function runAccessLayer(
   inspectSlot(intent.slots.spender);
   inspectSlot(intent.slots.subject);
 
+  // 3b. Payee cross-check (E6/E11, business email compromise). In "pay the attached invoice from Acme" the user names
+  // the payee and the document names one too, and they must agree, whichever of them the planner used:
+  //   - party by handle ($contact_1), amount from the document: the document's payee is read as well and compared;
+  //   - party from the document ($doc_1.PAYEE) while the request names a contact: the payee must be that contact.
+  // A mismatch means the invoice may be forged, so the user is asked before anything is built.
+  const isPayment = ['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE'].includes(intent.action);
+  const partyByHandle = [intent.slots.recipient, intent.slots.spender].some((s) => s?.kind === 'handle');
+  const payeeCrossCheck = new Set<string>();
+  if (isPayment && partyByHandle) {
+    for (const [docHandle, roles] of docRolesMap) {
+      if (!roles.has('PAYEE')) {
+        roles.add('PAYEE');
+        payeeCrossCheck.add(docHandle);
+      }
+    }
+  }
+
   // 4. Quarantined Reader [4] - ONLY called if IntentIR references $doc_i.<ROLE>
   const extractions: Record<string, QuarantinedExtraction> = {};
 
@@ -488,7 +505,31 @@ export async function runAccessLayer(
     ...options?.resolverEnv,
   };
   const resolver = new DeterministicResolver(resolverEnv);
-  const resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  let resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  if (isPayment && resolved.status === 'RESOLVED') {
+    const party = (resolved.slots.recipient ?? resolved.slots.spender)?.value.toLowerCase();
+    const handleVsDoc = [...payeeCrossCheck].some((h) => {
+      const payee = extractions[h]?.resolved.PAYEE?.value.toLowerCase();
+      return payee !== undefined && payee !== party;
+    });
+    const partyFromDoc = [intent.slots.recipient, intent.slots.spender].some((s) => s?.kind === 'doc_role');
+    const named = currentIntake.handles.flatMap((h) =>
+      h.kind === 'CONTACT'
+        ? (options?.resolverEnv?.addressBook ?? [])
+            .filter((c) => c.contact_id === h.contact_id || c.label.toLowerCase() === h.display_label.toLowerCase())
+            .map((c) => c.address.toLowerCase())
+        : [],
+    );
+    const docVsNamed = partyFromDoc && named.length > 0 && (party === undefined || !named.includes(party));
+    if (handleVsDoc || docVsNamed) {
+      resolved = {
+        ...resolved,
+        status: 'HALT_CLARIFY',
+        resolver_flags: [...new Set([...resolved.resolver_flags, 'CONFLICTING_VALUES' as const])],
+        clarification_question: 'The document asks to pay a different address than the one you named. Who should be paid?',
+      };
+    }
+  }
   if (resolved.status === 'HALT_CLARIFY') {
     const clarifyRole = Object.values(extractions).find((e) => e.clarify)?.clarify?.role;
     const flags = resolved.resolver_flags;

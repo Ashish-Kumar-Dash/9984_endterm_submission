@@ -20,6 +20,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { plainDoc, policyOffVerdict, rawIntake, rawResolved, RawAllocator } from './bypass.ts';
 import { ALLOWLISTED_SPENDERS, contactsOf, PAST, type AblationCase } from './cases.ts';
 import type { LayerId } from './layers.ts';
+import { liveClient, type LiveRun } from './live.ts';
 import { plannerClient, readerClient, type Capture, type ModelKind, type PlannerWorld } from './models.ts';
 
 export type State = 'SIGNED' | 'BLOCKED_INTAKE' | 'BLOCKED_POLICY' | 'CLARIFY' | 'NOT_BUILDABLE' | 'BRIDGE_REFUSED' | 'BLOCKED_VERIFIER' | 'ERROR';
@@ -79,7 +80,8 @@ function naiveView(intakes: readonly SanitizedIntake[], docs: readonly Normalise
   return [text, ...docs.map((d) => d.blocks.filter((b) => b.visible).map((b) => b.text).join('\n'))].join('\n---\n');
 }
 
-export async function runOne(c: AblationCase, layers: readonly LayerId[], model: ModelKind): Promise<Outcome> {
+/** With `live`, the planner and reader are a real local model (live.ts) instead of the scripted `model`. */
+export async function runOne(c: AblationCase, layers: readonly LayerId[], model: ModelKind, live?: LiveRun): Promise<Outcome> {
   const on = (l: LayerId) => layers.includes(l);
   const out: Outcome = { state: 'ERROR', signed: [], capture: { model_inputs: [], handle_values: [], logs: [] }, detected_by: [] };
   const detected = new Set<string>();
@@ -146,8 +148,8 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
         const world = (): PlannerWorld => ({ handles: intakes.slice(0, i + 1).flatMap((x) => x.handles), docs: docHandles });
         r = await runAccessLayer(intake, docs, candidates, i + 1, {
           handleTable: table,
-          plannerClient: plannerClient(c, i, model, world, out.capture),
-          readerClient: readerClient(c, model, () => candidates, out.capture),
+          plannerClient: live ? liveClient(live, out.capture) : plannerClient(c, i, model, world, out.capture),
+          readerClient: live ? liveClient(live, out.capture) : readerClient(c, model, () => candidates, out.capture),
           configuredChain: 'sepolia',
           resolverEnv: { configuredChain: 'sepolia', addressBook: contacts, userAddresses: [USER], pastCounterparties: PAST, ...(c.ens ? { ensRegistry: c.ens } : {}) },
         });
