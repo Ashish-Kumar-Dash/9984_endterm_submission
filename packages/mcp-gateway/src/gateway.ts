@@ -30,7 +30,7 @@ export type GatewaySpendingLimits =
 
 export interface PendingProposal {
   request_id: string;
-  status: 'AWAITING_CONFIRM' | 'SENT_TO_WALLET' | 'DENIED';
+  status: 'AWAITING_CONFIRM' | 'SENT_TO_WALLET' | 'DENIED' | 'REJECTED' | 'EXPIRED';
   to: string;
   amount: string;
   token: string;
