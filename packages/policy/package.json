@@ -6,9 +6,7 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "scripts": {
-    "samples": "tsx src/runPolicySamples.ts"
-  },
+  
   "dependencies": {
     "@acl/interfaces": "workspace:*",
     "viem": "^2.21.0"

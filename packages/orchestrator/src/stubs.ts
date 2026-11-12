@@ -6,7 +6,7 @@ import { IntentIR, SanitizedIntake, SimulatedBundle, type Handle, type UnsignedP
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
-import type { Components, Resolved, SanitizeInput } from './registry.ts';
+import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 export interface StubWorld {
   chain_id: number;
@@ -117,10 +117,10 @@ function resolver(world: StubWorld) {
   };
 }
 
-function builder(resolved: Resolved, from: string): UnsignedPayload | null {
+function builder(resolved: Resolved, ctx: BuildContext): UnsignedPayload | null {
   const { recipient, amount, chain } = resolved.slots;
   if (resolved.action !== 'TRANSFER_NATIVE' || !recipient || !amount || !chain) return null;
-  return { kind: 'TX', chain_id: chain.chainId, from, calls: [{ to: recipient.value, value: amount.value.toString(), data: '0x' }] };
+  return { kind: 'TX', chain_id: chain.chainId, from: ctx.from, calls: [{ to: recipient.value, value: amount.value.toString(), data: '0x' }] };
 }
 
 function verifier(payload: UnsignedPayload, spec: Parameters<Components['verifier']>[1], resolved: Resolved): SimulatedBundle {
@@ -166,5 +166,18 @@ function postVerify(world: StubWorld) {
 }
 
 export function createStubs(world: StubWorld): Components {
-  return { sanitizer: sanitizer(world), planner, resolver: resolver(world), assertions: () => null, builder, verifier, postVerify: postVerify(world) };
+  const resolve = resolver(world);
+  return {
+    sanitizer: sanitizer(world),
+    // The stub keeps [3] and [5] as the two plain functions above; `understand` only composes them, so the registry
+    // sees the same shape the real access layer presents.
+    understand: async (intake, _ctx) => {
+      const intent = planner(intake);
+      return { intent, resolved: resolve(intent, intake) };
+    },
+    assertions: () => null,
+    builder,
+    verifier: async (payload, spec, resolved) => verifier(payload, spec, resolved),
+    postVerify: postVerify(world),
+  };
 }
