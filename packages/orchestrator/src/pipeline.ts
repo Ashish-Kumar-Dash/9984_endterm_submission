@@ -42,6 +42,23 @@ export interface Settings {
  */
 const EMPTY_CODE_HASH: Hex = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
 
+/**
+ * A transfer proposed by an external agent through the MCP gateway (§5.15). The gateway validates the fields first (strict
+ * address, exact amount, supported chain and token), so what arrives here is structured data, never text for a model.
+ */
+export interface AgentProposal {
+  /** Chosen by the caller of `submitProposal`, never by the agent. */
+  request_id: string;
+  to: string;
+  /** Base units of the asset. */
+  amount: bigint;
+  /** ETH has no `contractAddress`. */
+  asset: { symbol: string; contractAddress?: string | undefined };
+  chain_id: number;
+  /** Facts the gateway already found, as resolver flags (for example LOOKALIKE_ADDRESS, FIRST_TIME_RECIPIENT). */
+  resolver_flags?: readonly string[] | undefined;
+}
+
 export interface Submission {
   request_id: string;
   flow: RequestFlow;
@@ -122,15 +139,7 @@ export class Orchestrator {
   async submit(input: SanitizeInput): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = input;
-    let renderModel: RenderModel | undefined;
-    const sink: AuditSink = (e) => {
-      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: renderModel as unknown as Record<string, unknown> } });
-      else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
-        const audit = flowEventToAudit(e);
-        this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
-      } else this.log.sink(e);
-    };
-    const flow = new RequestFlow(request_id, sink);
+    const { flow, setRenderModel } = this.makeFlow(request_id);
 
     const intake = c.sanitizer(input);
     // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
@@ -155,6 +164,63 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
+    return this.prepareAndVerify(out, flow, resolved, setRenderModel);
+  }
+
+  /**
+   * A transfer an external agent proposed through the MCP gateway, with its fields already validated there. It skips [1a]-[4]:
+   * no text reaches a model, so nothing the agent wrote can steer the planner. Every field is labelled AGENT_PROPOSED, so [6]
+   * always asks for an explicit confirmation and never signs automatically (R3, R9). From [5] on it is the same path as
+   * `submit`, and it ends at AWAITING_CONFIRM. Only the user's own `confirm` can move it on.
+   */
+  async submitProposal(p: AgentProposal): Promise<Submission> {
+    const { request_id } = p;
+    const { flow, setRenderModel } = this.makeFlow(request_id);
+    const native = p.asset.symbol.toUpperCase() === 'ETH' && !p.asset.contractAddress;
+    // No user text: the intake is empty, so there is nothing to sanitise and nothing to log.
+    const intake: SanitizedIntake = { version: 'I1.v2', request_id, turn: 0, text: '', handles: [], pending_questions: [], flags: [] };
+    this.log.append({ request_id, event: 'request.received', data: { source: 'MCP_AGENT' } });
+    flow.sanitised();
+    const out: Submission = { request_id, flow, state: flow.state, intake };
+
+    const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
+    const resolved: Resolved = {
+      request_id,
+      mode: 'EXECUTE',
+      action: native ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20',
+      slots: {
+        recipient: { value: p.to, ...slot },
+        amount: { value: p.amount, ...slot },
+        asset: p.asset,
+        chain: { chainId: p.chain_id },
+      },
+      fired_reader_rules: [],
+      resolver_flags: p.resolver_flags ?? [],
+      status: 'RESOLVED',
+    };
+    this.log.append({ request_id, event: 'proposal.received', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
+    flow.interpreted('EXECUTE');
+    out.resolved = resolved;
+    return this.prepareAndVerify(out, flow, resolved, setRenderModel);
+  }
+
+  /** The audit sink for one request. The render model is set later and read when the approval is logged. */
+  private makeFlow(request_id: string): { flow: RequestFlow; setRenderModel: (rm: RenderModel) => void } {
+    let renderModel: RenderModel | undefined;
+    const sink: AuditSink = (e) => {
+      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: renderModel as unknown as Record<string, unknown> } });
+      else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
+        const audit = flowEventToAudit(e);
+        this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
+      } else this.log.sink(e);
+    };
+    return { flow: new RequestFlow(request_id, sink), setRenderModel: (rm) => { renderModel = rm; } };
+  }
+
+  /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, setRenderModel: (rm: RenderModel) => void): Promise<Submission> {
+    const { components: c } = this.registry;
+    const { request_id } = out;
     out.resolved = resolved;
     flow.resolved();
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
@@ -178,7 +244,8 @@ export class Orchestrator {
     }
     const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
     out.verdict = finalVerdict;
-    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
+    setRenderModel(renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
     return { ...out, state: flow.state };
