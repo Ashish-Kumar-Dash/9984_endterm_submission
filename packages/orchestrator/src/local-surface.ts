@@ -119,6 +119,11 @@ export interface RpcListenerOptions {
   extensionOrigin?: string;
   /** Internal Helios or Anvil URL. */
   upstream: string;
+  /**
+   * Extra headers on every forwarded request. An internal port we own (the Helios proxy) refuses requests without
+   * `{ [INTERNAL_SECRET_HEADER]: secret }` from @acl/egress, so this listener stays the only way in.
+   */
+  upstreamHeaders?: Record<string, string>;
 }
 
 /** JSON-RPC requests in a body (a single call or a batch), or null if the body is not valid JSON-RPC. */
@@ -156,7 +161,7 @@ export async function startRpcListener(opts: RpcListenerOptions): Promise<Listen
     if (origin !== undefined && methods.some((m) => BROWSER_BLOCKED.test(m))) return reply(res, 403, { error: 'forbidden' }, cors);
 
     try {
-      const upstream = await fetch(opts.upstream, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+      const upstream = await fetch(opts.upstream, { method: 'POST', headers: { ...opts.upstreamHeaders, 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
       reply(res, upstream.status, await upstream.text(), cors);
     } catch {
       reply(res, 502, { error: 'upstream_unavailable' }, cors);
