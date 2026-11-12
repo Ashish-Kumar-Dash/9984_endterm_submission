@@ -13,7 +13,7 @@ import type { Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
+import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -28,9 +28,19 @@ export interface Settings {
   path: PolicyInput['path'];
   act_mode: boolean;
   within_delegation_scope: boolean | null;
-  /** Privacy choices that change what the orchestrator writes or how it broadcasts. Defaults: no transcripts, direct. */
   privacy?: { transcripts: 'OFF' | 'ON'; broadcast: 'DIRECT' | 'TOR' };
+  assertion_contract?: string | null;
+  atomic_supported?: boolean;
+  eth_gas_budget_wei?: bigint;
+  expected_user_code_hash?: Hex;
+  registry_tokens?: readonly string[];
+  known_spenders?: readonly string[];
 }
+/**
+ * keccak256 of empty bytes: the code hash of an account that has not been upgraded through EIP-7702. Used as the
+ * default `expected_user_code_hash`, so CODE_UNCHANGED still means something when settings do not supply one.
+ */
+const EMPTY_CODE_HASH: Hex = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
 
 export interface Submission {
   request_id: string;
@@ -90,8 +100,26 @@ export class Orchestrator {
     };
   }
 
-  /** Runs a request as far as it can go without the user. */
-  submit(input: SanitizeInput): Submission {
+  /** Settings the builder [7] and the assertion compiler [8] read. Never derived from request content (I-E2). */
+  private buildContext(): BuildContext {
+    const s = this.settings;
+    return {
+      from: s.from,
+      chain_id: s.chain_id,
+      assertion_contract: s.assertion_contract ?? null,
+      atomic_supported: s.atomic_supported ?? false,
+      eth_gas_budget_wei: s.eth_gas_budget_wei ?? 0n,
+      expected_user_code_hash: s.expected_user_code_hash ?? EMPTY_CODE_HASH,
+      registry_tokens: s.registry_tokens ?? [],
+      known_spenders: s.known_spenders ?? [],
+    };
+  }
+
+  /**
+   * Runs a request as far as it can go without the user. Async because [3]/[4] call the model: the awaits are the only
+   * difference from the synchronous walking skeleton, and the audit events keep the order they had.
+   */
+  async submit(input: SanitizeInput): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = input;
     let renderModel: RenderModel | undefined;
@@ -113,8 +141,13 @@ export class Orchestrator {
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
 
-    const intent = c.planner(intake);
-    this.logFrom('planner', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    const { intent, resolved } = await c.understand(intake, {
+      turn: input.turn,
+      docs: input.docs ?? [],
+      candidates: input.candidates ?? [],
+      clarifications: input.clarifications ?? [],
+    });
+    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
     out.intent = intent;
     if (intent.mode === 'CLARIFY') {
@@ -122,7 +155,6 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    const resolved = c.resolver(intent, intake);
     out.resolved = resolved;
     flow.resolved();
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
@@ -132,13 +164,14 @@ export class Orchestrator {
     flow.policyChecked(verdict);
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
 
-    const spec = c.assertions(resolved);
-    const payload = c.builder(resolved, this.settings.from);
+    const buildCtx = this.buildContext();
+    const spec = c.assertions(resolved, buildCtx);
+    const payload = c.builder(resolved, buildCtx);
     if (!payload) throw new Error('builder cannot build this action yet');
     this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     flow.prepared(payload, spec);
 
-    const bundle = c.verifier(payload, spec, resolved);
+    const bundle = await c.verifier(payload, spec, resolved, buildCtx);
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };

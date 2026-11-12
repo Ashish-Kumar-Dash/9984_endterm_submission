@@ -7,10 +7,14 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@acl/attackgen": "workspace:*",
-    "@acl/interfaces": "workspace:*",
-    "fast-check": "4.10.2",
-    "viem": "2.57.16",
-    "zod": "4.6.7"
-  }
+  "@acl/attackgen": "workspace:*",
+  "@acl/interfaces": "workspace:*",
+  "fast-check": "4.10.2",
+  "viem": "2.57.16",
+  "zod": "4.6.7"
+},
+"devDependencies": {
+  "@acl/orchestrator": "workspace:*",
+  "@acl/signer": "workspace:*"
+}
 }

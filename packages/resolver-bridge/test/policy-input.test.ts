@@ -43,6 +43,21 @@ const BASE: ResolvedIntentLike = {
 const on = (over: Partial<ResolvedIntentLike>): ResolvedIntentLike => ({ ...BASE, ...over });
 const SHA = 'a'.repeat(64);
 
+describe('R17 look-alike sites', () => {
+  it('LOOKALIKE_DOMAIN becomes lookalike_domain, and the block keeps its own rule (not R1)', () => {
+    const r = on({ resolver_flags: ['LOOKALIKE_DOMAIN'], status: 'BLOCK_VIOLATION' });
+    expect(toPolicyInput(r, CTX)).toMatchObject({ lookalike_domain: true, action: 'TRANSFER_NATIVE', ambiguity_flags: [] });
+    const v = verdict(r);
+    expect(v.status).toBe('BLOCK_VIOLATION');
+    expect(v.rule_ids).toContain('R17');
+    expect(v.rule_ids).not.toContain('R1');
+  });
+
+  it('no flag, no R17', () => {
+    expect(toPolicyInput(BASE, CTX).lookalike_domain).toBe(false);
+  });
+});
+
 describe('real output of the #7 resolver', () => {
   it.each<[string, PolicyStatus, RuleId | null]>([
     ['t1-contact', 'REQUIRE_CONFIRM', 'R3'],
