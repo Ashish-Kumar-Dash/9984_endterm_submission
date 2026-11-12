@@ -75,3 +75,4 @@ export class InMemoryProposalSink implements ProposalSink {
     return true;
   }
 }
+

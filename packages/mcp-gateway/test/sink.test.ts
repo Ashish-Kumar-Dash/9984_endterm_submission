@@ -72,3 +72,4 @@ describe('InMemoryProposalSink', () => {
     expect((await sink.status(request_id))?.status).toBe('AWAITING_CONFIRM');
   });
 });
+
