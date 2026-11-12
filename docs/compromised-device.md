@@ -1,0 +1,79 @@
+# Malicious software already on the device
+
+## The limit
+
+If a malicious program already runs on the user's computer with the user's rights, no local tool can fully protect
+them, and neither can we. That program can read the memory of every process the user runs, log keystrokes, read the
+screen, change files, and drive the browser. It can wait for the user to unlock the access layer and then use the
+unlocked state. Architecture v2 lists this as out of scope (§10, item 9), and we keep it out of scope.
+
+What we can do is make sure that:
+
+1. nothing we run makes the machine easier to attack than it already is (a web page must not get through our local
+   ports), and
+2. the damage a compromised machine can do through our layer has a limit, and that limit is enforced somewhere the
+   malware cannot reach.
+
+## First: no way around the listener
+
+The checking RPC listener (`startRpcListener`, `packages/orchestrator/src/local-surface.ts`) is meant to be the only
+door to the chain. It checks Host, Origin and the launch token, and it refuses node-control methods (`anvil_*`, `evm_*`,
+`debug_*` and so on) from browser origins. But the service behind it listened on another `127.0.0.1` port with **no
+checks at all**. Any web page (by DNS rebinding, or a blind `text/plain` POST) or any local program could send to that
+port directly and skip every check in the listener.
+
+This branch closes that gap for every internal port we own:
+
+| Change | Where |
+|---|---|
+| The internal port (the Helios proxy) serves a request only if it carries the per-launch internal secret, has Host exactly `127.0.0.1:<port>`, has no `Origin` and no `Sec-Fetch-Site` header (browsers always send these on a cross-origin POST), and is a JSON POST under 1 MiB. Every refusal is the same 403. It cannot be started without a secret. | `packages/egress/src/internal-port.ts`, `createHeliosRpcProxy` in `packages/egress/src/index.ts` |
+| Both listeners send the secret upstream: `startRpcListener` takes `upstreamHeaders`, and `startCheckingRpcListener` takes `internalSecret`. | `local-surface.ts`, `packages/egress/src/index.ts` |
+| The egress listener treated "no `Origin`" as "this is the orchestrator". Any local program can leave `Origin` out, so it could call `anvil_setBalance` and the other node-control methods. Now a request with no `Origin` must carry the launch token, the same rule the orchestrator's listener already had. | `startCheckingRpcListener` |
+| The egress listener built its Host allowlist from the configured port, so with port 0 it refused everything. It now uses the bound port. | `startCheckingRpcListener` |
+| `pnpm ports:check [url ...]` probes a port the way an attacker would (a plain `eth_chainId`, no secret) and exits 1 if the port answers. | `packages/egress/src/port-check-cli.ts` |
+
+Tests: `packages/egress/test/internal-port.test.ts` tries the bypasses one by one (no secret, a wrong secret, an evil
+Origin, an allowed browser Origin, `Sec-Fetch-Site`, a rebound Host name, `localhost` instead of `127.0.0.1`, a
+`text/plain` simple request, GET, a body that is too large) and checks that nothing reaches the chain. The last test in
+`packages/orchestrator/test/local-surface.test.ts` puts the listener in front of the guarded port. It checks that a UI
+read gets through, and that the same chain refuses a direct `anvil_setBalance` to the internal port.
+
+**Still open: Anvil.** Anvil is a third-party binary with no authentication, so it cannot check a secret. When the demo
+or the harness runs Anvil on `127.0.0.1:8545`, that port is reachable without the listener, and `pnpm ports:check`
+reports it as `open`. Anvil is a local test chain with no real value on it. The live path is Sepolia, where the internal
+port is our guarded proxy. Do not point MetaMask at `8545` directly; point it at the listener.
+
+## What still holds on a compromised machine
+
+"Built" means the code and tests are in this repository. "Designed" means the architecture specifies it but it is not
+wired end to end yet.
+
+| Protection | What it still stops | What it does not stop | Status |
+|---|---|---|---|
+| **The main key stays in the wallet.** On the per-action path we only send an unsigned request through EIP-1193, and MetaMask signs after its own confirmation (`packages/signer/src/metamask.ts`). Our code never holds the main key. | Malware that only reads our process memory, our files or our database cannot get the main key from us. | Malware that attacks MetaMask or the browser directly, or tricks the user into confirming, for example with a screen overlay. A hardware wallet behind MetaMask moves the final confirmation onto a separate screen. | Built. **Exception:** the current demo scripts (`runPipelineDemo.ts`, `runInteractivePipeline.ts`) sign with a private key from an environment variable. That key has no such protection. |
+| **The session key is bounded on-chain.** Automatic signing uses a separate session key whose authority is an ERC-7710 delegation. The delegation's caveats (spend cap per period, allowed targets, expiry) are checked by the DelegationManager contract on-chain, so even a fully compromised layer can lose at most cap × remaining periods before expiry (§7.2). | Malware that steals the session key cannot spend past the caveats or call targets that are not on the list. Revoking the delegation in the wallet ends it. | Losses inside the cap. While the signer is unlocked, the decrypted session key sits in the memory of the signer process (`packages/signer/src/signerWorker.ts`), and same-user malware can read it. | Designed. The builder produces the delegation's typed data with caveats (`packages/builder/src/delegation.ts`). No delegation is deployed or redeemed on a chain yet, so the bound is not tested end to end. The signer process's own cap check uses spend numbers that the caller supplies. |
+| **The session key is encrypted at rest.** It is stored in a separate file under AES-256-GCM, with a key derived from the user's passphrase. It is decrypted only inside a separate signer process that talks over IPC, not over a port. | Copying the disk, a backup or the file gives nothing without the passphrase. No web page can reach the signer. | A keylogger that captures the passphrase. | Built. The code uses scrypt (N = 2^17); the architecture says Argon2id (§5.12). |
+| **The audit database is encrypted.** The audit log is SQLCipher (`packages/orchestrator/src/audit-store.ts`), with a hash chain over the rows. | Disk theft, backup leaks, other user accounts. Edits to rows are detectable through the chain. | Malware running as the user while the log is open, or one that reads the key. The audit CLI takes the key from `AUDIT_DB_KEY` in the environment. The key hierarchy (passphrase → KEK → database key) is designed, not wired. | Built (encryption, hash chain). Designed (key hierarchy). |
+| **Localhost ports need the launch token.** The orchestrator API needs a random 256-bit per-launch token, an exact Host and the UI's Origin. A caller with no Origin on the RPC listener needs the token too. The token travels in the URL fragment, which browsers never send. | Every web page the user visits, including DNS-rebinding pages (the C7 fixtures). | Same-user malware, which can read the token from the browser's or the orchestrator's memory. The token is a defence against web pages, not against local programs. | Built (`local-surface.ts`, `local-surface.test.ts`). |
+| **Internal ports need the internal secret.** See "First: no way around the listener" above. | Web pages, and local programs that do not hold the secret. | Same-user malware that reads the secret from the listener's memory. | Built in this branch. Anvil excepted. |
+
+The short version: on a compromised machine, the user's main funds are as safe as their wallet's own confirmation, and
+automatic spending is limited by the on-chain caveats. Everything else we encrypt or token-protect stops web pages,
+other users and stolen disks, not malware already running as the user.
+
+## What the user can do
+
+- Run the access layer on a machine (or a VM, or a user-chosen cloud box) that is used for nothing else.
+- Use a hardware wallet behind MetaMask, so the final confirmation is on a screen that malware cannot draw on.
+- Keep session caps low and expiry short, and revoke the delegation when it is not needed.
+- Run `pnpm ports:check` with each internal URL in your setup; every one of them should say `closed`.
+
+## Next steps
+
+1. Wire the guarded proxy and the listener into the real start-up path, so that the demo talks to the listener and not
+   to `8545`.
+2. Deploy a delegation with caveats on Sepolia and add a harness test that bypasses the access layer and shows the loss
+   stops at the cap (§7.2).
+3. Have the signer process read the period spend from the chain instead of trusting the caller's numbers.
+4. Wire the key hierarchy (passphrase → KEK → database key and session-key file), and move the KDF to Argon2id or record
+   scrypt as a decision.

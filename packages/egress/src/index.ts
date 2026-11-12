@@ -1,13 +1,29 @@
 // @acl/egress (owner: BC1). Egress Gateway and Helios Light Client Proxy (§5.14, §5.15).
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
+
+export * from './internal-port.ts';
 
 export const PACKAGE = '@acl/egress' as const;
 
+/** Header carrying the per-launch token on requests that have no Origin (same name as the orchestrator's). */
+export const LAUNCH_TOKEN_HEADER = 'x-ef-token';
+const MAX_BODY_BYTES = 1024 * 1024;
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest();
+const sameSecret = (given: unknown, secret: string) => typeof given === 'string' && timingSafeEqual(sha256(given), sha256(secret));
+
 export interface EgressGatewayConfig {
   listenPort: number; // Exposed on 127.0.0.1:<listenPort>
-  internalHeliosRpcUrl: string; // Internal Helios/Anvil port (unreachable directly)
+  internalHeliosRpcUrl: string; // Internal Helios/Anvil port, guarded by internalSecret
   uiOrigin: string; // e.g., "http://127.0.0.1:5173"
   metamaskOrigin: string; // e.g., "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn"
+  /** A request with no Origin (the orchestrator, or any local program) must carry this in LAUNCH_TOKEN_HEADER. */
+  launchToken: string;
+  /** Sent to the internal port in INTERNAL_SECRET_HEADER, so that port can refuse everyone else. */
+  internalSecret: string;
   secretsToBlock: string[];
   onEgressRecord: (rec: { dest: string; bytes: number; purpose: string }) => void;
 }
@@ -19,16 +35,13 @@ const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
  * Enforces DNS-rebinding guards, CSRF origin verification, DLP scans, and RPC method allowlists.
  */
 export function startCheckingRpcListener(config: EgressGatewayConfig): http.Server {
-  const allowedHosts = new Set([
-    `127.0.0.1:${config.listenPort}`,
-    `localhost:${config.listenPort}`,
-  ]);
   const allowedBrowserOrigins = new Set([config.uiOrigin, config.metamaskOrigin]);
 
   const server = http.createServer(async (req, res) => {
-    // 1. DNS-Rebinding Guard: strict Host header check (§5.15, v2.1 M4)
+    // 1. DNS-Rebinding Guard: strict Host header check (§5.15, v2.1 M4). The bound port, so listenPort 0 works too.
+    const { port } = server.address() as AddressInfo;
     const host = req.headers.host || '';
-    if (!allowedHosts.has(host)) {
+    if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'FORBIDDEN_HOST_DNS_REBINDING_GUARD' }));
       return;
@@ -62,6 +75,13 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     if (req.method !== 'POST') {
       res.writeHead(405);
       res.end('Method Not Allowed');
+      return;
+    }
+
+    // "No Origin" is not proof of being the orchestrator: any local program can omit it. It must hold the launch token.
+    if (origin === undefined && !sameSecret(req.headers[LAUNCH_TOKEN_HEADER], config.launchToken)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'FORBIDDEN_MISSING_LAUNCH_TOKEN' }));
       return;
     }
 
@@ -117,7 +137,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     try {
       const upstreamRes = await fetch(config.internalHeliosRpcUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', [INTERNAL_SECRET_HEADER]: config.internalSecret },
         body: bodyStr,
       });
       const upstreamText = await upstreamRes.text();
@@ -142,17 +162,36 @@ export interface HeliosConfig {
 
 /**
  * Helios Light Client RPC Proxy (§5.14, §18.3 spike).
- * Binds strictly to 127.0.0.1 and acts as verified RPC proxy.
+ * Binds strictly to 127.0.0.1. It is an internal port: it serves only requests that carry `internalSecret` and pass
+ * `internalRequestAllowed`, so the checking listener cannot be bypassed through it.
+ * TODO(decision): this still forwards to executionRpcUrl without light-client verification; real Helios is not wired in.
  */
-export function createHeliosRpcProxy(config: HeliosConfig & { listenPort: number }): http.Server {
+export function createHeliosRpcProxy(config: HeliosConfig & { listenPort: number; internalSecret: string }): http.Server {
+  if (!config.internalSecret) throw new Error('createHeliosRpcProxy: internalSecret is mandatory');
   const server = http.createServer(async (req, res) => {
+    const { port } = server.address() as AddressInfo;
+    if (!internalRequestAllowed(req, port, config.internalSecret)) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'forbidden' }));
+      return;
+    }
     try {
       const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
+      let size = 0;
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length;
+        if (size > MAX_BODY_BYTES) {
+          res.writeHead(413, { 'Content-Type': 'application/json', connection: 'close' });
+          res.end(JSON.stringify({ error: 'too_large' }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk as Buffer);
+      }
       const bodyStr = Buffer.concat(chunks).toString('utf-8');
 
       const upstreamRes = await fetch(config.executionRpcUrl, {
-        method: req.method || 'POST',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: bodyStr,
       });

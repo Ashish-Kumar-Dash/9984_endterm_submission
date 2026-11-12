@@ -19,9 +19,10 @@
     "attack": "node packages/attackgen/src/cli.ts",
     "build": "pnpm -r run build",
     "anvil": "anvil --hardfork prague --port 8545",
+    "ports:check": "node packages/egress/src/port-check-cli.ts",
     "demo:anvil": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts anvil",
     "demo:sepolia": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts sepolia",
-      "demo:spine":    "  node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub"
+    "demo:spine": "node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
