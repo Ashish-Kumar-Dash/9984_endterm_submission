@@ -174,11 +174,23 @@ export async function simulateAndVerify(
     checks.K5 === 'PASS' &&
     (checks.K4 === 'PASS' || (checks.K4 === 'SKIPPED' && k4Skippable));
 
+  /**
+   * I5 `untrusted_strings`: the free text inside `decoded` that came from untrusted data, so [4b] can replace each with
+   * `<STR_n>` before the explainer model sees the bundle. On TX and BATCH every decoded field is a canonical address,
+   * chain id or base-unit amount derived from calldata this code built, so there is nothing to list. On TYPED_DATA the
+   * `action` field is `primaryType`, which the requesting dApp chose, so it is listed.
+   */
+  const untrustedStrings =
+    payload.kind === 'TYPED_DATA' && payload.typed_data.primaryType.length > 0
+      ? [payload.typed_data.primaryType]
+      : [];
+
   const bundleData = {
     version: 'I5.v2' as const,
     request_id: input.requestId,
     payload,
     decoded,
+    untrusted_strings: untrustedStrings,
     state_diff: stateDiff,
     allowance_diff: input.simulatedAllowanceDiff || [],
     events,

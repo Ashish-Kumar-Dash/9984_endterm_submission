@@ -9,9 +9,9 @@ import {
 const ids = INVARIANTS.map((i) => i.id);
 
 describe('invariant registry (Phase-0 exit criteria)', () => {
-  it('has exactly R1–R16, P1–P6, K1–K6, G1–G12 with unique ids', () => {
+  it('has exactly R1–R17, P1–P6, K1–K6, G1–G12 with unique ids', () => {
     const expected = [
-      ...Array.from({ length: 16 }, (_, i) => `R${i + 1}`), ...Array.from({ length: 6 }, (_, i) => `P${i + 1}`),
+      ...Array.from({ length: 17 }, (_, i) => `R${i + 1}`), ...Array.from({ length: 6 }, (_, i) => `P${i + 1}`),
       ...Array.from({ length: 6 }, (_, i) => `K${i + 1}`), ...Array.from({ length: 12 }, (_, i) => `G${i + 1}`),
     ];
     expect([...ids].sort()).toEqual([...expected].sort());

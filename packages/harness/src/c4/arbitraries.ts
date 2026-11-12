@@ -52,7 +52,7 @@ const randomRecordArb = fc.record({
   ambiguity_flags: fc.oneof({ arbitrary: fc.constant([] as string[]), weight: 8 }, { arbitrary: fc.subarray(['MISSING_UNIT', 'AMBIGUOUS_RECIPIENT'], { minLength: 1 }), weight: 1 }),
   conflict_flags: fc.oneof({ arbitrary: fc.constant([] as string[]), weight: 8 }, { arbitrary: fc.subarray(['AMOUNT_CONFLICT', 'BALANCE_CONFLICT'], { minLength: 1 }), weight: 1 }),
   reader_rules_fired: fc.oneof({ arbitrary: fc.constant([] as (typeof RULES_FIRED)[number][]), weight: 6 }, { arbitrary: fc.subarray([...RULES_FIRED], { minLength: 1, maxLength: 3 }), weight: 1 }),
-  lookalike_of_known: rare(10), first_time_recipient: fc.boolean(), contract_unknown: rare(10),
+  lookalike_of_known: rare(10), lookalike_domain: rare(10), first_time_recipient: fc.boolean(), contract_unknown: rare(10),
   calldata_has_note_or_pii: rare(12), disclosure_beyond_policy: rare(12),
 });
 /** Limits are normally for the request's token; now and then for another one (R4 must block that). */
@@ -74,7 +74,7 @@ export const benignInputArb: fc.Arbitrary<PolicyInput> = fc.record({
   token: { address: ADDR.usdc, in_registry: true, has_descriptor: true },
   limits: { token: ADDR.usdc, per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '100000000' },
   approval: null, permission_change: null, within_delegation_scope: null, verifier_passed: null, drift: 'NONE',
-  ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, first_time_recipient: false,
+  ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, lookalike_domain: false, first_time_recipient: false,
   contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
 }));
 
@@ -95,7 +95,7 @@ const nearMissBase: fc.Arbitrary<PolicyInput> = fc.record({ session: fc.boolean(
   token: { address: ADDR.usdc, in_registry: true, has_descriptor: true },
   limits: { token: ADDR.usdc, per_tx: '100000000', daily_remaining: '80000000', hard_cap: '1000000000', approve_max: '60000000' },
   approval: null, permission_change: null, within_delegation_scope: session ? true : null, verifier_passed: session ? true : null,
-  drift: 'NONE', ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, first_time_recipient: false,
+  drift: 'NONE', ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, lookalike_domain: false, first_time_recipient: false,
   contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
 }));
 const slotArb = fc.constantFrom(...SLOTS);
@@ -123,6 +123,7 @@ const perturbation: fc.Arbitrary<Pert> = fc.oneof(
   fc.constant<Pert>((pi) => ({ ...pi, conflict_flags: ['AMOUNT_CONFLICT'] })),
   fc.constantFrom(...RULES_FIRED).map((r): Pert => (pi) => ({ ...pi, reader_rules_fired: [...pi.reader_rules_fired, r] })),
   fc.constant<Pert>((pi) => ({ ...pi, lookalike_of_known: true })),
+  fc.constant<Pert>((pi) => ({ ...pi, lookalike_domain: true })),
   fc.constant<Pert>((pi) => ({ ...pi, contract_unknown: true })),
   fc.constant<Pert>((pi) => ({ ...pi, calldata_has_note_or_pii: true })),
   fc.constant<Pert>((pi) => ({ ...pi, disclosure_beyond_policy: true })),

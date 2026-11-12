@@ -26,6 +26,7 @@ export const MUTANTS: Record<string, PolicyFn> = {
   'R2 checks only the first chain id': via((pi) => ({ ...pi, requested_chain_ids: pi.requested_chain_ids.slice(0, 1) })),
   'R6 ignores origin': via((pi) => ({ ...pi, permission_change: pi.permission_change && { ...pi.permission_change, origin: 'USER_CHANNEL' } })),
   'R15 look-alike ignored': via((pi) => ({ ...pi, lookalike_of_known: false })),
+  'R17 look-alike site ignored': via((pi) => ({ ...pi, lookalike_domain: false })),
   'R13 ignores LLM/heuristic disagreement': via((pi) => ({ ...pi, reader_rules_fired: pi.reader_rules_fired.filter((r) => r !== 'LLM_HEURISTIC_DISAGREE') })),
   'R9 overrides escalations (precedence bug)': (pi) => {
     const v = referencePolicy(pi);
