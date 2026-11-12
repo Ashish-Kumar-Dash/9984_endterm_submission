@@ -1,20 +1,36 @@
 # Thin wrappers over the pnpm scripts (§15). On Windows without make, run the pnpm script directly.
-.PHONY: install test typecheck fuzz-ci schemas up demo repro-small repro-full report
+PNPM ?= npx pnpm --config.engine-strict=false
+
+.PHONY: install typecheck test fuzz-ci schemas up demo repro-small repro-full report
 
 install:
-	pnpm install --frozen-lockfile
+	$(PNPM) install --no-engine-strict
 
 typecheck:
-	pnpm typecheck
+	$(PNPM) typecheck
 
 test:
-	pnpm test
+	$(PNPM) test
 
 fuzz-ci:
-	pnpm fuzz-ci
+	$(PNPM) fuzz-ci
 
 schemas:
-	pnpm schemas && pnpm invariants:doc
+	$(PNPM) schemas && $(PNPM) invariants:doc
 
-up demo repro-small repro-full report:
-	@echo "$@: not wired yet (needs the Phase-1 walking skeleton). See docs/DECISIONS.md." && exit 1
+up:
+	@echo "Starting ACL Local Stack..."
+	node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub
+
+demo:
+	node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub
+
+repro-small:
+	npx vitest run packages/harness/test/blockchain-harness.test.ts packages/policy/test/policy.test.ts
+
+repro-full:
+	forge test && $(PNPM) test
+
+report:
+	node packages/interfaces/scripts/invariants-doc.ts
+	@echo "Audit & Invariants Report generated in docs/INVARIANTS.md"

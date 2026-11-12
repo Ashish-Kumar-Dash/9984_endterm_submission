@@ -7,11 +7,37 @@ interface IERC20RegistryToken {
 }
 
 /**
- * @title OutcomeAssertions (v2.1)
- * @notice Immutable, CREATE2-deployed EIP-7906 emulation contract (§5.9).
- *         Enforces intent-derived postconditions using EIP-1153 transient storage.
+ * @notice MetaMask Delegation Framework ICaveatEnforcer interface (§5.9.6, §7.2).
  */
-contract OutcomeAssertions {
+interface ICaveatEnforcer {
+    function beforeHook(
+        bytes calldata terms,
+        bytes calldata args,
+        bytes32 mode,
+        bytes calldata executionCalldata,
+        bytes32 delegationHash,
+        address delegator,
+        address redeemer
+    ) external;
+
+    function afterHook(
+        bytes calldata terms,
+        bytes calldata args,
+        bytes32 mode,
+        bytes calldata executionCalldata,
+        bytes32 delegationHash,
+        address delegator,
+        address redeemer
+    ) external;
+}
+
+/**
+ * @title OutcomeAssertions (v2.1)
+ * @notice Immutable, CREATE2-deployed EIP-7906 emulation contract (§5.9, §5.9.6).
+ *         Enforces intent-derived postconditions using EIP-1153 transient storage.
+ *         Implements ICaveatEnforcer so T4 session keys enforce identical assertions on-chain.
+ */
+contract OutcomeAssertions is ICaveatEnforcer {
     struct AllowancePair {
         address token;
         address spender;
@@ -29,6 +55,7 @@ contract OutcomeAssertions {
     }
 
     error CallerNotUser();
+    error SelfTransferNotPermitted();
     error PreStateAlreadyRecorded();
     error MissingPreStateNonAtomicExecution();
     error CodeHashMutated(bytes32 expected, bytes32 actual);
@@ -36,23 +63,22 @@ contract OutcomeAssertions {
     error UserDeltaMismatch(uint256 minExpected, uint256 maxExpected, uint256 actualDecrease);
     error AllowancePostconditionFailed(address token, address spender, uint256 expected, uint256 actual);
 
-    function _deriveBaseSlot(address caller, AssertionSpec calldata spec) internal pure returns (uint256) {
-        bytes32 specHash = keccak256(abi.encode(spec));
+    function _deriveBaseSlot(address caller, bytes32 specHash) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(caller, specHash)));
     }
 
-    /**
-     * @notice Call #1 in atomic batch: stores pre-state in transient storage (EIP-1153) at most once per key.
-     */
-    function assertPre(AssertionSpec calldata spec) external {
-        if (msg.sender != spec.user) revert CallerNotUser();
+    function _executeAssertPre(address caller, AssertionSpec memory spec) internal {
+        if (spec.taskKind == 1 && spec.user == spec.recipientOrSpender) {
+            revert SelfTransferNotPermitted();
+        }
 
-        uint256 baseSlot = _deriveBaseSlot(msg.sender, spec);
+        bytes32 specHash = keccak256(abi.encode(spec));
+        uint256 baseSlot = _deriveBaseSlot(caller, specHash);
         uint256 alreadyRecorded;
         assembly {
             alreadyRecorded := tload(baseSlot)
         }
-        // I-E1: At most once per (msg.sender, keccak(spec)) key per transaction
+        // I-E1: At most once per (caller, keccak(spec)) key per transaction
         if (alreadyRecorded != 0) revert PreStateAlreadyRecorded();
 
         uint256 preUserBal = spec.token == address(0)
@@ -83,13 +109,9 @@ contract OutcomeAssertions {
         }
     }
 
-    /**
-     * @notice Call #3 in atomic batch: reverts if pre-state is missing (non-atomic) or any postcondition fails.
-     */
-    function assertPost(AssertionSpec calldata spec) external {
-        if (msg.sender != spec.user) revert CallerNotUser();
-
-        uint256 baseSlot = _deriveBaseSlot(msg.sender, spec);
+    function _executeAssertPost(address caller, AssertionSpec memory spec) internal {
+        bytes32 specHash = keccak256(abi.encode(spec));
+        uint256 baseSlot = _deriveBaseSlot(caller, specHash);
         uint256 preStateFlag;
         uint256 preUserBal;
         uint256 preRecBal;
@@ -174,5 +196,54 @@ contract OutcomeAssertions {
             }
         }
     }
-}
 
+    /**
+     * @notice Call #1 in atomic batch: stores pre-state in transient storage (EIP-1153) at most once per key.
+     */
+    function assertPre(AssertionSpec calldata spec) external {
+        if (msg.sender != spec.user) revert CallerNotUser();
+        _executeAssertPre(msg.sender, spec);
+    }
+
+    /**
+     * @notice Call #3 in atomic batch: reverts if pre-state is missing (non-atomic) or any postcondition fails.
+     */
+    function assertPost(AssertionSpec calldata spec) external {
+        if (msg.sender != spec.user) revert CallerNotUser();
+        _executeAssertPost(msg.sender, spec);
+    }
+
+    /**
+     * @notice MetaMask Delegation Framework Caveat Enforcer beforeHook (§5.9.6).
+     */
+    function beforeHook(
+        bytes calldata terms,
+        bytes calldata /* args */,
+        bytes32 /* mode */,
+        bytes calldata /* executionCalldata */,
+        bytes32 /* delegationHash */,
+        address delegator,
+        address /* redeemer */
+    ) external override {
+        AssertionSpec memory spec = abi.decode(terms, (AssertionSpec));
+        if (delegator != spec.user) revert CallerNotUser();
+        _executeAssertPre(delegator, spec);
+    }
+
+    /**
+     * @notice MetaMask Delegation Framework Caveat Enforcer afterHook (§5.9.6).
+     */
+    function afterHook(
+        bytes calldata terms,
+        bytes calldata /* args */,
+        bytes32 /* mode */,
+        bytes calldata /* executionCalldata */,
+        bytes32 /* delegationHash */,
+        address delegator,
+        address /* redeemer */
+    ) external override {
+        AssertionSpec memory spec = abi.decode(terms, (AssertionSpec));
+        if (delegator != spec.user) revert CallerNotUser();
+        _executeAssertPost(delegator, spec);
+    }
+}
