@@ -74,6 +74,11 @@ export async function verifyK1Calldata(
     abi: ERC20_ABI,
     data: actionCall.data,
   });
+  // The selector must be the one the action needs: approve(x, n) and transfer(x, n) decode to the same arguments.
+  const expectedFunction = expectedAction === 'TRANSFER_ERC20' ? 'transfer' : 'approve';
+  if (viemDecoded.functionName !== expectedFunction) {
+    return { k1Pass: false, castDecodeMatch: false, reason: 'Function selector does not match the resolved action' };
+  }
   const [viemTarget, viemAmount] = viemDecoded.args as [Address, bigint];
 
   // 2. Secondary Decode: Foundry `cast` (Rust binary) with bundled registry signature
