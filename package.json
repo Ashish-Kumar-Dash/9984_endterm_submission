@@ -20,12 +20,9 @@
     "build": "pnpm -r run build",
     "anvil": "anvil --hardfork prague --port 8545",
     "ports:check": "node packages/egress/src/port-check-cli.ts",
-    "test:policy": "npx --yes tsx packages/policy/src/runPolicySamples.ts",
-    "test:policy:anvil": "npx --yes tsx packages/policy/src/runPolicySamples.ts --network=anvil",
-    "test:policy:sepolia": "npx --yes tsx packages/policy/src/runPolicySamples.ts --network=sepolia",
     "demo:anvil": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts anvil",
     "demo:sepolia": "npx --yes tsx packages/orchestrator/src/runPipelineDemo.ts sepolia",
-    "interactive": "npx --yes tsx packages/orchestrator/src/runInteractivePipeline.ts"
+    "demo:spine": "node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

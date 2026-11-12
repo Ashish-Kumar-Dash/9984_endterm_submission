@@ -57,7 +57,8 @@ export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   if (typeof (z as any).toJSONSchema === 'function') {
     return (z as any).toJSONSchema(schema) as Record<string, unknown>;
   }
-  return { type: 'object' };
+  // Fail closed: a bare object schema would remove the output grammar.
+  throw new Error('zod toJSONSchema is unavailable; refusing to call the model without an output grammar');
 }
 
 export class HardenedLLMClient {
