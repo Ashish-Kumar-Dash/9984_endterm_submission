@@ -146,6 +146,13 @@ written as `\uXXXX` escapes, so reviewers can see them.
   - Temperature 0 and a fixed seed.
   - Record/replay keyed by profile.
   - Model profiles (`qwen3-4b-2507`, optional `qwen3-1.7b`), with prompts stored as data in `prompts/`.
+  - Swappable providers: llama.cpp (default), Ollama, or a remote API. A remote or closed model gets the strict
+    alias pass and a preview the user approves. See [`docs/model-providers.md`](docs/model-providers.md).
+- **User settings (`@acl/settings`).**
+  - A first-run step (`corepack pnpm settings`) picks one of three signing presets: confirm everything (default),
+    confirm above a limit, or session auto-sign within a delegation.
+  - It also sets per-token limits and the privacy level: local model only, Tor for broadcast, and transcript retention.
+  - Each choice maps onto existing policy inputs; R4 and R9 still decide. See [`docs/user-settings.md`](docs/user-settings.md).
 - **[4] reader (§5.5).**
   - Shows the LLM only selectable candidates, in Spotlighting windows.
   - The output grammar allows only candidate ids that exist.

@@ -40,6 +40,9 @@ export const C4_PROPERTIES: readonly C4Property[] = [
   { id: 'R4-hard-cap-blocked', invariants: ['R4'], kind: 'SAFETY',
     applies: (pi) => isSigning(pi) && pi.amount !== null && big(pi.amount.value) > big(pi.limits.hard_cap),
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `amount above hard cap but status ${v.status}`) },
+  { id: 'R4-limits-for-another-token-blocked', invariants: ['R4'], kind: 'SAFETY',
+    applies: (pi) => isSigning(pi) && pi.amount !== null && pi.token !== null && pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase(),
+    check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `limits set for another token but status ${v.status}`) },
   { id: 'R4-over-limit-clarifies', invariants: ['R4'], kind: 'SAFETY',
     applies: (pi) => isSigning(pi) && pi.amount !== null && (big(pi.amount.value) > big(pi.limits.per_tx) || big(pi.amount.value) > big(pi.limits.daily_remaining)),
     check: (_pi, v) => need(atLeast(v, 'HALT_CLARIFY'), `amount over limit but status ${v.status}`) },
@@ -67,6 +70,7 @@ export const C4_PROPERTIES: readonly C4Property[] = [
       if (pi.within_delegation_scope !== true) why.push('not within delegation scope');
       if (pi.verifier_passed !== true) why.push('verifier not passed');
       if (sensitive(pi).some((x) => !TRUSTED_FOR_R9.includes(x.label) || x.selected_by !== null)) why.push('sensitive slot not USER/ADDRESS_BOOK');
+      if (sensitive(pi).some((x) => x.pasted)) why.push('sensitive slot was pasted');
       if (!(pi.prescheduled || (pi.act_mode && pi.imperative))) why.push('neither pre-scheduled nor act-mode imperative');
       return why.length ? `ALLOW_AUTO although ${why.join(', ')}` : null;
     } },

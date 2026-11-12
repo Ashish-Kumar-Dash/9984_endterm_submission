@@ -1,0 +1,20 @@
+{
+  "name": "@acl/settings",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "User settings (H2): the first-run step that picks the permission preset, per-token limits and the privacy level, and maps them onto the existing policy inputs.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@acl/interfaces": "workspace:*",
+    "@acl/resolver-bridge": "workspace:*",
+    "viem": "2.57.16",
+    "zod": "4.6.7",
+    "@acl/config": "workspace:*"
+  },
+  "devDependencies": {
+    "@acl/policy": "workspace:*"
+  }
+}

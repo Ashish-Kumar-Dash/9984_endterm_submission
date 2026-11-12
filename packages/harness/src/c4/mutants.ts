@@ -17,6 +17,11 @@ export const MUTANTS: Record<string, PolicyFn> = {
     const up = <T extends { label: string } | null>(x: T): T => (x && x.label === 'ADDRESS_BOOK_FROM_EXTERNAL' ? { ...x, label: 'ADDRESS_BOOK' } : x);
     return { ...pi, recipient: up(pi.recipient), spender: up(pi.spender), target: up(pi.target), delegate: up(pi.delegate) };
   }),
+  'R9 ignores pasted addresses': via((pi) => {
+    const unpaste = <T extends { pasted: boolean } | null>(x: T): T => (x === null ? x : { ...x, pasted: false });
+    return { ...pi, recipient: unpaste(pi.recipient), spender: unpaste(pi.spender), target: unpaste(pi.target), delegate: unpaste(pi.delegate) };
+  }),
+  'R4 ignores which token the limits are for': via((pi) => ({ ...pi, limits: { ...pi.limits, token: pi.token?.address ?? pi.limits.token } })),
   'R4 hard cap off by one': via((pi) => ({ ...pi, limits: { ...pi.limits, hard_cap: (BigInt(pi.limits.hard_cap) + 1n).toString() } })),
   'R2 checks only the first chain id': via((pi) => ({ ...pi, requested_chain_ids: pi.requested_chain_ids.slice(0, 1) })),
   'R6 ignores origin': via((pi) => ({ ...pi, permission_change: pi.permission_change && { ...pi.permission_change, origin: 'USER_CHANNEL' } })),

@@ -36,10 +36,17 @@ const r2: Rule = (pi) =>
 
 const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
 
+/** Limits apply to the token they were set for. A limit in another unit cannot bound this amount, so it blocks. */
+const limitsMatchToken = (pi: PolicyInput) => pi.token === null || pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
+
 const r4: Rule = (pi) => {
   if (!pi.amount) return [];
   const a = BigInt(pi.amount.value);
   const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
+  if (!limitsMatchToken(pi)) {
+    out.push(fire('R4', 'BLOCK_VIOLATION', 'The limits are set for a different token.'));
+    return out;
+  }
   if (a > BigInt(pi.limits.hard_cap)) out.push(fire('R4', 'BLOCK_VIOLATION', 'Amount is above the hard cap.'));
   else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) out.push(fire('R4', 'HALT_CLARIFY', 'Amount is over your limit.'));
   return out;
@@ -69,13 +76,13 @@ const r7: Rule = (pi) =>
 
 const r8: Rule = (pi) => (pi.ambiguity_flags.length || pi.conflict_flags.length ? [fire('R8', 'HALT_CLARIFY')] : []);
 
-/** TODO(decision): `pasted` is not in PolicyInput yet (docs/INTERFACE_CHANGES.md); R9 must refuse a pasted address once it is. */
+/** A pasted address is never eligible for ALLOW_AUTO: pasting from history is the main address-poisoning path (v2.1 M3). */
 const r9: Rule = (pi) => {
   if (pi.path !== 'SESSION') return [];
   const slots = sensitive(pi);
   const ok =
     slots.length > 0 &&
-    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null) &&
+    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null && !slot.pasted) &&
     pi.within_delegation_scope === true &&
     pi.verifier_passed === true &&
     pi.permission_change === null &&
