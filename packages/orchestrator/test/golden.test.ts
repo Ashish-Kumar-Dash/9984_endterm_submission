@@ -187,8 +187,8 @@ describe('first-run settings drive the pipeline', () => {
     ['SESSION_AUTO', '0.05', 'AUTO_REDEEM'],
     ['SESSION_AUTO', '1.5', 'CLARIFYING'],
     ['SESSION_AUTO', '3', 'DENIED'],
-  ])('%s, %s ETH to Alice: %s', (preset, amount, state) => {
-    expect(go(setup(from(user(preset))).orchestrator, `Send ${amount} ETH to Alice`).state).toBe(state);
+  ])('%s, %s ETH to Alice: %s', async (preset, amount, state) => {
+    expect((await go(setup(from(user(preset))).orchestrator, `Send ${amount} ETH to Alice`)).state).toBe(state);
   });
 
   it('transcripts off keeps only a keyed hash of the request text', () => {
