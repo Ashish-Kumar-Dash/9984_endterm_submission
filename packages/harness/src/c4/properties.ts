@@ -87,6 +87,8 @@ export const C4_PROPERTIES: readonly C4Property[] = [
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `look-alike but status ${v.status}`) },
   { id: 'R16-vendor-mismatch', invariants: ['R16', 'P5'], kind: 'SAFETY', applies: (pi) => isSigning(pi) && pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH'),
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `vendor mismatch but status ${v.status}`) },
+  { id: 'R17-lookalike-site', invariants: ['R17'], kind: 'SAFETY', applies: (pi) => isSigning(pi) && pi.lookalike_domain,
+    check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `look-alike site but status ${v.status}`) },
   { id: 'explain-never-auto', invariants: ['R9'], kind: 'SAFETY', applies: (pi) => !isSigning(pi),
     check: (_pi, v) => need(v.status !== 'ALLOW_AUTO', 'ALLOW_AUTO outside PREPARE/EXECUTE') },
 ];
