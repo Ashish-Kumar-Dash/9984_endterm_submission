@@ -198,7 +198,7 @@ export class Orchestrator {
       resolver_flags: p.resolver_flags ?? [],
       status: 'RESOLVED',
     };
-    this.log.append({ request_id, event: 'proposal.received', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
+    this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
     flow.interpreted('EXECUTE');
     out.resolved = resolved;
     return this.prepareAndVerify(out, flow, resolved, setRenderModel);
