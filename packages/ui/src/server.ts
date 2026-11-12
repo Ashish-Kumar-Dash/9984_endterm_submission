@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -102,14 +102,7 @@ function orchestratorFor(from: string): Orchestrator {
   const settings: Settings = {
     from,
     chain_id: network.chainId,
-    // Native ETH only for now: the stub planner builds TRANSFER_NATIVE, and a token with no entry halts at R4.
-    limits: [{
-      token: 'ETH',
-      per_tx: network.policyLimits.perTxLimitBaseUnits.toString(),
-      daily_remaining: network.policyLimits.dailyLimitBaseUnits.toString(),
-      hard_cap: network.policyLimits.hardCapBaseUnits.toString(),
-      approve_max: network.policyLimits.maxApproveBaseUnits.toString(),
-    }],
+    limits: limitsFromNetwork(network),
     path: 'PER_ACTION',
     act_mode: false,
     within_delegation_scope: null,
