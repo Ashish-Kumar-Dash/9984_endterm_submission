@@ -15,20 +15,24 @@
  *
  * `--stub` runs the registry's stubs for [1a] and [2]-[5], which needs no `llama-server`.
  */
+import type http from 'node:http';
+import net from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
+import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http, parseEther, type Hex } from 'viem';
+import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
+const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
 const MAX_TEXT = 4000;
 /**
@@ -43,8 +47,46 @@ const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
+
+// Helper to check if port 8545 is free for the Egress Gateway
+async function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => s.close(() => resolve(true)))
+      .listen(port, '127.0.0.1');
+  });
+}
+
+let backendManager: RpcBackendManager | null = null;
+let egressServer: http.Server | null = null;
+
+if (await isPortFree(EGRESS_PORT)) {
+  try {
+    backendManager = new RpcBackendManager({
+      tierOrder: [1, 2, 3],
+      exposedPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+    });
+    await backendManager.start();
+    egressServer = startCheckingRpcListener({
+      listenPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+      backendManager,
+    });
+    const st = backendManager.getStatus();
+    console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
+  } catch (err: any) {
+    console.warn(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}:`, err.message);
+  }
+} else {
+  console.log(`[ui-server] Port ${EGRESS_PORT} already in use; routing through existing endpoint.`);
+}
+
 const network: NetworkConfig = argv.includes('sepolia')
-  ? { ...SEPOLIA_CONFIG, rpcUrl: process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC }
+  ? { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) }
   : ANVIL_CONFIG;
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
@@ -56,7 +98,7 @@ mkdirSync(dir, { recursive: true });
 rmSync(join(dir, 'ui-audit.db'), { force: true });
 const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') });
 
-const client = createPublicClient({ transport: http(network.rpcUrl, { timeout: 30_000 }) });
+const client = createPublicClient({ transport: viemHttp(network.rpcUrl, { timeout: 30_000 }) });
 const rpc = client as unknown as Eip1193;
 
 /**
@@ -251,9 +293,34 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
 
 async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/session') {
+    const st = backendManager?.getStatus();
     return {
       status: 200,
-      body: { network: network.name, chain_id: network.chainId, explorer_url: network.explorerUrl ?? null, wallet, from: account, components: config },
+      body: {
+        network: network.name,
+        chain_id: network.chainId,
+        explorer_url: network.explorerUrl ?? null,
+        rpc_url: `http://127.0.0.1:${EGRESS_PORT}`,
+        rpc_tier: st?.tier ?? null,
+        rpc_trust: st?.trust ?? null,
+        wallet,
+        from: account,
+        components: config,
+      },
+    };
+  }
+
+  if (path === '/api/rpc/status') {
+    return {
+      status: 200,
+      body: backendManager?.getStatus() ?? {
+        tier: null,
+        mode: 'EXISTING_NODE',
+        trust: 'LOCAL',
+        urlRedacted: `http://127.0.0.1:${EGRESS_PORT}`,
+        healthy: true,
+        chainId: network.chainId,
+      },
     };
   }
 
@@ -350,3 +417,10 @@ const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
+
+const cleanup = async () => {
+  if (backendManager) await backendManager.stop();
+  if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
+};
+process.once('SIGINT', async () => { await cleanup(); process.exit(0); });
+process.once('SIGTERM', async () => { await cleanup(); process.exit(0); });
