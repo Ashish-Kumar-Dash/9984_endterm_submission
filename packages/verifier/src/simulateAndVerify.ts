@@ -179,6 +179,9 @@ export async function simulateAndVerify(
    * `<STR_n>` before the explainer model sees the bundle. On TX and BATCH every decoded field is a canonical address,
    * chain id or base-unit amount derived from calldata this code built, so there is nothing to list. On TYPED_DATA the
    * `action` field is `primaryType`, which the requesting dApp chose, so it is listed.
+   *
+   * A caller that decoded richer fields than this function can see may pass `untrustedStrings`, which replaces the
+   * value computed here. Absent that, the computed value stands: this field is never silently empty (I5 requires it).
    */
   const untrustedStrings =
     payload.kind === 'TYPED_DATA' && payload.typed_data.primaryType.length > 0
@@ -190,7 +193,7 @@ export async function simulateAndVerify(
     request_id: input.requestId,
     payload,
     decoded,
-    untrusted_strings: untrustedStrings,
+    untrusted_strings: input.untrustedStrings ?? untrustedStrings,
     state_diff: stateDiff,
     allowance_diff: input.simulatedAllowanceDiff || [],
     events,
@@ -200,7 +203,6 @@ export async function simulateAndVerify(
     cast_decode_match: castDecodeMatch,
     atomic_capability: input.atomicCapability,
     risk_flags: riskFlags,
-    untrusted_strings: input.untrustedStrings ?? [],
     simulation_mode: 'local' as const,
     checks,
     verified,
