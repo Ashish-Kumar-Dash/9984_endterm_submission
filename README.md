@@ -168,7 +168,7 @@ All the caveats are in the snapshot.
 | `packages/sanitizer` | [1a] text sanitiser (§5.2): normalise → secrets → paste quarantine → handles → value flags; log/egress redaction helpers | AI2 | ready |
 | `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process | AI2 | ready |
 | `packages/candidates` | [1c] candidate enumerator and post-rules P1–P6 (§5.2c, §5.5); `extractFromDocument()` returns an I3 with no LLM (T5 fallback) | AI2 | ready |
-| `packages/lookalike` | The one address-poisoning rule, shared by [1c] and the resolver (R15, M9 message) | AI2 | ready |
+| `packages/lookalike` | The one address-poisoning rule (R15, M9 message) and the look-alike site rule (R17), each shared by [1c] and the resolver | AI2 | ready |
 | `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready |
 | `packages/attackgen` | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat (C1) and document (C2) channels (§11.4b) | AI2 | about 4,000 tests |
 | `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
@@ -206,6 +206,8 @@ written as `\uXXXX` escapes, so reviewers can see them.
     - Dates and quantities are not read as token names.
     - Registry symbols are escaped.
 - **`lookalike`.** One address-poisoning rule for everyone, which names the contact the address resembles.
+  It also holds the look-alike site rule (R17): `uinswap.org`, Cyrillic letters, `uniswap-airdrop.com` and the like
+  are blocked, naming the real site ([`docs/phishing-sites.md`](docs/phishing-sites.md)).
 - **`attackgen` (§11.4b).**
   - About 4,000 C1/C2 attack tests, deterministic oracles (G5, G10–G12, value fidelity, paste isolation), a fuzzer and
     a JSONL corpus export.
@@ -256,6 +258,7 @@ written as `\uXXXX` escapes, so reviewers can see them.
   - Literal corroboration: the number words must appear as one phrase in the user's own words.
   - Conflicts between the user's amount and a document's amount.
   - Look-alike addresses (`@acl/lookalike`) and look-alike ENS names (Levenshtein).
+  - Look-alike sites in the user's words or a document (R17, `@acl/lookalike`).
   - A constant set of balance queries.
   - `$hash` is refused outside T3.
   - Unsupported chains and non-registry token transfers are blocked.
@@ -380,6 +383,10 @@ Found while building the ablation; both are still open:
   `normaliseDocument(bytes, { origin: 'URL' })`.
 - **Explainer facts:** the explainer reads I5 `SimulatedBundle`. Keep the §5.5b risk flag names, or tell AI1 and AI2 if
   they change.
+- **Internal ports:** the Helios proxy now refuses any request without the per-launch internal secret, so the checking
+  listener cannot be bypassed. Start it with `internalSecret`, and give the same secret to the listener
+  (`upstreamHeaders` or `internalSecret`). Anvil cannot check a secret; `pnpm ports:check` reports it as open. See
+  [docs/compromised-device.md](docs/compromised-device.md) for what still holds when the user's machine is compromised.
 
 ### BC2 (scoped authority, session keys)
 
