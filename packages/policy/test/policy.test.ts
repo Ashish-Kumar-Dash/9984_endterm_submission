@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDR, PolicyVerdict, type PolicyInput, type PolicyStatus, type RuleId } from '@acl/interfaces';
 import { evaluatePolicy } from '../src/index.ts';
 
-const slot = (value: string, label: 'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'UNTRUSTED_EXTERNAL' = 'ADDRESS_BOOK') => ({ value, label, selected_by: null, from_hidden_block: false });
+const slot = (value: string, label: 'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'UNTRUSTED_EXTERNAL' | 'AGENT_PROPOSED' = 'ADDRESS_BOOK') => ({ value, label, selected_by: null, from_hidden_block: false });
 const TAINT = { kind: 'UNTRUSTED_EXTERNAL', doc_id: 'doc-1', sha256: 'ab'.repeat(32), block_id: 'b1', span: [0, 42] };
 const APPROVAL = { kind: 'APPROVE', unlimited: false, amount_le_intent: true, spender_allowlisted: true, spender_seen_before: true } as const;
 
@@ -150,6 +150,8 @@ describe('R9 ALLOW_AUTO', () => {
   it('never for tainted values, even with everything else in place', () => {
     expect(evaluatePolicy({ ...AUTO, recipient: { ...slot(ADDR.vendor), selected_by: TAINT } } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
     expect(evaluatePolicy({ ...AUTO, amount: slot('1', 'UNTRUSTED_EXTERNAL') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(evaluatePolicy({ ...AUTO, recipient: slot(ADDR.vendor, 'AGENT_PROPOSED') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(evaluatePolicy({ ...AUTO, amount: slot('1', 'AGENT_PROPOSED') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
   });
 
   it('never in PREPARE-style non-signing modes', () => {
