@@ -228,5 +228,13 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - D-022's look-alike rule (shared prefix + suffix >= 6, any split) is accepted by AI2, its owner. The sign-off D-022 left
   pending is closed. It flags every shape the earlier rule did, and the 3.9e-7 chance rate per known address was rechecked.
 
+## D-034 R17: look-alike sites block like look-alike addresses (H1 sign-off pending)
+- **Why.** A mistyped or imitated dApp site ("uinswap.org") is a phishing path the address rules do not see.
+- **Decision.** One rule in `@acl/lookalike/domains.ts`, used by [1c] (doc flag) and [5] (the user's text). New
+  `PolicyInput.lookalike_domain`, rule R17 (BLOCK_VIOLATION, signing modes only), attack class `PHISHING_DOMAIN`, and
+  the C4 property, mutant and perturbation for it. Details and limits: [`phishing-sites.md`](phishing-sites.md).
+- **Interface change.** `PolicyInput` gains a required field (owner H1). A branch that also adds fields to
+  `PolicyInput` (for example `pasted`, proposal 1 in INTERFACE_CHANGES.md) will conflict on adjacent lines only.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).

@@ -155,6 +155,7 @@ export async function runAccessLayer(
         const readerOpts: QuarantinedReaderOptions = {
           addressBook: options?.resolverEnv?.addressBook,
           userAddresses: options?.resolverEnv?.userAddresses,
+          trustedDomains: options?.resolverEnv?.trustedDomains,
           configuredChain,
           profile,
           ...options?.readerOptions,
@@ -268,6 +269,7 @@ export async function runAccessLayer(
       const readerOpts: QuarantinedReaderOptions = {
         addressBook: options?.resolverEnv?.addressBook,
         userAddresses: options?.resolverEnv?.userAddresses,
+        trustedDomains: options?.resolverEnv?.trustedDomains,
         configuredChain,
         profile,
         ...options?.readerOptions,
