@@ -49,15 +49,26 @@ export interface GatewayConfig {
   contacts?: Contact[];
   limits?: GatewaySpendingLimits;
   configuredChainId?: number;
+  /** Max `prepare_transfer` calls per rate-limit window (anti-limit-probing). Default: 30. */
+  maxProposalsPerWindow?: number;
+  /** Sliding rate-limit window in milliseconds. Default: 60_000. */
+  rateLimitWindowMs?: number;
+  now?: () => number;
 }
 
-const SUPPORTED_CHAINS = new Set<number>([31337, 11155111]);
+const SUPPORTED_CHAINS = new Set<number>(Object.values(SUPPORTED_NETWORKS).map((n) => n.chainId));
 const SUPPORTED_TOKENS = new Set<string>(['ETH', 'USDC']);
 
-const TOKEN_DECIMALS: Record<string, number> = {
-  ETH: 18,
-  USDC: 6,
-};
+function findTokenMeta(chainId: number, symbol: string) {
+  const net = SUPPORTED_NETWORKS[chainId];
+  if (!net) return undefined;
+  return Object.values(net.registryTokens).find((m) => m.symbol.toUpperCase() === symbol.toUpperCase());
+}
+
+function getTokenDecimals(chainId: number, symbol: string): number {
+  if (symbol === 'ETH') return 18;
+  return findTokenMeta(chainId, symbol)?.decimals ?? 6;
+}
 
 // Fixed policy violation & clarify messages to prevent limit probing and information reflection
 const RULE_BLOCK_MESSAGES: Record<string, string> = {
@@ -103,10 +114,17 @@ export class AclWalletGateway {
   readonly limits: GatewaySpendingLimits;
   readonly configuredChainId: number;
   private readonly sanitizer: Sanitizer;
+  private readonly maxProposalsPerWindow: number;
+  private readonly rateLimitWindowMs: number;
+  private readonly now: () => number;
+  private readonly proposalTimestamps: number[] = [];
 
   constructor(cfg: GatewayConfig = {}) {
     this.sink = cfg.sink;
     this.configuredChainId = cfg.configuredChainId ?? 31337;
+    this.maxProposalsPerWindow = cfg.maxProposalsPerWindow ?? 30;
+    this.rateLimitWindowMs = cfg.rateLimitWindowMs ?? 60_000;
+    this.now = cfg.now ?? Date.now;
     this.contacts = cfg.contacts ?? [
       { label: 'Alice', address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' },
     ];
@@ -199,6 +217,27 @@ export class AclWalletGateway {
             ],
           };
         }
+
+        // Per-client sliding-window rate limit (mitigates binary-search limit probing)
+        const currentTs = this.now();
+        while (this.proposalTimestamps.length > 0 && currentTs - this.proposalTimestamps[0]! >= this.rateLimitWindowMs) {
+          this.proposalTimestamps.shift();
+        }
+        if (this.proposalTimestamps.length >= this.maxProposalsPerWindow) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'RATE_LIMITED',
+                  message: 'Too many transfer proposals in a short window. Wait before proposing again.',
+                }),
+              },
+            ],
+          };
+        }
+        this.proposalTimestamps.push(currentTs);
 
         // 1. Secret scanning via real @acl/sanitizer (§5.15 & Test 6)
         const combinedText = `${args.to} ${args.amount} ${args.token}`;
@@ -315,7 +354,7 @@ export class AclWalletGateway {
 
         let baseUnitsAmount: bigint;
         try {
-          baseUnitsAmount = parseDecimalToBaseUnits(trimmedAmount, TOKEN_DECIMALS[normalizedToken]!);
+          baseUnitsAmount = parseDecimalToBaseUnits(trimmedAmount, getTokenDecimals(args.chain_id, normalizedToken));
           if (baseUnitsAmount <= 0n) {
             return {
               isError: true,
@@ -354,7 +393,7 @@ export class AclWalletGateway {
         const requestId = crypto.randomUUID();
         const tokenLimits = this.getTokenLimits(normalizedToken);
         const isFirstTime = !this.contacts.some((c) => c.address.toLowerCase() === resolvedRecipient.toLowerCase());
-        const usdcAddress = SUPPORTED_NETWORKS[args.chain_id]?.registryTokens?.USDC?.address;
+        const usdcAddress = findTokenMeta(args.chain_id, 'USDC')?.address;
 
         const policyInput: PolicyInput = {
           version: 'PI.v1',
@@ -493,16 +532,20 @@ export class AclWalletGateway {
           submitted = await this.sink.submit(proposal);
         } catch (e) {
           // Fixed code only: the error text never goes back to the agent.
-          const full = e instanceof Error && e.message === 'QUEUE_FULL';
+          const msg = e instanceof Error ? e.message : '';
+          const status = msg === 'RATE_LIMITED' ? 'RATE_LIMITED' : msg === 'QUEUE_FULL' ? 'QUEUE_FULL' : 'SUBMIT_FAILED';
+          const message =
+            status === 'RATE_LIMITED'
+              ? 'Too many transfer proposals in a short window. Wait before proposing again.'
+              : status === 'QUEUE_FULL'
+                ? 'Too many proposals are waiting for the user. Try again later.'
+                : 'The proposal could not be queued.';
           return {
             isError: true,
             content: [
               {
                 type: 'text',
-                text: JSON.stringify({
-                  status: full ? 'QUEUE_FULL' : 'SUBMIT_FAILED',
-                  message: full ? 'Too many proposals are waiting for the user. Try again later.' : 'The proposal could not be queued.',
-                }),
+                text: JSON.stringify({ status, message }),
               },
             ],
           };
