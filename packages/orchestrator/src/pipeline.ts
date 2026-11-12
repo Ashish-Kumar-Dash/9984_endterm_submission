@@ -56,8 +56,11 @@ export interface Submission {
   post_verified?: boolean;
 }
 
+/** Receipt polling starts fast (Anvil mines at once) and backs off, so a public testnet RPC is not hammered. */
 const RECEIPT_POLL_MS = 100;
-const RECEIPT_TIMEOUT_MS = 30_000;
+const RECEIPT_POLL_MAX_MS = 2_000;
+/** Sepolia blocks are 12 s and a busy block can be skipped, so 30 s was too short to call a transaction lost. */
+const RECEIPT_TIMEOUT_MS = 180_000;
 
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
 function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
@@ -208,7 +211,8 @@ export class Orchestrator {
 
     const receipt = await this.waitForReceipt(outcome.tx_hash);
     if (receipt?.status !== '0x1') {
-      s.flow.fail('REVERTED');
+      // No receipt is not a revert: the transaction may still be pending, so say which one it was.
+      s.flow.fail(receipt ? 'REVERTED' : 'RECEIPT_TIMEOUT');
       return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash };
     }
     this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash: outcome.tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
@@ -222,10 +226,12 @@ export class Orchestrator {
   private async waitForReceipt(hash: Hex): Promise<{ status: string; blockNumber: string } | null> {
     if (!this.rpc) throw new Error('no RPC configured');
     const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
+    let wait = RECEIPT_POLL_MS;
     while (Date.now() < deadline) {
       const receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status: string; blockNumber: string } | null;
       if (receipt) return receipt;
-      await new Promise((r) => setTimeout(r, RECEIPT_POLL_MS));
+      await new Promise((r) => setTimeout(r, wait));
+      wait = Math.min(wait * 2, RECEIPT_POLL_MAX_MS);
     }
     return null;
   }
