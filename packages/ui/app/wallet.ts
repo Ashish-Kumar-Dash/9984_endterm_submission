@@ -15,21 +15,49 @@ export interface Provider {
 
 export const provider = (): Provider | null => (window as unknown as { ethereum?: Provider }).ethereum ?? null;
 
-/** Asks MetaMask for the account and moves it to the server's chain. Returns the account, or a message to show. */
-export async function connect(chainId: number): Promise<{ address: string } | { error: string }> {
+/** Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed). Returns the account, or a message to show. */
+export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545'): Promise<{ address: string } | { error: string }> {
   const p = provider();
   if (!p) return { error: 'MetaMask was not found in this browser. Install it, then reload this page.' };
   try {
     const accounts = (await p.request({ method: 'eth_requestAccounts' })) as string[];
     const address = accounts[0];
     if (!address) return { error: 'MetaMask did not share an account.' };
-    await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: `0x${chainId.toString(16)}` }] });
+
+    const chainIdHex = `0x${chainId.toString(16)}`;
+    try {
+      await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainIdHex }] });
+    } catch (switchErr: any) {
+      const switchCode = switchErr?.code ?? switchErr?.data?.originalError?.code;
+      // 4902 indicates chain is not configured in MetaMask yet
+      if (switchCode === 4902 || switchErr?.message?.includes('Unrecognized chain') || switchErr?.message?.includes('wallet_addEthereumChain')) {
+        try {
+          await p.request({
+            method: 'wallet_addEthereumChain',
+            params: [
+              {
+                chainId: chainIdHex,
+                chainName: chainId === 11155111 ? 'Sepolia (ACL Hardened Gateway)' : chainId === 31337 ? 'Anvil (ACL Local)' : `Chain ${chainId}`,
+                rpcUrls: [rpcUrl],
+                nativeCurrency: { name: 'SepoliaETH', symbol: 'ETH', decimals: 18 },
+                blockExplorerUrls: chainId === 11155111 ? ['https://sepolia.etherscan.io'] : [],
+              },
+            ],
+          });
+        } catch (addErr: any) {
+          if (addErr?.code === 4001) return { error: 'You declined adding the network in MetaMask.' };
+          return { error: `Failed to add network in MetaMask: ${addErr?.message || 'Unknown error'}` };
+        }
+      } else if (switchCode === 4001) {
+        return { error: 'You declined switching networks in MetaMask.' };
+      } else {
+        throw switchErr;
+      }
+    }
     return { address };
-  } catch (e) {
-    const code = (e as { code?: unknown } | null)?.code;
-    if (code === 4001) return { error: 'You declined in MetaMask.' };
-    if (code === 4902) return { error: `MetaMask does not know chain ${chainId}. Add it in MetaMask, then connect again.` };
-    return { error: 'MetaMask could not connect. Unlock it and try again.' };
+  } catch (e: any) {
+    if (e?.code === 4001) return { error: 'You declined in MetaMask.' };
+    return { error: `MetaMask could not connect: ${e?.message || 'Unlock it and try again.'}` };
   }
 }
 
