@@ -4,6 +4,8 @@ export * from './handleTable.ts';
 export * from './profile.ts';
 export * from './prompts.ts';
 export * from './llm.ts';
+export * from './provider.ts';
+export * from './remote-filter.ts';
 export * from './planner.ts';
 export * from './reader.ts';
 export * from './resolver.ts';

@@ -372,6 +372,7 @@ export class AclWalletGateway {
             label: 'AGENT_PROPOSED', // Enforced from scope, cannot be forged
             selected_by: null,
             from_hidden_block: false,
+            pasted: false,
           },
           spender: null,
           delegate: null,
@@ -381,12 +382,14 @@ export class AclWalletGateway {
             label: 'AGENT_PROPOSED',
             selected_by: null,
             from_hidden_block: false,
+            pasted: false,
           },
           token:
             normalizedToken === 'ETH'
               ? { address: 'ETH', in_registry: true, has_descriptor: true }
               : { address: usdcAddress as Address, in_registry: true, has_descriptor: true },
           limits: {
+            token: normalizedToken === 'ETH' ? 'ETH' : (usdcAddress as Address),
             per_tx: tokenLimits.per_tx.toString(),
             // Spend ledger across transactions is not implemented in this prototype; assumed full daily allocation remains. Known limitation.
             daily_remaining: tokenLimits.hard_cap.toString(),
@@ -402,6 +405,7 @@ export class AclWalletGateway {
           conflict_flags: [],
           reader_rules_fired: [],
           lookalike_of_known: isLookalikeKnown,
+          lookalike_domain: false,
           first_time_recipient: isFirstTime,
           contract_unknown: false,
           calldata_has_note_or_pii: false,

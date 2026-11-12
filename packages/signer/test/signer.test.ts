@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ADDR, fixtures, type UnsignedPayload } from '@acl/interfaces';
 import { createPublicClient, http, parseEther, parseTransaction, recoverTransactionAddress, recoverTypedDataAddress, toHex, type Hex } from 'viem';
@@ -218,7 +219,7 @@ describe('AnvilTestSigner guards', () => {
 
 describe('test-build flag', () => {
   const pkg = new URL('..', import.meta.url);
-  const cwd = pkg.pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const cwd = fileURLToPath(pkg);
   const load = (args: string[]) =>
     spawnSync(process.execPath, [...args, '--input-type=module', '-e', `const m = await import('@acl/signer/anvil-test'); try { new m.AnvilTestSigner({ request: async () => '0x7a69' }); console.log('CONSTRUCTED'); } catch (e) { console.log(e.code); }`], { cwd, encoding: 'utf8' });
 

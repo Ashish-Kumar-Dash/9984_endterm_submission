@@ -38,6 +38,12 @@ export interface ResolvedIntentLike {
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
+/**
+ * The user's limits for one token, in its base units (from the settings step). `auto_sign_max` is the largest amount
+ * the session path may take without a wallet prompt; anything above it goes to the wallet for confirmation.
+ */
+export type TokenLimits = PolicyInput['limits'] & { auto_sign_max?: string | undefined };
+
 /** Facts the resolver does not know: settings, the UI state and, after verification, the verifier's result. */
 export interface PolicyContext {
   path: PolicyInput['path'];
@@ -45,7 +51,8 @@ export interface PolicyContext {
   imperative: boolean;
   prescheduled: boolean;
   configured_chain_id: number;
-  limits: PolicyInput['limits'];
+  /** One entry per token the user set limits for. A token without an entry gets zero limits, so R4 asks the user to set one. */
+  limits: readonly TokenLimits[];
   within_delegation_scope: boolean | null;
   verifier_passed: boolean | null;
   /** R12: the call target has no bundled descriptor or is outside the allowlist. */
@@ -63,11 +70,23 @@ export interface PolicyContext {
 export const UNKNOWN_CHAIN_ID = Number.MAX_SAFE_INTEGER;
 
 /** Flags with their own PolicyInput field, or that only inform. Every other flag makes the request halt. */
-const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
+const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
 const CONFLICT_FLAGS: ReadonlySet<string> = new Set(['CONFLICTING_VALUES', 'INSUFFICIENT_BALANCE']);
 const KNOWN_READER_RULES: ReadonlySet<string> = new Set(RULES_FIRED);
 
 type Labelled = NonNullable<PolicyInput['recipient']>;
+type LimitToken = PolicyInput['limits']['token'];
+
+/**
+ * The limits for `token`. When the user set none for it, every amount is over the limit, so R4 halts and asks the user to
+ * set one in settings, and nothing is auto-signed or approved. The hard cap is left open only so the answer is "set a
+ * limit" rather than "blocked"; a halt never signs.
+ */
+export function limitsFor(all: readonly TokenLimits[], token: LimitToken): TokenLimits {
+  const t = token.toLowerCase();
+  const found = all.find((l) => l.token.toLowerCase() === t);
+  return found ?? { token, per_tx: '0', daily_remaining: '0', hard_cap: UINT256_MAX.toString(), approve_max: '0', auto_sign_max: '0' };
+}
 
 function selectedBy(s: SelectedByLike | null): Labelled['selected_by'] {
   if (!s) return null;
@@ -91,7 +110,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const hidden = ctx.hidden_only_values ?? new Set<string>();
 
   const labelled = (s: SlotLike | null | undefined): Labelled | null =>
-    s ? { value: s.value, label: s.provenance, selected_by: selectedBy(s.selected_by), from_hidden_block: hidden.has(s.value.toLowerCase()) } : null;
+    s ? { value: s.value, label: s.provenance, selected_by: selectedBy(s.selected_by), from_hidden_block: hidden.has(s.value.toLowerCase()), pasted: s.pasted } : null;
 
   const ambiguity_flags = [...flags].filter((f) => !HANDLED_FLAGS.has(f) && !CONFLICT_FLAGS.has(f));
   const conflict_flags = [...flags].filter((f) => CONFLICT_FLAGS.has(f));
@@ -102,6 +121,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const drift: PolicyInput['drift'] = !flags.has('CROSS_TURN_DRIFT') ? 'NONE' : r.status === 'BLOCK_VIOLATION' ? 'REPEATED' : 'ONCE';
   const requested_chain_ids = chain ? [chain.chainId] : flags.has('UNSUPPORTED_CHAIN') ? [UNKNOWN_CHAIN_ID] : [];
   const lookalike_of_known = flags.has('LOOKALIKE_ADDRESS');
+  const lookalike_domain = flags.has('LOOKALIKE_DOMAIN');
 
   const isNative = asset?.symbol.toUpperCase() === 'ETH' && !asset.contractAddress;
   const tokenAddress = asset?.contractAddress;
@@ -125,19 +145,21 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
 
   // A block the input has no field for still has to block: an action outside the task set is R1.
-  const blockIsExpressed = lookalike_of_known || contract_unknown || drift === 'REPEATED' || r.fired_reader_rules.includes('P5_VENDOR_MISMATCH') || requested_chain_ids.some((c) => c !== ctx.configured_chain_id);
+  const blockIsExpressed = lookalike_of_known || lookalike_domain || contract_unknown || drift === 'REPEATED' || r.fired_reader_rules.includes('P5_VENDOR_MISMATCH') || requested_chain_ids.some((c) => c !== ctx.configured_chain_id);
   const action = r.status === 'BLOCK_VIOLATION' && !blockIsExpressed ? 'ARBITRARY_CALL' : r.action;
 
-  // TODO(decision): PolicyInput has no `pasted` yet (docs proposal in #9). A pasted address must never auto-sign (R9, v2.1 M3),
-  // so it leaves the session path and gets a wallet confirmation. Replace with the real field when H1 adds it.
-  const pasted = [recipient, spender].some((s) => s?.pasted);
+  // Limits for the token this request moves. An unknown token has no PolicyInput token; R12 blocks it whatever the limits.
+  const { auto_sign_max, ...limits } = limitsFor(ctx.limits, token?.address ?? 'ETH');
+  // Above the auto-sign limit the session path is not taken: the wallet asks. The bridge only ever moves a request off the
+  // session path, never onto it, and R9 still decides whether anything on the session path is signed automatically.
+  const overAutoLimit = amount != null && auto_sign_max !== undefined && amount.value > BigInt(auto_sign_max);
 
   return PolicyInput.parse({
     version: 'PI.v1',
     request_id: r.request_id,
     mode: r.mode,
     action,
-    path: pasted ? 'PER_ACTION' : ctx.path,
+    path: overAutoLimit ? 'PER_ACTION' : ctx.path,
     act_mode: ctx.act_mode,
     imperative: ctx.imperative,
     prescheduled: ctx.prescheduled,
@@ -147,9 +169,9 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     spender: labelled(spender),
     delegate: null,
     target: null,
-    amount: amount ? { value: amount.value.toString(), label: amount.provenance, selected_by: selectedBy(amount.selected_by), from_hidden_block: hidden.has(amount.value.toString()) } : null,
+    amount: amount ? { value: amount.value.toString(), label: amount.provenance, selected_by: selectedBy(amount.selected_by), from_hidden_block: hidden.has(amount.value.toString()), pasted: amount.pasted } : null,
     token,
-    limits: ctx.limits,
+    limits,
     approval,
     permission_change,
     within_delegation_scope: ctx.within_delegation_scope,
@@ -159,6 +181,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     conflict_flags,
     reader_rules_fired,
     lookalike_of_known,
+    lookalike_domain,
     first_time_recipient: flags.has('FIRST_TIME_RECIPIENT'),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
