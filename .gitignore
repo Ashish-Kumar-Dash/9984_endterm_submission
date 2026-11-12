@@ -31,3 +31,6 @@ broadcast/
 *.sqlite3
 *.db
 *.db-journal
+
+# Audit database and output written by the orchestrated demo.
+.demo/
