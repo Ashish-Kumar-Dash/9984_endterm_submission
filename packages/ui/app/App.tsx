@@ -139,7 +139,7 @@ export function App() {
 
   const connectWallet = useCallback(async () => {
     if (!session) return;
-    const r = await walletConnect(session.chain_id);
+    const r = await walletConnect(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
     else await switchAccount(r.address);
   }, [session, switchAccount]);
@@ -177,6 +177,11 @@ export function App() {
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
             <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+            {session.rpc_tier && (
+              <span className={`hidden rounded-md border px-2 py-1 font-mono text-xs sm:inline ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              </span>
+            )}
             {stubbed.length > 0 && (
               <span className="truncate rounded-md border border-warn/40 px-2 py-1 text-warn" title={`Stubbed components: ${stubbed.join(', ')}`}>
                 Stubbed<span className="hidden sm:inline">: {stubbed.join(', ')}</span>
