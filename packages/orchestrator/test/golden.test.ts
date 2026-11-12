@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ADDR } from '@acl/interfaces';
 import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
+import { DEFAULT_PRIVACY, auditLogOptions, policySettings, type PermissionPreset, type UserSettings } from '@acl/settings';
 import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Components, type Settings, type StubWorld } from '../src/index.ts';
 // Test build only: product code can never import this (see @acl/signer's README).
 import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
@@ -30,7 +31,7 @@ const BOOK: StubWorld['addressBook'] = [
 const SETTINGS: Settings = {
   from: ADDR.user,
   chain_id: 31337,
-  limits: { per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() },
+  limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() }],
   path: 'PER_ACTION',
   act_mode: false,
   within_delegation_scope: null,
@@ -45,10 +46,10 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup(settings = SETTINGS, world = WORLD, rpc?: Eip1193, overrides: Partial<Components> = {}) {
+function setup(settings = SETTINGS, world = WORLD, rpc?: Eip1193, overrides: Partial<Components> = {}, keepRawText = false) {
   const dir = mkdtempSync(join(tmpdir(), 'golden-'));
   dirs.push(dir);
-  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY, keepRawText });
   logs.push(log);
   const calls = { understand: 0, builder: 0 };
   const stubs = createStubs(world);
@@ -169,6 +170,41 @@ describe('golden 5: pasted short address', () => {
   it('the same request typed from a trusted contact does auto-sign, as a control', async () => {
     const { orchestrator } = setup(SESSION);
     expect((await go(orchestrator, 'Send 0.05 ETH to Alice')).state).toBe('AUTO_REDEEM');
+  });
+});
+
+describe('first-run settings drive the pipeline', () => {
+  const user = (permission: PermissionPreset, transcripts: 'OFF' | 'ON' = 'OFF'): UserSettings => ({
+    version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts },
+    limits: [{ token: 'ETH', symbol: 'ETH', decimals: 18, per_tx: parseEther('1').toString(), daily: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString(), ...(permission === 'CONFIRM_ABOVE_LIMIT' ? { auto_sign_max: parseEther('0.01').toString() } : {}) }],
+  });
+  const from = (u: UserSettings): Settings => ({ from: ADDR.user, chain_id: 31337, within_delegation_scope: true, privacy: u.privacy, ...policySettings(u) });
+
+  it.each<[PermissionPreset, string, string]>([
+    ['CONFIRM_ALL', '0.005', 'AWAITING_CONFIRM'],
+    ['CONFIRM_ABOVE_LIMIT', '0.005', 'AUTO_REDEEM'],
+    ['CONFIRM_ABOVE_LIMIT', '0.05', 'AWAITING_CONFIRM'],
+    ['SESSION_AUTO', '0.05', 'AUTO_REDEEM'],
+    ['SESSION_AUTO', '1.5', 'CLARIFYING'],
+    ['SESSION_AUTO', '3', 'DENIED'],
+  ])('%s, %s ETH to Alice: %s', (preset, amount, state) => {
+    expect(go(setup(from(user(preset))).orchestrator, `Send ${amount} ETH to Alice`).state).toBe(state);
+  });
+
+  it('transcripts off keeps only a keyed hash of the request text', () => {
+    const u = user('CONFIRM_ALL');
+    const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    const received = events().find((e) => e.event === 'request.received');
+    expect(received?.data.text_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(received?.data).not.toHaveProperty('text');
+  });
+
+  it('transcripts on keeps the text in the encrypted log', () => {
+    const u = user('CONFIRM_ALL', 'ON');
+    const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(events().find((e) => e.event === 'request.received')?.data.text).toBe('Send 0.05 ETH to Alice');
   });
 });
 

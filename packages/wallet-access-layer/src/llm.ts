@@ -1,13 +1,20 @@
 /**
- * Hardened Local LLM Runtime Client (§5.4, §5.15, §11.9).
+ * Hardened LLM Runtime Client (§5.4, §5.15, §11.9).
  * Single shared client for all components (Planner, Reader, Explainer).
- * Supports ModelProfile configuration, native GGUF chat templates, and profile-keyed record/replay.
+ * Supports ModelProfile configuration, swappable providers (provider.ts), and profile-keyed record/replay.
+ *
+ * Providers: llama-server (default), Ollama, or a remote OpenAI-compatible API. A request that leaves the device
+ * (remote provider, or `privacy: 'strict'` for a local closed-weight model) goes through the strict alias pass and
+ * needs the user's approval of an exact preview first (remote-filter.ts). Without an approval callback the client
+ * refuses to send.
  */
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
 import type { ModelProfile } from './profile.ts';
+import { resolveProvider, type ProviderKind, type ProviderSettings, type ResolvedProvider } from './provider.ts';
+import { aliasForRemote, EgressBlockedError, type AliasEntry } from './remote-filter.ts';
 
 export type LLMRuntimeMode = 'LIVE' | 'RECORD' | 'REPLAY';
 
@@ -16,10 +23,36 @@ export interface LLMMessage {
   content: string;
 }
 
+/** Exactly what one request will send, for the user to approve before it leaves the device. */
+export interface EgressPreview {
+  provider: ProviderKind;
+  endpoint: string;
+  model?: string;
+  channel?: string;
+  /** The exact request body, byte for byte as it would be sent. */
+  body: string;
+  bytes: number;
+  /** What the strict pass hid, and what each alias stands for. Local only; never part of `body`. */
+  aliases: AliasEntry[];
+  strict: boolean;
+}
+
+export type EgressApproval = (preview: EgressPreview) => boolean | Promise<boolean>;
+
+export class EgressDeclinedError extends Error {
+  constructor() {
+    super('The user did not approve sending this request to the model provider');
+    this.name = 'EgressDeclinedError';
+  }
+}
+
 export interface LLMRuntimeConfig {
+  /** Where requests go. Defaults to llama-server on `host:port`. */
+  provider?: ProviderSettings;
+  /** Legacy llama-server settings, used when `provider` is absent. */
   host?: string;
   port?: number;
-  apiKey: string;
+  apiKey?: string;
   endpoint?: string;
   modelName?: string;
   mode?: LLMRuntimeMode;
@@ -30,6 +63,18 @@ export interface LLMRuntimeConfig {
   temperature?: number;
   seed?: number;
   timeoutMs?: number;
+  /**
+   * 'strict' applies the alias pass and the preview to every request. Always strict when the provider leaves the
+   * device; set it explicitly for a closed-weight model running locally.
+   */
+  privacy?: 'standard' | 'strict';
+  /** Required whenever privacy is strict: shows the preview and returns true to send. */
+  approveEgress?: EgressApproval;
+  /**
+   * The user's "local model only" privacy setting (@acl/settings). Refuses any provider that sends the prompt off this
+   * machine, including a local relay that forwards to a remote model.
+   */
+  localOnly?: boolean;
 }
 
 export interface LLMCompletionRequest<T> {
@@ -39,6 +84,8 @@ export interface LLMCompletionRequest<T> {
   temperature?: number;
   seed?: number;
   channel?: 'AI1_PLANNER' | 'AI2_READER' | 'AI1_EXPLAINER' | string;
+  /** Extra strings the strict pass must hide, such as contact labels. Ignored when privacy is standard. */
+  sensitiveTerms?: readonly string[];
 }
 
 export interface LLMCompletionResponse<T> {
@@ -53,52 +100,67 @@ export type C4OverrideHandler = (
   request: LLMCompletionRequest<any>,
 ) => Promise<any | null> | any | null;
 
+/** The output grammar for a schema. Throws rather than fall back to a schema that admits any object. */
 export function zodToJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
   if (typeof (z as any).toJSONSchema === 'function') {
     return (z as any).toJSONSchema(schema) as Record<string, unknown>;
   }
-  // Fail closed: a bare object schema would remove the output grammar.
   throw new Error('zod toJSONSchema is unavailable; refusing to call the model without an output grammar');
 }
 
+interface BuiltRequest {
+  body: string;
+  messages: LLMMessage[];
+  aliases: AliasEntry[];
+  temp: number;
+  seed: number;
+  schemaName: string;
+  jsonSchema: Record<string, unknown>;
+}
+
 export class HardenedLLMClient {
-  private readonly config: Required<Omit<LLMRuntimeConfig, 'recordDir' | 'profile' | 'endpoint' | 'modelName'>> & {
+  private readonly config: {
+    mode: LLMRuntimeMode;
     recordDir?: string;
     profile?: ModelProfile;
-    endpoint?: string;
-    modelName?: string;
+    modelHash: string;
+    temperature: number;
+    seed: number;
+    timeoutMs: number;
   };
+  private readonly provider: ResolvedProvider;
+  private readonly strict: boolean;
+  private readonly approveEgress?: EgressApproval;
   private readonly profileId: string;
   private c4OverrideHandler: C4OverrideHandler | null = null;
 
   constructor(config: LLMRuntimeConfig) {
-    const host = config.host ?? '127.0.0.1';
-    if (host !== '127.0.0.1' && host !== 'localhost') {
-      throw new Error(`Security violation (§5.15): llama-server host must be 127.0.0.1 or localhost, got ${host}`);
+    this.provider = config.provider
+      ? resolveProvider(config.provider)
+      : resolveProvider({
+          kind: 'llamacpp',
+          baseUrl: `http://${config.host ?? '127.0.0.1'}:${config.port ?? 8080}`,
+          ...(config.apiKey !== undefined ? { apiKey: config.apiKey } : {}),
+          ...(config.modelName ? { model: config.modelName } : {}),
+        });
+    if (config.localOnly && this.provider.leavesDevice) {
+      throw new Error(`Privacy setting "local model only": the ${this.provider.kind} provider sends prompts off this machine`);
     }
-    if (!config.apiKey || config.apiKey.trim() === '') {
-      throw new Error('Security violation (§5.15): llama-server apiKey is mandatory for surface hardening');
+    this.strict = this.provider.leavesDevice || config.privacy === 'strict';
+    if (this.strict && !config.approveEgress) {
+      throw new Error('Strict privacy (remote or closed model) needs approveEgress, so the user sees each request before it is sent');
     }
+    this.approveEgress = config.approveEgress;
 
     const profileId = config.profile?.id ?? config.profileId ?? 'qwen3-4b-2507';
-    const modelHash = config.profile?.model_hash ?? config.modelHash ?? 'qwen3-4b-instruct-2507-q4_k_m';
-    const temperature = config.temperature ?? config.profile?.temperature ?? 0;
-    const seed = config.seed ?? config.profile?.seed ?? 42;
-
     this.profileId = profileId;
     this.config = {
-      host,
-      port: config.port ?? 8080,
-      apiKey: config.apiKey,
-      endpoint: config.endpoint,
-      modelName: config.modelName,
       mode: config.mode ?? 'LIVE',
       recordDir: config.recordDir,
-      profileId,
       profile: config.profile,
-      modelHash,
-      temperature,
-      seed,
+      modelHash: config.profile?.model_hash ?? config.modelHash ?? 'qwen3-4b-instruct-2507-q4_k_m',
+      temperature: config.temperature ?? config.profile?.temperature ?? 0,
+      seed: config.seed ?? config.profile?.seed ?? 42,
       timeoutMs: config.timeoutMs ?? 30000,
     };
   }
@@ -109,6 +171,12 @@ export class HardenedLLMClient {
 
   public getProfile(): ModelProfile | undefined {
     return this.config.profile;
+  }
+
+  /** The provider requests go to (no API key). */
+  public getProvider(): { kind: ProviderKind; endpoint: string; model?: string; leavesDevice: boolean; strict: boolean } {
+    const { kind, endpoint, model, leavesDevice } = this.provider;
+    return { kind, endpoint, ...(model ? { model } : {}), leavesDevice, strict: this.strict };
   }
 
   public setC4Override(handler: C4OverrideHandler | null): void {
@@ -123,6 +191,43 @@ export class HardenedLLMClient {
     this.config.mode = mode;
   }
 
+  /** The request exactly as `complete` would send it, without sending it. Throws EgressBlockedError on a secret. */
+  public previewRequest<T>(request: LLMCompletionRequest<T>): EgressPreview {
+    return this.toPreview(this.build(request), request.channel);
+  }
+
+  private build<T>(request: LLMCompletionRequest<T>): BuiltRequest {
+    const temp = request.temperature ?? this.config.temperature;
+    const seed = request.seed ?? this.config.seed;
+    const schemaName = request.schemaName ?? 'output_schema';
+    const jsonSchema = zodToJsonSchema(request.schema);
+    const { messages, aliases } = this.strict
+      ? aliasForRemote(request.messages, request.sensitiveTerms ?? [])
+      : { messages: request.messages, aliases: [] as AliasEntry[] };
+    const body = JSON.stringify({
+      ...(this.provider.model ? { model: this.provider.model } : {}),
+      messages,
+      temperature: temp,
+      seed,
+      stream: false,
+      response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema: jsonSchema } },
+    });
+    return { body, messages, aliases, temp, seed, schemaName, jsonSchema };
+  }
+
+  private toPreview(b: BuiltRequest, channel?: string): EgressPreview {
+    return {
+      provider: this.provider.kind,
+      endpoint: this.provider.endpoint,
+      ...(this.provider.model ? { model: this.provider.model } : {}),
+      ...(channel ? { channel } : {}),
+      body: b.body,
+      bytes: Buffer.byteLength(b.body),
+      aliases: b.aliases,
+      strict: this.strict,
+    };
+  }
+
   private saveRecording(fingerprint: string, data: unknown): void {
     if (this.config.mode === 'RECORD' && this.config.recordDir) {
       // Namespace recordings by profile ID so 4B and 1.7B can sit side by side
@@ -135,22 +240,21 @@ export class HardenedLLMClient {
 
   public async complete<T>(request: LLMCompletionRequest<T>): Promise<LLMCompletionResponse<T>> {
     const startTime = performance.now();
-    const temp = request.temperature ?? this.config.temperature;
-    const seed = request.seed ?? this.config.seed;
-    const schemaName = request.schemaName ?? 'output_schema';
-    const jsonSchema = zodToJsonSchema(request.schema);
+    const built = this.build(request);
 
-    // Profile ID is included in fingerprint so 4B vs 1.7B records are disambiguated
+    // Profile ID is included so 4B vs 1.7B records are disambiguated. The provider is added only when it is not the
+    // default, so recordings made against llama-server keep their fingerprints.
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify({
           profileId: this.profileId,
           modelHash: this.config.modelHash,
-          messages: request.messages,
-          temp,
-          seed,
-          schemaName,
-          jsonSchema,
+          ...(this.provider.kind !== 'llamacpp' ? { provider: this.provider.kind, model: this.provider.model ?? null } : {}),
+          messages: built.messages,
+          temp: built.temp,
+          seed: built.seed,
+          schemaName: built.schemaName,
+          jsonSchema: built.jsonSchema,
         }),
       )
       .digest('hex');
@@ -194,39 +298,30 @@ export class HardenedLLMClient {
       };
     }
 
-    const url = `http://${this.config.host}:${this.config.port}/v1/chat/completions`;
-    const body = {
-      messages: request.messages,
-      temperature: temp,
-      seed,
-      response_format: {
-        type: 'json_schema',
-        json_schema: {
-          name: schemaName,
-          strict: true,
-          schema: jsonSchema,
-        },
-      },
-    };
+    if (this.strict) {
+      const approved = await this.approveEgress!(this.toPreview(built, request.channel));
+      if (approved !== true) throw new EgressDeclinedError();
+    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
     let rawText: string;
     try {
-      const resp = await fetch(url, {
+      const resp = await fetch(this.provider.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${this.config.apiKey}`,
+          ...(this.provider.apiKey ? { Authorization: `Bearer ${this.provider.apiKey}` } : {}),
         },
-        body: JSON.stringify(body),
+        // The body the user approved, unchanged.
+        body: built.body,
         signal: controller.signal,
       });
 
       if (!resp.ok) {
         const errText = await resp.text().catch(() => '');
-        throw new Error(`llama-server responded with HTTP ${resp.status}: ${errText}`);
+        throw new Error(`${this.provider.kind} responded with HTTP ${resp.status}: ${errText.slice(0, 200)}`);
       }
 
       const respJson: any = await resp.json();
@@ -239,7 +334,7 @@ export class HardenedLLMClient {
     try {
       parsedJson = JSON.parse(rawText);
     } catch {
-      throw new Error(`llama-server output is not valid JSON: ${rawText}`);
+      throw new Error(`${this.provider.kind} output is not valid JSON: ${rawText.slice(0, 200)}`);
     }
 
     const data = request.schema.parse(parsedJson);
