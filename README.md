@@ -73,6 +73,43 @@ first GGUF runs (AI1).
   generator, harness). Decisions and their evidence: [`docs/DECISIONS.md`](docs/DECISIONS.md); invariants:
   [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
+## Who sees what (privacy)
+
+This table lists every party the system sends data to, what it receives, and what it never receives. It was written
+from the code; the "Enforced by" column names where. It has not yet been checked against captured traffic from a test
+run. The rows assume the default privacy settings (see [`docs/user-settings.md`](docs/user-settings.md)): local model
+only, direct broadcast, transcripts off. The next table shows what each setting changes.
+
+| Party | Sees | Never sees | Enforced by |
+|---|---|---|---|
+| **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request text, with addresses, ENS names, amounts, hashes and contacts replaced by handles (`$addr1`, `$amt1`, ...). For each handle it gets only the kind, plus the unit for amounts and the display label for contacts. | Keys, seed phrases (the request is blocked before the model runs), addresses, amounts, balances | `@acl/sanitizer` (secrets → handles), `plannerView()` in `@acl/interfaces`, `wallet-access-layer/src/provider.ts` (local providers must be on a loopback host), `localOnly` in `llm.ts` (refuses a provider that leaves the machine) |
+| **Reader model** (same local runtime) | Text of a document the user supplied, after normalisation, with candidate values marked as untrusted | Keys, the user's address book, anything outside that document | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
+| **Explainer model** (same local runtime) | The simulated outcome, with every untrusted string replaced by `<STR_n>` | Raw untrusted strings, keys | `explainer.ts` (G10 check; on failure only the code-rendered facts panel is shown) |
+| **Document parser** (sandboxed child process) | The uploaded PDF / HTML / text | The network: sockets, `fetch`, child processes and `eval` are refused inside the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
+| **RPC node** (Anvil locally; `SEPOLIA_RPC_URL`, default `rpc.sepolia.org`) | The user's IP, the addresses and contracts read, simulation calls, the signed transaction | Request text, contact names, the reason for the payment, keys | All RPC goes through the 127.0.0.1 egress listener: Host and Origin checks, a method allowlist, and a scan that refuses bodies containing listed secrets (`@acl/egress`) |
+| **Wallet** (MetaMask) | The transaction to sign, and its own confirmation screen | The request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only) |
+| **Session-key signer** (BC2's separate process) | The payload, the approval digest and the policy snapshot | Request text. The access layer never sees the session key. | `signer/src/session-key.ts`, `signerWorker.ts` (re-checks digest and delegation scope, never logs its arguments) |
+| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and R10 blocks calldata with a note or personal data | `@acl/builder`, policy R10 |
+| **Audit log** (local SQLCipher file) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw request text (fields such as `text`, `prompt` and `transcript` are replaced by `[REDACTED:raw_text]`), registered secrets | `orchestrator/src/audit.ts` (`redactDeep`), `audit-store.ts` (SQLCipher encryption, `textHash`) |
+
+**What each privacy setting changes:**
+
+| Setting | Default | Other option | Who sees more (or less) |
+|---|---|---|---|
+| Model | `LOCAL_ONLY`: any provider that sends prompts off the machine is refused | `REMOTE_WITH_PREVIEW` | The remote provider sees the user's own words. Addresses, long hex values, ENS names, emails, URLs, numbers of two or more digits and contact labels are replaced by aliases (`<ADDR_1>`, `<NAME_1>`, ...); a request containing a secret is blocked. The user approves the exact request body before each call. See [`docs/model-providers.md`](docs/model-providers.md). |
+| Broadcast | `DIRECT` | `TOR`, through a local SOCKS proxy | The RPC node would no longer see the user's IP. Tor without a proxy fails closed. **The SOCKS transport is not wired in yet**, so this setting does not change traffic today. |
+| Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed. |
+
+**Gaps, in the order they matter:**
+
+- The RPC node sees the user's IP and every address that is read. The `TOR` setting exists, but no Tor transport is
+  wired in yet.
+- Helios (light-client verification of RPC answers) is referenced in config and the egress design, but it is not yet
+  running, so RPC answers are trusted as returned.
+- The broadcast `egress` audit event is still written as a stub.
+- With a remote model, the provider still sees the user's own wording (the reason for a payment, names not in the
+  address book), the user's IP and the timing of each request.
+
 ## Packages
 
 | Package | Component (v2.1) | Owner | Status |
