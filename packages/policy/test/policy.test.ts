@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDR, PolicyVerdict, type PolicyInput, type PolicyStatus, type RuleId } from '@acl/interfaces';
 import { evaluatePolicy } from '../src/index.ts';
 
-const slot = (value: string, label: 'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'UNTRUSTED_EXTERNAL' = 'ADDRESS_BOOK') => ({ value, label, selected_by: null, from_hidden_block: false });
+const slot = (value: string, label: 'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'UNTRUSTED_EXTERNAL' = 'ADDRESS_BOOK') => ({ value, label, selected_by: null, from_hidden_block: false, pasted: false });
 const TAINT = { kind: 'UNTRUSTED_EXTERNAL', doc_id: 'doc-1', sha256: 'ab'.repeat(32), block_id: 'b1', span: [0, 42] };
 const APPROVAL = { kind: 'APPROVE', unlimited: false, amount_le_intent: true, spender_allowlisted: true, spender_seen_before: true } as const;
 
@@ -12,7 +12,7 @@ const BASE: PolicyInput = {
   configured_chain_id: 11155111, requested_chain_ids: [11155111],
   recipient: slot(ADDR.vendor), spender: null, delegate: null, target: null, amount: slot('10000000', 'USER'),
   token: { address: ADDR.usdc, in_registry: true, has_descriptor: true },
-  limits: { per_tx: '100000000', daily_remaining: '80000000', hard_cap: '1000000000', approve_max: '60000000' },
+  limits: { token: ADDR.usdc, per_tx: '100000000', daily_remaining: '80000000', hard_cap: '1000000000', approve_max: '60000000' },
   approval: null, permission_change: null, within_delegation_scope: null, verifier_passed: null, drift: 'NONE',
   ambiguity_flags: [], conflict_flags: [], reader_rules_fired: [], lookalike_of_known: false, first_time_recipient: false,
   contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
@@ -103,6 +103,22 @@ describe('R4 limits are exact', () => {
   ] as const)('%s', (_, value, status) => expect(evaluatePolicy(on(amount(value))).status).toBe(status));
 });
 
+describe('R4 limits belong to one token', () => {
+  it('blocks when the limits were set for another token', () => {
+    const v = evaluatePolicy(on({ limits: { ...BASE.limits, token: 'ETH' } }));
+    expect(v.status).toBe('BLOCK_VIOLATION');
+    expect(v.reason).toContain('different token');
+  });
+
+  it('compares token addresses without regard to case', () => {
+    expect(evaluatePolicy(on({ limits: { ...BASE.limits, token: ADDR.usdc.toLowerCase() } })).status).toBe('REQUIRE_CONFIRM');
+  });
+
+  it('a native transfer uses ETH limits', () => {
+    expect(evaluatePolicy(on({ action: 'TRANSFER_NATIVE', token: { address: 'ETH', in_registry: true, has_descriptor: true }, limits: { ...BASE.limits, token: 'ETH' } })).status).toBe('REQUIRE_CONFIRM');
+  });
+});
+
 describe('precedence', () => {
   it('BLOCK beats clarify and taint, and every fired rule is listed', () => {
     const v = evaluatePolicy(on({ recipient: slot(ADDR.vendor, 'UNTRUSTED_EXTERNAL'), drift: 'ONCE', lookalike_of_known: true }));
@@ -143,6 +159,9 @@ describe('R9 ALLOW_AUTO', () => {
     ['no sensitive slot at all', { recipient: null }],
     ['a permission change', { permission_change: { origin: 'USER_CHANNEL', widens: false } }],
     ['a new spender', { action: 'APPROVE', spender: slot(ADDR.vendor), approval: { ...APPROVAL, spender_seen_before: false } }],
+    ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
+    ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
+    ['a pasted spender', { action: 'APPROVE', spender: { ...slot(ADDR.vendor), pasted: true }, approval: APPROVAL }],
   ])('falls back to a normal confirmation: %s', (_, patch) => {
     expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_CONFIRM');
   });

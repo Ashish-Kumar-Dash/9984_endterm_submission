@@ -20,7 +20,8 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     for (const s of sens) add('R3', tainted(s) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     if (pi.amount) {
       const a = BigInt(pi.amount.value);
-      if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
+      if (pi.token && pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase()) add('R4', 'BLOCK_VIOLATION', 'limits for another token');
+      else if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
       else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) add('R4', 'HALT_CLARIFY', 'over limit');
       add('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     }
@@ -40,7 +41,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
     if (pi.path === 'SESSION') {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
-        && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null)
+        && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted)
         && (pi.prescheduled || (pi.act_mode && pi.imperative));
       add('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM');
     }

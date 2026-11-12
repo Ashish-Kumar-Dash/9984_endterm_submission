@@ -233,6 +233,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@acl/settings':
+        specifier: workspace:*
+        version: link:../settings
       fast-check:
         specifier: 4.10.2
         version: 4.10.2
@@ -289,6 +292,28 @@ importers:
       viem:
         specifier: ^2.57.16
         version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+
+  packages/settings:
+    dependencies:
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+      '@acl/resolver-bridge':
+        specifier: workspace:*
+        version: link:../resolver-bridge
+      viem:
+        specifier: 2.57.16
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@acl/policy':
+        specifier: workspace:*
+        version: link:../policy
 
   packages/signer:
     dependencies:
