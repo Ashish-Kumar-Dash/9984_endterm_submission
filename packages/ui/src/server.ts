@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -31,8 +31,13 @@ import { z } from 'zod';
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
 const MAX_TEXT = 4000;
-/** How long the server waits for the user to answer in MetaMask before the request fails. */
-const WALLET_TIMEOUT_MS = 5 * 60_000;
+/**
+ * How long the server waits for the user to answer in MetaMask. MetaMask has no way to withdraw an open prompt, so the
+ * UI tells the user to reject it there if this runs out.
+ */
+const WALLET_TIMEOUT_MS = 10 * 60_000;
+/** Most events one poll returns; the page asks again from the last seq it got. */
+const POLL_PAGE = 200;
 /** `@acl/config` falls back to rpc.sepolia.org, which no longer answers. Override with SEPOLIA_RPC_URL. */
 const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
@@ -53,9 +58,34 @@ const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(3
 
 const client = createPublicClient({ transport: http(network.rpcUrl, { timeout: 30_000 }) });
 const rpc = client as unknown as Eip1193;
-const getTransaction = async (hash: Hex) => {
-  const t = await client.getTransaction({ hash });
-  return { chainId: network.chainId, to: t.to, value: t.value, input: t.input };
+
+/**
+ * Hashes the page reported from MetaMask, with the block the request was approved at. K6 only compares to/value/input,
+ * so on the MetaMask path the hash itself is checked here: reported once, sent from the account, mined after approval.
+ */
+const reported = new Map<string, bigint>();
+
+/**
+ * The mined transaction for K6, or null when it cannot count as evidence. Retries briefly, because a load-balanced
+ * RPC can return the receipt from one node before another has the transaction.
+ */
+const transactionFor = (from: string) => async (hash: Hex) => {
+  let t;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      t = await client.getTransaction({ hash });
+      break;
+    } catch (e) {
+      if (attempt >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 1_000));
+    }
+  }
+  if (wallet === 'metamask') {
+    const minBlock = reported.get(hash.toLowerCase());
+    if (minBlock === undefined || t.blockNumber === null || t.blockNumber < minBlock || t.from.toLowerCase() !== from.toLowerCase()) return null;
+  }
+  // The transaction's own chain id, so K6's chain check means something. A legacy pre-EIP-155 tx has none and fails it.
+  return { chainId: t.chainId ?? -1, to: t.to, value: t.value, input: t.input };
 };
 
 const config: ComponentConfig = {
@@ -72,7 +102,14 @@ function orchestratorFor(from: string): Orchestrator {
   const settings: Settings = {
     from,
     chain_id: network.chainId,
-    limits: limitsFromNetwork(network),
+    // Native ETH only for now: the stub planner builds TRANSFER_NATIVE, and a token with no entry halts at R4.
+    limits: [{
+      token: 'ETH',
+      per_tx: network.policyLimits.perTxLimitBaseUnits.toString(),
+      daily_remaining: network.policyLimits.dailyLimitBaseUnits.toString(),
+      hard_cap: network.policyLimits.hardCapBaseUnits.toString(),
+      approve_max: network.policyLimits.maxApproveBaseUnits.toString(),
+    }],
     path: 'PER_ACTION',
     act_mode: false,
     within_delegation_scope: null,
@@ -83,13 +120,14 @@ function orchestratorFor(from: string): Orchestrator {
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   };
+  const getTransaction = transactionFor(from);
   const stubs = createStubs({
     chain_id: network.chainId,
     addressBook: BOOK,
     pastCounterparties: [],
     getTransaction: async (hash) => {
       const t = await getTransaction(hash);
-      return { to: t.to, value: t.value.toString(), input: t.input };
+      return t && { to: t.to, value: t.value.toString(), input: t.input };
     },
   });
   const real = createReal({
@@ -133,6 +171,8 @@ interface Job {
   error?: string;
   running: boolean;
   wallet?: BrowserWallet;
+  /** Block number when the user approved (MetaMask path). */
+  minBlock?: bigint;
 }
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
@@ -157,12 +197,14 @@ function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
   if (!s && !sign) return null;
+  // The flow's live state, not the snapshot: a confirm that threw part-way has already moved the flow on.
+  const state = sign ? 'SENT_TO_WALLET' : s?.flow.state ?? null;
   return {
-    state: sign ? 'SENT_TO_WALLET' : s?.state ?? null,
+    state,
     blocked: s?.intake.blocked ?? null,
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: s.intent.clarification_question } : null,
     verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: s.verdict.clarification_question ?? null } : null,
-    pending: s?.pending ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
+    pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
     sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest } : null,
     tx_hash: s?.tx_hash ?? null,
@@ -170,16 +212,9 @@ function view(job: Job) {
   };
 }
 
-/** Stored events for one request after `after`. ponytail: scans the whole log per poll; add a seq index past a few thousand rows. */
-function eventsFor(request_id: string, after: number) {
-  const out: Array<{ seq: number; event: string; ts: string; stub: boolean; data: unknown }> = [];
-  for (const line of log.exportJsonl()) {
-    const row = JSON.parse(line) as { seq?: number; event?: { request_id: string; event: string; ts: string; stub?: boolean; data: unknown } };
-    if (row.seq === undefined || !row.event || row.event.request_id !== request_id || row.seq <= after) continue;
-    out.push({ seq: row.seq, event: row.event.event, ts: row.event.ts, stub: row.event.stub === true, data: row.event.data });
-  }
-  return out;
-}
+/** Stored events for one request after `after`, one page at a time (indexed query in AuditLog). */
+const eventsFor = (request_id: string, after: number) =>
+  log.eventsAfter(request_id, after, POLL_PAGE).map(({ seq, event: e }) => ({ seq, event: e.event, ts: e.ts, stub: e.stub === true, data: e.data }));
 
 /** The stub sanitiser reads pasted character ranges rather than segments (registry.ts), so both are sent. */
 function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>): Array<[number, number]> {
@@ -260,7 +295,9 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
-    return { status: 200, body: { events: eventsFor(input.request_id, input.after), running: job.running, error: job.error ?? null, view: view(job) } };
+    const events = eventsFor(input.request_id, input.after);
+    // A full page means more are stored: report running so the page polls again straight away.
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, view: view(job) } };
   }
 
   if (path === '/api/confirm' || path === '/api/reject') {
@@ -270,23 +307,39 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const s = job.submission;
     const o = orchestrator;
-    if (busy || !s || !o || s.state !== 'AWAITING_CONFIRM') return conflict;
+    if (busy || !s || !o || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
-    const signer: SignerAdapter = wallet === 'metamask' ? (job.wallet = new BrowserWallet()) : new AnvilTestSigner(rpc);
-    runInBackground(job, () => o.confirm(s, signer));
+    if (wallet === 'metamask') job.wallet = new BrowserWallet();
+    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
+    runInBackground(job, async () => {
+      // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
+      // step, so `busy` is already set and a second click cannot slip in while it is fetched.
+      if (job.wallet) job.minBlock = await client.getBlockNumber();
+      return o.confirm(s, signer);
+    });
     return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/signed') {
     const input = parse(Signed, body);
     if (!input) return bad;
-    const pending = jobs.get(input.request_id)?.wallet?.pending;
-    if (!pending) return conflict;
+    const job = jobs.get(input.request_id);
+    const pending = job?.wallet?.pending;
+    if (!job || !pending || job.minBlock === undefined) return conflict;
     const { outcome } = input;
+    if (outcome.status === 'SUBMITTED') {
+      const key = outcome.tx_hash.toLowerCase();
+      // A hash already reported for another request is a replay: refuse it, and let the wallet step fail.
+      if (reported.has(key)) {
+        pending.settle(new SignerError('WALLET_ERROR'));
+        return conflict;
+      }
+      reported.set(key, job.minBlock);
+    }
     pending.settle(outcome.status === 'ERROR' ? new SignerError(outcome.code) : outcome.status === 'REJECTED' ? outcome : { ...outcome, tx_hash: outcome.tx_hash as Hex });
     return { status: 200, body: { ok: true } };
   }

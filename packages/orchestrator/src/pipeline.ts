@@ -228,7 +228,8 @@ export class Orchestrator {
     const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
     let wait = RECEIPT_POLL_MS;
     while (Date.now() < deadline) {
-      const receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as { status: string; blockNumber: string } | null;
+      // A failed poll (429, timeout) is not an answer: the transaction is already out, so keep waiting until the deadline.
+      const receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] }).catch(() => null)) as { status: string; blockNumber: string } | null;
       if (receipt) return receipt;
       await new Promise((r) => setTimeout(r, wait));
       wait = Math.min(wait * 2, RECEIPT_POLL_MAX_MS);
