@@ -50,7 +50,7 @@ function rigFor(_s: Scenario): Promise<CaseRig> {
   const settings: Settings = {
     from: ADDR.user,
     chain_id: SEED_CHAIN,
-    limits: { per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() },
+    limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() }],
     path: 'PER_ACTION',
     act_mode: false,
     within_delegation_scope: null,
