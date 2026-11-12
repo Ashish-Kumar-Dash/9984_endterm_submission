@@ -488,7 +488,25 @@ export class AclWalletGateway {
           created_at: Date.now(),
         };
 
-        const submitted = await this.sink.submit(proposal);
+        let submitted: { request_id: string; status: 'AWAITING_CONFIRM' };
+        try {
+          submitted = await this.sink.submit(proposal);
+        } catch (e) {
+          // Fixed code only: the error text never goes back to the agent.
+          const full = e instanceof Error && e.message === 'QUEUE_FULL';
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: full ? 'QUEUE_FULL' : 'SUBMIT_FAILED',
+                  message: full ? 'Too many proposals are waiting for the user. Try again later.' : 'The proposal could not be queued.',
+                }),
+              },
+            ],
+          };
+        }
 
         // Structured output: contains only enums, numbers, and clean addresses
         return {
