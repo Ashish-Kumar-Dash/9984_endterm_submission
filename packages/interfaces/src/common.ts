@@ -7,6 +7,7 @@ export const Label = z.enum([
   'ADDRESS_BOOK_FROM_EXTERNAL',
   'CHAIN_VERIFIED',
   'UNTRUSTED_EXTERNAL',
+  'AGENT_PROPOSED',
 ]);
 export type Label = z.infer<typeof Label>;
 
