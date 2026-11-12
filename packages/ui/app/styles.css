@@ -1,0 +1,106 @@
+@import 'tailwindcss';
+/* Fonts are bundled, never fetched from a CDN: a wallet UI must not tell a third party when it is open. */
+@import '@fontsource/ibm-plex-sans/400.css';
+@import '@fontsource/ibm-plex-sans/500.css';
+@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource/ibm-plex-mono/400.css';
+@import '@fontsource/ibm-plex-mono/500.css';
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+:root {
+  --bg: #f4f5f2;
+  --panel: #ffffff;
+  --raised: #eceeea;
+  --line: #dadfd8;
+  --ink: #141816;
+  --ink-2: #4e5751;
+  --ink-3: #636c66;
+  --accent: #c8f135;
+  --on-accent: #141816;
+  --accent-ink: #4a6400;
+  --ok: #1d7f55;
+  --warn: #9a6008;
+  --bad: #c3303a;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #0e1110;
+    --panel: #141816;
+    --raised: #1c211e;
+    --line: #29302c;
+    --ink: #e6eae7;
+    --ink-2: #a3aca7;
+    --ink-3: #848e88;
+    --accent: #c8f135;
+    --on-accent: #0e1110;
+    --accent-ink: #c8f135;
+    --ok: #45c08b;
+    --warn: #e6a23c;
+    --bad: #f0707a;
+    color-scheme: dark;
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg: #0e1110;
+  --panel: #141816;
+  --raised: #1c211e;
+  --line: #29302c;
+  --ink: #e6eae7;
+  --ink-2: #a3aca7;
+  --ink-3: #848e88;
+  --accent: #c8f135;
+  --on-accent: #0e1110;
+  --accent-ink: #c8f135;
+  --ok: #45c08b;
+  --warn: #e6a23c;
+  --bad: #f0707a;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-on-accent: var(--on-accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+}

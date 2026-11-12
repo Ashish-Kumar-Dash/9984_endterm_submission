@@ -1,0 +1,99 @@
+/** Client for the local API in src/server.ts. Every call is a POST with the launch token (local-surface.ts). */
+
+export interface Session {
+  network: string;
+  chain_id: number;
+  explorer_url: string | null;
+  /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
+  wallet: 'metamask' | 'anvil-test';
+  /** The sending account. Null until MetaMask is connected. */
+  from: string | null;
+  components: Record<string, 'stub' | 'real'>;
+}
+
+export interface TraceEvent {
+  seq: number;
+  event: string;
+  ts: string;
+  stub: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface RenderField {
+  key: string;
+  canonical: string;
+  display: string;
+  source: { kind: string; contact_label?: string };
+  untrusted: boolean;
+}
+
+export interface SignRequest {
+  payload: { kind: 'TX' | 'BATCH' | 'TYPED_DATA'; chain_id: number; from: string; calls: Array<{ to: string; value: string; data: string }> };
+  approval_digest: string;
+}
+
+export interface View {
+  state: string;
+  blocked: { kind: string; count: number } | null;
+  intent: { mode: string; action: string; clarification_question: string | null } | null;
+  verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null } | null;
+  pending: {
+    render_model: { fields: RenderField[]; warnings: string[]; assertions_plain: string[]; public_disclosure: string[]; confirmation: 'NORMAL' | 'TAINT_EXPLICIT' };
+    digest: string;
+  } | null;
+  /** Set while the server waits for MetaMask: exactly the payload to send. */
+  sign_request: SignRequest | null;
+  tx_hash: string | null;
+  post_verified: boolean | null;
+}
+
+export type WalletOutcome = { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string } | { status: 'REJECTED' } | { status: 'ERROR'; code: string };
+
+export interface Poll {
+  events: TraceEvent[];
+  running: boolean;
+  error: string | null;
+  view: View | null;
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(status === 403 ? 'forbidden' : status === 409 ? 'busy' : `http ${status}`);
+  }
+}
+
+const TOKEN_KEY = 'acl.token';
+
+/** The server prints the UI link with the token in the fragment, which the browser never sends anywhere. */
+export function takeToken(): string | null {
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('token');
+  if (fromHash) {
+    try { sessionStorage.setItem(TOKEN_KEY, fromHash); } catch { /* private mode: the token lives for this page only */ }
+    history.replaceState(null, '', location.pathname + location.search);
+    return fromHash;
+  }
+  try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
+}
+
+export function api(token: string) {
+  const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
+    const res = await fetch(`/api/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ef-token': token },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) throw new ApiError(res.status);
+    return (await res.json()) as T;
+  };
+  return {
+    session: () => post<Session>('session'),
+    connect: (address: string) => post<{ from: string }>('connect', { address }),
+    signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
+    submit: (segments: Array<{ text: string; pasted: boolean }>) => post<{ request_id: string }>('submit', { segments }),
+    poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
+    confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
+    reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+  };
+}
+export type Api = ReturnType<typeof api>;
