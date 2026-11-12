@@ -6,11 +6,15 @@ import type { TypedData } from '@acl/interfaces';
 // ──────────────────────────────────────────────────────────
 // ERC-7710 Delegation ABI
 // ──────────────────────────────────────────────────────────
+// abitype cannot parse an inline `tuple(...)` inside a struct body or nested in a function parameter: structs are
+// referenced by the name declared above them. Same ABI encoding, parseable source. Without this, importing
+// `@acl/builder` throws at module load (InvalidParameterError) — which nothing noticed while every caller reached
+// `builder.ts` by direct file path and never loaded this module.
 export const DELEGATION_MANAGER_ABI = parseAbi([
   'struct Caveat { address enforcer; bytes terms; }',
-  'struct Delegation { address delegate; address delegator; bytes32 authority; tuple(address enforcer, bytes terms)[] caveats; uint256 salt; bytes signature; }',
+  'struct Delegation { address delegate; address delegator; bytes32 authority; Caveat[] caveats; uint256 salt; bytes signature; }',
   'function redeemDelegations(bytes[] delegations, bytes32[] modes, bytes[] executionCalldata)',
-  'function disableDelegation(tuple(address delegate, address delegator, bytes32 authority, tuple(address enforcer, bytes terms)[] caveats, uint256 salt, bytes signature) delegation)',
+  'function disableDelegation(Delegation delegation)',
 ]);
 
 export interface DelegationParams {

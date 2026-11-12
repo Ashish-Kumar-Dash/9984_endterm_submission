@@ -36,10 +36,17 @@ const r2: Rule = (pi) =>
 
 const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
 
+/** Limits apply to the token they were set for. A limit in another unit cannot bound this amount, so it blocks. */
+const limitsMatchToken = (pi: PolicyInput) => pi.token === null || pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
+
 const r4: Rule = (pi) => {
   if (!pi.amount) return [];
   const a = BigInt(pi.amount.value);
   const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
+  if (!limitsMatchToken(pi)) {
+    out.push(fire('R4', 'BLOCK_VIOLATION', 'The limits are set for a different token.'));
+    return out;
+  }
   if (a > BigInt(pi.limits.hard_cap)) out.push(fire('R4', 'BLOCK_VIOLATION', 'Amount is above the hard cap.'));
   else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) out.push(fire('R4', 'HALT_CLARIFY', 'Amount is over your limit.'));
   return out;
@@ -69,13 +76,13 @@ const r7: Rule = (pi) =>
 
 const r8: Rule = (pi) => (pi.ambiguity_flags.length || pi.conflict_flags.length ? [fire('R8', 'HALT_CLARIFY')] : []);
 
-/** TODO(decision): `pasted` is not in PolicyInput yet (docs/INTERFACE_CHANGES.md); R9 must refuse a pasted address once it is. */
+/** A pasted address is never eligible for ALLOW_AUTO: pasting from history is the main address-poisoning path (v2.1 M3). */
 const r9: Rule = (pi) => {
   if (pi.path !== 'SESSION') return [];
   const slots = sensitive(pi);
   const ok =
     slots.length > 0 &&
-    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null) &&
+    slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null && !slot.pasted) &&
     pi.within_delegation_scope === true &&
     pi.verifier_passed === true &&
     pi.permission_change === null &&
@@ -101,7 +108,10 @@ const r15: Rule = (pi) => (pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION
 
 const r16: Rule = (pi) => (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH') ? [fire('R16', 'BLOCK_VIOLATION', 'The document names a saved contact but asks to pay a different address.')] : []);
 
-const SIGNING_RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r7, r8, r9, r10, r12, r13, r14, r15, r16];
+/** The resolver's message names the real site; this text stays fixed, like every verdict text here. */
+const r17: Rule = (pi) => (pi.lookalike_domain ? [fire('R17', 'BLOCK_VIOLATION', 'A link looks like a known site but is a different one. If you trust it, add it to your trusted sites in settings.')] : []);
+
+const SIGNING_RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r7, r8, r9, r10, r12, r13, r14, r15, r16, r17];
 
 function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
   if (!isSigning(pi)) return [];

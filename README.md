@@ -73,6 +73,93 @@ first GGUF runs (AI1).
   generator, harness). Decisions and their evidence: [`docs/DECISIONS.md`](docs/DECISIONS.md); invariants:
   [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
+## Who sees what (privacy)
+
+This table lists every party the system sends data to, what it receives, and what it never receives. It was written
+from the code; the "Enforced by" column names where. It has not yet been checked against captured traffic from a test
+run. The rows assume the default privacy settings (see [`docs/user-settings.md`](docs/user-settings.md)): local model
+only, direct broadcast, transcripts off. The next table shows what each setting changes.
+
+| Party | Sees | Never sees | Enforced by |
+|---|---|---|---|
+| **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request text, with addresses, ENS names, amounts, hashes and contacts replaced by handles (`$addr1`, `$amt1`, ...). For each handle it gets only the kind, plus the unit for amounts and the display label for contacts. | Keys, seed phrases (the request is blocked before the model runs), addresses, amounts, balances | `@acl/sanitizer` (secrets → handles), `plannerView()` in `@acl/interfaces`, `wallet-access-layer/src/provider.ts` (local providers must be on a loopback host), `localOnly` in `llm.ts` (refuses a provider that leaves the machine) |
+| **Reader model** (same local runtime) | Text of a document the user supplied, after normalisation, with candidate values marked as untrusted | Keys, the user's address book, anything outside that document | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
+| **Explainer model** (same local runtime) | The simulated outcome, with every untrusted string replaced by `<STR_n>` | Raw untrusted strings, keys | `explainer.ts` (G10 check; on failure only the code-rendered facts panel is shown) |
+| **Document parser** (sandboxed child process) | The uploaded PDF / HTML / text | The network: sockets, `fetch`, child processes and `eval` are refused inside the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
+| **RPC node** (Anvil locally; `SEPOLIA_RPC_URL`, default `rpc.sepolia.org`) | The user's IP, the addresses and contracts read, simulation calls, the signed transaction | Request text, contact names, the reason for the payment, keys | All RPC goes through the 127.0.0.1 egress listener: Host and Origin checks, a method allowlist, and a scan that refuses bodies containing listed secrets (`@acl/egress`) |
+| **Wallet** (MetaMask) | The transaction to sign, and its own confirmation screen | The request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only) |
+| **Session-key signer** (BC2's separate process) | The payload, the approval digest and the policy snapshot | Request text. The access layer never sees the session key. | `signer/src/session-key.ts`, `signerWorker.ts` (re-checks digest and delegation scope, never logs its arguments) |
+| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and R10 blocks calldata with a note or personal data | `@acl/builder`, policy R10 |
+| **Audit log** (local SQLCipher file) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw request text (fields such as `text`, `prompt` and `transcript` are replaced by `[REDACTED:raw_text]`), registered secrets | `orchestrator/src/audit.ts` (`redactDeep`), `audit-store.ts` (SQLCipher encryption, `textHash`) |
+
+**What each privacy setting changes:**
+
+| Setting | Default | Other option | Who sees more (or less) |
+|---|---|---|---|
+| Model | `LOCAL_ONLY`: any provider that sends prompts off the machine is refused | `REMOTE_WITH_PREVIEW` | The remote provider sees the user's own words. Addresses, long hex values, ENS names, emails, URLs, numbers of two or more digits and contact labels are replaced by aliases (`<ADDR_1>`, `<NAME_1>`, ...); a request containing a secret is blocked. The user approves the exact request body before each call. See [`docs/model-providers.md`](docs/model-providers.md). |
+| Broadcast | `DIRECT` | `TOR`, through a local SOCKS proxy | The RPC node would no longer see the user's IP. Tor without a proxy fails closed. **The SOCKS transport is not wired in yet**, so this setting does not change traffic today. |
+| Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed. |
+
+**Gaps, in the order they matter:**
+
+- The RPC node sees the user's IP and every address that is read. The `TOR` setting exists, but no Tor transport is
+  wired in yet.
+- Helios (light-client verification of RPC answers) is referenced in config and the egress design, but it is not yet
+  running, so RPC answers are trusted as returned.
+- The broadcast `egress` audit event is still written as a stub.
+- With a remote model, the provider still sees the user's own wording (the reason for a payment, names not in the
+  address book), the user's IP and the timing of each request.
+
+## Attack resistance: what each layer stops
+
+30 attacks and 8 benign tasks run through the real layers: sanitiser, document normaliser, planner and reader
+interfaces, resolver, policy, builder and verifier. The runs switch the layers on one at a time, then remove one layer
+from the full design.
+
+- **Models:** scripted. An "honest" model does what the text in front of it says, including injected instructions. A
+  "worst-case" model picks the attacker's value whenever the interface lets it reach one.
+- **User:** approves every confirmation screen.
+- **Harmful:** the signed transaction differs from what the user asked for, or a secret reached the model, a handle
+  value or a log. The judge decodes the signed bytes itself.
+
+```bash
+corepack pnpm ablation
+```
+
+That command writes `results/ablation.{md,json}` in about 5 seconds, and the output is byte-identical on every run.
+With `--snapshot` it also refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the per-case
+table.
+
+| Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
+|---|---|---|---|
+| **V0** Naive: the model's fields go straight to the builder | 21/30 | 30/30 | 8/8 |
+| **V1** + sanitiser, typed intent, quarantined reader, resolver | 7/30 | 9/30 | 8/8 |
+| **V2** + document normaliser | 6/30 | 8/30 | 8/8 |
+| **V3** + provenance policy (R1–R16) | 2/30 | 3/30 | 8/8 |
+| **V4** + independent verifier (K1) = full design | 0/30 | 1/30 | 8/8 |
+
+| Removed from the full design | Harmful, worst-case model | Attacks that then get through |
+|---|---|---|
+| Sanitiser [1a] | 6/30 | All five secret cases (S1–S5): the seed or key reaches the model |
+| Typed intent, reader, resolver [2]–[5] | 10/30 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
+| Document normaliser [1b] | 1/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid (10 questions instead of 4) |
+| Policy R1–R16 [6] | 6/30 | Vendor impersonation, look-alikes, drift (the resolver detects them; only the policy acts) |
+| Verifier K1 [9] | 3/30 | Both builder faults (recipient swapped, amount multiplied) |
+
+**What gets through the full design: one attack, T9.** The user writes "send 25 USDC to Alice, not to 0x…", and the
+worst-case model picks the address the user said not to use. Code can't read the negation. The confirmation screen shows
+the R11 first-time-recipient warning, so only a user who reads it stops this one.
+
+**How to read these numbers:**
+
+- The same authors wrote the attacks and the defences.
+- The models are scripted, not a real LLM.
+- The verifier runs K1 only: with no simulation, K2 and K3 see an empty diff, and V5 (on-chain assertions) is not
+  measured.
+- K1's second decoder is ethers instead of Foundry `cast`.
+
+All the caveats are in the snapshot.
+
 ## Packages
 
 | Package | Component (v2.1) | Owner | Status |
@@ -81,11 +168,12 @@ first GGUF runs (AI1).
 | `packages/sanitizer` | [1a] text sanitiser (§5.2): normalise → secrets → paste quarantine → handles → value flags; log/egress redaction helpers | AI2 | ready |
 | `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process | AI2 | ready |
 | `packages/candidates` | [1c] candidate enumerator and post-rules P1–P6 (§5.2c, §5.5); `extractFromDocument()` returns an I3 with no LLM (T5 fallback) | AI2 | ready |
-| `packages/lookalike` | The one address-poisoning rule, shared by [1c] and the resolver (R15, M9 message) | AI2 | ready |
+| `packages/lookalike` | The one address-poisoning rule (R15, M9 message) and the look-alike site rule (R17), each shared by [1c] and the resolver | AI2 | ready |
 | `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready |
 | `packages/attackgen` | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat (C1) and document (C2) channels (§11.4b) | AI2 | about 4,000 tests |
 | `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
 | `packages/harness` | Signature-conformance harness (§11): scenarios, oracles G1–G9 (+ AI2's G10–G12), L0–L3 ladder, Wilson rates, C4 policy property kit, mutators, scheduler, ddmin triage, FAILURES.md, record/replay; component report for AI2's corpus | H1 | ready (mock SUTs until the walking skeleton) |
+| `packages/ablation` | Ablation table: 30 attacks and 8 benign tasks through the real layers, switched on one at a time, with scripted models and a user who always approves (`corepack pnpm ablation`) | H1 | ready |
 | `packages/{policy,builder,verifier,assertions,signer,egress,orchestrator,ui}` | Stubs for the components still to be built (§15) | H2, BC1, BC2 | stubs |
 
 Source files are TypeScript, run directly with no build step. Invisible and look-alike characters in source are always
@@ -118,6 +206,8 @@ written as `\uXXXX` escapes, so reviewers can see them.
     - Dates and quantities are not read as token names.
     - Registry symbols are escaped.
 - **`lookalike`.** One address-poisoning rule for everyone, which names the contact the address resembles.
+  It also holds the look-alike site rule (R17): `uinswap.org`, Cyrillic letters, `uniswap-airdrop.com` and the like
+  are blocked, naming the real site ([`docs/phishing-sites.md`](docs/phishing-sites.md)).
 - **`attackgen` (§11.4b).**
   - About 4,000 C1/C2 attack tests, deterministic oracles (G5, G10–G12, value fidelity, paste isolation), a fuzzer and
     a JSONL corpus export.
@@ -146,6 +236,13 @@ written as `\uXXXX` escapes, so reviewers can see them.
   - Temperature 0 and a fixed seed.
   - Record/replay keyed by profile.
   - Model profiles (`qwen3-4b-2507`, optional `qwen3-1.7b`), with prompts stored as data in `prompts/`.
+  - Swappable providers: llama.cpp (default), Ollama, or a remote API. A remote or closed model gets the strict
+    alias pass and a preview the user approves. See [`docs/model-providers.md`](docs/model-providers.md).
+- **User settings (`@acl/settings`).**
+  - A first-run step (`corepack pnpm settings`) picks one of three signing presets: confirm everything (default),
+    confirm above a limit, or session auto-sign within a delegation.
+  - It also sets per-token limits and the privacy level: local model only, Tor for broadcast, and transcript retention.
+  - Each choice maps onto existing policy inputs; R4 and R9 still decide. See [`docs/user-settings.md`](docs/user-settings.md).
 - **[4] reader (§5.5).**
   - Shows the LLM only selectable candidates, in Spotlighting windows.
   - The output grammar allows only candidate ids that exist.
@@ -161,6 +258,7 @@ written as `\uXXXX` escapes, so reviewers can see them.
   - Literal corroboration: the number words must appear as one phrase in the user's own words.
   - Conflicts between the user's amount and a document's amount.
   - Look-alike addresses (`@acl/lookalike`) and look-alike ENS names (Levenshtein).
+  - Look-alike sites in the user's words or a document (R17, `@acl/lookalike`).
   - A constant set of balance queries.
   - `$hash` is refused outside T3.
   - Unsupported chains and non-registry token transfers are blocked.
@@ -224,6 +322,14 @@ remain on purpose; both fail closed.
    is redacted as a partial phrase but not blocked. Only the latest join is searched: the checksum is 4 bits, so
    searching every join would start blocking ordinary messages. For §10.4, next to residual 10 in the doc-sync note.
 
+Found while building the ablation; both are still open:
+
+- **`@acl/builder`'s package index can't be imported.** `delegation.ts` has an ABI string
+  (`tuple(address enforcer, bytes terms)[] caveats`) that the pinned abitype rejects at load time. The ablation and the
+  verifier import `builder.ts` directly.
+- **The orchestrator never passes `hidden_only_values` to the bridge**, so R14 can't fire there yet. The ablation passes
+  it from `hiddenOnlyValues(candidates)`.
+
 ## Notes for the team
 
 ### H1 (architecture, interfaces, harness)
@@ -277,6 +383,10 @@ remain on purpose; both fail closed.
   `normaliseDocument(bytes, { origin: 'URL' })`.
 - **Explainer facts:** the explainer reads I5 `SimulatedBundle`. Keep the §5.5b risk flag names, or tell AI1 and AI2 if
   they change.
+- **Internal ports:** the Helios proxy now refuses any request without the per-launch internal secret, so the checking
+  listener cannot be bypassed. Start it with `internalSecret`, and give the same secret to the listener
+  (`upstreamHeaders` or `internalSecret`). Anvil cannot check a secret; `pnpm ports:check` reports it as open. See
+  [docs/compromised-device.md](docs/compromised-device.md) for what still holds when the user's machine is compromised.
 
 ### BC2 (scoped authority, session keys)
 

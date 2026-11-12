@@ -11,6 +11,7 @@ import {
   checkK2StateDiff,
   checkK3EventInvariants,
   checkK4AssertionPresent,
+  type SecondDecoder,
 } from './verifier.ts';
 import { computeRiskFlags, decodeActionFields } from './riskFlags.ts';
 
@@ -45,6 +46,10 @@ export interface SimulateAndVerifyInput {
   }>;
   simulatedEvents?: Array<{ address: Address; name: string; args: Record<string, string> }>;
   publicDisclosure?: string[];
+  /** Strings in the decoded fields that came from untrusted data (token names, EIP-712 strings); see I5. */
+  untrustedStrings?: string[];
+  /** K1's second calldata decoder. Defaults to Foundry `cast`; `decodeWithEthers` runs in-process. */
+  secondDecoder?: SecondDecoder;
 }
 
 /**
@@ -81,7 +86,8 @@ export async function simulateAndVerify(
       input.action,
       input.token,
       input.target,
-      input.amount
+      input.amount,
+      input.secondDecoder,
     );
     k1Pass = k1.k1Pass;
     castDecodeMatch = k1.castDecodeMatch;
@@ -168,11 +174,23 @@ export async function simulateAndVerify(
     checks.K5 === 'PASS' &&
     (checks.K4 === 'PASS' || (checks.K4 === 'SKIPPED' && k4Skippable));
 
+  /**
+   * I5 `untrusted_strings`: the free text inside `decoded` that came from untrusted data, so [4b] can replace each with
+   * `<STR_n>` before the explainer model sees the bundle. On TX and BATCH every decoded field is a canonical address,
+   * chain id or base-unit amount derived from calldata this code built, so there is nothing to list. On TYPED_DATA the
+   * `action` field is `primaryType`, which the requesting dApp chose, so it is listed.
+   */
+  const untrustedStrings =
+    payload.kind === 'TYPED_DATA' && payload.typed_data.primaryType.length > 0
+      ? [payload.typed_data.primaryType]
+      : [];
+
   const bundleData = {
     version: 'I5.v2' as const,
     request_id: input.requestId,
     payload,
     decoded,
+    untrusted_strings: untrustedStrings,
     state_diff: stateDiff,
     allowance_diff: input.simulatedAllowanceDiff || [],
     events,
@@ -182,6 +200,7 @@ export async function simulateAndVerify(
     cast_decode_match: castDecodeMatch,
     atomic_capability: input.atomicCapability,
     risk_flags: riskFlags,
+    untrusted_strings: input.untrustedStrings ?? [],
     simulation_mode: 'local' as const,
     checks,
     verified,

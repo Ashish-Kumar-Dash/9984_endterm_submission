@@ -1,7 +1,6 @@
 {
   "sanitizer": "stub",
-  "planner": "stub",
-  "resolver": "stub",
+  "understand": "stub",
   "assertions": "stub",
   "builder": "stub",
   "verifier": "stub",

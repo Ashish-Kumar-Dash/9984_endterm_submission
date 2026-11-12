@@ -1,0 +1,25 @@
+{
+  "name": "@acl/ablation",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ablation table: a fixed attack set run through the real defence layers, switched on one at a time, with scripted models and a user who always approves.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@acl/attackgen": "workspace:*",
+    
+    "@acl/candidates": "workspace:*",
+    "@acl/docnorm": "workspace:*",
+    "@acl/harness": "workspace:*",
+    "@acl/interfaces": "workspace:*",
+    "@acl/policy": "workspace:*",
+    "@acl/resolver-bridge": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@acl/verifier": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*",
+    "viem": "2.57.16",
+    "zod": "4.6.7"
+  }
+}
