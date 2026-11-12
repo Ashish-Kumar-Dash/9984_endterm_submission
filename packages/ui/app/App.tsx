@@ -1,0 +1,231 @@
+import { Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
+import { Thread } from './Chat.tsx';
+import { Composer, type Segment } from './Composer.tsx';
+import { Trace } from './Trace.tsx';
+import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
+
+export interface Turn {
+  id: string;
+  segments: Segment[];
+  events: Array<TraceEvent & { batch: number }>;
+  view: View | null;
+  running: boolean;
+  error: string | null;
+}
+
+const POLL_MS = 200;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Theme = 'light' | 'dark';
+function initialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem('acl.theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch { /* storage blocked: follow the OS */ }
+  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+export function App() {
+  const token = useMemo(takeToken, []);
+  const client = useMemo(() => (token ? api(token) : null), [token]);
+  const [session, setSession] = useState<Session | null>(null);
+  const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pane, setPane] = useState<'chat' | 'trace'>('chat');
+  const [theme, setTheme] = useState<Theme>(initialTheme);
+  const following = useRef(new Set<string>());
+  // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
+  const signing = useRef(new Set<string>());
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('acl.theme', theme); } catch { /* not critical */ }
+  }, [theme]);
+
+  useEffect(() => {
+    client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
+  }, [client]);
+
+  const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
+
+  /** Polls one request's audit events after `after` until its background step finishes. */
+  const follow = useCallback(async (id: string, after: number) => {
+    if (!client || following.current.has(id)) return;
+    following.current.add(id);
+    let batch = after;
+    try {
+      for (;;) {
+        const p = await client.poll(id, after);
+        after = p.events.at(-1)?.seq ?? after;
+        const b = batch++;
+        patch(id, (t) => {
+          const seen = new Set(t.events.map((e) => e.seq));
+          const fresh = p.events.filter((e) => !seen.has(e.seq)).map((e) => ({ ...e, batch: b }));
+          // A blocked secret is dropped from the page too, not only hidden.
+          const segments = p.view?.state === 'BLOCKED_SECRET' ? [] : t.segments;
+          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error };
+        });
+        const req = p.view?.sign_request;
+        if (req && !signing.current.has(id)) {
+          signing.current.add(id);
+          void walletSign(id, req).then((o) => client.signed(id, o)).catch(() => undefined);
+        }
+        if (!p.running) break;
+        await sleep(POLL_MS);
+      }
+    } catch {
+      patch(id, (t) => ({ ...t, running: false, error: 'Lost contact with the local server.' }));
+    } finally {
+      following.current.delete(id);
+    }
+  }, [client, patch]);
+
+  const send = useCallback(async (segments: Segment[]) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.submit(segments);
+      setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      setNotice(null);
+      void follow(request_id, 0);
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow]);
+
+  const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
+    if (!client) return;
+    try {
+      await client[action](turn.id);
+    } catch {
+      patch(turn.id, (t) => ({ ...t, error: 'That action did not go through. The request was not changed.' }));
+      return;
+    }
+    patch(turn.id, (t) => ({ ...t, running: true }));
+    void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
+  }, [client, follow, patch]);
+
+  /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
+  const switchAccount = useCallback(async (address: string) => {
+    if (!client) return;
+    try {
+      const { from } = await client.connect(address);
+      setSession((s) => (s ? { ...s, from } : s));
+      setTurns([]);
+      setSelected(null);
+      setNotice(null);
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request before switching accounts.' : 'Could not reach the local server.');
+    }
+  }, [client]);
+
+  const connectWallet = useCallback(async () => {
+    if (!session) return;
+    const r = await walletConnect(session.chain_id);
+    if ('error' in r) setNotice(r.error);
+    else await switchAccount(r.address);
+  }, [session, switchAccount]);
+
+  const isMetaMask = session?.wallet === 'metamask';
+  const chainId = session?.chain_id;
+  const from = session?.from ?? null;
+  useEffect(() => {
+    const p = provider();
+    if (!isMetaMask || !from || !p?.on) return;
+    const onAccounts = (...args: unknown[]) => {
+      const next = (args[0] as string[] | undefined)?.[0];
+      if (!next) setSession((s) => (s ? { ...s, from: null } : s));
+      else if (next.toLowerCase() !== from.toLowerCase()) void switchAccount(next);
+    };
+    const onChain = (...args: unknown[]) => setNotice(Number(args[0]) === chainId ? null : `MetaMask switched networks. Switch it back to chain ${chainId} to sign.`);
+    p.on('accountsChanged', onAccounts);
+    p.on('chainChanged', onChain);
+    return () => {
+      p.removeListener?.('accountsChanged', onAccounts);
+      p.removeListener?.('chainChanged', onChain);
+    };
+  }, [isMetaMask, from, chainId, switchAccount]);
+
+  if (fatal) return <Fatal reason={fatal} />;
+
+  const busy = turns.some((t) => t.running);
+  const current = turns.find((t) => t.id === selected) ?? turns.at(-1) ?? null;
+  const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
+
+  return (
+    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
+      <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
+        <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
+        {session ? (
+          <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
+            <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+            {stubbed.length > 0 && (
+              <span className="truncate rounded-md border border-warn/40 px-2 py-1 text-warn" title={`Stubbed components: ${stubbed.join(', ')}`}>
+                Stubbed<span className="hidden sm:inline">: {stubbed.join(', ')}</span>
+              </span>
+            )}
+          </div>
+        ) : (
+          <span className="h-6 w-40 animate-pulse rounded-md bg-raised" aria-hidden />
+        )}
+        <div className="ml-auto flex items-center gap-1">
+          {session && (session.from ? (
+            <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
+              {session.from.slice(0, 6)}…{session.from.slice(-4)}
+            </span>
+          ) : (
+            <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
+              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
+            </button>
+          ))}
+          <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
+            {(['chat', 'trace'] as const).map((p) => (
+              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
+                {p}
+              </button>
+            ))}
+          </div>
+          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+        </div>
+      </header>
+
+      <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} />
+        <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
+          {notice && <p role="status" className="mb-2 text-sm text-warn">{notice}</p>}
+          <Composer disabled={!session?.from || busy} onSend={send} />
+        </div>
+      </main>
+
+      <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+        <Trace turn={current} />
+      </aside>
+    </div>
+  );
+}
+
+function Fatal({ reason }: { reason: string }) {
+  const text: Record<string, [string, string]> = {
+    no_token: ['Open the link from the server', 'The UI needs the launch token the local server prints when it starts.'],
+    forbidden: ['This link has expired', 'The server was restarted, so it has a new token. Open the new link it printed.'],
+    offline: ['The local server is not running', 'Start it, then open the link it prints.'],
+  };
+  const [title, body] = text[reason] ?? text.offline!;
+  return (
+    <div className="grid min-h-[100dvh] place-items-center bg-bg px-4">
+      <div className="w-full max-w-md rounded-2xl border border-line bg-panel p-6">
+        <h1 className="text-lg font-semibold">{title}</h1>
+        <p className="mt-2 text-sm text-ink-2">{body}</p>
+        <pre className="mt-4 overflow-x-auto rounded-lg bg-raised p-3 font-mono text-xs text-ink">corepack pnpm --filter @acl/ui server:stub</pre>
+      </div>
+    </div>
+  );
+}
