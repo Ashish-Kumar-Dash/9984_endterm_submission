@@ -12,6 +12,7 @@
 import {
   type SanitizedIntake,
   type I1,
+  type I2,
   type NormalisedDoc,
   type DocBlock,
   type Candidate,
@@ -74,6 +75,12 @@ export interface AccessLayerOptions {
   resolverEnv?: ResolverEnvironment;
   readerOptions?: QuarantinedReaderOptions;
   onReaderCalled?: (docId: string, requestedRoles: Role[]) => void;
+  /**
+   * The IntentIR the planner [3] proposed, before the clarification-binding pass can rewrite any slot. The audit log
+   * records the model's own proposal separately from what the resolver settled on, so a reader can tell the two apart
+   * (§5.13, "Inspect"). Called synchronously, so a consumer that needs the pre-binding value must copy it here.
+   */
+  onIntentCompiled?: (intent: I2) => void;
   clarifications?: ClarificationResolution[];
   configuredChain?: string;
   profile?: ModelProfile | string;
@@ -148,6 +155,7 @@ export async function runAccessLayer(
         const readerOpts: QuarantinedReaderOptions = {
           addressBook: options?.resolverEnv?.addressBook,
           userAddresses: options?.resolverEnv?.userAddresses,
+          trustedDomains: options?.resolverEnv?.trustedDomains,
           configuredChain,
           profile,
           ...options?.readerOptions,
@@ -221,6 +229,7 @@ export async function runAccessLayer(
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
   const intent = await compiler.compileIntent(currentIntake, { configuredChain });
+  options?.onIntentCompiled?.(intent);
 
   // 3. Inspect IntentIR slots for doc roles
   const docRolesMap = new Map<string, Set<Role>>();
@@ -260,6 +269,7 @@ export async function runAccessLayer(
       const readerOpts: QuarantinedReaderOptions = {
         addressBook: options?.resolverEnv?.addressBook,
         userAddresses: options?.resolverEnv?.userAddresses,
+        trustedDomains: options?.resolverEnv?.trustedDomains,
         configuredChain,
         profile,
         ...options?.readerOptions,

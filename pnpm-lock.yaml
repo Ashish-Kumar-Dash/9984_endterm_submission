@@ -33,6 +33,45 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/node@24.19.2)(jsdom@31.0.0(@napi-rs/canvas@1.1.0)(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@24.19.2)(esbuild@0.28.2)(tsx@4.23.15))
 
+  packages/ablation:
+    dependencies:
+      '@acl/attackgen':
+        specifier: workspace:*
+        version: link:../attackgen
+      '@acl/candidates':
+        specifier: workspace:*
+        version: link:../candidates
+      '@acl/docnorm':
+        specifier: workspace:*
+        version: link:../docnorm
+      '@acl/harness':
+        specifier: workspace:*
+        version: link:../harness
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+      '@acl/policy':
+        specifier: workspace:*
+        version: link:../policy
+      '@acl/resolver-bridge':
+        specifier: workspace:*
+        version: link:../resolver-bridge
+      '@acl/sanitizer':
+        specifier: workspace:*
+        version: link:../sanitizer
+      '@acl/verifier':
+        specifier: workspace:*
+        version: link:../verifier
+      '@acl/wallet-access-layer':
+        specifier: workspace:*
+        version: link:../wallet-access-layer
+      viem:
+        specifier: 2.57.16
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/assertions:
     dependencies:
       '@acl/interfaces':
@@ -169,6 +208,13 @@ importers:
       zod:
         specifier: 4.6.7
         version: 4.6.7
+    devDependencies:
+      '@acl/orchestrator':
+        specifier: workspace:*
+        version: link:../orchestrator
+      '@acl/signer':
+        specifier: workspace:*
+        version: link:../signer
 
   packages/interfaces:
     dependencies:
@@ -207,6 +253,15 @@ importers:
 
   packages/orchestrator:
     dependencies:
+      '@acl/assertions':
+        specifier: workspace:*
+        version: link:../assertions
+      '@acl/builder':
+        specifier: workspace:*
+        version: link:../builder
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -216,9 +271,18 @@ importers:
       '@acl/resolver-bridge':
         specifier: workspace:*
         version: link:../resolver-bridge
+      '@acl/sanitizer':
+        specifier: workspace:*
+        version: link:../sanitizer
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
+      '@acl/verifier':
+        specifier: workspace:*
+        version: link:../verifier
+      '@acl/wallet-access-layer':
+        specifier: workspace:*
+        version: link:../wallet-access-layer
       '@scure/bip39':
         specifier: 2.4.0
         version: 2.4.0
@@ -232,6 +296,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@acl/settings':
+        specifier: workspace:*
+        version: link:../settings
       fast-check:
         specifier: 4.10.2
         version: 4.10.2
@@ -288,6 +355,28 @@ importers:
       viem:
         specifier: ^2.57.16
         version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+
+  packages/settings:
+    dependencies:
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+      '@acl/resolver-bridge':
+        specifier: workspace:*
+        version: link:../resolver-bridge
+      viem:
+        specifier: 2.57.16
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@acl/policy':
+        specifier: workspace:*
+        version: link:../policy
 
   packages/signer:
     dependencies:

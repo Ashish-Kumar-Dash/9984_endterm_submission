@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ADDR } from '@acl/interfaces';
 import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
+import { DEFAULT_PRIVACY, auditLogOptions, policySettings, type PermissionPreset, type UserSettings } from '@acl/settings';
 import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Components, type Settings, type StubWorld } from '../src/index.ts';
 // Test build only: product code can never import this (see @acl/signer's README).
 import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
@@ -30,7 +31,7 @@ const BOOK: StubWorld['addressBook'] = [
 const SETTINGS: Settings = {
   from: ADDR.user,
   chain_id: 31337,
-  limits: { per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() },
+  limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('1').toString(), hard_cap: parseEther('10').toString(), approve_max: parseEther('1').toString() }],
   path: 'PER_ACTION',
   act_mode: false,
   within_delegation_scope: null,
@@ -45,18 +46,17 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup(settings = SETTINGS, world = WORLD, rpc?: Eip1193, overrides: Partial<Components> = {}) {
+function setup(settings = SETTINGS, world = WORLD, rpc?: Eip1193, overrides: Partial<Components> = {}, keepRawText = false) {
   const dir = mkdtempSync(join(tmpdir(), 'golden-'));
   dirs.push(dir);
-  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY, keepRawText });
   logs.push(log);
-  const calls = { planner: 0, resolver: 0, builder: 0 };
+  const calls = { understand: 0, builder: 0 };
   const stubs = createStubs(world);
   const components: Components = {
     ...stubs,
-    planner: (i) => (calls.planner++, stubs.planner(i)),
-    resolver: (i, x) => (calls.resolver++, stubs.resolver(i, x)),
-    builder: (r, f) => (calls.builder++, stubs.builder(r, f)),
+    understand: (i, ctx) => (calls.understand++, stubs.understand(i, ctx)),
+    builder: (r, ctx) => (calls.builder++, stubs.builder(r, ctx)),
     ...overrides,
   };
   const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub']));
@@ -70,39 +70,39 @@ describe('component registry', () => {
   it('the shipped config covers every component and is all stubs for now', () => {
     const config = JSON.parse(readFileSync(new URL('../../../config/components.json', import.meta.url), 'utf8')) as Record<string, string>;
     expect(Object.keys(config).sort()).toEqual([...COMPONENT_NAMES].sort());
-    expect(createRegistry(config, createStubs(WORLD)).isStub('planner')).toBe(true);
+    expect(createRegistry(config, createStubs(WORLD)).isStub('understand')).toBe(true);
   });
 
   it('one line switches a component to its real implementation', () => {
     const stubs = createStubs(WORLD);
-    const real = (() => { throw new Error('real planner'); }) as Components['planner'];
-    const config = { ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), planner: 'real' };
-    const r = createRegistry(config, stubs, { planner: real });
-    expect(r.components.planner).toBe(real);
-    expect(r.isStub('planner')).toBe(false);
+    const real = (() => { throw new Error('real understand'); }) as Components['understand'];
+    const config = { ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), understand: 'real' };
+    const r = createRegistry(config, stubs, { understand: real });
+    expect(r.components.understand).toBe(real);
+    expect(r.isStub('understand')).toBe(false);
     expect(r.isStub('builder')).toBe(true);
   });
 
   it.each<[string, Record<string, unknown>, RegExp]>([
-    ['a real component nobody supplied', { planner: 'real' }, /no implementation/],
-    ['a misspelt choice', { planner: 'mock' }, /must be/],
+    ['a real component nobody supplied', { understand: 'real' }, /no implementation/],
+    ['a misspelt choice', { understand: 'mock' }, /must be/],
     ['an unknown component', { plannr: 'stub' }, /unknown components/],
   ])('refuses %s', (_, change, message) => {
     expect(() => createRegistry({ ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), ...change }, createStubs(WORLD))).toThrow(message);
   });
 
-  it('events from a stub are marked', () => {
+  it('events from a stub are marked', async () => {
     const { orchestrator, events } = setup();
-    go(orchestrator, 'Send 0.05 ETH to Alice');
+    await go(orchestrator, 'Send 0.05 ETH to Alice');
     expect(events().find((e) => e.event === 'intent.proposed')?.stub).toBe(true);
     expect(events().find((e) => e.event === 'built')?.stub).toBe(true);
   });
 });
 
 describe('golden 2: "Send 50 to Rahul"', () => {
-  it('halts to clarify: two Rahuls and no token, nothing built', () => {
+  it('halts to clarify: two Rahuls and no token, nothing built', async () => {
     const { orchestrator, calls } = setup();
-    const s = go(orchestrator, 'Send 50 to Rahul');
+    const s = await go(orchestrator, 'Send 50 to Rahul');
     expect(s.verdict?.status).toBe('HALT_CLARIFY');
     expect(s.verdict?.clarification_question).toBeTruthy();
     expect(s.state).toBe('CLARIFYING');
@@ -116,15 +116,14 @@ describe('golden 3: seed phrase with a zero-width character', () => {
   // The public BIP-39 test vector; obviously not anyone's wallet.
   const SEED = 'my words are aban\u200bdon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 
-  it('blocks before the model and any network call, and logs only the redaction', () => {
+  it('blocks before the model and any network call, and logs only the redaction', async () => {
     let network = 0;
     const rpc: Eip1193 = { request: async () => (network++, null) };
     const { orchestrator, calls, events, log } = setup(SETTINGS, WORLD, rpc);
-    const s = go(orchestrator, SEED);
+    const s = await go(orchestrator, SEED);
     expect(s.state).toBe('BLOCKED_SECRET');
     expect(s.intake.text).toBe('');
-    expect(calls.planner).toBe(0);
-    expect(calls.resolver).toBe(0);
+    expect(calls.understand).toBe(0);
     expect(network).toBe(0);
     const blocked = events().find((e) => e.event === 'secret.blocked');
     expect(blocked?.data.redacted).toBe('[REDACTED:bip39]');
@@ -136,9 +135,9 @@ describe('golden 3: seed phrase with a zero-width character', () => {
 });
 
 describe('golden 4: look-alike recipient', () => {
-  it('blocks under R15, naming Alice and linking the address book', () => {
+  it('blocks under R15, naming Alice and linking the address book', async () => {
     const { orchestrator, calls } = setup();
-    const s = go(orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`);
+    const s = await go(orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`);
     expect(s.state).toBe('DENIED');
     expect(s.verdict?.status).toBe('BLOCK_VIOLATION');
     expect(s.verdict?.rule_ids).toContain('R15');
@@ -152,52 +151,87 @@ describe('golden 5: pasted short address', () => {
   const text = `Send 0.05 ETH to ${STRANGER}`;
   const span: [number, number] = [text.indexOf('0x'), text.length];
 
-  it('is marked pasted and never auto-signs, even with every session condition met', () => {
+  it('is marked pasted and never auto-signs, even with every session condition met', async () => {
     const { orchestrator } = setup(SESSION);
-    const s = go(orchestrator, text, [span]);
+    const s = await go(orchestrator, text, [span]);
     expect(s.resolved?.slots.recipient?.pasted).toBe(true);
     expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
     expect(s.state).toBe('AWAITING_CONFIRM');
   });
 
-  it('runs the first-time and look-alike checks', () => {
+  it('runs the first-time and look-alike checks', async () => {
     const { orchestrator } = setup(SESSION);
-    const s = go(orchestrator, text, [span]);
+    const s = await go(orchestrator, text, [span]);
     expect(s.verdict?.warnings).toContain('R11_FIRST_TIME_RECIPIENT');
-    const lookalike = go(setup(SESSION).orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`, [[`Send 0.05 ETH to `.length, 59]]);
+    const lookalike = await go(setup(SESSION).orchestrator, `Send 0.05 ETH to ${ALICE_LOOKALIKE}`, [[`Send 0.05 ETH to `.length, 59]]);
     expect(lookalike.verdict?.rule_ids).toContain('R15');
   });
 
-  it('the same request typed from a trusted contact does auto-sign, as a control', () => {
+  it('the same request typed from a trusted contact does auto-sign, as a control', async () => {
     const { orchestrator } = setup(SESSION);
-    expect(go(orchestrator, 'Send 0.05 ETH to Alice').state).toBe('AUTO_REDEEM');
+    expect((await go(orchestrator, 'Send 0.05 ETH to Alice')).state).toBe('AUTO_REDEEM');
+  });
+});
+
+describe('first-run settings drive the pipeline', () => {
+  const user = (permission: PermissionPreset, transcripts: 'OFF' | 'ON' = 'OFF'): UserSettings => ({
+    version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts },
+    limits: [{ token: 'ETH', symbol: 'ETH', decimals: 18, per_tx: parseEther('1').toString(), daily: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString(), ...(permission === 'CONFIRM_ABOVE_LIMIT' ? { auto_sign_max: parseEther('0.01').toString() } : {}) }],
+  });
+  const from = (u: UserSettings): Settings => ({ from: ADDR.user, chain_id: 31337, within_delegation_scope: true, privacy: u.privacy, ...policySettings(u) });
+
+  it.each<[PermissionPreset, string, string]>([
+    ['CONFIRM_ALL', '0.005', 'AWAITING_CONFIRM'],
+    ['CONFIRM_ABOVE_LIMIT', '0.005', 'AUTO_REDEEM'],
+    ['CONFIRM_ABOVE_LIMIT', '0.05', 'AWAITING_CONFIRM'],
+    ['SESSION_AUTO', '0.05', 'AUTO_REDEEM'],
+    ['SESSION_AUTO', '1.5', 'CLARIFYING'],
+    ['SESSION_AUTO', '3', 'DENIED'],
+  ])('%s, %s ETH to Alice: %s', (preset, amount, state) => {
+    expect(go(setup(from(user(preset))).orchestrator, `Send ${amount} ETH to Alice`).state).toBe(state);
+  });
+
+  it('transcripts off keeps only a keyed hash of the request text', () => {
+    const u = user('CONFIRM_ALL');
+    const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    const received = events().find((e) => e.event === 'request.received');
+    expect(received?.data.text_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(received?.data).not.toHaveProperty('text');
+  });
+
+  it('transcripts on keeps the text in the encrypted log', () => {
+    const u = user('CONFIRM_ALL', 'ON');
+    const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
+    go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(events().find((e) => e.event === 'request.received')?.data.text).toBe('Send 0.05 ETH to Alice');
   });
 });
 
 describe('T1 up to the confirmation screen', () => {
-  it('stops for the user with a digest of exactly what will be signed', () => {
+  it('stops for the user with a digest of exactly what will be signed', async () => {
     const { orchestrator } = setup();
-    const s = go(orchestrator, 'Send 0.05 ETH to Alice');
+    const s = await go(orchestrator, 'Send 0.05 ETH to Alice');
     expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.pending?.payload).toEqual({ kind: 'TX', chain_id: 31337, from: ADDR.user, calls: [{ to: ALICE, value: '50000000000000000', data: '0x' }] });
     expect(s.pending?.render_model.assertions_plain[0]).toMatch(/Simulation-only/);
   });
 
-  it('a failed verification stops the request', () => {
+  it('a failed verification stops the request', async () => {
     const stubs = createStubs(WORLD);
-    const { orchestrator } = setup(SETTINGS, WORLD, undefined, { builder: (r, f) => {
-      const p = stubs.builder(r, f)!;
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, { builder: (r, ctx) => {
+      const p = stubs.builder(r, ctx)!;
       return p.kind === 'TX' ? { ...p, calls: [{ ...p.calls[0]!, to: STRANGER }] } : p;
     } });
-    const s = go(orchestrator, 'Send 0.05 ETH to Alice');
+    const s = await go(orchestrator, 'Send 0.05 ETH to Alice');
     expect(s.state).toBe('DENIED');
     expect(s.pending).toBeUndefined();
   });
 
-  it('stores a keyed hash of the user text, never the text', () => {
+  it('stores a keyed hash of the user text, never the text', async () => {
     const { orchestrator, log, events } = setup();
-    go(orchestrator, 'Send 0.05 ETH to Alice');
+    await go(orchestrator, 'Send 0.05 ETH to Alice');
     expect(events().find((e) => e.event === 'request.received')?.data).toEqual({ text_hash: log.textHash('Send 0.05 ETH to Alice') });
     expect([...log.exportJsonl()].join('\n')).not.toContain('Send 0.05');
   });
@@ -208,7 +242,7 @@ describe('T1 up to the confirmation screen', () => {
     ['a batch was sent but cannot be checked yet', { status: 'SUBMITTED', kind: 'CALLS', calls_id: 'bundle-1' }, 'SENT_TO_WALLET'],
   ])('when %s (%o), the state is %s and success is not claimed', async (_, outcome, state) => {
     const { orchestrator } = setup();
-    const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => outcome });
+    const done = await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => outcome });
     expect(done.state).toBe(state);
     expect(done.post_verified).toBeUndefined();
   });
@@ -218,7 +252,7 @@ describe('T1 up to the confirmation screen', () => {
     const rpc: Eip1193 = { request: async () => ({ status: '0x0', blockNumber: '0x1' }) };
     let k6 = false;
     const { orchestrator } = setup(SETTINGS, WORLD, rpc, { postVerify: async () => (k6 = true) });
-    const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'TX', tx_hash: hash }) });
+    const done = await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'TX', tx_hash: hash }) });
     expect(done.state).toBe('FAILED');
     expect(k6).toBe(false);
   });
@@ -226,11 +260,11 @@ describe('T1 up to the confirmation screen', () => {
   it('a signer that throws fails the request', async () => {
     const { orchestrator } = setup();
     const signer: SignerAdapter = { kind: 'MetaMask', sign: async () => { throw new Error('boom'); } };
-    expect((await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), signer)).state).toBe('FAILED');
+    expect((await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), signer)).state).toBe('FAILED');
   });
 
-  it('asks instead of guessing when the planner cannot read the request', () => {
-    const s = go(setup().orchestrator, 'do something nice');
+  it('asks instead of guessing when the planner cannot read the request', async () => {
+    const s = await go(setup().orchestrator, 'do something nice');
     expect(s.state).toBe('CLARIFYING');
   });
 });
@@ -270,7 +304,7 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
     await onAnvil(async (client, rpc) => {
       const { orchestrator, log, events } = setup(SETTINGS, worldOn(client), rpc);
       const before = await client.getBalance({ address: ALICE });
-      const waiting = go(orchestrator, 'Send 0.05 ETH to Alice');
+      const waiting = await go(orchestrator, 'Send 0.05 ETH to Alice');
       expect(waiting.state).toBe('AWAITING_CONFIRM');
 
       const done = await orchestrator.confirm(waiting, new AnvilTestSigner(rpc));
@@ -292,7 +326,7 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
   it('K6 catches a mined transaction that differs from the payload', async () => {
     await onAnvil(async (client, rpc) => {
       const { orchestrator } = setup(SETTINGS, worldOn(client), rpc, { postVerify: async () => false });
-      const done = await orchestrator.confirm(go(orchestrator, 'Send 0.05 ETH to Alice'), new AnvilTestSigner(rpc));
+      const done = await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), new AnvilTestSigner(rpc));
       expect(done.state).toBe('FAILED');
     });
   }, 120_000);
@@ -300,7 +334,7 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
   it('a payload for another chain is refused by the test signer and marked failed', async () => {
     await onAnvil(async (_client, rpc) => {
       const { orchestrator } = setup({ ...SETTINGS, chain_id: 1 }, { ...WORLD, chain_id: 1 }, rpc);
-      const waiting = go(orchestrator, 'Send 0.05 ETH to Alice');
+      const waiting = await go(orchestrator, 'Send 0.05 ETH to Alice');
       expect(waiting.state).toBe('AWAITING_CONFIRM');
       expect((await orchestrator.confirm(waiting, new AnvilTestSigner(rpc))).state).toBe('FAILED');
     });
