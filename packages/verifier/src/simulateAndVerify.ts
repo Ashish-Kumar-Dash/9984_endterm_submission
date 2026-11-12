@@ -11,6 +11,7 @@ import {
   checkK2StateDiff,
   checkK3EventInvariants,
   checkK4AssertionPresent,
+  type SecondDecoder,
 } from './verifier.ts';
 import { computeRiskFlags, decodeActionFields } from './riskFlags.ts';
 
@@ -45,6 +46,10 @@ export interface SimulateAndVerifyInput {
   }>;
   simulatedEvents?: Array<{ address: Address; name: string; args: Record<string, string> }>;
   publicDisclosure?: string[];
+  /** Strings in the decoded fields that came from untrusted data (token names, EIP-712 strings); see I5. */
+  untrustedStrings?: string[];
+  /** K1's second calldata decoder. Defaults to Foundry `cast`; `decodeWithEthers` runs in-process. */
+  secondDecoder?: SecondDecoder;
 }
 
 /**
@@ -81,7 +86,8 @@ export async function simulateAndVerify(
       input.action,
       input.token,
       input.target,
-      input.amount
+      input.amount,
+      input.secondDecoder,
     );
     k1Pass = k1.k1Pass;
     castDecodeMatch = k1.castDecodeMatch;
@@ -182,6 +188,7 @@ export async function simulateAndVerify(
     cast_decode_match: castDecodeMatch,
     atomic_capability: input.atomicCapability,
     risk_flags: riskFlags,
+    untrusted_strings: input.untrustedStrings ?? [],
     simulation_mode: 'local' as const,
     checks,
     verified,
