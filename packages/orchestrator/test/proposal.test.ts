@@ -55,6 +55,10 @@ describe('submitProposal', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.verdict?.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
     expect(s.pending?.render_model.confirmation).toBe('TAINT_EXPLICIT');
+    const recipientField = s.pending?.render_model.fields.find((f) => f.key === 'recipient');
+    expect(recipientField?.source).toEqual({ kind: 'AGENT_PROPOSED' });
+    expect(recipientField?.untrusted).toBe(true);
+    expect(s.pending?.render_model.fields.every((f) => f.source.kind === 'AGENT_PROPOSED' && f.untrusted)).toBe(true);
     expect(s.pending?.digest).toMatch(/^0x[0-9a-f]{64}$/);
   });
 
