@@ -20,6 +20,11 @@ export interface SignRedemptionRequest {
     maxPeriodSpend: string;
     currentPeriodSpend: string;
     requestedAmount: string;
+    /** R9 provenance invariants (§5.12, I-E4, v2.1 M3) */
+    slotsProvenanceOk?: boolean;
+    selectedByNull?: boolean;
+    pastedFalse?: boolean;
+    actModeOrPrescheduled?: boolean;
   };
 }
 
@@ -120,12 +125,16 @@ process.on('message', async (msg: SignRedemptionRequest) => {
     if (msg.type !== 'SIGN_REDEMPTION') throw new Error('Invalid IPC message type');
     if (!decryptedSessionPrivateKey) throw new Error('SIGNER_LOCKED: Session key not unlocked');
 
-    // 1. Re-verify Policy Snapshot R9 inside [S] (§5.12)
+    // 1. Re-verify Policy Snapshot R9 inside [S] (§5.12, I-E4, v2.1 M3)
     if (
       msg.policySnapshot.status !== 'ALLOW_AUTO' ||
-      !msg.policySnapshot.withinDelegationScope
+      !msg.policySnapshot.withinDelegationScope ||
+      msg.policySnapshot.slotsProvenanceOk === false ||
+      msg.policySnapshot.selectedByNull === false ||
+      msg.policySnapshot.pastedFalse === false ||
+      msg.policySnapshot.actModeOrPrescheduled === false
     ) {
-      throw new Error('SIGNER_POLICY_REJECT: Request is not ALLOW_AUTO within delegation scope');
+      throw new Error('SIGNER_POLICY_REJECT: Request does not satisfy ALLOW_AUTO and R9 conditions (I-E4, v2.1 M3)');
     }
 
     const postSpend =
