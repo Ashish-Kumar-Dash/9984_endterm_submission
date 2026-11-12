@@ -83,7 +83,7 @@ describe('submitProposal', () => {
     expect(s.resolved?.slots.amount?.provenance).toBe('AGENT_PROPOSED');
     const log = events();
     expect(log.find((e) => e.event === 'request.received')?.data).toEqual({ source: 'MCP_AGENT' });
-    expect(log.some((e) => e.event === 'proposal.received')).toBe(true);
+    expect(log.some((e) => e.event === 'intent.proposed' && e.data.source === 'MCP_AGENT')).toBe(true);
     expect(log.some((e) => 'text' in e.data || 'text_hash' in e.data)).toBe(false);
   });
 
@@ -93,3 +93,4 @@ describe('submitProposal', () => {
     expect(events().some((e) => e.event === 'signed' || e.event === 'approved')).toBe(false);
   });
 });
+
