@@ -17,7 +17,8 @@
 import { compileAssertionSpec } from '@acl/assertions';
 import { compileAndBuildAction, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { UnsignedPayload, type AssertionSpec, type IntentIR, type PolicyInput, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import { UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
 import { runAccessLayer, type Candidate, type ClarificationResolution, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
@@ -190,7 +191,7 @@ export function createReal(opts: RealOptions): Components {
 }
 
 /** Settings and build context derived from a network config, so the demo and the harness agree on both. */
-export function settingsFromNetwork(network: NetworkConfig, from: string, limits: PolicyInput['limits']) {
+export function settingsFromNetwork(network: NetworkConfig, from: string, limits: readonly TokenLimits[]) {
   return {
     from,
     chain_id: network.chainId,
@@ -206,15 +207,19 @@ export function settingsFromNetwork(network: NetworkConfig, from: string, limits
   };
 }
 
-/** `NetworkConfig.policyLimits` in the base-unit decimal strings `PolicyInput` uses. */
-export function limitsFromNetwork(network: NetworkConfig, spentToday = 0n): PolicyInput['limits'] {
+/**
+ * `NetworkConfig.policyLimits` as per-token settings limits, in base-unit decimal strings. The network config only
+ * has native-ETH limits, so that is the one entry; any other token has none and halts at R4.
+ */
+export function limitsFromNetwork(network: NetworkConfig, spentToday = 0n): TokenLimits[] {
   const daily = network.policyLimits.dailyLimitBaseUnits - spentToday;
-  return {
+  return [{
+    token: 'ETH',
     per_tx: network.policyLimits.perTxLimitBaseUnits.toString(),
     daily_remaining: (daily > 0n ? daily : 0n).toString(),
     hard_cap: network.policyLimits.hardCapBaseUnits.toString(),
     approve_max: network.policyLimits.maxApproveBaseUnits.toString(),
-  };
+  }];
 }
 
 export type { AssertionSpec, ContactEntry, SimulatedBundle };
