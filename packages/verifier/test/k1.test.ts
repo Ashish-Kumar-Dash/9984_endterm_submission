@@ -1,7 +1,7 @@
 import { encodeFunctionData } from 'viem';
 import { describe, expect, it } from 'vitest';
 import { ERC20_ABI } from '../../builder/src/builder.ts';
-import { verifyK1Calldata } from '../src/verifier.ts';
+import { decodeWithEthers, verifyK1Calldata, type SecondDecoder } from '../src/verifier.ts';
 
 const TOKEN = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
 const ALICE = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
@@ -28,5 +28,20 @@ describe('K1 calldata check', () => {
     expect(wrongAmount.k1Pass).toBe(false);
     const withData = await verifyK1Calldata({ to: ALICE, value: 5n, data: '0x00' }, 'TRANSFER_NATIVE', TOKEN, ALICE, 5n);
     expect(withData.k1Pass).toBe(false);
+  });
+
+  it('with the in-process ethers decoder, passes a matching ERC-20 transfer and refuses a different recipient', async () => {
+    const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [ALICE, 50_000_000n] });
+    const ok = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, ALICE, 50_000_000n, decodeWithEthers);
+    expect(ok).toMatchObject({ k1Pass: true, castDecodeMatch: true });
+    const other = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, TOKEN, 50_000_000n, decodeWithEthers);
+    expect(other.k1Pass).toBe(false);
+  });
+
+  it('fails when the second decoder disagrees with viem', async () => {
+    const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [ALICE, 50_000_000n] });
+    const lying: SecondDecoder = async () => [ALICE, '1'];
+    const r = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, ALICE, 50_000_000n, lying);
+    expect(r).toMatchObject({ k1Pass: false, castDecodeMatch: false });
   });
 });
