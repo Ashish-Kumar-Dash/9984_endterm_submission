@@ -1,0 +1,260 @@
+import { ArrowSquareOut, ClipboardText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
+import { motion } from 'motion/react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { RenderField, Session, View } from './api.ts';
+import type { Turn } from './App.tsx';
+import { digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+
+const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
+
+// Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
+const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
+
+export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, onConnect }: {
+  turns: Turn[];
+  selected: string | null;
+  session: Session | null;
+  onSelect: (id: string) => void;
+  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onSuggest: (text: string) => void;
+  onConnect: () => void;
+}) {
+  const end = useRef<HTMLDivElement>(null);
+  const last = turns.at(-1);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [turns.length, last?.view?.state, last?.running]);
+
+  if (turns.length === 0) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center overflow-y-auto px-4 lg:px-6">
+        <div className="mx-auto w-full max-w-[760px] py-10">
+          <h1 className="max-w-[18ch] text-[28px] leading-[1.15] font-semibold tracking-tight text-balance sm:text-[34px]">Say what you want your wallet to do.</h1>
+          <p className="mt-3 max-w-[52ch] text-[15px] text-ink-2">Each step runs on this machine and shows up in the trace. Nothing is signed until you approve one exact digest.</p>
+          {session && !session.from ? (
+            <div className="mt-6 flex flex-col items-start gap-3">
+              <button onClick={onConnect} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent hover:opacity-90">
+                <Wallet size={18} aria-hidden /> Connect MetaMask
+              </button>
+              <p className="text-xs text-ink-3">Uses {session.network}. The account needs a little test ETH for gas.</p>
+            </div>
+          ) : (
+            <>
+              <p className="mt-6 text-sm text-ink-2">
+                Try <span className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-[13px] text-ink">send 0.001 ETH to 0x…</span> and type or paste the address.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button disabled={!session} onClick={() => onSuggest(SEED_DEMO)} className="min-h-11 max-w-full truncate rounded-xl border border-line bg-panel px-4 text-left text-sm text-ink-2 hover:border-ink-3 hover:text-ink disabled:opacity-50">
+                  Test the secret blocker
+                </button>
+              </div>
+              {session?.from && (
+                <p className="mt-8 text-xs text-ink-3">
+                  Signing as <span className="font-mono">{short(session.from)}</span> on {session.network}. Your address book is empty, so every recipient is treated as new.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 lg:px-6">
+      <ol className="mx-auto flex w-full max-w-[760px] flex-col gap-6 py-6">
+        {turns.map((t) => (
+          <li key={t.id} className="flex flex-col gap-3">
+            <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+              {t.view?.state === 'BLOCKED_SECRET' ? (
+                <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
+              ) : t.segments.filter((s) => s.text.trim()).map((s, i) =>
+                s.pasted ? (
+                  <div key={i} className="rounded-lg border border-dashed border-line px-3 py-2">
+                    <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-ink-3"><ClipboardText size={13} aria-hidden /> Pasted</p>
+                    <p className="font-mono text-xs break-all whitespace-pre-wrap text-ink-2">{s.text}</p>
+                  </div>
+                ) : (
+                  <p key={i} className="break-words whitespace-pre-wrap">{s.text}</p>
+                ),
+              )}
+            </motion.div>
+            <motion.div {...enter} className="flex max-w-full flex-col gap-3">
+              <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
+              <Reply turn={t} session={session} onAct={onAct} />
+            </motion.div>
+          </li>
+        ))}
+      </ol>
+      <div ref={end} />
+    </div>
+  );
+}
+
+const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2 animate-pulse', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad' };
+
+/** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
+function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
+  const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
+  const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle');
+  return (
+    <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
+      <span className="flex flex-1 gap-1" aria-hidden>
+        {STAGES.map((s) => <span key={s.key} className={`h-1 flex-1 rounded-full ${SEGMENT[statuses[s.key]]}`} />)}
+      </span>
+      <span className={`shrink-0 text-xs ${active ? 'text-ink' : 'text-ink-3'} group-hover:text-ink`}>
+        {turn.running ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
+      </span>
+    </button>
+  );
+}
+
+function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; onAct: (turn: Turn, action: 'confirm' | 'reject') => void }) {
+  const v = turn.view;
+  if (turn.error) return <Note tone="bad">{turn.error}</Note>;
+  if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
+
+  switch (v.state) {
+    case 'BLOCKED_SECRET':
+      return <Note tone="bad">I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
+    case 'CLARIFYING':
+      return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
+    case 'DENIED': {
+      const rejected = turn.events.some((e) => (e.data['detail'] as { reason?: string } | undefined)?.reason === 'USER_REJECTED');
+      return <Note tone={rejected ? 'neutral' : 'bad'}>{rejected ? 'Rejected. Nothing was signed.' : v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+    }
+    case 'EXPLAINED':
+      return <Note tone="neutral">{v.verdict?.reason ?? 'Explained. Nothing will be signed.'}</Note>;
+    case 'AWAITING_CONFIRM':
+      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} /> : null;
+    case 'SENT_TO_WALLET':
+      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
+      return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
+    case 'POST_VERIFIED':
+      return <Done view={v} explorer={session?.explorer_url ?? null} />;
+    case 'FAILED':
+      return <Note tone="bad">{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
+    default:
+      return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
+  }
+}
+
+const lastReason = (turn: Turn) => {
+  for (const e of [...turn.events].reverse()) {
+    const r = (e.data['detail'] as { reason?: unknown } | undefined)?.reason;
+    if (typeof r === 'string') return r;
+  }
+  return null;
+};
+
+const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', neutral: 'border-line text-ink' };
+function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode }) {
+  return <p className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>{children}</p>;
+}
+
+const FAILURES: Record<string, string> = {
+  REJECTED: 'You declined in MetaMask. Nothing was sent.',
+  WRONG_CHAIN: 'MetaMask is on a different network. Switch it back and try again.',
+  WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send.',
+  RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
+  REVERTED: 'The transaction was mined but reverted.',
+  K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
+};
+const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
+
+function TxLink({ hash, explorer }: { hash: string; explorer: string | null }) {
+  if (!explorer) return <span className="font-mono text-xs break-all text-ink-3">{hash}</span>;
+  return (
+    <a href={`${explorer}/tx/${hash}`} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 font-mono text-xs break-all text-ink-2 underline decoration-line underline-offset-4 hover:text-ink">
+      {short(hash)} <ArrowSquareOut size={12} aria-hidden />
+    </a>
+  );
+}
+
+function Done({ view, explorer }: { view: View; explorer: string | null }) {
+  return (
+    <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
+      <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
+      <p className="mt-1 text-sm text-ink-2">The mined transaction matches the payload you approved (K6).</p>
+      {view.tx_hash && <p className="mt-2"><TxLink hash={view.tx_hash} explorer={explorer} /></p>}
+    </div>
+  );
+}
+
+const FIELD_LABEL: Record<string, string> = { chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset' };
+
+function source(f: RenderField): string {
+  if (f.untrusted) return 'From a document';
+  if (f.source.kind === 'ADDRESS_BOOK') return 'Address book';
+  if (f.source.kind === 'USER') return 'From your request';
+  return f.source.kind.toLowerCase().replace(/_/g, ' ');
+}
+
+/**
+ * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
+ * these fields, so the screen never reformats a value it did not receive.
+ */
+function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
+  turn: Turn;
+  pending: NonNullable<View['pending']>;
+  verdict: View['verdict'];
+  metamask: boolean;
+  canSign: boolean;
+  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+}) {
+  const rm = pending.render_model;
+  const taint = rm.confirmation === 'TAINT_EXPLICIT';
+  const [ack, setAck] = useState(false);
+  const groups = digestGroups(pending.digest);
+  const ready = canSign && (!taint || ack) && !turn.running;
+
+  return (
+    <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
+      <header className="flex items-baseline justify-between gap-3 border-b border-line px-5 py-3">
+        <h2 className="text-[15px] font-semibold">Review before signing</h2>
+        {verdict && <span className="hidden font-mono text-[11px] text-ink-3 sm:inline">{verdict.status} · {verdict.rule_ids.join(' ')}</span>}
+      </header>
+
+      <dl className="divide-y divide-line px-5">
+        {rm.fields.map((f) => (
+          <div key={f.key} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
+            <dt className="text-sm text-ink-3">{FIELD_LABEL[f.key] ?? f.key}</dt>
+            <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
+            <dd className={`col-start-2 text-xs sm:col-start-3 sm:text-right ${f.untrusted ? 'text-warn' : 'text-ink-3'}`}>{source(f)}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="flex flex-col gap-2 border-t border-line px-5 py-4 text-sm">
+        {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
+        {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
+        <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
+      </div>
+
+      <div className="border-t border-line bg-raised/60 px-5 py-4">
+        <p className="text-xs text-ink-3">Approval digest. The wallet gets exactly the payload bound to it.</p>
+        <p className="mt-2 grid grid-cols-4 gap-x-3 gap-y-1 font-mono text-[13px] sm:grid-cols-8" aria-label={`Digest ${pending.digest}`}>
+          {groups.map((g, i) => <span key={i} className={i === 0 ? 'rounded bg-accent px-1 text-on-accent' : 'px-1 text-ink-2'}>{g}</span>)}
+        </p>
+      </div>
+
+      {taint && (
+        <label className="flex min-h-11 items-start gap-3 border-t border-line px-5 py-3 text-sm">
+          <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
+          <span>Part of this came from pasted text or a document. I checked the recipient myself.</span>
+        </label>
+      )}
+
+      <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+        <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+          {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
+        </button>
+        <button onClick={() => onAct(turn, 'reject')} disabled={turn.running} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
+          Reject
+        </button>
+        {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect MetaMask to sign.</p>}
+        {metamask && canSign && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
+      </footer>
+    </section>
+  );
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
