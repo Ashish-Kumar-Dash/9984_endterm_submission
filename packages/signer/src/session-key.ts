@@ -46,6 +46,8 @@ function assertRawMatches(raw: Hex, payload: Extract<UnsignedPayload, { kind: 'T
   } catch {
     throw new SignerError('PAYLOAD_MISMATCH');
   }
+  // A type-4 transaction can re-delegate the session account; a redemption never carries one.
+  if ((tx as { authorizationList?: unknown[] }).authorizationList?.length || tx.type === 'eip7702') throw new SignerError('PAYLOAD_MISMATCH');
   const same = call !== undefined && tx.to !== undefined && tx.to !== null && isAddressEqual(tx.to, call.to as Hex) && (tx.value ?? 0n) === BigInt(call.value) && (tx.data ?? '0x').toLowerCase() === call.data.toLowerCase() && tx.chainId === payload.chain_id;
   if (!same) throw new SignerError('PAYLOAD_MISMATCH');
 }
