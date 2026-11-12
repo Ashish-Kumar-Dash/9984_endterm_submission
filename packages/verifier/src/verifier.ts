@@ -11,7 +11,7 @@ import {
   toBytes,
   concatHex,
 } from 'viem';
-import { TypedDataEncoder } from 'ethers';
+import { Interface, TypedDataEncoder } from 'ethers';
 import { ERC20_ABI, OUTCOME_ASSERTIONS_ABI, type CallObject } from '../../builder/src/builder.ts';
 
 const execFileAsync = promisify(execFile);
@@ -47,15 +47,29 @@ export async function decodeWithCastSubprocess(
   }
 }
 
+/** A K1 second decoder: given a registry signature and calldata, returns the decoded arguments as strings, in order. */
+export type SecondDecoder = (signatureFromRegistry: string, calldata: Hex) => Promise<string[]>;
+
 /**
- * K1 N-Version Calldata Verification (viem vs. Foundry cast)
+ * In-process second decoder: ethers v6 `Interface` (an ABI decoder independent of viem). For machines without Foundry,
+ * e.g. CI and the ablation runner. The default stays `cast`.
+ */
+export const decodeWithEthers: SecondDecoder = async (signatureFromRegistry, calldata) => {
+  const iface = new Interface([`function ${signatureFromRegistry}`]);
+  const name = signatureFromRegistry.slice(0, signatureFromRegistry.indexOf('('));
+  return iface.decodeFunctionData(name, calldata).map((v) => String(v));
+};
+
+/**
+ * K1 N-Version Calldata Verification (viem vs. a second decoder: Foundry cast by default)
  */
 export async function verifyK1Calldata(
   actionCall: CallObject,
   expectedAction: 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL',
   expectedToken: Address,
   expectedTarget: Address,
-  expectedAmount: bigint
+  expectedAmount: bigint,
+  secondDecoder: SecondDecoder = decodeWithCastSubprocess,
 ): Promise<{ k1Pass: boolean; castDecodeMatch: boolean; reason?: string }> {
   if (expectedAction === 'TRANSFER_NATIVE') {
     const ok =
@@ -89,7 +103,7 @@ export async function verifyK1Calldata(
   
   let castDecodeMatch = false;
   try {
-    const castLines = await decodeWithCastSubprocess(registrySig, actionCall.data);
+    const castLines = await secondDecoder(registrySig, actionCall.data);
     const castTarget = (castLines[0] ?? '') as Address;
     const castAmount = BigInt(castLines[1] ?? '0');
 
