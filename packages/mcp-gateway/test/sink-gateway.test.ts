@@ -60,3 +60,4 @@ describe('gateway with the in-memory sink', () => {
     expect(tools.sort()).toEqual(['explain_tx', 'get_request_status', 'list_capabilities', 'prepare_transfer']);
   });
 });
+
