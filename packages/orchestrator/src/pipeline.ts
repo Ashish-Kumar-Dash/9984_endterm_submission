@@ -5,7 +5,7 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, type AssertionSpec, type IntentIR, type Label, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
@@ -76,14 +76,53 @@ export interface Submission {
 const RECEIPT_POLL_MS = 100;
 const RECEIPT_TIMEOUT_MS = 30_000;
 
+function sourceFor(provenance: Label | undefined): RenderModel['fields'][number]['source'] {
+  if (provenance === undefined) return { kind: 'USER' };
+  switch (provenance) {
+    case 'USER':
+      return { kind: 'USER' };
+    case 'ADDRESS_BOOK':
+      return { kind: 'ADDRESS_BOOK', contact_label: 'address book' };
+    case 'ADDRESS_BOOK_FROM_EXTERNAL':
+      return { kind: 'ADDRESS_BOOK_FROM_EXTERNAL', contact_label: 'address book', origin_note: 'from external content' };
+    case 'CHAIN_VERIFIED':
+      return { kind: 'CHAIN', method: 'resolver' };
+    case 'UNTRUSTED_EXTERNAL':
+      return { kind: 'DOCUMENT', doc_id: 'external', sha256: '', block_id: 'unknown' };
+    case 'AGENT_PROPOSED':
+      return { kind: 'AGENT_PROPOSED' };
+    default: {
+      const _exhaustive: never = provenance;
+      throw new Error(`Unhandled provenance label: ${String(_exhaustive)}`);
+    }
+  }
+}
+
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
 function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
-  const provenance = resolved.slots.recipient?.provenance;
-  const recipientSource: RenderModel['fields'][number]['source'] = provenance === 'ADDRESS_BOOK' ? { kind: 'ADDRESS_BOOK', contact_label: 'address book' } : { kind: 'USER' };
+  const recipientSource = sourceFor(resolved.slots.recipient?.provenance);
+  const amountSource = sourceFor(resolved.slots.amount?.provenance);
+  const agentProposed = resolved.slots.recipient?.provenance === 'AGENT_PROPOSED';
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: f.display, source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
+    fields: bundle.decoded.map((f) => {
+      const source: RenderModel['fields'][number]['source'] =
+        f.key === 'recipient'
+          ? recipientSource
+          : f.key === 'amount'
+            ? amountSource
+            : agentProposed
+              ? { kind: 'AGENT_PROPOSED' }
+              : { kind: 'USER' };
+      return {
+        key: f.key,
+        canonical: f.canonical,
+        display: f.display,
+        source,
+        untrusted: source.kind === 'AGENT_PROPOSED' || source.kind === 'DOCUMENT',
+      };
+    }),
     warnings: verdict.warnings,
     assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
     public_disclosure: bundle.public_disclosure,
