@@ -169,6 +169,12 @@ export class AuditLog {
     return verifyChain(this.rows(), this.meta('anchor') ?? GENESIS_HASH, expectedHead);
   }
 
+  /** One request's stored events after `afterSeq`, oldest first, at most `limit` (uses the audit_request index). For the UI's live trace. */
+  eventsAfter(request_id: string, afterSeq: number, limit: number): Array<{ seq: number; event: AuditEvent }> {
+    const rows = this.db.prepare('SELECT seq, body FROM audit WHERE request_id = ? AND seq > ? ORDER BY seq LIMIT ?').all(request_id, afterSeq, limit) as Array<{ seq: number; body: string }>;
+    return rows.map((r) => ({ seq: r.seq, event: JSON.parse(r.body) as AuditEvent }));
+  }
+
   /** JSONL lines: one event per line, then a final line with the chain head. */
   *exportJsonl(): Generator<string> {
     let rows = 0;
