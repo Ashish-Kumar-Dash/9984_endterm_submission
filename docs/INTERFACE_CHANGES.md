@@ -6,6 +6,9 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 ### 1. Add `pasted` to sensitive slots
 
+- **Status.** Implemented on `feat/user-settings`, together with `limits.token` for per-token limits (see
+  [`user-settings.md`](user-settings.md)). Kept here until H1 accepts it.
+
 - **Problem.** §5.7 R9 and v2.1 M3 say a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
   from transaction history is the main address-poisoning path. `PolicyInput` has no field for this, so the policy engine
   cannot see it, and the C4 kit cannot test it. A pasted address with label `USER` can reach ALLOW_AUTO today.
