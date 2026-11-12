@@ -58,7 +58,7 @@ export interface Poll {
 
 export class ApiError extends Error {
   constructor(readonly status: number) {
-    super(status === 403 ? 'forbidden' : status === 409 ? 'busy' : `http ${status}`);
+    super(`http ${status}`);
   }
 }
 
@@ -96,4 +96,3 @@ export function api(token: string) {
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
   };
 }
-export type Api = ReturnType<typeof api>;

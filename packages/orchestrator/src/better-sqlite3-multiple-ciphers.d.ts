@@ -4,6 +4,7 @@ declare module 'better-sqlite3-multiple-ciphers' {
     get(...params: unknown[]): unknown;
     run(...params: unknown[]): { changes: number };
     iterate(...params: unknown[]): IterableIterator<unknown>;
+    all(...params: unknown[]): unknown[];
   }
   export interface Db {
     pragma(source: string): unknown;

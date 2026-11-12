@@ -50,22 +50,6 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 focus-within:border-ink-3">
-      {pastes.length > 0 && (
-        <ul className="flex flex-col gap-1.5 p-1">
-          {pastes.map((p, i) => (
-            <li key={i} className="flex items-start gap-2 rounded-lg border border-dashed border-line bg-raised px-3 py-2">
-              <ClipboardText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-ink-3">Pasted, kept apart and treated as untrusted</p>
-                <p className="truncate font-mono text-xs text-ink-2">{p}</p>
-              </div>
-              <button type="button" onClick={() => setPastes((ps) => ps.filter((_, j) => j !== i))} className="-m-1 grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-panel hover:text-ink" aria-label="Remove pasted text">
-                <X size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       <div className="flex items-end gap-2">
         <label htmlFor="composer" className="sr-only">Message</label>
         <textarea
@@ -83,6 +67,22 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
           <ArrowUp size={18} weight="bold" />
         </button>
       </div>
+      {pastes.length > 0 && (
+        <ul className="flex flex-col gap-1.5 p-1">
+          {pastes.map((p, i) => (
+            <li key={i} className="flex items-start gap-2 rounded-lg border border-dashed border-line bg-raised px-3 py-2">
+              <ClipboardText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-medium text-ink-3">Pasted, sent after your text and treated as untrusted</p>
+                <p className="truncate font-mono text-xs text-ink-2">{p}</p>
+              </div>
+              <button type="button" onClick={() => setPastes((ps) => ps.filter((_, j) => j !== i))} className="-m-1 grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-panel hover:text-ink" aria-label="Remove pasted text">
+                <X size={14} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {length > MAX_TEXT && <p className="px-2 pb-1 text-xs text-bad">Message is too long ({length} of {MAX_TEXT} characters).</p>}
     </form>
   );

@@ -16,6 +16,8 @@ export interface Turn {
 }
 
 const POLL_MS = 200;
+/** Consecutive failed polls before the page gives up on a request; a single blip must not stop a pending MetaMask step. */
+const POLL_RETRIES = 10;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Theme = 'light' | 'dark';
@@ -57,9 +59,18 @@ export function App() {
     if (!client || following.current.has(id)) return;
     following.current.add(id);
     let batch = after;
+    let failures = 0;
     try {
       for (;;) {
-        const p = await client.poll(id, after);
+        let p;
+        try {
+          p = await client.poll(id, after);
+          failures = 0;
+        } catch (e) {
+          if (++failures >= POLL_RETRIES) throw e;
+          await sleep(POLL_MS * 2 ** Math.min(failures, 4));
+          continue;
+        }
         after = p.events.at(-1)?.seq ?? after;
         const b = batch++;
         patch(id, (t) => {
@@ -101,13 +112,14 @@ export function App() {
 
   const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
     if (!client) return;
+    // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
+    patch(turn.id, (t) => ({ ...t, running: true, error: null }));
     try {
       await client[action](turn.id);
     } catch {
-      patch(turn.id, (t) => ({ ...t, error: 'That action did not go through. The request was not changed.' }));
+      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.' }));
       return;
     }
-    patch(turn.id, (t) => ({ ...t, running: true }));
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
   }, [client, follow, patch]);
 
