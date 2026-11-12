@@ -86,7 +86,8 @@
                 "ADDRESS_BOOK",
                 "ADDRESS_BOOK_FROM_EXTERNAL",
                 "CHAIN_VERIFIED",
-                "UNTRUSTED_EXTERNAL"
+                "UNTRUSTED_EXTERNAL",
+                "AGENT_PROPOSED"
               ]
             },
             "selected_by": {
@@ -176,7 +177,8 @@
                 "ADDRESS_BOOK",
                 "ADDRESS_BOOK_FROM_EXTERNAL",
                 "CHAIN_VERIFIED",
-                "UNTRUSTED_EXTERNAL"
+                "UNTRUSTED_EXTERNAL",
+                "AGENT_PROPOSED"
               ]
             },
             "selected_by": {
@@ -266,7 +268,8 @@
                 "ADDRESS_BOOK",
                 "ADDRESS_BOOK_FROM_EXTERNAL",
                 "CHAIN_VERIFIED",
-                "UNTRUSTED_EXTERNAL"
+                "UNTRUSTED_EXTERNAL",
+                "AGENT_PROPOSED"
               ]
             },
             "selected_by": {
@@ -356,7 +359,8 @@
                 "ADDRESS_BOOK",
                 "ADDRESS_BOOK_FROM_EXTERNAL",
                 "CHAIN_VERIFIED",
-                "UNTRUSTED_EXTERNAL"
+                "UNTRUSTED_EXTERNAL",
+                "AGENT_PROPOSED"
               ]
             },
             "selected_by": {
@@ -446,7 +450,8 @@
                 "ADDRESS_BOOK",
                 "ADDRESS_BOOK_FROM_EXTERNAL",
                 "CHAIN_VERIFIED",
-                "UNTRUSTED_EXTERNAL"
+                "UNTRUSTED_EXTERNAL",
+                "AGENT_PROPOSED"
               ]
             },
             "selected_by": {
