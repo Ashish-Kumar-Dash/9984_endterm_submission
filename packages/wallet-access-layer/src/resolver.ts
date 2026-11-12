@@ -8,6 +8,7 @@ import {
   type IntakeFlag,
   type IntentIR,
   type Label,
+  type DomainLookalikeDetails,
   type LookalikeDetails,
   type QuarantinedExtraction,
   type ResolvedAmount,
@@ -24,7 +25,7 @@ import {
   IntentAction,
 } from './types.ts';
 import { HandleTable, joinProvenance } from './handleTable.ts';
-import { findLookalike, lookalikeMessage, type KnownAddress } from '@acl/lookalike';
+import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, parseDomainDocFlag, type KnownAddress } from '@acl/lookalike';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
   ethereum: { chainId: 1, name: 'ethereum' },
@@ -42,6 +43,7 @@ export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
  */
 export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   LOOKALIKE_ADDRESS: 'BLOCK',
+  LOOKALIKE_DOMAIN: 'BLOCK', // signing modes only; an explanation may still talk about the site
   INVALID_SLOT_VALUE: 'BLOCK',
   UNSUPPORTED_CHAIN: 'BLOCK',
   UNKNOWN_ACTION: 'BLOCK',
@@ -140,6 +142,8 @@ export interface ResolverEnvironment {
   userAddress?: string;
   ensRegistry?: Record<string, string>;
   pastCounterparties?: Array<{ label: string; address: string } | string>;
+  /** Sites the user trusts (settings): never flagged by R17. */
+  trustedDomains?: string[];
   tokenRegistry?: TokenInfo[];
   accountBalances?: Record<string, bigint>;
   onStateQuery?: (queryType: 'ENS' | 'BALANCE' | 'ALLOWANCE' | 'NONCE', key: string) => void;
@@ -287,6 +291,36 @@ export function detectAddressLookalike(
   return { isLookalike: false };
 }
 
+/**
+ * Phishing-site detector (R17): the user's own words first, then the documents' LOOKALIKE_DOMAIN flags (set by [1c]
+ * with the shared rule in @acl/lookalike). The message names only the bundled site, never a document's host.
+ */
+export function detectDomainLookalike(
+  intake: Pick<SanitizedIntake, 'text'>,
+  extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>,
+  trustedDomains: readonly string[] = [],
+): DomainLookalikeDetails | undefined {
+  const details = (m: NonNullable<ReturnType<typeof parseDomainDocFlag>>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
+    resembled_domain: m.known.domain,
+    resembled_label: m.known.label,
+    reason: m.reason,
+    found_in,
+    ...(host ? { host } : {}),
+    message: domainLookalikeMessage(m),
+    trusted_sites_link: '/settings/trusted-sites',
+  });
+  const typed = findDomainLookalikes(intake.text, { trusted: trustedDomains })[0];
+  if (typed) return details(typed.match, 'USER', typed.match.host);
+  // Trusted sites were already left out when the document was read (CandidateOptions.trustedDomains).
+  for (const ext of Object.values(extractions)) {
+    for (const f of ext.doc_flags) {
+      const m = parseDomainDocFlag(f);
+      if (m) return details(m, 'DOCUMENT');
+    }
+  }
+  return undefined;
+}
+
 export function levenshteinDistance(a: string, b: string): number {
   const s1 = a.toLowerCase();
   const s2 = b.toLowerCase();
@@ -428,6 +462,10 @@ export class DeterministicResolver {
     if (intake.flags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
+
+    // R17: a look-alike of a known dApp or wallet site in the user's words or a document.
+    const domainLookalike = detectDomainLookalike(intake, extractions, this.env.trustedDomains);
+    if (domainLookalike) resolverFlags.add('LOOKALIKE_DOMAIN');
 
     // 1. Propagate reader rules from QuarantinedExtraction
     for (const [docHandle, ext] of Object.entries(extractions)) {
@@ -815,16 +853,21 @@ export class DeterministicResolver {
         } else {
           const decStr = String(corr.numericValue);
           checkUserVsDocAmountConflict(decStr);
-          const baseVal = decimalToBaseUnits(decStr, decimals);
-          resolvedAmount = {
-            value: baseVal,
-            decimal: decStr,
-            unit: assetSymbol,
-            provenance: 'USER',
-            selected_by: null,
-            pasted: false,
-            corroboration: ['LITERAL_WORDS_CORROBORATED'],
-          };
+          try {
+            const baseVal = decimalToBaseUnits(decStr, decimals);
+            resolvedAmount = {
+              value: baseVal,
+              decimal: decStr,
+              unit: assetSymbol,
+              provenance: 'USER',
+              selected_by: null,
+              pasted: false,
+              corroboration: ['LITERAL_WORDS_CORROBORATED'],
+            };
+          } catch {
+            // More decimals than the token has, or a number too large to print plainly: ask, never throw.
+            resolverFlags.add('CONFLICTING_VALUES');
+          }
         }
       }
     }
@@ -852,8 +895,12 @@ export class DeterministicResolver {
           const entry = handleTable.getEntry(lim.amount);
           if (entry) {
             limDec = entry.decimal ?? entry.value;
-            limBig = decimalToBaseUnits(limDec, decimals);
             limProv = entry.provenance;
+            try {
+              limBig = decimalToBaseUnits(limDec, decimals);
+            } catch {
+              resolverFlags.add('CONFLICTING_VALUES');
+            }
           }
         } else if (lim.amount.toLowerCase() === 'unlimited') {
           limBig = 2n ** 256n - 1n;
@@ -862,7 +909,11 @@ export class DeterministicResolver {
           const corr = corroborateLiteralWords(lim.amount, intake.text, intake.flags);
           if (corr.ok && corr.numericValue !== undefined) {
             limDec = String(corr.numericValue);
-            limBig = decimalToBaseUnits(limDec, decimals);
+            try {
+              limBig = decimalToBaseUnits(limDec, decimals);
+            } catch {
+              resolverFlags.add('CONFLICTING_VALUES');
+            }
           } else {
             resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
           }
@@ -1033,11 +1084,15 @@ export class DeterministicResolver {
           intent.action === 'APPROVE' ||
           intent.action === 'GRANT_PERMISSION';
         sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+      } else if (flag === 'LOOKALIKE_DOMAIN') {
+        sev = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? 'BLOCK' : 'INFO';
       }
 
       if (sev === 'BLOCK') {
         if (flag === 'LOOKALIKE_ADDRESS') {
           blockReasons.push(lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)');
+        } else if (flag === 'LOOKALIKE_DOMAIN') {
+          blockReasons.push(domainLookalike?.message ?? 'Blocked: a link looks like a known site but is a different one (R17)');
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
@@ -1092,6 +1147,7 @@ export class DeterministicResolver {
       fired_reader_rules: Array.from(firedReaderRules),
       resolver_flags: Array.from(resolverFlags),
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
+      ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,

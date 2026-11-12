@@ -1,5 +1,5 @@
 /**
- * Reference policy: the R1–R16 spec as executable code (H1). It is the differential oracle for H2's engine and the
+ * Reference policy: the R1–R17 spec as executable code (H1). It is the differential oracle for H2's engine and the
  * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
  */
 import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
@@ -20,7 +20,8 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     for (const s of sens) add('R3', tainted(s) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     if (pi.amount) {
       const a = BigInt(pi.amount.value);
-      if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
+      if (pi.token && pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase()) add('R4', 'BLOCK_VIOLATION', 'limits for another token');
+      else if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
       else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) add('R4', 'HALT_CLARIFY', 'over limit');
       add('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     }
@@ -38,9 +39,10 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
+    if (pi.lookalike_domain) add('R17', 'BLOCK_VIOLATION');
     if (pi.path === 'SESSION') {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
-        && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null)
+        && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted)
         && (pi.prescheduled || (pi.act_mode && pi.imperative));
       add('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM');
     }
