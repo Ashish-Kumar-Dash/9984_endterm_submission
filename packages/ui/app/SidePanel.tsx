@@ -1,0 +1,76 @@
+import { AddressBook, ClockCounterClockwise, Files, X } from '@phosphor-icons/react';
+import { useEffect, useRef, type ReactNode } from 'react';
+
+export type PanelTab = 'contacts' | 'history' | 'documents';
+
+const TABS: Array<{ id: PanelTab; label: string; icon: ReactNode }> = [
+  { id: 'contacts', label: 'Contacts', icon: <AddressBook size={16} aria-hidden /> },
+  { id: 'history', label: 'History', icon: <ClockCounterClockwise size={16} aria-hidden /> },
+  { id: 'documents', label: 'Documents', icon: <Files size={16} aria-hidden /> },
+];
+
+const TAB_KEY = 'acl.panelTab';
+
+/** The last tab the user had open, remembered in this browser only. */
+export function initialPanelTab(): PanelTab {
+  try {
+    const t = localStorage.getItem(TAB_KEY);
+    if (t === 'contacts' || t === 'history' || t === 'documents') return t;
+  } catch { /* storage blocked */ }
+  return 'contacts';
+}
+
+export function rememberPanelTab(t: PanelTab): void {
+  try { localStorage.setItem(TAB_KEY, t); } catch { /* not critical */ }
+}
+
+/**
+ * The panel that opens on the left: Contacts, History and Documents. A dialog over the chat at every width, so the
+ * chat keeps its full width when the panel is closed. Escape or the backdrop closes it.
+ */
+export function SidePanel({ open, tab, onTab, onClose, children }: {
+  open: boolean;
+  tab: PanelTab;
+  onTab: (t: PanelTab) => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-start bg-black/30" onClick={onClose}>
+      <section role="dialog" aria-modal="true" aria-label="Contacts, history and documents" className="flex h-full w-full max-w-[440px] flex-col border-r border-line bg-bg shadow-xl" onClick={(e) => e.stopPropagation()}>
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
+          <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 gap-1">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => onTab(t.id)}
+                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <button ref={closeRef} onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close panel">
+            <X size={18} />
+          </button>
+        </header>
+        <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          {children}
+        </div>
+      </section>
+    </div>
+  );
+}

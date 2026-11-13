@@ -72,28 +72,23 @@ const button = {
 export function Contacts({ state, busy, network }: { state: ContactsState; busy: boolean; network: string | null }) {
   const { contacts, loaded } = state;
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 lg:px-6">
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 py-6">
-        <header>
-          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight"><AddressBook size={22} aria-hidden /> Contacts</h1>
-          <p className="mt-1 max-w-[60ch] text-sm text-ink-2">
-            Save a name once, then write “send 5 USDC to Alice”. Contacts are stored on this computer only{network ? `, for ${network}` : ''}. In the chat, <span className="font-mono text-[13px]">/save</span>, <span className="font-mono text-[13px]">/contacts</span> and <span className="font-mono text-[13px]">/forget</span> do the same.
-          </p>
-        </header>
+    <div className="flex flex-col gap-5">
+      <p className="text-xs text-ink-3">
+        Save a name once, then write “send 5 USDC to Alice”. Contacts are stored on this computer only{network ? `, for ${network}` : ''}. In the chat, <span className="font-mono">/save</span>, <span className="font-mono">/contacts</span> and <span className="font-mono">/forget</span> do the same.
+      </p>
 
-        <AddContact state={state} busy={busy} />
+      <AddContact state={state} busy={busy} />
 
-        <section aria-label="Saved contacts">
-          <h2 className="mb-2 text-sm font-medium text-ink-2">{loaded ? `${contacts.length} saved` : 'Loading…'}</h2>
-          {loaded && contacts.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No contacts yet.</p>
-          ) : (
-            <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-              {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} />)}
-            </ul>
-          )}
-        </section>
-      </div>
+      <section aria-label="Saved contacts">
+        <h3 className="mb-2 text-sm font-medium text-ink-2">{loaded ? `${contacts.length} saved` : 'Loading…'}</h3>
+        {loaded && contacts.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No contacts yet.</p>
+        ) : (
+          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+            {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} />)}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

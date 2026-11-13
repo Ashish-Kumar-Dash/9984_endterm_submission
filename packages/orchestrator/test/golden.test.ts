@@ -216,6 +216,8 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.pending?.payload).toEqual({ kind: 'TX', chain_id: 31337, from: ADDR.user, calls: [{ to: ALICE, value: '50000000000000000', data: '0x' }] });
     expect(s.pending?.render_model.assertions_plain[0]).toMatch(/Simulation-only/);
+    // The screen says the recipient is the saved contact, by name, and not something the user pasted.
+    expect(s.pending?.render_model.fields.find((f) => f.key === 'recipient')).toMatchObject({ source: { kind: 'ADDRESS_BOOK', contact_label: 'Alice' }, untrusted: false });
   });
 
   it('a failed verification stops the request', async () => {

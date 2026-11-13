@@ -1,8 +1,10 @@
-import { AddressBook, Files, GearSix, Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { GearSix, Moon, SidebarSimple, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
-import { Documents, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
+import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
+import { History, useHistory } from './History.tsx';
+import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
 import { Thread } from './Chat.tsx';
 import { isCommand } from './commands.ts';
@@ -46,7 +48,7 @@ export function App() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pane, setPane] = useState<'chat' | 'trace' | 'contacts'>('chat');
+  const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
   const localCount = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -55,7 +57,10 @@ export function App() {
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
   const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
-  const [docsOpen, setDocsOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
+  const showTab = useCallback((t: PanelTab) => { setPanelTab(t); rememberPanelTab(t); }, []);
+  const history = useHistory(useMemo(() => (client ? client.history : null), [client]));
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -210,6 +215,9 @@ export function App() {
   return (
     <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
       <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
+        <button onClick={() => setPanelOpen(true)} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
+          <SidebarSimple size={20} />
+        </button>
         <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
@@ -238,13 +246,10 @@ export function App() {
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <button onClick={() => setDocsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Documents" title="Documents">
-            <Files size={18} />
-          </button>
-          <div className="flex rounded-lg border border-line p-0.5 text-xs" role="tablist" aria-label="View">
-            {(['chat', 'contacts', 'trace'] as const).map((p) => (
-              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} aria-label={p === 'contacts' ? 'Contacts' : undefined} className={`min-h-9 items-center gap-1.5 rounded-md px-2.5 capitalize sm:px-3 ${p === 'trace' ? 'inline-flex lg:hidden' : 'inline-flex'} ${pane === p || (p === 'chat' && pane === 'trace') ? 'lg:bg-raised lg:text-ink' : ''} ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
-                {p === 'contacts' ? <><AddressBook size={16} aria-hidden /><span className="hidden sm:inline">Contacts</span></> : p}
+          <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
+            {(['chat', 'trace'] as const).map((p) => (
+              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
+                {p}
               </button>
             ))}
           </div>
@@ -257,13 +262,7 @@ export function App() {
         </div>
       </header>
 
-      {pane === 'contacts' && (
-        <section aria-label="Contacts" className="flex min-h-0 flex-col">
-          <Contacts state={contacts} busy={busy} network={session?.network ?? null} />
-        </section>
-      )}
-
-      <main className={`min-h-0 flex-col ${pane === 'contacts' ? 'hidden' : pane === 'chat' ? 'flex lg:flex' : 'hidden lg:flex'}`}>
+      <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
@@ -275,15 +274,19 @@ export function App() {
           />
         </div>
       </main>
-      <Documents
-        open={docsOpen}
-        onClose={() => setDocsOpen(false)}
-        docs={docs.docs}
-        attachedIds={new Set(docs.attached.map((d) => d.id))}
-        canAttach={docs.attached.length < MAX_ATTACHMENTS}
-        onUse={(d) => { docs.attach(d); setDocsOpen(false); }}
-        onDelete={(id) => void docs.remove(id)}
-      />
+      <SidePanel open={panelOpen} tab={panelTab} onTab={showTab} onClose={() => setPanelOpen(false)}>
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
+        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={panelOpen && panelTab === 'history'} />}
+        {panelTab === 'documents' && (
+          <DocumentsList
+            docs={docs.docs}
+            attachedIds={new Set(docs.attached.map((d) => d.id))}
+            canAttach={docs.attached.length < MAX_ATTACHMENTS}
+            onUse={(d) => { docs.attach(d); setPanelOpen(false); }}
+            onDelete={(id) => void docs.remove(id)}
+          />
+        )}
+      </SidePanel>
 
       <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
         <Trace turn={current} />

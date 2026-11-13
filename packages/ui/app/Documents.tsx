@@ -1,4 +1,4 @@
-import { FileText, Plus, Trash, X } from '@phosphor-icons/react';
+import { FileText, Plus, Trash } from '@phosphor-icons/react';
 import { useCallback, useEffect, useState } from 'react';
 import { formatSize, precheck, uploadError, type DocumentsApi, type StoredDoc } from './documents-api.ts';
 
@@ -72,9 +72,8 @@ export function useDocuments(client: DocumentsApi | null) {
 }
 
 /** The Documents panel: every stored document, to reuse in a new message or delete for good. */
-export function Documents({ open, onClose, docs, attachedIds, canAttach, onUse, onDelete }: {
-  open: boolean;
-  onClose: () => void;
+/** The stored documents, for the Documents tab of the side panel. */
+export function DocumentsList({ docs, attachedIds, canAttach, onUse, onDelete }: {
   docs: StoredDoc[];
   attachedIds: ReadonlySet<string>;
   canAttach: boolean;
@@ -82,64 +81,47 @@ export function Documents({ open, onClose, docs, attachedIds, canAttach, onUse, 
   onDelete: (id: string) => void;
 }) {
   const [confirming, setConfirming] = useState<string | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    setConfirming(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    addEventListener('keydown', onKey);
-    return () => removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-40 flex justify-end bg-black/30" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-labelledby="documents-title" className="flex h-full w-full max-w-md flex-col border-l border-line bg-bg" onClick={(e) => e.stopPropagation()}>
-        <header className="flex h-14 items-center gap-2 border-b border-line px-4">
-          <h2 id="documents-title" className="text-sm font-semibold">Documents</h2>
-          <button onClick={onClose} className="ml-auto grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close documents">
-            <X size={18} />
-          </button>
-        </header>
-        <p className="border-b border-line px-4 py-3 text-xs text-ink-3">
-          Stored encrypted on this machine. A document is always read as untrusted: reusing it runs the full check again, and its contents never count as your own words.
-        </p>
-        {docs.length === 0 ? (
-          <p className="px-4 py-8 text-sm text-ink-2">No documents yet. Attach one with the paperclip next to the message box.</p>
-        ) : (
-          <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
-            {docs.map((d) => (
-              <li key={d.id} className="flex items-center gap-3 px-4 py-3">
-                <FileText size={20} className="shrink-0 text-ink-3" aria-hidden />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm text-ink" title={d.name}>{d.name}</p>
-                  <p className="text-xs text-ink-3">
-                    {d.type.toUpperCase()} · {formatSize(d.size)} · added {new Date(d.added_at).toLocaleString()}
-                  </p>
+    <div className="flex flex-col gap-3">
+      <p className="text-xs text-ink-3">
+        Stored encrypted on this computer, and kept when the app restarts. A document is always read as untrusted: reusing it runs the full check again, and its contents never count as your own words.
+      </p>
+      {docs.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No documents yet. Attach one with the paperclip next to the message box.</p>
+      ) : (
+        <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+          {docs.map((d) => (
+            <li key={d.id} className="flex items-center gap-3 px-4 py-3">
+              <FileText size={20} className="shrink-0 text-ink-3" aria-hidden />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm text-ink" title={d.name}>{d.name}</p>
+                <p className="text-xs text-ink-3">
+                  {d.type.toUpperCase()} · {formatSize(d.size)} · added {new Date(d.added_at).toLocaleString()}
+                </p>
+              </div>
+              {confirming === d.id ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button onClick={() => { setConfirming(null); onDelete(d.id); }} className="min-h-9 rounded-md bg-bad px-2.5 text-xs font-medium text-white hover:opacity-90">Delete</button>
+                  <button onClick={() => setConfirming(null)} className="min-h-9 rounded-md px-2.5 text-xs text-ink-2 hover:bg-raised">Keep</button>
                 </div>
-                {confirming === d.id ? (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button onClick={() => { setConfirming(null); onDelete(d.id); }} className="min-h-9 rounded-md bg-bad px-2.5 text-xs font-medium text-white hover:opacity-90">Delete</button>
-                    <button onClick={() => setConfirming(null)} className="min-h-9 rounded-md px-2.5 text-xs text-ink-2 hover:bg-raised">Keep</button>
-                  </div>
-                ) : (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      disabled={!canAttach || attachedIds.has(d.id)}
-                      onClick={() => onUse(d)}
-                      className="inline-flex min-h-9 items-center gap-1 rounded-md border border-line px-2.5 text-xs text-ink-2 hover:border-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <Plus size={12} aria-hidden /> {attachedIds.has(d.id) ? 'Attached' : 'Use'}
-                    </button>
-                    <button onClick={() => setConfirming(d.id)} className="grid size-9 place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-bad" aria-label={`Delete ${d.name}`}>
-                      <Trash size={16} />
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+              ) : (
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    disabled={!canAttach || attachedIds.has(d.id)}
+                    onClick={() => onUse(d)}
+                    className="inline-flex min-h-9 items-center gap-1 rounded-md border border-line px-2.5 text-xs text-ink-2 hover:border-ink-3 hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Plus size={12} aria-hidden /> {attachedIds.has(d.id) ? 'Attached' : 'Use'}
+                  </button>
+                  <button onClick={() => setConfirming(d.id)} className="grid size-9 place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-bad" aria-label={`Delete ${d.name}`}>
+                    <Trash size={16} />
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
