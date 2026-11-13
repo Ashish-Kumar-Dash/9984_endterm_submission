@@ -339,7 +339,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         network: network.name,
         chain_id: network.chainId,
         explorer_url: network.explorerUrl ?? null,
-        rpc_url: `http://127.0.0.1:${EGRESS_PORT}`,
+        // The gateway when this server started it; otherwise the endpoint actually in use (on Sepolia with Anvil
+        // holding the port, 127.0.0.1:8545 would point MetaMask's "Sepolia" at the local Anvil chain).
+        rpc_url: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl,
         rpc_tier: st?.tier ?? null,
         rpc_trust: st?.trust ?? null,
         wallet,
