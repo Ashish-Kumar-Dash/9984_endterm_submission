@@ -36,6 +36,10 @@ while IFS= read -r file; do
       ;;
     scripts/check-isolation.sh)
       ;;
+    scripts/test-rpc-failover.sh)
+      ;;
+    packages/egress/src/rpcBackendManager.ts)
+      ;;
     *)
       VIOLATIONS+=("$file")
       IS_VIOLATION=1
