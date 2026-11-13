@@ -31,6 +31,10 @@ import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRe
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, getAddress, http as viemHttp, parseEther, parseUnits, type Hex } from 'viem';
 import { z } from 'zod';
+import { loadRepoEnv } from './env.ts';
+
+// ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
+loadRepoEnv();
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
