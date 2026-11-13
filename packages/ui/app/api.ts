@@ -15,6 +15,8 @@ export interface Session {
   /** The sending account. Null until MetaMask is connected. */
   from: string | null;
   components: Record<string, 'stub' | 'real'>;
+  /** The model behind the planner and reader; null when stubbed or not configured. */
+  model: { provider: string; name: string | null; remote: boolean } | null;
 }
 
 export interface TraceEvent {
@@ -125,6 +127,8 @@ export function api(token: string) {
   return {
     session: () => post<Session>('session'),
     connect: (address: string) => post<{ from: string }>('connect', { address }),
+    disconnect: () => post<{ from: null }>('disconnect'),
+    balance: () => post<{ wei: string | null }>('balance'),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
     // Only text and pasted go to the server (strict schema); a file name is for this page's display.
     submit: (segments: Array<{ text: string; pasted: boolean }>) => post<{ request_id: string }>('submit', { segments: segments.map(({ text, pasted }) => ({ text, pasted })) }),
@@ -133,7 +137,7 @@ export function api(token: string) {
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
-    payments: (offset: number) => post<{ payments: Payment[]; more: boolean }>('payments', { offset }),
+    payments: (offset: number, q = '') => post<{ payments: Payment[]; more: boolean }>('payments', { offset, ...(q ? { q } : {}) }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
   };

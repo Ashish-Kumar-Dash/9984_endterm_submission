@@ -26,6 +26,7 @@ import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
+import { providerFromEnv, type ResolvedProvider } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -49,6 +50,33 @@ const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
+
+/** The model setting (ACL_LLM_PROVIDER / _URL / _MODEL / _API_KEY), for the header. Null with --stub or an incomplete setting. */
+const modelProvider: ResolvedProvider | null = useStubs ? null : (() => {
+  try { return providerFromEnv(); } catch { return null; }
+})();
+
+/**
+ * Which model answers, for the header: the configured name, or for llama-server (which ignores names) whatever it
+ * reports loaded at /v1/models. Asked on each session load, so a swapped model shows after a page reload.
+ */
+async function modelInfo(): Promise<{ provider: string; name: string | null; remote: boolean } | null> {
+  const p = modelProvider;
+  if (!p) return null;
+  let name = p.model ?? null;
+  if (!name) {
+    try {
+      const res = await fetch(p.endpoint.replace(/\/chat\/completions$/, '/models'), {
+        headers: p.apiKey ? { authorization: `Bearer ${p.apiKey}` } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      const id = ((await res.json()) as { data?: Array<{ id?: unknown }> }).data?.[0]?.id;
+      // llama-server reports the file path; the file name is the readable part.
+      if (typeof id === 'string') name = id.split(/[\\/]/).pop() ?? id;
+    } catch { /* not answering: the header shows the provider only */ }
+  }
+  return { provider: p.kind, name, remote: p.leavesDevice };
+}
 
 // Helper to check if port 8545 is free for the Egress Gateway
 async function isPortFree(port: number): Promise<boolean> {
@@ -366,7 +394,7 @@ const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).de
 const Connect = z.strictObject({ address: z.string().regex(ADDRESS_RE) });
 const SaveContact = ContactRow.pick({ label: true, address: true }).strict();
 const RemoveContact = z.strictObject({ contact_id: z.uuid() });
-const Page = z.strictObject({ offset: z.number().int().min(0).max(1_000_000) });
+const Page = z.strictObject({ offset: z.number().int().min(0).max(1_000_000), q: z.string().trim().max(100).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
@@ -405,6 +433,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet,
         from: account,
         components: config,
+        model: await modelInfo(),
       },
     };
   }
@@ -446,8 +475,34 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Page, body);
     if (!input) return bad;
     const from = account?.toLowerCase();
-    const mine = payments.filter((p) => p.from.toLowerCase() === from && p.chain_id === network.chainId).reverse();
+    // Search matches recipient, amount, asset, tx hash and status, or the name of a saved contact for the recipient.
+    const q = input.q?.toLowerCase();
+    const named = q ? new Set(book.filter((c) => c.label.toLowerCase().includes(q)).map((c) => c.address.toLowerCase())) : null;
+    const matches = (p: Payment) => !q || [p.recipient, p.amount, p.asset, p.tx_hash, p.status].some((v) => v?.toLowerCase().includes(q)) || named!.has(p.recipient?.toLowerCase() ?? '');
+    const mine = payments.filter((p) => p.from.toLowerCase() === from && p.chain_id === network.chainId && matches(p)).reverse();
     return { status: 200, body: { payments: mine.slice(input.offset, input.offset + PAYMENTS_PAGE), more: input.offset + PAYMENTS_PAGE < mine.length } };
+  }
+
+  // The connected account's native balance, read from the chain (through the egress gateway on Sepolia).
+  if (path === '/api/balance') {
+    if (!account) return { status: 200, body: { wei: null } };
+    try {
+      return { status: 200, body: { wei: (await client.getBalance({ address: account as Hex })).toString() } };
+    } catch (e) {
+      console.error('[ui-server] balance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
+  if (path === '/api/disconnect') {
+    if (wallet !== 'metamask') return bad;
+    if (busy) return conflict;
+    account = null;
+    orchestrator = null;
+    jobs.clear();
+    turn = 0;
+    return { status: 200, body: { from: null } };
   }
 
   if (path === '/api/connect') {

@@ -62,6 +62,14 @@ export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545')
   }
 }
 
+/**
+ * Withdraws this site's access to the account in MetaMask (EIP-2255), so the next Connect asks again. Wallets without
+ * the method keep the permission; the page forgets the account either way.
+ */
+export async function disconnect(): Promise<void> {
+  await provider()?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => undefined);
+}
+
 /** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
