@@ -201,3 +201,48 @@ describe('local providers', () => {
     expect(String(calls[0]!.init.body)).not.toContain(ALICE);
   });
 });
+
+describe('thinking switch', () => {
+  const req = { messages: [{ role: 'user' as const, content: 'hi' }], schema: z.object({ ok: z.boolean() }) };
+  const body = (c: HardenedLLMClient) => JSON.parse(c.previewRequest(req).body) as Record<string, unknown>;
+
+  it('sends nothing unless set, so the model default applies', () => {
+    const b = body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' } }));
+    expect(b).not.toHaveProperty('reasoning_effort');
+    expect(b).not.toHaveProperty('chat_template_kwargs');
+  });
+
+  it('turns reasoning off on Ollama and llama-server in their own words', () => {
+    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: false })).reasoning_effort).toBe('none');
+    expect(body(new HardenedLLMClient({ apiKey: 'k', thinking: false })).chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body(new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' }, thinking: true }))).not.toHaveProperty('reasoning_effort');
+  });
+});
+
+describe('planner grammar (D-020)', () => {
+  it('constrains decoding with IntentIRGrammar, so a slot only admits its own handle kinds', async () => {
+    const { IntentCompiler, HandleTable } = await import('../src/index.ts');
+    const { intentGrammarSchema } = await import('@acl/interfaces');
+    const client = new HardenedLLMClient({ provider: { kind: 'ollama', model: 'qwen3:1.7b' } });
+    let body = '';
+    vi.stubGlobal('fetch', async (_u: string, init: { body: string }) => {
+      body = init.body;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }));
+    });
+    try {
+      await new IntentCompiler(client, new HandleTable('s')).compileIntent({
+        version: 'I1.v2', request_id: 'r', turn: 1, text: 'send $amt_1 to $contact_1', pending_questions: [], flags: [],
+        handles: [
+          { id: '$amt_1', kind: 'AMOUNT', raw: '5 USDC', decimal: '5', unit: 'USDC', label: 'USER' },
+          { id: '$contact_1', kind: 'CONTACT', contact_id: 'c', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+        ],
+      } as never);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const schema = JSON.parse(body).response_format.json_schema.schema;
+    expect(schema).toEqual(intentGrammarSchema());
+    expect(JSON.stringify(schema.properties.slots.properties.subject)).toContain('(hash|doc)');
+    expect(schema.properties.slots.required).toEqual(Object.keys(schema.properties.slots.properties));
+  });
+});
