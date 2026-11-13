@@ -23,6 +23,7 @@
     "anvil:setup": "node packages/ui/scripts/anvil-setup.ts",
     "llama": "node packages/ui/scripts/llama.ts",
     "app:server": "node --conditions=acl-test-build packages/ui/src/server.ts anvil",
+    "app:sepolia": "node packages/ui/src/server.ts sepolia",
     "app:ui": "pnpm --filter @acl/ui dev",
     "ports:check": "node packages/egress/src/port-check-cli.ts",
     "demo": "node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub",
