@@ -1,4 +1,4 @@
-/**
+﻿/**
  * CLI Token Registry Checker for Sepolia Layer
  *
  * Invoked via:
@@ -11,8 +11,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTokenRegistry } from './registry.js';
-import { CHAIN_ID_SEPOLIA } from './chain.js';
+import { loadTokenRegistry } from './registry.ts';
+import { CHAIN_ID_SEPOLIA } from './chain.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

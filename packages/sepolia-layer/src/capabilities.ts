@@ -1,4 +1,4 @@
-/**
+﻿/**
  * EIP-5792 / EIP-1193 Capability Detection for Atomic Batching
  *
  * Architecture reference: §5.9 item 5 (v2.1 M5):
@@ -17,14 +17,14 @@ import {
   CHAIN_ID_ANVIL,
   CHAIN_ID_SEPOLIA,
   type SupportedChainId,
-} from './chain.js';
+} from './chain.ts';
 
 export {
   startDetectionServer,
   getDetectionHtml,
   DEFAULT_DETECTION_PORT,
   DEFAULT_DETECTION_HOST,
-} from './serveDetection.js';
+} from './serveDetection.ts';
 
 /**
  * Local EIP-1193 provider interface.

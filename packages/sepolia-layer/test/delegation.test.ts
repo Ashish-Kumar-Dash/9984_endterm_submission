@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import { getAddress, type Address, type Hex } from 'viem';
 import {
   buildFallbackDelegation,
@@ -6,8 +6,8 @@ import {
   computeNVersionDigest,
   type FallbackDelegationInput,
   type CaveatConfig,
-} from '../src/delegation.js';
-import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.js';
+} from '../src/delegation.ts';
+import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.ts';
 
 describe('Fallback ERC-7710 Delegation EIP-712 Typed Data Builder', () => {
   const BASE_SESSION_KEY: Address = '0x1111111111111111111111111111111111111111';
