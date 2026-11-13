@@ -15,28 +15,67 @@ export interface SanitizeInput {
   request_id: string;
   turn: number;
   text: string;
-  /** Character ranges the UI saw pasted (v2.1 M3). */
+  /** Character ranges the UI saw pasted (v2.1 M3). Read by the stub only. */
   pasted_spans?: ReadonlyArray<[number, number]>;
+  /**
+   * The message split into typed and pasted runs, from the UI's paste events. What the real [1a] reads: offsets do
+   * not survive normalisation and redaction, so the segment texts, joined, must equal `text` exactly (§5.2).
+   */
+  segments?: ReadonlyArray<{ text: string; pasted: boolean }>;
+  /** Documents attached to this turn, already normalised by [1b] (`@acl/docnorm`). Empty for a text-only request. */
+  docs?: ReadonlyArray<unknown>;
+  /** Candidates enumerated from those documents by [1c] (`@acl/candidates`). Empty for a text-only request. */
+  candidates?: ReadonlyArray<unknown>;
+  /** Answers to earlier clarification questions, replayed into [4]/[5] (`ClarificationResolution`). */
+  clarifications?: ReadonlyArray<{ slot: string; candidate_id: string }>;
+}
+
+/**
+ * What [3]/[4]/[5] need beyond the intake. `runAccessLayer` composes the three because the reader [4] only runs when
+ * the planner's IntentIR references `$doc_i.<ROLE>`, and the clarification-binding pass sits between them — so the
+ * registry treats them as one swappable component rather than re-implementing that order here (D-033).
+ */
+export interface UnderstandContext {
+  turn: number;
+  docs: ReadonlyArray<unknown>;
+  candidates: ReadonlyArray<unknown>;
+  clarifications: ReadonlyArray<{ slot: string; candidate_id: string }>;
+}
+
+/**
+ * Facts [7] and [8] need that are settings, not request content: the account, the network, and the enumerated
+ * registry sets the assertion postconditions are built from (I-E2: never from simulation).
+ */
+export interface BuildContext {
+  from: string;
+  chain_id: number;
+  /** Null when no assertion contract is deployed on this network: the request then runs simulation-only. */
+  assertion_contract: string | null;
+  /** Whether the wallet can run `[assertPre, action, assertPost]` atomically (EIP-7702 smart account). */
+  atomic_supported: boolean;
+  eth_gas_budget_wei: bigint;
+  /** keccak256 of the user's account code at policy-check time (EIP-7702 delegation invariant). */
+  expected_user_code_hash: Hex;
+  registry_tokens: readonly string[];
+  known_spenders: readonly string[];
 }
 
 export interface Components {
   /** [1a] AI2 */
   sanitizer: (input: SanitizeInput) => SanitizedIntake;
-  /** [3] AI1 */
-  planner: (intake: SanitizedIntake) => IntentIR;
-  /** [5] AI1 */
-  resolver: (intent: IntentIR, intake: SanitizedIntake) => Resolved;
+  /** [2]–[5] AI1: handle table, planner, quarantined reader and resolver, composed by `runAccessLayer`. */
+  understand: (intake: SanitizedIntake, ctx: UnderstandContext) => Promise<{ intent: IntentIR; resolved: Resolved }>;
   /** [8] BC2. Null means simulation-only. */
-  assertions: (resolved: Resolved) => AssertionSpec | null;
+  assertions: (resolved: Resolved, ctx: BuildContext) => AssertionSpec | null;
   /** [7] BC1. Null means this action cannot be built. */
-  builder: (resolved: Resolved, from: string) => UnsignedPayload | null;
+  builder: (resolved: Resolved, ctx: BuildContext) => UnsignedPayload | null;
   /** [9] BC1 */
-  verifier: (payload: UnsignedPayload, spec: AssertionSpec | null, resolved: Resolved) => SimulatedBundle;
+  verifier: (payload: UnsignedPayload, spec: AssertionSpec | null, resolved: Resolved, ctx: BuildContext) => Promise<SimulatedBundle>;
   /** K6, BC1: did the mined transaction match the verified payload? */
   postVerify: (payload: UnsignedPayload, txHash: Hex) => Promise<boolean>;
 }
 
-export const COMPONENT_NAMES = ['sanitizer', 'planner', 'resolver', 'assertions', 'builder', 'verifier', 'postVerify'] as const satisfies ReadonlyArray<keyof Components>;
+export const COMPONENT_NAMES = ['sanitizer', 'understand', 'assertions', 'builder', 'verifier', 'postVerify'] as const satisfies ReadonlyArray<keyof Components>;
 export type ComponentName = (typeof COMPONENT_NAMES)[number];
 export type ComponentConfig = Record<ComponentName, 'stub' | 'real'>;
 

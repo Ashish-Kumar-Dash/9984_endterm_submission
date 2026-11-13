@@ -15,11 +15,18 @@
     "@acl/policy": "workspace:*",
     "@acl/resolver-bridge": "workspace:*",
     "@acl/signer": "workspace:*",
-    "@scure/bip39": "2.4.0"
+    "@scure/bip39": "2.4.0",
+    "@acl/assertions": "workspace:*",
+    "@acl/builder": "workspace:*",
+    "@acl/config": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@acl/verifier": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*"
   },
   "description": "Access-layer runtime (H2): request state machine [10] and audit log [12]; wiring and local hardening in later PRs.",
   "devDependencies": {
     "fast-check": "4.10.2",
-    "@acl/settings": "workspace:*"
+    "@acl/settings": "workspace:*",
+    "@acl/egress": "workspace:*"
   }
 }

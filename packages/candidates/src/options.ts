@@ -21,6 +21,8 @@ export interface CandidateOptions {
   registry: readonly TokenInfo[];
   /** The configured network. */
   chainId: number;
+  /** Sites the user trusts (settings): a link to one is never flagged as a look-alike (R17). */
+  trustedDomains?: readonly string[];
 }
 
 /** Well-known chain names -> chain id. Ambiguous English words ("base") need context, see enumerate.ts. */

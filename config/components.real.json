@@ -1,0 +1,8 @@
+{
+  "sanitizer": "real",
+  "understand": "real",
+  "assertions": "real",
+  "builder": "real",
+  "verifier": "real",
+  "postVerify": "real"
+}

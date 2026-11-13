@@ -20,6 +20,7 @@ import {
   type Role,
   type RuleFired,
 } from '@acl/interfaces';
+import { domainDocFlag, findDomainLookalikes } from '@acl/lookalike';
 import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
 import { toScaled } from './numbers.ts';
@@ -74,6 +75,11 @@ export function decide(
 ): QuarantinedExtraction {
   const rules = new Set<RuleFired>();
   const docFlags = new Set<string>(doc.doc_flags);
+  // R17: links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link).
+  // The flag carries the bundled site only; the document's host never leaves the extraction except in the viewer.
+  for (const b of doc.blocks) {
+    for (const d of findDomainLookalikes(b.text, { ...(opts.trustedDomains ? { trusted: opts.trustedDomains } : {}) })) docFlags.add(domainDocFlag(d.match));
+  }
   const resolved: Partial<Record<Role, { candidate_id: string; value: string; corroboration: Corr[] }>> = {};
   const clarifies = new Map<Role, string[]>();
   let blocked = false;

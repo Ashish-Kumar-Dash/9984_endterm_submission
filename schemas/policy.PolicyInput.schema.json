@@ -742,6 +742,9 @@
     "lookalike_of_known": {
       "type": "boolean"
     },
+    "lookalike_domain": {
+      "type": "boolean"
+    },
     "first_time_recipient": {
       "type": "boolean"
     },
@@ -782,6 +785,7 @@
     "conflict_flags",
     "reader_rules_fired",
     "lookalike_of_known",
+    "lookalike_domain",
     "first_time_recipient",
     "contract_unknown",
     "calldata_has_note_or_pii",

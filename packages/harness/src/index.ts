@@ -17,6 +17,9 @@ export * from './scheduler.ts';
 export * from './triage.ts';
 export * from './campaign.ts';
 export * from './mock/mock-sut.ts';
+// The real product as the system under test. Imports `@acl/orchestrator` and `@acl/signer` for types only, so this
+// adds no runtime dependency on the product and no import cycle: the caller builds the rig and passes it in.
+export * from './sut/orchestrator-sut.ts';
 export * from './c4/arbitraries.ts';
 export * from './c4/properties.ts';
 export * from './c4/reference-policy.ts';
