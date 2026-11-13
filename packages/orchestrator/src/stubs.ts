@@ -10,7 +10,8 @@ import type { BuildContext, Components, Resolved, SanitizeInput } from './regist
 
 export interface StubWorld {
   chain_id: number;
-  addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string }>;
+  /** `provenance` defaults to ADDRESS_BOOK; a contact saved from pasted text is ADDRESS_BOOK_FROM_EXTERNAL. */
+  addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string; provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }>;
   pastCounterparties: readonly string[];
   /** For K6: reads the mined transaction. */
   getTransaction?: (hash: Hex) => Promise<{ to?: string | null; value: string; input: string } | null>;
@@ -50,9 +51,10 @@ function sanitizer(world: StubWorld) {
     });
     let contacts = 0;
     for (const label of new Set(world.addressBook.map((c) => c.label))) {
-      out = out.replace(new RegExp(`\\b${label}\\b`, 'i'), () => {
+      out = out.replace(new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), () => {
         const id = `$contact_${++contacts}` as Handle['id'];
-        handles.push({ id, kind: 'CONTACT', contact_id: world.addressBook.find((c) => c.label === label)!.contact_id, display_label: label, label: 'ADDRESS_BOOK' } as Handle);
+        const contact = world.addressBook.find((c) => c.label === label)!;
+        handles.push({ id, kind: 'CONTACT', contact_id: contact.contact_id, display_label: label, label: contact.provenance ?? 'ADDRESS_BOOK' } as Handle);
         return id;
       });
     }

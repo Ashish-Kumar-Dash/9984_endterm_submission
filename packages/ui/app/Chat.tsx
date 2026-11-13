@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RenderField, Session, View } from './api.ts';
 import type { Turn } from './App.tsx';
+import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
 
 const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
@@ -10,7 +11,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, onConnect }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, onConnect, onLocal }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -18,6 +19,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
   onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
+  /** A button on a chat command's note (Contacts.tsx). */
+  onLocal: (id: string, m: LocalMessage, a: LocalAction) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -48,7 +51,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
               </div>
               {session?.from && (
                 <p className="mt-8 text-xs text-ink-3">
-                  Signing as <span className="font-mono">{short(session.from)}</span> on {session.network}. Your address book is empty, so every recipient is treated as new.
+                  Signing as <span className="font-mono">{short(session.from)}</span> on {session.network}. Save people you pay in Contacts, or type <span className="font-mono">/save &lt;name&gt; &lt;address&gt;</span>, and then pay them by name. <span className="font-mono">/help</span> lists the commands.
                 </p>
               )}
             </>
@@ -61,7 +64,11 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 lg:px-6">
       <ol className="mx-auto flex w-full max-w-[760px] flex-col gap-6 py-6">
-        {turns.map((t) => (
+        {turns.map((t) => t.local ? (
+          <motion.li key={t.id} {...enter}>
+            <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
+          </motion.li>
+        ) : (
           <li key={t.id} className="flex flex-col gap-3">
             <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' ? (

@@ -1,9 +1,12 @@
-import { GearSix, Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { AddressBook, GearSix, Moon, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
 import { Thread } from './Chat.tsx';
+import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { Settings } from './Settings.tsx';
+import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
+import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
 import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
 
@@ -14,6 +17,8 @@ export interface Turn {
   view: View | null;
   running: boolean;
   error: string | null;
+  /** A chat command's result, made in the page. Never sent to /api/submit, so it has no events and no trace. */
+  local?: LocalMessage;
 }
 
 const POLL_MS = 200;
@@ -38,7 +43,9 @@ export function App() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pane, setPane] = useState<'chat' | 'trace'>('chat');
+  const [pane, setPane] = useState<'chat' | 'trace' | 'contacts'>('chat');
+  const contacts = useContacts(token);
+  const localCount = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const following = useRef(new Set<string>());
@@ -97,8 +104,23 @@ export function App() {
     }
   }, [client, patch]);
 
+  const appendLocal = useCallback((local: LocalMessage) => {
+    const id = `local-${++localCount.current}`;
+    setTurns((ts) => [...ts, { id, segments: [], events: [], view: null, running: false, error: null, local }]);
+    return id;
+  }, []);
+  const updateLocal = useCallback((id: string, local: LocalMessage) => patch(id, (t) => ({ ...t, local })), [patch]);
+  const commands = useCommands(contacts, appendLocal, updateLocal);
+
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
+    // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
+    // Always true, so the composer clears even on a refusal (a secret typed after a command must not stay on screen).
+    if (isCommand(segments)) {
+      setNotice(null);
+      await commands.handle(segments);
+      return true;
+    }
     try {
       const { request_id } = await client.submit(segments);
       setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
@@ -116,7 +138,7 @@ export function App() {
       setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
       return false;
     }
-  }, [client, follow]);
+  }, [client, follow, commands]);
 
   const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
     if (!client) return;
@@ -175,7 +197,8 @@ export function App() {
   if (fatal) return <Fatal reason={fatal} />;
 
   const busy = turns.some((t) => t.running);
-  const current = turns.find((t) => t.id === selected) ?? turns.at(-1) ?? null;
+  const requests = turns.filter((t) => !t.local);
+  const current = requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null;
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
@@ -209,10 +232,10 @@ export function App() {
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
-            {(['chat', 'trace'] as const).map((p) => (
-              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
-                {p}
+          <div className="flex rounded-lg border border-line p-0.5 text-xs" role="tablist" aria-label="View">
+            {(['chat', 'contacts', 'trace'] as const).map((p) => (
+              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} aria-label={p === 'contacts' ? 'Contacts' : undefined} className={`min-h-9 items-center gap-1.5 rounded-md px-2.5 capitalize sm:px-3 ${p === 'trace' ? 'inline-flex lg:hidden' : 'inline-flex'} ${pane === p || (p === 'chat' && pane === 'trace') ? 'lg:bg-raised lg:text-ink' : ''} ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
+                {p === 'contacts' ? <><AddressBook size={16} aria-hidden /><span className="hidden sm:inline">Contacts</span></> : p}
               </button>
             ))}
           </div>
@@ -225,8 +248,14 @@ export function App() {
         </div>
       </header>
 
-      <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} />
+      {pane === 'contacts' && (
+        <section aria-label="Contacts" className="flex min-h-0 flex-col">
+          <Contacts state={contacts} busy={busy} network={session?.network ?? null} />
+        </section>
+      )}
+
+      <main className={`min-h-0 flex-col ${pane === 'contacts' ? 'hidden' : pane === 'chat' ? 'flex lg:flex' : 'hidden lg:flex'}`}>
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {notice && <p role="status" className="mb-2 text-sm text-warn">{notice}</p>}
           <Composer disabled={!session?.from || busy} onSend={send} />
