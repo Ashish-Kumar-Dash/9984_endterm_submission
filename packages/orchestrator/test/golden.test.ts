@@ -191,19 +191,19 @@ describe('first-run settings drive the pipeline', () => {
     expect((await go(setup(from(user(preset))).orchestrator, `Send ${amount} ETH to Alice`)).state).toBe(state);
   });
 
-  it('transcripts off keeps only a keyed hash of the request text', () => {
+  it('transcripts off keeps only a keyed hash of the request text', async () => {
     const u = user('CONFIRM_ALL');
     const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
-    go(orchestrator, 'Send 0.05 ETH to Alice');
+    await go(orchestrator, 'Send 0.05 ETH to Alice');
     const received = events().find((e) => e.event === 'request.received');
     expect(received?.data.text_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(received?.data).not.toHaveProperty('text');
   });
 
-  it('transcripts on keeps the text in the encrypted log', () => {
+  it('transcripts on keeps the text in the encrypted log', async () => {
     const u = user('CONFIRM_ALL', 'ON');
     const { orchestrator, events } = setup(from(u), WORLD, undefined, {}, auditLogOptions(u.privacy).keepRawText);
-    go(orchestrator, 'Send 0.05 ETH to Alice');
+    await go(orchestrator, 'Send 0.05 ETH to Alice');
     expect(events().find((e) => e.event === 'request.received')?.data.text).toBe('Send 0.05 ETH to Alice');
   });
 });

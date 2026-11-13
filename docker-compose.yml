@@ -1,0 +1,45 @@
+# Docker Compose configuration for MP2 RPC Backends (§5.14, §5.15, §15)
+# All exposed ports are strictly bound to 127.0.0.1 (never 0.0.0.0)
+
+services:
+  # Tier 1: Helios Ethereum Sepolia Light Client
+  helios:
+    profiles: ["helios"]
+    image: ghcr.io/a16z/helios:latest
+    container_name: mp2-helios-sepolia
+    restart: unless-stopped
+    command: >
+      ethereum --network sepolia
+      --rpc-bind-ip 0.0.0.0
+      --rpc-port 8546
+      --execution-rpc https://ethereum-sepolia-rpc.publicnode.com
+      --consensus-rpc https://ethereum-sepolia-beacon-api.publicnode.com
+      --checkpoint 0x32132d744b8ee7ea4563a15dc45492dcfd466981881b5ffcfb7ce6ff037d4e3e
+    ports:
+      - "127.0.0.1:8546:8546"
+    networks:
+      - internal-net
+
+  # Tier 3: Pure Local Anvil Prague Node
+  anvil:
+    profiles: ["anvil"]
+    image: ghcr.io/foundry-rs/foundry:latest
+    container_name: mp2-anvil-local
+    restart: unless-stopped
+    entrypoint: ["anvil"]
+    command: >
+      --host 0.0.0.0
+      --port 8547
+      --chain-id 31337
+      --hardfork prague
+      --allow-origin "http://127.0.0.1:5173,chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn"
+    ports:
+      - "127.0.0.1:8547:8547"
+    volumes:
+      - ./packages/harness/fixtures:/fixtures:ro
+    networks:
+      - internal-net
+
+networks:
+  internal-net:
+    driver: bridge
