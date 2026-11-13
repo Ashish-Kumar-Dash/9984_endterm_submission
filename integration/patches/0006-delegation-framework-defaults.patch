@@ -1,0 +1,16 @@
+diff --git a/packages/builder/src/delegation.ts b/packages/builder/src/delegation.ts
+index 027001c..9bc8deb 100644
+--- a/packages/builder/src/delegation.ts
++++ b/packages/builder/src/delegation.ts
+@@ -25,6 +25,11 @@ export const DELEGATION_MANAGER_ABI = parseAbi([
+   'function disableDelegation(Delegation delegation)',
+ ]);
+ 
++/** Canonical Sepolia Delegation Framework addresses from sepolia-layer (§5.12) */
++export const SEPOLIA_DELEGATION_MANAGER: Address = '0xDb6f1920A889355780Af7570498428a801B65896';
++export const SEPOLIA_ALLOWED_TARGETS_ENFORCER: Address = '0x7F20f61b1f09b08D970938F6fa563634d65c4EeB';
++export const SEPOLIA_ALLOWED_METHODS_ENFORCER: Address = '0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5';
++
+ export interface DelegationParams {
+   delegate: Address;
+   delegator: Address;
