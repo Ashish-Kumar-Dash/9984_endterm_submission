@@ -73,6 +73,18 @@ contract AtomicBatchUser {
         MockERC20(token).approve(spender, amount);
         assertions.assertPost(spec);
     }
+
+    function executeCaveatTransfer(
+        bytes calldata terms,
+        address token,
+        address recipient,
+        uint256 amount
+    ) external {
+        bytes memory empty = "";
+        assertions.beforeHook(terms, empty, bytes32(0), empty, bytes32(0), address(this), msg.sender);
+        MockERC20(token).transfer(recipient, amount);
+        assertions.afterHook(terms, empty, bytes32(0), empty, bytes32(0), address(this), msg.sender);
+    }
 }
 
 contract OutcomeAssertionsTest {
@@ -299,5 +311,41 @@ contract OutcomeAssertionsTest {
         // OutcomeAssertions MUST detect the delta mismatch and revert!
         vm.expectRevert();
         userAccount.executeErc20Transfer(spec, address(feeToken), RECIPIENT, 100 ether);
+    }
+
+    function test_selfTransfer_reverts() public {
+        OutcomeAssertions.AllowancePair[] memory watched = new OutcomeAssertions.AllowancePair[](0);
+        OutcomeAssertions.AssertionSpec memory spec = OutcomeAssertions.AssertionSpec({
+            taskKind: 1,
+            user: address(userAccount),
+            token: address(tokenA),
+            recipientOrSpender: address(userAccount), // Self transfer
+            expectedAmount: 10 ether,
+            ethGasBudgetWei: 0,
+            expectedUserCodeHash: address(userAccount).codehash,
+            watchedAllowances: watched
+        });
+
+        vm.expectRevert(OutcomeAssertions.SelfTransferNotPermitted.selector);
+        vm.prank(address(userAccount));
+        assertions.assertPre(spec);
+    }
+
+    function test_caveatEnforcer_hooksSuccess() public {
+        OutcomeAssertions.AllowancePair[] memory watched = new OutcomeAssertions.AllowancePair[](0);
+        OutcomeAssertions.AssertionSpec memory spec = OutcomeAssertions.AssertionSpec({
+            taskKind: 1,
+            user: address(userAccount),
+            token: address(tokenA),
+            recipientOrSpender: RECIPIENT,
+            expectedAmount: 50 ether,
+            ethGasBudgetWei: 0,
+            expectedUserCodeHash: address(userAccount).codehash,
+            watchedAllowances: watched
+        });
+
+        bytes memory terms = abi.encode(spec);
+        userAccount.executeCaveatTransfer(terms, address(tokenA), RECIPIENT, 50 ether);
+        require(tokenA.balanceOf(RECIPIENT) == 50 ether, "Recipient balance mismatch after caveat hook");
     }
 }
