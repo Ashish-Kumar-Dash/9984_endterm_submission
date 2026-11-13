@@ -106,7 +106,6 @@ const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
  */
 export class Sanitizer {
   readonly #ctx: SanitizerContext;
-  readonly #known: Set<string>;
   readonly #allocator = new HandleAllocator();
   #carry = new Map<string, string[]>();
   /** Trailing partial hex run of the previous turn (a key may be sent in pieces). */
@@ -114,9 +113,15 @@ export class Sanitizer {
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
-    this.#known = new Set(
-      [...(ctx.knownAddresses ?? []), ...(ctx.addressBook ?? []).map((c) => c.address)].map((a) => a.toLowerCase()),
-    );
+  }
+
+  /**
+   * Read on every message, not at construction: the UI's address book can change while a conversation runs, and a
+   * private key pasted after a contact is saved must still derive-and-match to that contact.
+   */
+  get #known(): Set<string> {
+    const ctx = this.#ctx;
+    return new Set([...(ctx.knownAddresses ?? []), ...(ctx.addressBook ?? []).map((c) => c.address)].map((a) => a.toLowerCase()));
   }
 
   /** Forget the cross-turn carry (e.g. when the conversation is closed). */
