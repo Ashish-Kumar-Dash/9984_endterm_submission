@@ -42,10 +42,49 @@ Open the link the API server prints (`http://127.0.0.1:5173/#token=...`). The to
   otherwise). A variable set in the shell wins over `.env`.
 - `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` runs the spine with no model.
 
-On Anvil the address book has Alice (Anvil account 1) and Bob (account 2). Things to try: "Send 0.05 ETH to Alice",
+On Anvil the address book starts with Alice (Anvil account 1) and Bob (account 2). Things to try: "Send 0.05 ETH to Alice",
 "Pay Bob 25 USDC", "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC", "Send 2 ETH to Alice"
 (over the 1 ETH per-transaction limit), or a seed phrase (blocked before the model sees it; after one, restart the
 API server, because the sanitiser treats later messages with seed words as the rest of the phrase).
+
+## Contacts
+
+Save a recipient once and pay them by name. The **Contacts** tab lists, adds, renames and deletes contacts; in the chat:
+
+| Command | What it does |
+|---|---|
+| `/save <name> <address>` | Checks the name and address, shows the checksummed address in groups of four, and saves after you confirm. |
+| `/contacts` | Lists the saved contacts. |
+| `/forget <name>` | Deletes a contact after you confirm. |
+| `/help` | Lists the commands. An unknown command shows this list too. |
+
+Commands run in the page and on `/api/contacts/*`. They are never sent to `/api/submit`, so they never reach the
+sanitiser's log, the audit log or a model. Anything that is not exactly a valid name and one address is refused with
+a fixed message that does not repeat the input, so a seed phrase typed after `/save` is not shown, stored or logged.
+
+- **Stored** in `$ACL_CONTACTS`, else `~/.acl/contacts.json`, owner-only (0600 in a 0700 directory), one list per chain
+  id. On Anvil, Alice and Bob are added only when the file has no Anvil list yet; deleting them sticks. A file that
+  does not parse stops the server rather than being overwritten.
+- **Pasted addresses stay marked.** An address that was pasted (in the tab: any paste, drop or autofill into the
+  address field; in `/save`: the pasted flag of the segment holding it) is saved as `ADDRESS_BOOK_FROM_EXTERNAL`, shown
+  with a "Pasted" badge, and keeps that label through renames. Policy then warns on every payment to it, so a
+  pasted address cannot be laundered into a trusted contact (ADDRESS_BOOK_LAUNDERING). Only a typed address is
+  `ADDRESS_BOOK`.
+- **Names**: 1–32 characters and at most 4 words of letters, digits, spaces and `. _ -`, with at least one letter.
+  Refused: anything that reads as an address, hex or an ENS name; token and unit words (`ETH`, `USDC`, …); a name
+  already used (any case); and a name that looks like a saved one (`Al1ce` or Cyrillic `Аlice` next to `Alice`, or one
+  letter apart; names differing only by a number, like `Team 1` and `Team 2`, are allowed).
+- **Addresses**: `0x` and 40 hex characters with a valid EIP-55 checksum if mixed case; never the zero address or your
+  own account. An address already saved under another name, or one that resembles a saved address (the R15
+  look-alike rule, `@acl/lookalike`), is shown as a warning before you confirm.
+- **While a request runs**, contact changes are refused (409). A change takes effect from the next message in the
+  same conversation: the server's `ContactBook` keeps one array that the sanitiser, the resolver and the stubs all
+  read on each request.
+
+Code: `src/contacts.ts` (store, checks, routes), `app/commands.ts` (parser), `app/Contacts.tsx` (tab and chat notes),
+`app/contacts-api.ts` (client). Tests: `test/contacts.test.ts`, `test/commands.test.ts`, and
+`test/contacts-pipeline.test.ts`, which saves a contact mid-conversation and resolves "send 1 USDC to Carol" through
+the real sanitiser and resolver.
 
 ## How it fits together
 

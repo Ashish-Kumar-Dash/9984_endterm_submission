@@ -411,6 +411,9 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/lookalike':
+        specifier: workspace:*
+        version: link:../lookalike
       '@acl/orchestrator':
         specifier: workspace:*
         version: link:../orchestrator
