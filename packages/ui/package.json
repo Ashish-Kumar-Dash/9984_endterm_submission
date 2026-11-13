@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@acl/config": "workspace:*",
+    "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "@acl/lookalike": "workspace:*",

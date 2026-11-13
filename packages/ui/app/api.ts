@@ -95,7 +95,8 @@ export function api(token: string) {
     session: () => post<Session>('session'),
     connect: (address: string) => post<{ from: string }>('connect', { address }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
-    submit: (segments: Array<{ text: string; pasted: boolean }>) => post<{ request_id: string }>('submit', { segments }),
+    /** `documents`: ids of stored documents (documents-api.ts) this request carries. */
+    submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => post<{ request_id: string }>('submit', documents.length ? { segments, documents } : { segments }),
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),

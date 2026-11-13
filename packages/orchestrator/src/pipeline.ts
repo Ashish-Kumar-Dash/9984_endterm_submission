@@ -5,13 +5,14 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
+import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
 import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
 
@@ -100,12 +101,15 @@ export class Orchestrator {
   private readonly log: AuditLog;
   private readonly settings: Settings;
   private readonly rpc: Eip1193 | undefined;
+  private readonly documents: DocumentStage | undefined;
 
-  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193 }) {
+  /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
+  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193; documents?: DocumentStage }) {
     this.registry = opts.registry;
     this.log = opts.log;
     this.settings = opts.settings;
     this.rpc = opts.rpc;
+    this.documents = opts.documents;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -155,19 +159,34 @@ export class Orchestrator {
     };
     const flow = new RequestFlow(request_id, sink);
 
-    const intake = c.sanitizer(input);
+    const sanitized = c.sanitizer(input);
+    let intake = sanitized.intake;
     // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
     // auditLogOptions in @acl/settings), and never for a request the sanitiser blocked.
     const keepText = this.settings.privacy?.transcripts === 'ON';
     this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text), ...(keepText ? { text: input.text } : {}) } });
+    const docs: unknown[] = [...(input.docs ?? [])];
+    const candidates: unknown[] = [...(input.candidates ?? [])];
+    const attachments = attachmentHandles(intake, input.attachments ?? []);
+    if (!intake.blocked && this.documents && (sanitized.quarantine.length > 0 || attachments.length > 0)) {
+      const prepared = await this.documents({ quarantine: sanitized.quarantine, attachments });
+      for (const d of prepared.docs) {
+        if (d.doc.origin === 'PASTED') this.log.append({ request_id, event: 'paste.quarantined', data: { handle_id: d.handle_id, doc_id: d.doc.doc_id, sha256: d.doc.sha256 } });
+        this.log.append({ request_id, event: 'doc.normalised', data: docAuditData(d) });
+        docs.push(d.doc);
+        candidates.push(...d.candidates);
+      }
+      // A secret anywhere in a document blocks the whole request, as one typed into the chat would (§5.2b).
+      if (prepared.blocked) intake = SanitizedIntake.parse({ ...intake, text: '', handles: [], pending_questions: [], blocked: { kind: prepared.blocked.kind, count: 1 } });
+    }
     flow.sanitised(intake.blocked);
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
 
     const { intent, resolved } = await c.understand(intake, {
       turn: input.turn,
-      docs: input.docs ?? [],
-      candidates: input.candidates ?? [],
+      docs,
+      candidates,
       clarifications: input.clarifications ?? [],
     });
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
