@@ -420,6 +420,9 @@ importers:
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
+      '@acl/wallet-access-layer':
+        specifier: workspace:*
+        version: link:../wallet-access-layer
       viem:
         specifier: 2.57.16
         version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
