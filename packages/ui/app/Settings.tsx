@@ -1,0 +1,355 @@
+import { ArrowRight, Warning, X } from '@phosphor-icons/react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+
+/**
+ * The Settings panel: how transactions are signed, limits per token, privacy (docs/user-settings.md). Reads and writes
+ * only through /api/settings/* (src/settings-api.ts), which validates every save; this component never decides what is
+ * allowed. Options the app cannot honour yet are shown, disabled, with the server's reason.
+ */
+
+type Preset = 'CONFIRM_ALL' | 'CONFIRM_ABOVE_LIMIT' | 'SESSION_AUTO';
+interface Privacy { model: 'LOCAL_ONLY' | 'REMOTE_WITH_PREVIEW'; broadcast: 'DIRECT' | 'TOR'; transcripts: 'OFF' | 'ON' }
+interface TokenRow {
+  token: string;
+  symbol: string;
+  decimals: number;
+  per_tx: string | null;
+  daily: string | null;
+  per_tx_base: string | null;
+  daily_base: string | null;
+  spent_today: string;
+  spent_today_base: string;
+}
+interface Common {
+  path: string;
+  not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
+  spent_today_note: string;
+}
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; privacy: Privacy; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
+interface Draft { permission: Preset; privacy: Privacy; limits: Record<string, { per_tx: string; daily: string }> }
+
+const PRESETS: ReadonlyArray<[Preset, string, string]> = [
+  ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
+  ['CONFIRM_ABOVE_LIMIT', 'Sign small amounts automatically', 'Amounts up to a limit you set would be signed without asking; anything above it goes to your wallet.'],
+  ['SESSION_AUTO', 'Sign automatically within my limits', 'Everything inside your session delegation and per-transaction limit would be signed without asking.'],
+];
+const FIELD_LABEL: Record<Raise['field'], string> = { per_tx: 'Per transaction', daily: 'Per day', hard_cap: 'Hard cap', approve_max: 'Approval maximum' };
+
+/** Whole units as typed ("0.25") to base units, as the server parses them; null when it would refuse the value. */
+function toBase(text: string, decimals: number): string | null {
+  const t = text.trim();
+  if (!/^\d{1,30}(\.\d+)?$/.test(t)) return null;
+  const [whole = '0', frac = ''] = t.split('.');
+  if (frac.length > decimals) return null;
+  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0') || '0')).toString();
+}
+
+const ERRORS: Record<string, string> = {
+  busy: 'A request is still running. Save again when it finishes.',
+  settings_invalid: 'The settings file is invalid. Fix it or reset it first.',
+  invalid_amount: 'One of the amounts is not a number this token can hold.',
+  unknown_token: 'That token is not on this network.',
+  write_failed: 'The settings file could not be written.',
+};
+
+async function post(token: string, route: string, body: unknown = {}): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`/api/settings/${route}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ef-token': token },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
+  });
+  return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+}
+
+function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
+  return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
+}
+
+export function Settings({ token, open, onClose, onNewConversation }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void }) {
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [raises, setRaises] = useState<Raise[] | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const titleId = useId();
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const r = await post(token, 'get');
+      if (r.status !== 200) throw new Error();
+      const s = r.body as unknown as Loaded;
+      setLoaded(s);
+      setDraft(s.status === 'ok' ? draftFrom(s) : null);
+    } catch {
+      setMessage({ tone: 'bad', text: 'Could not reach the local server.' });
+    }
+  }, [token]);
+
+  // Read through a ref, so a parent that passes a new function on every render does not reload the panel.
+  const closeFn = useRef(onClose);
+  closeFn.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    setRaises(null);
+    setMessage(null);
+    void load();
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeFn.current(); };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [open, load]);
+
+  const save = useCallback(async (confirmRaise: boolean) => {
+    if (!draft || loaded?.status !== 'ok') return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      const limits = loaded.tokens
+        .map((t) => ({ token: t.token, ...draft.limits[t.token]! }))
+        // A token left empty keeps what the file has (or stays without a limit).
+        .filter((l) => l.per_tx.trim() !== '' || l.daily.trim() !== '');
+      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, ...(confirmRaise ? { confirm_raise: true } : {}) });
+      if (r.status === 200) {
+        const transcriptsChanged = draft.privacy.transcripts !== loaded.privacy.transcripts;
+        const next = r.body.settings as Loaded;
+        setLoaded(next);
+        if (next.status === 'ok') setDraft(draftFrom(next));
+        setRaises(null);
+        setMessage({ tone: 'ok', text: transcriptsChanged ? 'Saved. A new conversation starts with your next request.' : 'Saved. It applies from your next request.' });
+        if (transcriptsChanged) onNewConversation();
+      } else if (r.status === 409 && r.body.error === 'confirm_raise') {
+        setRaises(r.body.raises as Raise[]);
+      } else {
+        const issues = r.body.issues as Array<{ message?: string } | string> | undefined;
+        const detail = typeof r.body.reason === 'string' ? r.body.reason : issues?.length ? issues.map((i) => (typeof i === 'string' ? i : i.message)).join(' ') : ERRORS[String(r.body.error)];
+        setRaises(null);
+        setMessage({ tone: 'bad', text: detail ?? 'The settings were not saved.' });
+      }
+    } catch {
+      setMessage({ tone: 'bad', text: 'Could not reach the local server. Nothing was saved.' });
+    } finally {
+      setSaving(false);
+    }
+  }, [draft, loaded, token, onNewConversation]);
+
+  const reset = useCallback(async () => {
+    setSaving(true);
+    try {
+      const r = await post(token, 'reset');
+      if (r.status !== 200) setMessage({ tone: 'bad', text: ERRORS[String(r.body.error)] ?? 'The settings were not reset.' });
+      else {
+        setMessage({ tone: 'ok', text: `Reset to the safe defaults. Your old file was kept as ${String(r.body.kept)}.` });
+        await load();
+      }
+    } catch {
+      setMessage({ tone: 'bad', text: 'Could not reach the local server.' });
+    } finally {
+      setSaving(false);
+    }
+  }, [token, load]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end" role="presentation">
+      <div className="absolute inset-0 bg-black/40" onClick={onClose} aria-hidden />
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="relative flex h-[100dvh] w-full flex-col bg-panel shadow-xl sm:max-w-[540px] sm:border-l sm:border-line">
+        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-6">
+          <h2 id={titleId} className="text-base font-semibold">Settings</h2>
+          <button ref={closeRef} onClick={onClose} className="ml-auto grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close settings">
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+          {!loaded && !message && <div className="h-40 animate-pulse rounded-xl bg-raised" aria-hidden />}
+
+          {loaded?.status === 'invalid' && (
+            <div className="rounded-xl border border-bad/40 p-4">
+              <p className="flex items-center gap-2 text-sm font-medium text-bad"><Warning size={16} aria-hidden /> Your settings file is invalid</p>
+              <p className="mt-2 text-sm text-ink-2">Requests are refused until it is fixed. Nothing was changed or reset.</p>
+              <p className="mt-3 break-words rounded-lg bg-raised p-3 font-mono text-xs text-ink">{loaded.error}</p>
+              <p className="mt-2 break-all text-xs text-ink-3">{loaded.path}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button disabled={saving} onClick={() => void load()} className="min-h-10 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised disabled:opacity-50">I fixed it, check again</button>
+                <button disabled={saving} onClick={() => void reset()} className="min-h-10 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-50">Reset to safe defaults</button>
+              </div>
+              <p className="mt-2 text-xs text-ink-3">Reset keeps your old file next to the new one, so nothing is lost.</p>
+            </div>
+          )}
+
+          {loaded?.status === 'ok' && draft && (
+            raises ? (
+              <RaiseConfirm raises={raises} saving={saving} onBack={() => setRaises(null)} onConfirm={() => void save(true)} />
+            ) : (
+              <div className="flex flex-col gap-8">
+                {!loaded.saved && <p className="rounded-lg bg-raised px-3 py-2 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
+
+                <Section title="How transactions are signed">
+                  <div className="flex flex-col gap-2" role="radiogroup" aria-label="How transactions are signed">
+                    {PRESETS.map(([id, label, text]) => {
+                      const reason = loaded.not_available.permission[id];
+                      // A preset already in the file (set with `pnpm settings`) stays selectable so saving does not change it.
+                      const locked = !!reason && loaded.permission !== id;
+                      return (
+                        <Choice key={id} name="permission" checked={draft.permission === id} disabled={locked} label={label} text={text} unavailable={reason} onSelect={() => setDraft({ ...draft, permission: id })} />
+                      );
+                    })}
+                  </div>
+                  {draft.permission !== 'CONFIRM_ALL' && (
+                    <p className="mt-2 text-xs text-warn">Your settings file chooses this. With no session delegation set up, every transaction still opens your wallet.</p>
+                  )}
+                </Section>
+
+                <Section title="Limits per token" text="Anything above a limit is stopped and you are asked. The daily limit is also the most one transfer can ever be, and an approval can never exceed the per-transaction limit.">
+                  <div className="flex flex-col gap-3">
+                    {loaded.tokens.map((t) => (
+                      <TokenLimits key={t.token} row={t} value={draft.limits[t.token]!} onChange={(v) => setDraft({ ...draft, limits: { ...draft.limits, [t.token]: v } })} />
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-ink-3">{loaded.spent_today_note}</p>
+                </Section>
+
+                <Section title="Privacy">
+                  <div className="flex flex-col gap-5">
+                    <Group label="Where the language model runs">
+                      <Choice name="model" checked={draft.privacy.model === 'LOCAL_ONLY'} label="Only on this computer" text="Your requests never leave this machine to reach a model." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, model: 'LOCAL_ONLY' } })} />
+                      <Choice name="model" checked={draft.privacy.model === 'REMOTE_WITH_PREVIEW'} disabled={loaded.privacy.model !== 'REMOTE_WITH_PREVIEW'} label="A remote model, with a preview" text="You would approve a preview of each request before it is sent to a remote provider." unavailable={loaded.not_available.model.REMOTE_WITH_PREVIEW} onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, model: 'REMOTE_WITH_PREVIEW' } })} />
+                      {draft.privacy.model === 'REMOTE_WITH_PREVIEW' && <p className="text-xs text-warn">Your settings file allows a remote model, but the app only runs one on this computer.</p>}
+                    </Group>
+                    <Group label="How transactions are sent">
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} disabled={loaded.privacy.broadcast !== 'TOR'} label="Through Tor" text="Your IP address would be hidden from the node by routing through Tor." unavailable={loaded.not_available.broadcast.TOR} onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      {draft.privacy.broadcast === 'TOR' && <p className="text-xs text-bad">Your settings file asks for Tor, which is not built in yet, so requests are refused rather than sent directly. Choose direct to continue.</p>}
+                    </Group>
+                    <Group label="Request text in the audit log">
+                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
+                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'ON'} label="Keep it, encrypted" text="What you type is kept in the encrypted audit log; seed phrases and keys are still removed." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'ON' } })} />
+                      <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
+                    </Group>
+                  </div>
+                </Section>
+              </div>
+            )
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-line px-4 py-3 sm:px-6">
+          {message && <p role="status" className={`mb-2 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p>}
+          {loaded?.status === 'ok' && !raises && (
+            <div className="flex justify-end gap-2">
+              <button onClick={onClose} className="min-h-10 rounded-lg px-4 text-sm text-ink-2 hover:bg-raised hover:text-ink">Close</button>
+              <button disabled={saving} onClick={() => void save(false)} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Section({ title, text, children }: { title: string; text?: string; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {text && <p className="mt-1 text-sm text-ink-2">{text}</p>}
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="mb-2 text-xs font-medium tracking-wide text-ink-3 uppercase">{label}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+function Choice({ name, checked, disabled = false, label, text, unavailable, onSelect }: {
+  name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; onSelect: () => void;
+}) {
+  return (
+    <label className={`flex gap-3 rounded-xl border p-3 ${checked ? 'border-ink-3 bg-raised' : 'border-line'} ${disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:border-ink-3'}`}>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onSelect} className="mt-1 size-4 shrink-0 accent-[var(--ink)]" />
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
+          {label}
+          {unavailable && <span className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-normal text-ink-3">Not available yet</span>}
+        </span>
+        <span className="mt-0.5 block text-sm text-ink-2">{text}</span>
+        {unavailable && <span className="mt-1 block text-xs text-ink-3">{unavailable}</span>}
+      </span>
+    </label>
+  );
+}
+
+function TokenLimits({ row, value, onChange }: { row: TokenRow; value: { per_tx: string; daily: string }; onChange: (v: { per_tx: string; daily: string }) => void }) {
+  const left = row.daily_base === null ? null : BigInt(row.daily_base) - BigInt(row.spent_today_base);
+  return (
+    <div className="rounded-xl border border-line p-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-mono text-sm font-medium">{row.symbol}</span>
+        <span className="text-xs text-ink-3">
+          {row.daily === null ? 'No limit set: every amount is stopped' : `Sent today ${row.spent_today} · left ${fmt(left! > 0n ? left! : 0n, row.decimals)}`}
+        </span>
+      </div>
+      <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Amount label="Per transaction" symbol={row.symbol} decimals={row.decimals} value={value.per_tx} onChange={(per_tx) => onChange({ ...value, per_tx })} />
+        <Amount label="Per day" symbol={row.symbol} decimals={row.decimals} value={value.daily} onChange={(daily) => onChange({ ...value, daily })} />
+      </div>
+    </div>
+  );
+}
+
+function Amount({ label, symbol, decimals, value, onChange }: { label: string; symbol: string; decimals: number; value: string; onChange: (v: string) => void }) {
+  const id = useId();
+  const base = value.trim() === '' ? null : toBase(value, decimals);
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="text-xs text-ink-2">{label}</label>
+      <div className="mt-1 flex items-center rounded-lg border border-line bg-bg focus-within:border-ink-3">
+        <input id={id} inputMode="decimal" autoComplete="off" spellCheck={false} value={value} placeholder="not set" onChange={(e) => onChange(e.target.value)} className="min-h-10 w-full min-w-0 bg-transparent px-3 font-mono text-sm outline-none" aria-invalid={value.trim() !== '' && base === null} />
+        <span className="pr-3 font-mono text-xs text-ink-3">{symbol}</span>
+      </div>
+      <p className={`mt-1 truncate font-mono text-[11px] ${value.trim() !== '' && base === null ? 'text-bad' : 'text-ink-3'}`} title={base ?? undefined}>
+        {value.trim() === '' ? ' ' : base === null ? `Up to ${decimals} decimals` : `${base} base units`}
+      </p>
+    </div>
+  );
+}
+
+function RaiseConfirm({ raises, saving, onBack, onConfirm }: { raises: Raise[]; saving: boolean; onBack: () => void; onConfirm: () => void }) {
+  return (
+    <div>
+      <p className="flex items-center gap-2 text-sm font-semibold text-warn"><Warning size={16} aria-hidden /> You are raising a limit</p>
+      <p className="mt-2 text-sm text-ink-2">Higher limits let larger amounts through before you are asked. Check the new values.</p>
+      <ul className="mt-4 flex flex-col gap-2">
+        {raises.map((r) => (
+          <li key={`${r.symbol}-${r.field}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-line px-3 py-2 text-sm">
+            <span className="w-full text-xs text-ink-3 sm:w-40">{r.symbol} · {FIELD_LABEL[r.field]}</span>
+            <span className="font-mono text-ink-2">{r.old === null ? 'none' : `${r.old} ${r.symbol}`}</span>
+            <ArrowRight size={14} className="text-ink-3" aria-hidden />
+            <span className="font-mono font-medium">{r.new} {r.symbol}</span>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button disabled={saving} onClick={onBack} className="min-h-10 rounded-lg border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-50">Go back</button>
+        <button disabled={saving} onClick={onConfirm} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Raise these limits'}</button>
+      </div>
+    </div>
+  );
+}
+
+function fmt(v: bigint, decimals: number): string {
+  const s = v.toString().padStart(decimals + 1, '0');
+  const whole = s.slice(0, s.length - decimals);
+  const frac = s.slice(s.length - decimals).replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : whole;
+}

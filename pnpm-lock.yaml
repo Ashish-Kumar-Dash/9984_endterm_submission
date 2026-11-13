@@ -417,6 +417,9 @@ importers:
       '@acl/sanitizer':
         specifier: workspace:*
         version: link:../sanitizer
+      '@acl/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
