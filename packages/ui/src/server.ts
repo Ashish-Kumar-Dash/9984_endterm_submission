@@ -25,6 +25,7 @@ import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
+import { HardenedLLMClient, providerFromEnv } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -130,6 +131,9 @@ const transactionFor = (from: string) => async (hash: Hex) => {
   return { chainId: t.chainId ?? -1, to: t.to, value: t.value, input: t.input };
 };
 
+/** The model [3]/[4] call, from ACL_LLM_PROVIDER / ACL_LLM_URL / ACL_LLM_MODEL / ACL_LLM_API_KEY. CPU inference is slow, so a long timeout. */
+const llm = useStubs ? undefined : new HardenedLLMClient({ provider: providerFromEnv(), timeoutMs: 300_000 });
+
 const config: ComponentConfig = {
   sanitizer: useStubs ? 'stub' : 'real',
   understand: useStubs ? 'stub' : 'real',
@@ -172,6 +176,7 @@ function orchestratorFor(from: string): Orchestrator {
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
+    ...(llm ? { plannerClient: llm, readerClient: llm } : {}),
   });
   return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
 }

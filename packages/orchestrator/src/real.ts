@@ -21,7 +21,7 @@ import { UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntak
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
-import { runAccessLayer, type Candidate, type ClarificationResolution, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
+import { runAccessLayer, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
@@ -87,6 +87,9 @@ export interface RealOptions {
   getTransaction: (hash: Hex) => Promise<{ chainId: number; to: Address | null; value: bigint; input: Hex } | null>;
   /** Model profile id, e.g. 'qwen3-4b-2507'. Absent means the access layer's own default. */
   profile?: string;
+  /** The model [3] and [4] call. Without one the planner cannot compile an intent and every request clarifies. */
+  plannerClient?: HardenedLLMClient;
+  readerClient?: HardenedLLMClient;
 }
 
 /**
@@ -111,6 +114,8 @@ export function createReal(opts: RealOptions): Components {
       resolverEnv: opts.resolverEnv,
       configuredChain: opts.configuredChain,
       ...(opts.profile ? { profile: opts.profile } : {}),
+      ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
+      ...(opts.readerClient ? { readerClient: opts.readerClient } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
