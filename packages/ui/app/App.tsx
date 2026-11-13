@@ -78,6 +78,14 @@ export function App() {
     client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
   }, [client]);
 
+  // Pasting the server's link into a tab already on this page changes only the hash, which does not reload it,
+  // so the new token would never be read. Reload, and takeToken picks it up.
+  useEffect(() => {
+    const onHash = () => { if (new URLSearchParams(location.hash.slice(1)).has('token')) location.reload(); };
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
+
   const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
 
   /** Polls one request's audit events after `after` until its background step finishes. */
