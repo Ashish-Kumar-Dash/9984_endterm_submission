@@ -89,9 +89,9 @@ In strict adherence to `AGENTS.md`, **no modifications were made to code outside
 6. **Egress Gateway [13] Lacks Local Checking Listener Surface (`packages/egress/src/rpcBackendManager.ts:108`)**:
    - *Issue*: `RpcBackendManager` launches Helios directly without the checking listener proxy.
    - *Impact*: Browser extensions could be exposed to DNS-rebinding attacks on the RPC port unless patch `0007` is applied.
-7. **RpcBackendManager Failover Test Requires Local Anvil Binary in CI (`packages/egress/test/rpcBackendManager.test.ts:82`)**:
-   - *Issue*: In headless CI environments where Foundry (`anvil`) is not pre-installed on PATH, failover to Tier 3 leaves `manager.getStatus().tier` as `null` instead of `3`.
-   - *Impact*: In CI runners without Foundry installed, Tier 3 local chain failover tests in `packages/egress` cannot spawn Anvil. Tier 3 should gracefully skip or mock anvil execution in CI environments when the binary is absent.
+7. **RpcBackendManager Failover in Headless CI (`packages/egress/test/rpcBackendManager.test.ts:82`)**:
+   - *Issue*: In headless CI environments where Foundry (`anvil`) is not pre-installed on PATH, failover to Tier 3 previously bailed out before probing the pre-started mock proxy port.
+   - *Resolution*: Resolved in `packages/egress/src/rpcBackendManager.ts` by having `tryActivateTier3()` check endpoint health on the configured internal port before falling back to binary lookup and spawn. Verified in isolated headless sandbox.
 
 ---
 

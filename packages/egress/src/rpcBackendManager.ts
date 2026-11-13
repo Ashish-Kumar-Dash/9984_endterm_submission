@@ -397,15 +397,37 @@ export class RpcBackendManager {
   // Tier 3: Pure Local Anvil (LOCAL MODE)
   // =========================================================================
   private async tryActivateTier3(reason?: string): Promise<boolean> {
+    const port = this.config.tier3LocalAnvil.internalPort;
+    const anvilUrl = `http://127.0.0.1:${port}`;
+    let warning: string | undefined;
+
+    // Check if Tier 3 endpoint is already running and healthy (e.g. test proxy or running Anvil)
+    const existingHealth = await this.checkEndpointHealth(
+      anvilUrl,
+      this.config.tier3LocalAnvil.chainId,
+      1000
+    );
+    if (existingHealth.healthy) {
+      this.activeInternalUrl = anvilUrl;
+      this.setStatus({
+        tier: 3,
+        mode: 'LOCAL_MODE',
+        trust: 'LOCAL',
+        urlRedacted: `127.0.0.1:${port} (local Anvil)`,
+        healthy: true,
+        chainId: this.config.tier3LocalAnvil.chainId,
+        lastSwitchReason:
+          reason ?? 'LOCAL MODE: not Sepolia (pure local Anvil chainId 31337 active)',
+        warning,
+      });
+      return true;
+    }
+
     const anvilBin = findBinary('anvil');
     if (!anvilBin || !existsSync(anvilBin)) {
       console.warn('[RpcBackendManager] Anvil binary not found on PATH; skipping Tier 3.');
       return false;
     }
-
-    const port = this.config.tier3LocalAnvil.internalPort;
-    const snapshotPath = this.config.tier3LocalAnvil.snapshotPath;
-    let warning: string | undefined;
 
     const args = [
       '--host',
