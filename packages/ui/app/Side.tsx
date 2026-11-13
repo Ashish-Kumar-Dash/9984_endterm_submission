@@ -1,5 +1,5 @@
-import { ArrowSquareOut, Trash } from '@phosphor-icons/react';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ArrowSquareOut, MagnifyingGlass, Trash } from '@phosphor-icons/react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, errorDetail, type api, type Contact, type Payment, type Session } from './api.ts';
 import type { Turn } from './App.tsx';
 import { Details } from './Chat.tsx';
@@ -9,7 +9,7 @@ type Tab = 'history' | 'payments' | 'contacts';
 const TABS: Array<[Tab, string]> = [['history', 'History'], ['payments', 'Payments'], ['contacts', 'Contacts']];
 
 /** Left panel: this session's requests, the account's payment history, and the address book. */
-export function Side({ client, session, turns, selected, onSelect, refresh }: {
+export function Side({ client, session, turns, selected, onSelect, refresh, name, onRename }: {
   client: Client | null;
   session: Session | null;
   turns: Turn[];
@@ -17,6 +17,9 @@ export function Side({ client, session, turns, selected, onSelect, refresh }: {
   onSelect: (id: string) => void;
   /** Changes whenever a request finishes, so the payment list reloads. */
   refresh: number;
+  /** The user's name for this session. */
+  name: string;
+  onRename: (name: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>('history');
   return (
@@ -29,7 +32,7 @@ export function Side({ client, session, turns, selected, onSelect, refresh }: {
         ))}
       </div>
       <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3" role="tabpanel">
-        {tab === 'history' && <History turns={turns} selected={selected} onSelect={onSelect} />}
+        {tab === 'history' && <History turns={turns} selected={selected} onSelect={onSelect} name={name} onRename={onRename} />}
         {tab === 'payments' && <Payments client={client} session={session} refresh={refresh} />}
         {tab === 'contacts' && <Contacts client={client} />}
       </div>
@@ -51,15 +54,42 @@ const STATE_LABEL: Record<string, [string, string]> = {
 
 const time = (iso: string | undefined) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
 
-function History({ turns, selected, onSelect }: { turns: Turn[]; selected: string | null; onSelect: (id: string) => void }) {
-  if (turns.length === 0) return <p className="p-1 text-sm text-ink-3">Requests you send in this session show up here.</p>;
+/** A search box. Filtering happens as you type. */
+function Search({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) {
   return (
-    <ol className="flex flex-col gap-1">
-      {[...turns].reverse().map((t) => {
-        const typed = t.segments.find((s) => !s.pasted && s.text.trim());
-        const title = t.view?.state === 'BLOCKED_SECRET' ? 'Hidden: contained a secret' : typed?.text ?? (t.segments.find((s) => s.file)?.file ? `Attached ${t.segments.find((s) => s.file)!.file}` : 'Pasted text');
-        const [label, tone] = t.running ? ['Running', 'text-ink-2'] : t.error ? ['Error', 'text-bad'] : STATE_LABEL[t.view?.state ?? ''] ?? [t.view?.state ?? '…', 'text-ink-3'];
-        return (
+    <label className="relative block">
+      <span className="sr-only">{label}</span>
+      <MagnifyingGlass size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-ink-3" aria-hidden />
+      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} maxLength={100} placeholder={label} className="min-h-9 w-full rounded-lg border border-line bg-panel pr-2 pl-8 text-sm placeholder:text-ink-3 focus:border-ink-3 focus:outline-none" />
+    </label>
+  );
+}
+
+function summary(t: Turn) {
+  const file = t.segments.find((s) => s.file)?.file;
+  const typed = t.segments.find((s) => !s.pasted && s.text.trim());
+  const title = t.view?.state === 'BLOCKED_SECRET' ? 'Hidden: contained a secret' : typed?.text ?? (file ? `Attached ${file}` : 'Pasted text');
+  const [label, tone] = t.running ? ['Running', 'text-ink-2'] : t.error ? ['Error', 'text-bad'] : STATE_LABEL[t.view?.state ?? ''] ?? [t.view?.state ?? '…', 'text-ink-3'];
+  // Everything shown or sent in the turn is searchable; a blocked message's text is already gone from the page.
+  const text = [title, label, ...t.segments.map((s) => `${s.file ?? ''} ${s.text}`), t.view?.tx_hash ?? ''].join(' ').toLowerCase();
+  return { title, label, tone, text };
+}
+
+function History({ turns, selected, onSelect, name, onRename }: { turns: Turn[]; selected: string | null; onSelect: (id: string) => void; name: string; onRename: (name: string) => void }) {
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const rows = [...turns].reverse().map((t) => ({ t, ...summary(t) })).filter((r) => !needle || r.text.includes(needle));
+  return (
+    <div className="flex flex-col gap-2">
+      <input value={name} onChange={(e) => onRename(e.target.value)} maxLength={60} placeholder="Name this session" aria-label="Session name" className="min-h-9 w-full rounded-lg border border-transparent bg-transparent px-2 text-sm font-semibold text-ink placeholder:font-normal placeholder:text-ink-3 hover:border-line focus:border-ink-3 focus:bg-panel focus:outline-none" />
+      {turns.length === 0 ? (
+        <p className="p-1 text-sm text-ink-3">Requests you send in this session show up here.</p>
+      ) : (
+        <>
+          <Search value={q} onChange={setQ} label="Search history" />
+          {rows.length === 0 && <p className="p-1 text-sm text-ink-3">Nothing matches “{q.trim()}”.</p>}
+          <ol className="flex flex-col gap-1">
+            {rows.map(({ t, title, label, tone }) => (
           <li key={t.id}>
             <button onClick={() => onSelect(t.id)} aria-current={t.id === selected} className={`flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-raised ${t.id === selected ? 'bg-raised' : ''}`}>
               <span className="truncate text-sm text-ink">{title}</span>
@@ -69,9 +99,11 @@ function History({ turns, selected, onSelect }: { turns: Turn[]; selected: strin
               </span>
             </button>
           </li>
-        );
-      })}
-    </ol>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -81,26 +113,36 @@ function Payments({ client, session, refresh }: { client: Client | null; session
   const [rows, setRows] = useState<Payment[]>([]);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  // Only the latest request may fill the list, so a slow answer for an older search cannot overwrite a newer one.
+  const latest = useRef(0);
 
   const load = useCallback(async (offset: number) => {
     if (!client) return;
+    const n = ++latest.current;
     try {
-      const r = await client.payments(offset);
+      const r = await client.payments(offset, q.trim());
+      if (n !== latest.current) return;
       setRows((prev) => (offset === 0 ? r.payments : [...prev, ...r.payments]));
       setMore(r.more);
       setError(null);
     } catch (e) {
-      setError(errorDetail(e));
+      if (n === latest.current) setError(errorDetail(e));
     }
-  }, [client]);
+  }, [client, q]);
 
-  useEffect(() => { void load(0); }, [load, refresh, session?.from]);
+  // Searched on the server (the list is paged), after a short pause in typing.
+  useEffect(() => {
+    const id = setTimeout(() => void load(0), 200);
+    return () => clearTimeout(id);
+  }, [load, refresh, session?.from]);
 
   if (!session?.from) return <p className="p-1 text-sm text-ink-3">Connect a wallet to see its payments.</p>;
   return (
     <div className="flex flex-col gap-2">
+      <Search value={q} onChange={setQ} label="Search payments" />
       {error && <div className="text-sm text-bad">Could not load payments.<Details rows={[['Error', error]]} /></div>}
-      {rows.length === 0 && !error && <p className="p-1 text-sm text-ink-3">No payments from this account yet.</p>}
+      {rows.length === 0 && !error && <p className="p-1 text-sm text-ink-3">{q.trim() ? `No payments match “${q.trim()}”.` : 'No payments from this account yet.'}</p>}
       <ol className="flex flex-col gap-1">
         {rows.map((p) => {
           const [label, tone] = PAYMENT_LABEL[p.status] ?? ['Pending', 'text-warn'];
