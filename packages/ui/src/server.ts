@@ -365,6 +365,19 @@ async function handler(path: string, body: string): Promise<Reply> {
     return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, view: view(job) } };
   }
 
+  // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
+  if (path === '/api/resume') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const s = job.submission;
+    const o = orchestrator;
+    if (busy || !s || !o || s.flow.state !== 'VERIFIED') return conflict;
+    runInBackground(job, () => o.resume(s));
+    return { status: 200, body: { ok: true } };
+  }
+
   if (path === '/api/confirm' || path === '/api/reject') {
     const input = parse(ById, body);
     if (!input) return bad;
