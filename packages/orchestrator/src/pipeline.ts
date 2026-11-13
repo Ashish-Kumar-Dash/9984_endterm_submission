@@ -82,13 +82,38 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
 }
 
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
-  const provenance = resolved.slots.recipient?.provenance;
-  const recipientSource: RenderModel['fields'][number]['source'] = provenance === 'ADDRESS_BOOK' ? { kind: 'ADDRESS_BOOK', contact_label: 'address book' } : { kind: 'USER' };
+type FieldSource = RenderModel['fields'][number]['source'];
+
+/**
+ * Where a counterparty address came from, for the confirmation screen: a document (and which one), a saved contact
+ * (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for anything the user did
+ * not type themselves (a document, a paste, a contact saved from a paste), so the screen says so next to the address.
+ * Pure projection of [5]'s slot; it decides nothing.
+ */
+function counterpartySource(slot: NonNullable<Resolved['slots']['recipient']>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
+  const sb = slot.selected_by as { source?: string; doc_id?: string; sha256: string; block_id?: string; span?: unknown } | null;
+  if (sb) {
+    return { source: { kind: 'DOCUMENT', doc_id: sb.doc_id ?? sb.source ?? 'document', sha256: sb.sha256, block_id: sb.block_id ?? 'unknown' }, untrusted: true };
+  }
+  if (slot.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
+    return { source: { kind: 'ADDRESS_BOOK_FROM_EXTERNAL', contact_label: contactLabel ?? 'saved contact', origin_note: 'saved from pasted text or a document' }, untrusted: true };
+  }
+  if (slot.provenance === 'ADDRESS_BOOK') return { source: { kind: 'ADDRESS_BOOK', contact_label: contactLabel ?? 'saved contact' }, untrusted: slot.pasted };
+  return { source: { kind: 'USER' }, untrusted: slot.pasted || slot.provenance === 'UNTRUSTED_EXTERNAL' };
+}
+
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake): RenderModel {
+  // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
+  const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
+  const contactLabel = contacts.length === 1 ? contacts[0]! : null;
+  const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
+    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : null;
+    return slot ? counterpartySource(slot, contactLabel) : { source: { kind: 'USER' }, untrusted: false };
+  };
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), ...sourceOf(f.key) })),
     warnings: verdict.warnings,
     assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
     public_disclosure: bundle.public_disclosure,
@@ -220,7 +245,7 @@ export class Orchestrator {
     }
     const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
     out.verdict = finalVerdict;
-    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
+    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, intake);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
     return { ...out, state: flow.state };

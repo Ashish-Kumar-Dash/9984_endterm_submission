@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADDR, type Candidate, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
 import { Sanitizer } from '@acl/sanitizer';
-import { AuditLog, Orchestrator, cleanDocumentName, createDocumentStage, createReal, createRegistry, createStubs, type Attachment, type ComponentConfig, type UnderstandContext } from '../src/index.ts';
+import { AuditLog, Orchestrator, Vault, VaultKeyError, cleanDocumentName, createDocumentStage, createReal, createRegistry, createStubs, type Attachment, type ComponentConfig, type UnderstandContext } from '../src/index.ts';
 
 const KEY = 'ab'.repeat(32);
 const USDC = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
@@ -19,7 +19,7 @@ const INVOICE = ['Invoice 2041', 'From: Acme Supplies', 'Bill to: Example Ltd', 
 const SEED = 'Backup words: test test test test test test test test test test test junk';
 
 const dirs: string[] = [];
-const logs: AuditLog[] = [];
+const logs: Array<AuditLog | Vault> = [];
 afterEach(() => {
   for (const l of logs.splice(0)) l.close();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -32,6 +32,15 @@ function openLog() {
   const log = new AuditLog({ path, keyHex: KEY });
   logs.push(log);
   return { log, path };
+}
+
+function openVault() {
+  const dir = mkdtempSync(join(tmpdir(), 'vault-'));
+  dirs.push(dir);
+  const path = join(dir, 'vault.db');
+  const vault = new Vault({ path, keyHex: KEY });
+  logs.push(vault);
+  return { vault, path };
 }
 
 const bytesOf = (s: string) => new TextEncoder().encode(s);
@@ -76,7 +85,7 @@ const payees = (cs: readonly unknown[]) => (cs as Candidate[]).filter((c) => c.k
 
 describe('document store', () => {
   it('stores, lists, reads back and deletes, and the bytes are encrypted at rest', () => {
-    const { log, path } = openLog();
+    const { vault: log, path } = openVault();
     const marker = `CANARY-${randomBytes(8).toString('hex')}`;
     const bytes = bytesOf(`${INVOICE}\n${marker}`);
     const doc = log.documents.add({ name: 'invoice.txt', type: 'text', bytes });
@@ -94,20 +103,28 @@ describe('document store', () => {
   });
 
   it('survives a reopen with the same key, and the same bytes stored twice are one entry', () => {
-    const { log, path } = openLog();
+    const { vault: log, path } = openVault();
     const a = log.documents.add({ name: 'a.txt', type: 'text', bytes: bytesOf(INVOICE) });
     expect(log.documents.add({ name: 'copy.txt', type: 'text', bytes: bytesOf(INVOICE) }).id).toBe(a.id);
     log.close();
     logs.splice(logs.indexOf(log), 1);
-    const again = new AuditLog({ path, keyHex: KEY });
+    const again = new Vault({ path, keyHex: KEY });
     logs.push(again);
     expect(again.documents.list().map((d) => d.id)).toEqual([a.id]);
   });
 
   it('runs with secure_delete, so a deleted document\'s pages are overwritten', () => {
-    const { log } = openLog();
+    const { vault: log } = openVault();
     const db = (log as unknown as { db: { pragma(s: string, o: { simple: true }): unknown } }).db;
     expect(db.pragma('secure_delete', { simple: true })).toBe(1);
+  });
+
+  it('refuses a wrong key without leaving the file open', () => {
+    const { vault, path } = openVault();
+    vault.documents.add({ name: 'a.txt', type: 'text', bytes: bytesOf(INVOICE) });
+    vault.close();
+    logs.splice(logs.indexOf(vault), 1);
+    expect(() => new Vault({ path, keyHex: 'cd'.repeat(32) })).toThrow(VaultKeyError);
   });
 
   it('cleans names for display: control and bidi characters out, bounded length', () => {
@@ -151,9 +168,10 @@ describe('document stage', () => {
 
   it('a stored document reused in a later request is still UNTRUSTED_EXTERNAL, and is normalised again', async () => {
     const p = pipeline();
-    const stored = p.log.documents.add({ name: 'invoice.txt', type: 'text', bytes: bytesOf(INVOICE) });
+    const { vault } = openVault();
+    const stored = vault.documents.add({ name: 'invoice.txt', type: 'text', bytes: bytesOf(INVOICE) });
     const fromStore = () => {
-      const { doc, bytes } = p.log.documents.get(stored.id)!;
+      const { doc, bytes } = vault.documents.get(stored.id)!;
       return { sha256: doc.sha256, bytes };
     };
     await p.submit('pay this invoice', { attachments: [fromStore()] });
