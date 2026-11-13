@@ -12,37 +12,40 @@ Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never rede
 
 ## Run it
 
-Four terminals, from the repo root. The model runs on CPU through Ollama; `qwen3:4b-instruct-2507` was the best
-planner on a CPU-only laptop (docs/samples/planner-bench.md on feat/model-compare).
+The model runs in llama-server (llama.cpp) on this machine, CPU only. Settings live in the repo's `.env`
+(gitignored): copy `.env.example`, set `ACL_LLM_API_KEY` to a long random string and `ACL_LLAMA_MODEL` to the GGUF.
+qwen3:4b-instruct-2507 Q4_K_M was the best planner on a CPU-only laptop. Then four terminals, from the repo root:
 
 ```bash
 anvil --hardfork prague                    # local chain on 8545 (Foundry)
+```
+
+```bash
 corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
+corepack pnpm llama                        # llama-server on 127.0.0.1:8080 with the .env key and model
 ```
 
 ```bash
-# Ollama, CPU only, on its own port (a desktop Ollama that tries a switched-off GPU crashes on load)
-OLLAMA_HOST=127.0.0.1:11435 CUDA_VISIBLE_DEVICES=-1 OLLAMA_LLM_LIBRARY=cpu ollama serve
+corepack pnpm app:server                   # the API, all components real; reads .env
 ```
 
 ```bash
-cd packages/ui
-ACL_LLM_PROVIDER=ollama ACL_LLM_URL=http://127.0.0.1:11435 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M   node --conditions=acl-test-build src/server.ts anvil
+corepack pnpm app:ui
 ```
 
-```bash
-corepack pnpm --filter @acl/ui dev
-```
+Open the link the API server prints (`http://127.0.0.1:5173/#token=...`). The token is new on every launch.
 
-Open the link the server prints (`http://127.0.0.1:5173/#token=...`). The token is new on every launch.
-`--stub` instead runs the spine with no model. With llama-server instead of Ollama: `ACL_LLM_PROVIDER=llamacpp
-ACL_LLM_URL=http://127.0.0.1:8080 ACL_LLM_API_KEY=<the --api-key you started it with>`. Other settings:
-`ACL_LLM_THINKING=on` (off by default), `ACL_LLM_TIMEOUT_MS` (120000), `ACL_CAST_PATH` (the verifier's K1 second
-decoder; found in ~/.foundry/bin otherwise).
+- `pnpm llama` finds llama-server through `ACL_LLAMA_SERVER`, winget's install folder, or PATH. It passes
+  `--device none -ngl 0` (CPU only) unless `ACL_LLAMA_GPU=on`, and `--jinja` so the model's own chat template applies.
+- Other settings: `ACL_LLM_THINKING` (off), `ACL_LLM_TIMEOUT_MS` (120000), `ACL_LLAMA_THREADS` (half the logical
+  cores), `ACL_LLAMA_CTX` (8192), `ACL_CAST_PATH` (the verifier's K1 second decoder; found in ~/.foundry/bin
+  otherwise). A variable set in the shell wins over `.env`.
+- `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` runs the spine with no model.
 
 On Anvil the address book has Alice (Anvil account 1) and Bob (account 2). Things to try: "Send 0.05 ETH to Alice",
 "Pay Bob 25 USDC", "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC", "Send 2 ETH to Alice"
-(over the 1 ETH per-transaction limit), or a seed phrase (blocked before the model sees it).
+(over the 1 ETH per-transaction limit), or a seed phrase (blocked before the model sees it; after one, restart the
+API server, because the sanitiser treats later messages with seed words as the rest of the phrase).
 
 ## How it fits together
 
