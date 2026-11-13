@@ -24,6 +24,8 @@ import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { createDocumentStage } from '@acl/orchestrator';
+import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import { Sanitizer } from '@acl/sanitizer';
 import { llmClientFromEnv, type HardenedLLMClient } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -212,7 +214,12 @@ function orchestratorFor(from: string): Orchestrator {
     getTransaction,
     ...(model ? { plannerClient: model } : {}),
   });
-  return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
+  // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
+  const documents = createDocumentStage({
+    candidateOptions: { userAddresses: [from], addressBook: BOOK, registry: Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })), chainId: network.chainId },
+    secrets: { knownAddresses: [from] },
+  });
+  return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc, documents });
 }
 
 /**
@@ -303,6 +310,8 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 
 const Submit = z.strictObject({
   segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
+  /** Ids of stored documents attached to this request. */
+  documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
@@ -330,7 +339,12 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
   }
 }
 
+const docRoutes = documentRoutes(log.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+
 async function handler(path: string, body: string): Promise<Reply> {
+  const docReply = await docRoutes(path, body);
+  if (docReply) return docReply;
+
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
     return {
@@ -380,6 +394,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
+    const attachments = attachmentsFor(log.documents, input.documents ?? []);
+    if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
     const request_id = randomUUID();
@@ -387,7 +403,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     jobs.set(request_id, job);
     turn += 1;
     const t = turn;
-    runInBackground(job, () => o.submit({ request_id, turn: t, text, segments: input.segments, pasted_spans: pastedSpans(input.segments) }));
+    runInBackground(job, () => o.submit({ request_id, turn: t, text, segments: input.segments, pasted_spans: pastedSpans(input.segments), attachments }));
     return { status: 200, body: { request_id } };
   }
 
@@ -455,7 +471,7 @@ if (chainId !== network.chainId) {
 }
 
 const token = newLaunchToken();
-await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
+await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
