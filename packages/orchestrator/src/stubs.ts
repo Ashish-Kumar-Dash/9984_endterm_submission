@@ -6,6 +6,7 @@ import { IntentIR, SanitizedIntake, SimulatedBundle, type Handle, type UnsignedP
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
+import { withAttachmentHandles } from './documents.ts';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 export interface StubWorld {
@@ -26,7 +27,16 @@ function hasSeedPhrase(text: string): boolean {
   return false;
 }
 
+/** The stub [1a] quarantines nothing; attachments still get their `$doc_n` handles, numbered per request. */
 function sanitizer(world: StubWorld) {
+  const intakeOf = intakeFor(world);
+  return (input: SanitizeInput) => {
+    let docs = 0;
+    return { intake: withAttachmentHandles(intakeOf(input), input.attachments ?? [], () => `$doc_${++docs}`), quarantine: [] };
+  };
+}
+
+function intakeFor(world: StubWorld) {
   return ({ request_id, turn, text, pasted_spans = [] }: SanitizeInput) => {
     const working = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
     const flags: SanitizedIntake['flags'] = working === text ? [] : ['ZERO_WIDTH_REMOVED'];
