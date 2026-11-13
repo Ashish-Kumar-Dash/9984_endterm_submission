@@ -22,7 +22,7 @@ import {
   type PendingQuestion,
 } from '@acl/interfaces';
 import { valueFlags } from './flags.ts';
-import { extractHandles, HandleAllocator, pastedValues, type ContactEntry } from './handles.ts';
+import { extractHandles, HandleAllocator, pastedValues, pastedValuesAcross, type ContactEntry } from './handles.ts';
 import { findLookalike } from '@acl/lookalike';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
@@ -288,8 +288,9 @@ export class Sanitizer {
       allocator: this.#allocator,
       addressBook: this.#ctx.addressBook ?? [],
       txHashes,
-      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment.
-      pasted: new Set(pastedSpans.flatMap((span) => [...pastedValues(span)])),
+      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment, or that
+      //     touch pasted text across segment boundaries (a pasted address edited in the composer stays pasted).
+      pasted: new Set([...pastedSpans.flatMap((span) => [...pastedValues(span)]), ...pastedValuesAcross(input.segments ?? [])]),
       ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
     });
     for (const f of ext.flags) flags.add(f);

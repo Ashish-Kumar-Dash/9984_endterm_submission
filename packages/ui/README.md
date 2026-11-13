@@ -44,8 +44,32 @@ Open the link the API server prints (`http://127.0.0.1:5173/#token=...`). The to
 
 On Anvil the address book has Alice (Anvil account 1) and Bob (account 2). Things to try: "Send 0.05 ETH to Alice",
 "Pay Bob 25 USDC", "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC", "Send 2 ETH to Alice"
-(over the 1 ETH per-transaction limit), or a seed phrase (blocked before the model sees it; after one, restart the
+(over the default 0.1 ETH per-transaction limit; see Settings below), or a seed phrase (blocked before the model sees it; after one, restart the
 API server, because the sanitiser treats later messages with seed words as the rest of the phrase).
+
+## Settings
+
+The gear icon in the header opens the Settings panel: how transactions are signed, limits per token (in token units,
+with the base units shown underneath) and privacy. The server reads the user's settings file (`$ACL_SETTINGS`, or
+`~/.acl/settings.json`; see `docs/user-settings.md`) at start, and every request uses them: the per-token limits reach
+`PolicyInput` through `policySettings`, the privacy choices reach the orchestrator, and the transcripts choice decides
+whether the audit log keeps the request text.
+
+- No file yet: the safe defaults apply (confirm every transaction; 0.1 ETH / 100 USDC / 0.1 WETH per transaction,
+  0.5 / 500 / 0.5 per day) and the panel's first save writes the file.
+- An invalid file is shown in the panel and never reset on its own. Requests are refused (HTTP 423) until the user
+  fixes it by hand or presses Reset, which keeps the old file as `settings.json.invalid-<time>`.
+- Only the user changes settings, through `/api/settings/get|save|reset` behind the launch token
+  (`src/settings-api.ts`). The orchestrator gets a frozen, read-only view, so neither the model nor a pipeline step can
+  change one. Saving is refused while a request runs; a change applies from the next request.
+- Lowering a limit saves at once. Raising one shows the old and new values and saves only after the user confirms.
+- Shown but disabled, marked "Not available yet": the two automatic-signing presets (no session delegation is set up,
+  so R9 could never auto-sign), a remote model (the app's model client is local-only) and Tor broadcast (no Tor
+  transport exists). The API refuses them even when posted directly. If the file already holds one of them (set with
+  `pnpm settings`), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly.
+- Changing the transcripts setting reopens the audit log and starts a new conversation.
+- "Sent today" (and so `daily_remaining`) is counted from the audit log: transfers confirmed on chain today. The UI
+  server starts a new audit log on every launch, so a restart forgets earlier sends.
 
 ## How it fits together
 
@@ -54,7 +78,22 @@ API server, because the sanitiser treats later messages with seed words as the r
   to it. A request runs in the background; the UI polls its events, read back from the `AuditLog` (already redacted).
 - `app/` is the React app (Vite, Tailwind v4). `app/pipeline.ts` maps audit events to stages and is tested in
   `test/pipeline.test.ts`.
-- Pasted text never enters the textarea: it becomes its own block and is sent as a `pasted: true` segment (v2.1 M3).
+- Pasted text goes into the textarea like typed text, and stays editable, but it is highlighted (a tinted background
+  and a dotted underline, `--paste` / `--paste-line` in `styles.css`) and sent as `pasted: true` segments (v2.1 M3).
+  `app/provenance.ts` keeps a typed/pasted mark per character through every edit (insert, delete, replace, IME,
+  cut, drag and drop, and our own undo/redo); it is tested in `test/provenance.test.ts`. Editing never launders a
+  paste:
+  - a character typed inside a pasted run, or over a selection that held pasted text, is pasted;
+  - a word (an address, an ENS name, a number) with any pasted character is pasted as a whole;
+  - paste, drop and any unknown input type count as pasted, and so does a change among repeated characters that
+    could have been either.
+
+  The highlight is a mirrored layer behind the transparent textarea (`Composer.tsx`). Pasted instructions are still
+  not followed: [1a] quarantines a pasted segment that looks pasted as a `$doc`, and pasted addresses always need an
+  explicit confirmation (R3/R9). There is no "treat as typed" button; deleting the text and typing it is the only way.
+  A message with more than 40 typed/pasted segments is refused with a message, never relabelled. The sanitiser does
+  not trust the UI's marks alone: an address or ENS name that overlaps pasted text across segments is pasted
+  (`pastedValuesAcross`).
 - The confirmation card shows the render model as received and the approval digest it binds. Signing uses
   `AnvilTestSigner` on Anvil only; Sepolia needs MetaMask, which is not wired yet.
 - Fonts are bundled (`@fontsource`), so opening the UI makes no third-party request.
@@ -62,9 +101,10 @@ API server, because the sanitiser treats later messages with seed words as the r
 ## Documents
 
 - **Attach.** The paperclip beside the message box takes `.pdf`, `.html`/`.htm`, `.txt`, `.md` and `.csv` up to
-  10 MB, at most 3 per message. The browser checks the extension and size for a quick answer; the server checks again
+  5 MB, at most 3 per message (the normaliser itself reads up to 10 MB; 5 MB is plenty for an invoice and keeps
+  uploads light). The browser checks the extension and size for a quick answer; the server checks again
   and decides the type by sniffing the bytes (`sniffType`), never from the name, so a PNG named `invoice.pdf` is
-  refused. The upload route alone may send a body up to the base64 of 10 MB (`uploadBodyLimit`); every other route
+  refused. The upload route alone may send a body up to the base64 of 5 MB, about 7 MB (`uploadBodyLimit`); every other route
   keeps the 1 MiB cap, and an over-long `content-length` is refused before anything is read.
 - **Stored encrypted.** An accepted file is kept as its original bytes in the audit log's SQLCipher database, under
   the same key (`log.documents`, `document-store.ts` in `@acl/orchestrator`). An upload is run once through the full
