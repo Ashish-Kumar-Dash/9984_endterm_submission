@@ -2,6 +2,7 @@
  * [3] Planner LLM — AI1 Intent Compiler (architecture_v2 §5.4).
  * Prompts are data: loaded dynamically via loadPrompt('planner', profile).
  */
+import { IntentIRGrammar } from '@acl/interfaces';
 import { IntentIRSchema, type IntentIR, type SanitizedIntake } from './types.ts';
 import type { HandleTable, PlannerHistoryEntry } from './handleTable.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
@@ -158,6 +159,9 @@ export class IntentCompiler {
       resp = await this.client.complete<IntentIR>({
         messages,
         schema: IntentIRSchema,
+        // D-020: the runtime IntentIR keeps its slot rules in superRefine, so a grammar built from it lets the model put
+        // $amt_1 in `subject`. Decode with the grammar-safe twin; the output is still parsed with IntentIR.
+        grammar: IntentIRGrammar,
         schemaName: 'IntentIR',
         channel: 'AI1_PLANNER',
         // Contact labels are the user's private data: a remote provider sees <NAME_n> instead.

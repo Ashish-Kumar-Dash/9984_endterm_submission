@@ -80,6 +80,12 @@ export interface LLMRuntimeConfig {
 export interface LLMCompletionRequest<T> {
   messages: LLMMessage[];
   schema: z.ZodType<T>;
+  /**
+   * Schema the output grammar is generated from, when it differs from the one the output is parsed with. A schema whose
+   * rules live in superRefine loses them in JSON Schema, so the grammar comes from a grammar-safe twin (D-020) and the
+   * output is still parsed with `schema`.
+   */
+  grammar?: z.ZodTypeAny;
   schemaName?: string;
   temperature?: number;
   seed?: number;
@@ -200,7 +206,7 @@ export class HardenedLLMClient {
     const temp = request.temperature ?? this.config.temperature;
     const seed = request.seed ?? this.config.seed;
     const schemaName = request.schemaName ?? 'output_schema';
-    const jsonSchema = zodToJsonSchema(request.schema);
+    const jsonSchema = zodToJsonSchema(request.grammar ?? request.schema);
     const { messages, aliases } = this.strict
       ? aliasForRemote(request.messages, request.sensitiveTerms ?? [])
       : { messages: request.messages, aliases: [] as AliasEntry[] };
