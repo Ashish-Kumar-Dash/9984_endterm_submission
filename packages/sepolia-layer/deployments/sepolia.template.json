@@ -1,0 +1,15 @@
+{
+  "chainId": 11155111,
+  "contracts": {
+    "OutcomeAssertions": {
+      "address": null,
+      "txHash": null,
+      "deployer": null,
+      "factory": "0x4e59b44847b379578588920cA78FbF26c0B4956C",
+      "salt": "0xba23cdedec0274dce94d9071c97741e5488beae60407c82ef309f879df86e929",
+      "codeHash": null,
+      "verified": false,
+      "source": "packages/assertions/contracts/OutcomeAssertions.sol"
+    }
+  }
+}
