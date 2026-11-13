@@ -1,8 +1,10 @@
 import { Moon, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, takeToken, type Action, type Session, type TraceEvent, type View } from './api.ts';
-import { Thread } from './Chat.tsx';
+import { api, ApiError, errorDetail, takeToken, type Action, type Session, type TraceEvent, type View } from './api.ts';
+import { Details, Thread } from './Chat.tsx';
 import { Composer, type Segment } from './Composer.tsx';
+import { GAS_MODES, type GasMode } from './gas.ts';
+import { Side } from './Side.tsx';
 import { Trace } from './Trace.tsx';
 import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
 
@@ -13,6 +15,14 @@ export interface Turn {
   view: View | null;
   running: boolean;
   error: string | null;
+  /** What went wrong underneath `error`, shown under "More info". */
+  errorDetail: string | null;
+}
+
+/** A page-level message above the composer, with the underlying cause for "More info". */
+interface Notice {
+  text: string;
+  detail?: string;
 }
 
 const POLL_MS = 200;
@@ -29,6 +39,14 @@ function initialTheme(): Theme {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function initialGas(): GasMode {
+  try {
+    const saved = localStorage.getItem('acl.gas');
+    if ((GAS_MODES as readonly string[]).includes(saved ?? '')) return saved as GasMode;
+  } catch { /* storage blocked: default */ }
+  return 'medium';
+}
+
 export function App() {
   const token = useMemo(takeToken, []);
   const client = useMemo(() => (token ? api(token) : null), [token]);
@@ -36,9 +54,12 @@ export function App() {
   const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [pane, setPane] = useState<'chat' | 'trace'>('chat');
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [pane, setPane] = useState<'side' | 'chat' | 'trace'>('chat');
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [gas, setGas] = useState<GasMode>(initialGas);
+  // Read when MetaMask is asked to sign, which happens inside a poll loop that started before any later change.
+  const gasRef = useRef(gas);
   const following = useRef(new Set<string>());
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
@@ -47,6 +68,11 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('acl.theme', theme); } catch { /* not critical */ }
   }, [theme]);
+
+  useEffect(() => {
+    gasRef.current = gas;
+    try { localStorage.setItem('acl.gas', gas); } catch { /* not critical */ }
+  }, [gas]);
 
   useEffect(() => {
     client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
@@ -78,18 +104,18 @@ export function App() {
           const fresh = p.events.filter((e) => !seen.has(e.seq)).map((e) => ({ ...e, batch: b }));
           // A blocked secret is dropped from the page too, not only hidden.
           const segments = p.view?.state === 'BLOCKED_SECRET' ? [] : t.segments;
-          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error };
+          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error, errorDetail: p.error_detail };
         });
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
           signing.current.add(id);
-          void walletSign(id, req).then((o) => client.signed(id, o)).catch(() => undefined);
+          void walletSign(id, req, gasRef.current).then((o) => client.signed(id, o)).catch(() => undefined);
         }
         if (!p.running) break;
         await sleep(POLL_MS);
       }
-    } catch {
-      patch(id, (t) => ({ ...t, running: false, error: 'Lost contact with the local server.' }));
+    } catch (e) {
+      patch(id, (t) => ({ ...t, running: false, error: 'Lost contact with the local server.', errorDetail: `${errorDetail(e)} (after ${POLL_RETRIES} tries). Is the server still running?` }));
     } finally {
       following.current.delete(id);
     }
@@ -99,13 +125,13 @@ export function App() {
     if (!client) return false;
     try {
       const { request_id } = await client.submit(segments);
-      setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
+      setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null, errorDetail: null }]);
       setSelected(request_id);
       setNotice(null);
       void follow(request_id, 0);
       return true;
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
+      setNotice({ text: e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.', detail: errorDetail(e) });
       return false;
     }
   }, [client, follow]);
@@ -113,15 +139,15 @@ export function App() {
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
-    patch(turn.id, (t) => ({ ...t, running: true, error: null }));
+    patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     try {
-      await client[action](turn.id);
-    } catch {
-      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.' }));
+      await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
+    } catch (e) {
+      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.', errorDetail: errorDetail(e) }));
       return;
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
-  }, [client, follow, patch]);
+  }, [client, follow, patch, gas]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {
@@ -133,14 +159,14 @@ export function App() {
       setSelected(null);
       setNotice(null);
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request before switching accounts.' : 'Could not reach the local server.');
+      setNotice({ text: e instanceof ApiError && e.status === 409 ? 'Finish the current request before switching accounts.' : 'Could not reach the local server.', detail: errorDetail(e) });
     }
   }, [client]);
 
   const connectWallet = useCallback(async () => {
     if (!session) return;
     const r = await walletConnect(session.chain_id, session.rpc_url);
-    if ('error' in r) setNotice(r.error);
+    if ('error' in r) setNotice({ text: r.error });
     else await switchAccount(r.address);
   }, [session, switchAccount]);
 
@@ -155,7 +181,7 @@ export function App() {
       if (!next) setSession((s) => (s ? { ...s, from: null } : s));
       else if (next.toLowerCase() !== from.toLowerCase()) void switchAccount(next);
     };
-    const onChain = (...args: unknown[]) => setNotice(Number(args[0]) === chainId ? null : `MetaMask switched networks. Switch it back to chain ${chainId} to sign.`);
+    const onChain = (...args: unknown[]) => setNotice(Number(args[0]) === chainId ? null : { text: `MetaMask switched networks. Switch it back to chain ${chainId} to sign.`, detail: `MetaMask is on chain ${Number(args[0])}; this server runs chain ${chainId}.` });
     p.on('accountsChanged', onAccounts);
     p.on('chainChanged', onChain);
     return () => {
@@ -168,11 +194,17 @@ export function App() {
 
   const busy = turns.some((t) => t.running);
   const current = turns.find((t) => t.id === selected) ?? turns.at(-1) ?? null;
+  const finished = turns.filter((t) => !t.running).length;
+  const openTurn = (id: string) => {
+    setSelected(id);
+    setPane('chat');
+    requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
-    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
-      <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
+    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[240px_minmax(0,1fr)_minmax(320px,400px)] xl:grid-cols-[280px_minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
+      <header className="col-span-full flex h-14 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-4 lg:px-6">
         <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
@@ -191,7 +223,7 @@ export function App() {
         ) : (
           <span className="h-6 w-40 animate-pulse rounded-md bg-raised" aria-hidden />
         )}
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {session && (session.from ? (
             <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
               {session.from.slice(0, 6)}…{session.from.slice(-4)}
@@ -201,23 +233,33 @@ export function App() {
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
+          <label className="flex items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
+            <span className="hidden sm:inline">Gas</span>
+            <select value={gas} onChange={(e) => setGas(e.target.value as GasMode)} aria-label="Gas speed" className="min-h-9 rounded-lg border border-line bg-panel px-1 sm:px-2 text-xs text-ink capitalize focus:border-ink-3 focus:outline-none">
+              {GAS_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </label>
           <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
-            {(['chat', 'trace'] as const).map((p) => (
-              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
-                {p}
+            {([['side', 'Menu'], ['chat', 'Chat'], ['trace', 'Trace']] as const).map(([p, label]) => (
+              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-2 sm:px-3 ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
+                {label}
               </button>
             ))}
           </div>
-          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-9 place-items-center sm:size-10 rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
         </div>
       </header>
 
+      <nav aria-label="Session" className={`min-h-0 border-line lg:border-r ${pane === 'side' ? 'block' : 'hidden'} lg:block`}>
+        <Side client={client} session={session} turns={turns} selected={current?.id ?? null} onSelect={openTurn} refresh={finished} />
+      </nav>
+
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
-          {notice && <p role="status" className="mb-2 text-sm text-warn">{notice}</p>}
+          {notice && <div role="status" className="mb-2 text-sm text-warn">{notice.text}{notice.detail && <Details rows={[['Detail', notice.detail]]} />}</div>}
           <Composer disabled={!session?.from || busy} onSend={send} />
         </div>
       </main>
