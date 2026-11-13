@@ -52,6 +52,20 @@ export interface View {
   post_verified: boolean | null;
 }
 
+export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
+
+/** One transaction this app sent (src/history.ts). */
+export interface HistoryEntry {
+  request_id: string;
+  created_at: string;
+  action: string;
+  amount_display: string;
+  counterparty: string;
+  counterparty_label: string | null;
+  tx_hash: string;
+  status: HistoryStatus;
+}
+
 export type WalletOutcome = { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string } | { status: 'REJECTED' } | { status: 'ERROR'; code: string };
 
 export interface Poll {
@@ -100,5 +114,6 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    history: () => post<{ entries: HistoryEntry[] }>('history/list'),
   };
 }

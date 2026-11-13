@@ -18,12 +18,12 @@
 import type http from 'node:http';
 import net from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, Vault, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { createDocumentStage } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import { Sanitizer } from '@acl/sanitizer';
@@ -36,7 +36,8 @@ import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex 
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
-import { spentToday } from './spent-today.ts';
+import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
@@ -130,6 +131,22 @@ rmSync(join(dir, 'ui-audit.db'), { force: true });
 const logOptions = { path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') };
 
 /**
+ * The user's vault (vault.ts in @acl/orchestrator): stored documents and transaction history, encrypted, kept across
+ * restarts. Unlike the audit log above, it is never wiped on start. Its key lives in a file the operating system
+ * protects for this user (vault-key.ts).
+ */
+const VAULT = vaultPath();
+mkdirSync(dirname(VAULT), { recursive: true, mode: 0o700 });
+const vault = (() => {
+  try {
+    return new Vault({ path: VAULT, keyHex: loadOrCreateVaultKey(keyPathFor(VAULT)) });
+  } catch (e) {
+    console.error(`[ui-server] cannot open the vault: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
+
+/**
  * The user's settings (settings-api.ts): signing preset, per-token limits and privacy, from $ACL_SETTINGS or
  * ~/.acl/settings.json. Changed only from the Settings panel; each request runs with the values saved before it began.
  */
@@ -137,7 +154,8 @@ const userSettings = new SettingsApi({
   path: settingsPath(),
   tokens: tokenChoices(network),
   isBusy: () => busy,
-  spentToday: () => spentToday(log),
+  // From the vault's history, so the daily limit still counts earlier sends after a restart.
+  spentToday: () => (account ? vault.history.spentToday(network.chainId, account) : new Map()),
   // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
   // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
   // rather than confirmed later. Saving is refused while a request runs.
@@ -356,7 +374,16 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
 /** /api/contacts/*: refused with 409 while a request runs. */
 const contactRoute = contactRoutes(contactBook, () => busy);
 // `log` is reopened when the transcripts setting changes (same file and key), so the routes read the current one.
-const docRoutes = documentRoutes(() => log.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+/** Receipt status from the node the app already uses: never an explorer or indexer, so no address leaves the machine. */
+const receipt: ReceiptCheck = async (hash) => {
+  try {
+    return (await client.getTransactionReceipt({ hash })).status;
+  } catch {
+    return null; // not mined yet, or unknown to this node
+  }
+};
+const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
@@ -365,6 +392,8 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (contactReply) return contactReply;
   const docReply = await docRoutes(path, body);
   if (docReply) return docReply;
+  const historyReply = await historyRoute(path);
+  if (historyReply) return historyReply;
 
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
@@ -415,7 +444,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
-    const attachments = attachmentsFor(log.documents, input.documents ?? []);
+    const attachments = attachmentsFor(vault.documents, input.documents ?? []);
     if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
@@ -461,7 +490,13 @@ async function handler(path: string, body: string): Promise<Reply> {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
       if (job.wallet) job.minBlock = await client.getBlockNumber();
-      return o.confirm(s, signer);
+      const done = await o.confirm(s, signer);
+      const sender = account;
+      if (sender) {
+        const entry = await entryFor(s, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => null);
+        if (entry) vault.history.record(entry);
+      }
+      return done;
     });
     return { status: 200, body: { ok: true } };
   }
@@ -495,6 +530,16 @@ if (chainId !== network.chainId) {
   process.exit(1);
 }
 
+// Anvil forgets its chain when it restarts. If the newest recorded Anvil transaction is unknown to this node, the
+// recorded ones belong to an earlier chain: drop them, so the history and today's total match this chain.
+if (network.chainId === 31337 && account) {
+  const newest = vault.history.list(network.chainId, account, 1)[0];
+  if (newest && !(await client.getTransaction({ hash: newest.tx_hash as Hex }).catch(() => null))) {
+    console.log(`[ui-server] Anvil was restarted: cleared ${vault.history.clearChain(network.chainId)} old Anvil history entries`);
+  }
+}
+console.log(`[ui-server] vault: ${VAULT}`);
+
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
@@ -502,6 +547,7 @@ console.log(`[ui-server] settings: ${userSettings.describe()}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
 const cleanup = async () => {
+  vault.close();
   if (backendManager) await backendManager.stop();
   if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
 };

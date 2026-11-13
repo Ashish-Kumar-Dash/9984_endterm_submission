@@ -7,7 +7,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AuditLog, TOKEN_HEADER, newLaunchToken, startApiServer } from '@acl/orchestrator';
+import { TOKEN_HEADER, Vault, newLaunchToken, startApiServer } from '@acl/orchestrator';
 import { MAX_DOC_BYTES as CLIENT_MAX, precheck } from '../app/documents-check.ts';
 import { MAX_DOC_BYTES, UPLOAD_BODY_LIMIT, UPLOAD_PATH, attachmentsFor, documentRoutes, uploadBodyLimit } from '../src/documents.ts';
 
@@ -20,7 +20,7 @@ afterEach(() => { for (const f of cleanup.splice(0)) f(); });
 
 function routes() {
   const dir = mkdtempSync(join(tmpdir(), 'ui-docs-'));
-  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
+  const log = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
   cleanup.push(() => { log.close(); rmSync(dir, { recursive: true, force: true }); });
   const handle = documentRoutes(() => log.documents, { sandbox: false });
   const call = async (path: string, body: unknown) => (await handle(path, JSON.stringify(body)))!;
