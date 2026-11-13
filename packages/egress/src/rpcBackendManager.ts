@@ -108,6 +108,8 @@ export class RpcBackendManager {
   private heliosProcess: ChildProcess | null = null;
   private anvilProcess: ChildProcess | null = null;
   private heliosInternalServer: http.Server | null = null;
+  /** Hardened checking RPC listener proxying Helios (§5.14, sepolia-layer) */
+  private checkingListenerServer: http.Server | null = null;
 
   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
   private readonly onEgressRecord?: (rec: EgressRecord) => void;
@@ -186,6 +188,10 @@ export class RpcBackendManager {
     if (this.heliosInternalServer) {
       await new Promise<void>((resolve) => this.heliosInternalServer!.close(() => resolve()));
       this.heliosInternalServer = null;
+    }
+    if (this.checkingListenerServer) {
+      await new Promise<void>((resolve) => this.checkingListenerServer!.close(() => resolve()));
+      this.checkingListenerServer = null;
     }
     this.setStatus({
       tier: null,
@@ -398,6 +404,7 @@ export class RpcBackendManager {
   // =========================================================================
   private async tryActivateTier3(reason?: string): Promise<boolean> {
     const port = this.config.tier3LocalAnvil.internalPort;
+    const snapshotPath = this.config.tier3LocalAnvil.snapshotPath;
     const anvilUrl = `http://127.0.0.1:${port}`;
     let warning: string | undefined;
 

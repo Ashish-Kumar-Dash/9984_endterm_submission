@@ -25,6 +25,11 @@ export const DELEGATION_MANAGER_ABI = parseAbi([
   'function disableDelegation(Delegation delegation)',
 ]);
 
+/** Sepolia Delegation Framework addresses (§5.12). DelegationManager is v1.3, the one with code on Sepolia. */
+export const SEPOLIA_DELEGATION_MANAGER: Address = '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3';
+export const SEPOLIA_ALLOWED_TARGETS_ENFORCER: Address = '0x7F20f61b1f09b08D970938F6fa563634d65c4EeB';
+export const SEPOLIA_ALLOWED_METHODS_ENFORCER: Address = '0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5';
+
 export interface DelegationParams {
   delegate: Address;
   delegator: Address;
