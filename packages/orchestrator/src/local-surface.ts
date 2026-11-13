@@ -40,17 +40,20 @@ function reply(res: ServerResponse, status: number, body: unknown, headers: Reco
 }
 
 /** The request body, or null if it is over the limit (the response is already sent). */
-async function readBody(req: IncomingMessage, res: ServerResponse): Promise<string | null> {
+async function readBody(req: IncomingMessage, res: ServerResponse, limit = MAX_BODY_BYTES): Promise<string | null> {
+  const tooLarge = () => {
+    res.setHeader('connection', 'close');
+    reply(res, 413, { error: 'too_large' });
+    req.destroy();
+    return null;
+  };
+  // A declared length over the limit is refused before anything is read.
+  if (Number(req.headers['content-length']) > limit) return tooLarge();
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY_BYTES) {
-      res.setHeader('connection', 'close');
-      reply(res, 413, { error: 'too_large' });
-      req.destroy();
-      return null;
-    }
+    if (size > limit) return tooLarge();
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -86,6 +89,8 @@ export interface ApiOptions {
   /** Defaults to the API's own origin, http://127.0.0.1:<port>. */
   uiOrigin?: string;
   handler: (path: string, body: string) => Promise<{ status: number; body: unknown }>;
+  /** Body limit for one path, in bytes; undefined keeps the 1 MiB default. A larger one is for a route that needs it (uploads). */
+  maxBodyBytes?: (path: string) => number | undefined;
 }
 
 /** The orchestrator API. Every failure is the same 403, so a probing page learns nothing about which check failed. */
@@ -95,10 +100,11 @@ export async function startApiServer(opts: ApiOptions): Promise<Listener> {
     const uiOrigin = opts.uiOrigin ?? `http://127.0.0.1:${bound}`;
     if (req.method !== 'POST') return reply(res, 405, { error: 'method_not_allowed' });
     if (!hostAllowed(req.headers.host, bound) || req.headers.origin !== uiOrigin || !tokenMatches(req.headers[TOKEN_HEADER], opts.token)) return reply(res, 403, { error: 'forbidden' });
-    const body = await readBody(req, res);
+    const path = new URL(req.url ?? '/', uiOrigin).pathname;
+    const body = await readBody(req, res, opts.maxBodyBytes?.(path) ?? MAX_BODY_BYTES);
     if (body === null) return;
     try {
-      const out = await opts.handler(new URL(req.url ?? '/', uiOrigin).pathname, body);
+      const out = await opts.handler(path, body);
       reply(res, out.status, out.body);
     } catch {
       // Details belong in the server's own log, never in a response.

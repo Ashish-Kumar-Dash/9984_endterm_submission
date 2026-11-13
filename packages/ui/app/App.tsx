@@ -1,6 +1,9 @@
-import { Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { Files, Moon, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
+import { AttachButton, AttachmentChips } from './Attach.tsx';
+import { Documents, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
+import { documentsApi } from './documents-api.ts';
 import { Thread } from './Chat.tsx';
 import { Composer, type Segment } from './Composer.tsx';
 import { Trace } from './Trace.tsx';
@@ -42,6 +45,8 @@ export function App() {
   const following = useRef(new Set<string>());
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
+  const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
+  const [docsOpen, setDocsOpen] = useState(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -98,17 +103,18 @@ export function App() {
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
     try {
-      const { request_id } = await client.submit(segments);
+      const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
+      docs.clearAttached();
       setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
       setSelected(request_id);
       setNotice(null);
       void follow(request_id, 0);
       return true;
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
+      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
-  }, [client, follow]);
+  }, [client, follow, docs]);
 
   const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
     if (!client) return;
@@ -201,6 +207,9 @@ export function App() {
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
+          <button onClick={() => setDocsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Documents" title="Documents">
+            <Files size={18} />
+          </button>
           <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
             {(['chat', 'trace'] as const).map((p) => (
               <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
@@ -217,10 +226,24 @@ export function App() {
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
-          {notice && <p role="status" className="mb-2 text-sm text-warn">{notice}</p>}
-          <Composer disabled={!session?.from || busy} onSend={send} />
+          {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
+          <Composer
+            disabled={!session?.from || busy}
+            onSend={send}
+            attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
+            attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
+          />
         </div>
       </main>
+      <Documents
+        open={docsOpen}
+        onClose={() => setDocsOpen(false)}
+        docs={docs.docs}
+        attachedIds={new Set(docs.attached.map((d) => d.id))}
+        canAttach={docs.attached.length < MAX_ATTACHMENTS}
+        onUse={(d) => { docs.attach(d); setDocsOpen(false); }}
+        onDelete={(id) => void docs.remove(id)}
+      />
 
       <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
         <Trace turn={current} />

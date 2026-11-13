@@ -1,5 +1,5 @@
 import { ArrowUp, ClipboardText, X } from '@phosphor-icons/react';
-import { useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
 
 export interface Segment {
   text: string;
@@ -12,7 +12,13 @@ const MAX_TEXT = 4000;
  * Typed text and pasted text are kept apart (v2.1 M3): a paste never lands in the textarea, it becomes its own
  * block, and the server receives the message as typed/pasted segments so [1a] can quarantine what was pasted.
  */
-export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (segments: Segment[]) => Promise<boolean> }) {
+export function Composer({ disabled, onSend, attachButton, attachments }: {
+  disabled: boolean;
+  onSend: (segments: Segment[]) => Promise<boolean>;
+  /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
+  attachButton?: ReactNode;
+  attachments?: ReactNode;
+}) {
   const [typed, setTyped] = useState('');
   const [pastes, setPastes] = useState<string[]>([]);
 
@@ -51,6 +57,7 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 focus-within:border-ink-3">
       <div className="flex items-end gap-2">
+        {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
         <textarea
           id="composer"
@@ -83,6 +90,7 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
           ))}
         </ul>
       )}
+      {attachments}
       {length > MAX_TEXT && <p className="px-2 pb-1 text-xs text-bad">Message is too long ({length} of {MAX_TEXT} characters).</p>}
     </form>
   );
