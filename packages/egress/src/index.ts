@@ -64,7 +64,8 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // 2. Origin Check: Only UI, MetaMask extension, or Orchestrator (no Origin header)
     const origin = req.headers.origin;
-    if (origin !== undefined && !allowedBrowserOrigins.has(origin)) {
+    const isExtension = origin ? (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) : false;
+    if (origin !== undefined && !allowedBrowserOrigins.has(origin) && !isExtension) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'FORBIDDEN_ORIGIN_CSRF_GUARD' }));
       return;
@@ -72,7 +73,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // 3. Handle CORS Preflight (OPTIONS) for Extension & UI (v2.1 M4)
     if (req.method === 'OPTIONS') {
-      if (origin !== undefined && allowedBrowserOrigins.has(origin)) {
+      if (origin !== undefined && (allowedBrowserOrigins.has(origin) || isExtension)) {
         res.writeHead(204, {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -102,7 +103,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // Set CORS header on valid browser origin responses
     const corsHeaders: Record<string, string> = {};
-    if (origin !== undefined && allowedBrowserOrigins.has(origin)) {
+    if (origin !== undefined && (allowedBrowserOrigins.has(origin) || isExtension)) {
       corsHeaders['Access-Control-Allow-Origin'] = origin;
     }
 
