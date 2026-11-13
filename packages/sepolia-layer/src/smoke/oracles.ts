@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Local Smoke Oracles for Sepolia Layer
  *
  * Implements Architecture §5.10, §11.5:

@@ -1,4 +1,4 @@
-﻿export * from './chain.ts';
+export * from './chain.ts';
 export * from './capabilities.ts';
 export * from './registry.ts';
 export * from './config.ts';

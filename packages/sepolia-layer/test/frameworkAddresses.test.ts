@@ -1,4 +1,4 @@
-﻿import { describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { getAddress, keccak256, type Address, type Hex } from 'viem';
 import {
   getFrameworkAddress,

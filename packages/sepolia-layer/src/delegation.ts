@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Fallback ERC-7710 Delegation EIP-712 Typed Data Builder
  *
  * Implements Architecture §5.12 (Session Path & SPIKE Fallback):
