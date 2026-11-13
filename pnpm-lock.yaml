@@ -383,6 +383,9 @@ importers:
       '@acl/config':
         specifier: workspace:*
         version: link:../config
+      '@acl/egress':
+        specifier: workspace:*
+        version: link:../egress
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
