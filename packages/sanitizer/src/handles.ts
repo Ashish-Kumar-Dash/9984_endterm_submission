@@ -153,6 +153,39 @@ export function pastedValues(segment: string): Set<string> {
   return out;
 }
 
+/**
+ * Addresses and ENS names that touch pasted text anywhere in the message, so editing never launders a paste: an
+ * address split across a typed and a pasted segment, or a pasted address with one character retyped in the middle,
+ * is found in neither segment alone by `pastedValues`, yet it is pasted.
+ *
+ * Each segment is normalised on its own and the results are joined, so the pasted ranges are exact in the joined
+ * text (offsets into the raw message would not survive normalisation). The patterns then run over the joined text,
+ * and any match that overlaps a pasted range counts. This adds to `pastedValues` per pasted span; it never removes.
+ */
+export function pastedValuesAcross(segments: ReadonlyArray<{ text: string; pasted: boolean }>): Set<string> {
+  const out = new Set<string>();
+  const ranges: Array<[number, number]> = [];
+  let joined = '';
+  for (const s of segments) {
+    const t = normaliseWorkingCopy(s.text).text;
+    // A pasted segment that normalises to nothing (an invisible character) still marks the point where it was.
+    if (s.pasted && s.text) ranges.push([joined.length, joined.length + t.length]);
+    joined += t;
+  }
+  if (ranges.length === 0) return out;
+  const touches = (start: number, end: number) => ranges.some(([a, b]) => (a === b ? start < a && a < end : start < b && a < end));
+  for (const m of joined.matchAll(ADDRESS_RE)) if (touches(m.index, m.index + m[0].length)) out.add(m[0].toLowerCase());
+  for (const m of joined.matchAll(ENS_RE)) {
+    if (!touches(m.index, m.index + m[0].length)) continue;
+    try {
+      out.add(ens_normalize(m[1]!));
+    } catch {
+      // not a valid name: never a handle either
+    }
+  }
+  return out;
+}
+
 export interface ExtractResult {
   text: string;
   handles: Handle[];

@@ -22,7 +22,7 @@ function routes() {
   const dir = mkdtempSync(join(tmpdir(), 'ui-docs-'));
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
   cleanup.push(() => { log.close(); rmSync(dir, { recursive: true, force: true }); });
-  const handle = documentRoutes(log.documents, { sandbox: false });
+  const handle = documentRoutes(() => log.documents, { sandbox: false });
   const call = async (path: string, body: unknown) => (await handle(path, JSON.stringify(body)))!;
   const upload = (name: string, bytes: Uint8Array | string) => call(UPLOAD_PATH, { name, data: Buffer.from(bytes).toString('base64') });
   return { log, call, upload };
@@ -56,7 +56,7 @@ describe('document routes', () => {
     expect(r.log.documents.list()).toHaveLength(1);
   });
 
-  it('refuses a document over 10 MB', async () => {
+  it('refuses a document over 5 MB', async () => {
     const r = routes();
     const big = new Uint8Array(MAX_DOC_BYTES + 1).fill(0x61);
     expect(await r.upload('big.txt', big)).toMatchObject({ status: 413, body: { error: 'too_large' } });
@@ -74,7 +74,7 @@ describe('document routes', () => {
     expect((await r.call(UPLOAD_PATH, { name: 'x.txt', data: 'not base64!' })).status).toBe(400);
     expect((await r.call(UPLOAD_PATH, { name: 'x.txt', data: '' })).status).toBe(400);
     expect((await r.call('/api/documents/delete', { id: 'nope' })).status).toBe(400);
-    expect(await documentRoutes(r.log.documents)('/api/submit', '{}')).toBeNull();
+    expect(await documentRoutes(() => r.log.documents)('/api/submit', '{}')).toBeNull();
   });
 });
 
@@ -112,7 +112,8 @@ describe('browser pre-check', () => {
     for (const name of ['a.png', 'a.jpg', 'a.exe', 'a.docx', 'noextension']) expect(precheck({ name, size: 10 })).toMatch(/only PDF/);
     expect(CLIENT_MAX).toBe(MAX_DOC_BYTES);
     expect(precheck({ name: 'a.pdf', size: MAX_DOC_BYTES })).toBeNull();
-    expect(precheck({ name: 'a.pdf', size: MAX_DOC_BYTES + 1 })).toMatch(/10 MB/);
+    expect(precheck({ name: 'a.pdf', size: MAX_DOC_BYTES + 1 })).toMatch(/5 MB/);
+    expect(MAX_DOC_BYTES).toBe(5 * 1024 * 1024);
     expect(precheck({ name: 'a.txt', size: 0 })).toMatch(/empty/);
   });
 });

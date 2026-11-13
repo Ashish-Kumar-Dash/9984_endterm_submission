@@ -6,7 +6,7 @@
  *   /api/documents/delete  { id }                  → the entry and its bytes are removed
  *
  * The browser checks the extension and the size first, for a quick answer; neither is trusted here. The body is capped
- * before it is read (`uploadBodyLimit`), the decoded bytes are capped at 10 MB, and the type is sniffed from the bytes
+ * before it is read (`uploadBodyLimit`), the decoded bytes are capped at 5 MB, and the type is sniffed from the bytes
  * (`sniffType`), never taken from the file name: images and binaries are refused whatever they are called.
  *
  * An upload is also run once through the full normaliser, so a document holding a secret (a seed phrase, a private
@@ -19,8 +19,11 @@ import type { Attachment, DocumentStore, StoredDocument } from '@acl/orchestrato
 import type { RedactOptions } from '@acl/sanitizer';
 import { z } from 'zod';
 
-/** Same cap as the normaliser's: a larger file could never be read anyway. */
-export const MAX_DOC_BYTES = DEFAULT_LIMITS.maxBytes;
+/**
+ * 5 MB: far more than a text invoice or statement needs, and it keeps the upload body (base64) near 7 MB. Must stay at
+ * or under the normaliser's own cap, or a stored document could not be read back.
+ */
+export const MAX_DOC_BYTES = Math.min(5 * 1024 * 1024, DEFAULT_LIMITS.maxBytes);
 /** Most stored documents one request may carry. */
 export const MAX_ATTACHMENTS = 3;
 export const UPLOAD_PATH = '/api/documents/upload';
@@ -54,9 +57,13 @@ export interface DocumentRouteOptions {
   sandbox?: boolean;
 }
 
-/** The document routes. Returns null for any other path, so the server's own handler carries on. */
-export function documentRoutes(store: DocumentStore, opts: DocumentRouteOptions = {}) {
+/**
+ * The document routes. Returns null for any other path, so the server's own handler carries on. `storeOf` is read on
+ * every call: the server reopens its audit log (same file, same key) when the transcripts setting changes.
+ */
+export function documentRoutes(storeOf: () => DocumentStore, opts: DocumentRouteOptions = {}) {
   return async (path: string, body: string): Promise<Reply | null> => {
+    const store = storeOf();
     if (path === UPLOAD_PATH) {
       const input = parse(Upload, body);
       if (!input) return { status: 400, body: { error: 'bad_request' } };
