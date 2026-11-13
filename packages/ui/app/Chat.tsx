@@ -66,15 +66,22 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
             <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
-              ) : t.segments.filter((s) => s.text.trim()).map((s, i) =>
-                s.pasted ? (
-                  <div key={i} className="rounded-lg border border-dashed border-line px-3 py-2">
-                    <p className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-ink-3"><ClipboardText size={13} aria-hidden /> Pasted</p>
-                    <p className="font-mono text-xs break-all whitespace-pre-wrap text-ink-2">{s.text}</p>
-                  </div>
-                ) : (
-                  <p key={i} className="break-words whitespace-pre-wrap">{s.text}</p>
-                ),
+              ) : (
+                <>
+                  {/* Pasted runs are highlighted in place, as they were in the composer. */}
+                  <p className="break-words whitespace-pre-wrap">
+                    {t.segments.map((s, i) =>
+                      s.pasted ? (
+                        <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
+                      ) : (
+                        <span key={i}>{s.text}</span>
+                      ),
+                    )}
+                  </p>
+                  {t.segments.some((s) => s.pasted) && (
+                    <p className="flex items-center gap-1.5 text-[11px] text-ink-3"><ClipboardText size={13} aria-hidden /> Highlighted text was pasted and treated as untrusted</p>
+                  )}
+                </>
               )}
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
