@@ -33,7 +33,8 @@ function sanitizer(world: StubWorld) {
     if (hasSeedPhrase(working)) return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: '', handles: [], blocked: { kind: 'BIP39', count: 1 }, pending_questions: [], flags });
 
     const handles: Handle[] = [];
-    const inSpan = (at: number) => pasted_spans.some(([a, b]) => at >= a && at < b);
+    // Any overlap with a pasted range marks the whole address pasted (an edited paste is still a paste).
+    const inSpan = (at: number) => pasted_spans.some(([a, b]) => at < b && a < at + 42);
     let out = working.replace(/0x[0-9a-fA-F]{40}/g, (value, at: number) => {
       const id = `$addr_${handles.length + 1}` as Handle['id'];
       // I1: `value` is the EIP-55 checksummed form computed by code; `eip55` records how the user typed it.
