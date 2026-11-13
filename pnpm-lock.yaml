@@ -272,6 +272,9 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@acl/egress':
+        specifier: workspace:*
+        version: link:../egress
       '@acl/settings':
         specifier: workspace:*
         version: link:../settings
