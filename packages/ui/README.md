@@ -78,7 +78,22 @@ whether the audit log keeps the request text.
   to it. A request runs in the background; the UI polls its events, read back from the `AuditLog` (already redacted).
 - `app/` is the React app (Vite, Tailwind v4). `app/pipeline.ts` maps audit events to stages and is tested in
   `test/pipeline.test.ts`.
-- Pasted text never enters the textarea: it becomes its own block and is sent as a `pasted: true` segment (v2.1 M3).
+- Pasted text goes into the textarea like typed text, and stays editable, but it is highlighted (a tinted background
+  and a dotted underline, `--paste` / `--paste-line` in `styles.css`) and sent as `pasted: true` segments (v2.1 M3).
+  `app/provenance.ts` keeps a typed/pasted mark per character through every edit (insert, delete, replace, IME,
+  cut, drag and drop, and our own undo/redo); it is tested in `test/provenance.test.ts`. Editing never launders a
+  paste:
+  - a character typed inside a pasted run, or over a selection that held pasted text, is pasted;
+  - a word (an address, an ENS name, a number) with any pasted character is pasted as a whole;
+  - paste, drop and any unknown input type count as pasted, and so does a change among repeated characters that
+    could have been either.
+
+  The highlight is a mirrored layer behind the transparent textarea (`Composer.tsx`). Pasted instructions are still
+  not followed: [1a] quarantines a pasted segment that looks pasted as a `$doc`, and pasted addresses always need an
+  explicit confirmation (R3/R9). There is no "treat as typed" button; deleting the text and typing it is the only way.
+  A message with more than 40 typed/pasted segments is refused with a message, never relabelled. The sanitiser does
+  not trust the UI's marks alone: an address or ENS name that overlaps pasted text across segments is pasted
+  (`pastedValuesAcross`).
 - The confirmation card shows the render model as received and the approval digest it binds. Signing uses
   `AnvilTestSigner` on Anvil only; Sepolia needs MetaMask, which is not wired yet.
 - Fonts are bundled (`@fontsource`), so opening the UI makes no third-party request.
