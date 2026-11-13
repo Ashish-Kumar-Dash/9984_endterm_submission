@@ -1,5 +1,5 @@
 import { ArrowUp } from '@phosphor-icons/react';
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import {
   EMPTY,
   NO_HISTORY,
@@ -31,7 +31,13 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (segments: Segment[]) => Promise<boolean> }) {
+export function Composer({ disabled, onSend, attachButton, attachments }: {
+  disabled: boolean;
+  onSend: (segments: Segment[]) => Promise<boolean>;
+  /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
+  attachButton?: ReactNode;
+  attachments?: ReactNode;
+}) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const area = useRef<HTMLTextAreaElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -146,6 +152,7 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 focus-within:border-ink-3">
       <div className="flex items-end gap-2">
+        {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
         <div className="relative min-w-0 flex-1">
           <div ref={mirror} aria-hidden className={`${BOX} pointer-events-none absolute inset-y-0 left-0 overflow-hidden text-transparent`}>
@@ -183,6 +190,7 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
           Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation.
         </p>
       )}
+      {attachments}
       {!built.ok && built.reason !== 'empty' && <p role="alert" className="px-2 pb-1 text-xs text-bad">{built.message}</p>}
     </form>
   );
