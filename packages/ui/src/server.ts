@@ -17,7 +17,8 @@
  */
 import type http from 'node:http';
 import net from 'node:net';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
@@ -30,6 +31,7 @@ import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRe
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
+import { GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
@@ -90,12 +92,68 @@ const network: NetworkConfig = argv.includes('sepolia')
   : ANVIL_CONFIG;
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
-// The user's address book. Empty: every recipient is typed or pasted, and policy treats it as a first-time payee.
-const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = [];
-
 const dir = join(process.cwd(), '.demo');
 mkdirSync(dir, { recursive: true });
 rmSync(join(dir, 'ui-audit.db'), { force: true });
+
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const MAX_CONTACTS = 200;
+
+/**
+ * The user's address book, saved from the Contacts panel into .demo/contacts.json. A saved name is trusted like any
+ * address-book entry (policy skips the first-time-payee warning), so only the user's own click adds one.
+ */
+const ContactRow = z.strictObject({
+  contact_id: z.uuid(),
+  label: z.string().trim().min(1).max(40).regex(/^[\p{L}\p{N} ._-]+$/u),
+  address: z.string().regex(ADDRESS_RE),
+  provenance: z.literal('ADDRESS_BOOK'),
+  added_at: z.string(),
+});
+type Contact = z.infer<typeof ContactRow>;
+const CONTACTS_FILE = join(dir, 'contacts.json');
+
+function loadContacts(): Contact[] {
+  let raw: string;
+  try {
+    raw = readFileSync(CONTACTS_FILE, 'utf8');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw e;
+  }
+  // A bad file stops the server rather than being overwritten by the next save.
+  const r = z.array(ContactRow).max(MAX_CONTACTS).safeParse(JSON.parse(raw));
+  if (!r.success) throw new Error(`${CONTACTS_FILE} is not a valid contact list; fix or delete it`);
+  return r.data;
+}
+let book: Contact[] = loadContacts();
+
+/** Payments this machine sent, appended to .demo/payments.jsonl once a request ends with a transaction hash. */
+const PaymentRow = z.object({
+  request_id: z.string(),
+  ts: z.string(),
+  from: z.string(),
+  chain_id: z.number(),
+  tx_hash: z.string(),
+  status: z.string(),
+  recipient: z.string().nullable(),
+  amount: z.string().nullable(),
+  asset: z.string().nullable(),
+});
+type Payment = z.infer<typeof PaymentRow>;
+const PAYMENTS_FILE = join(dir, 'payments.jsonl');
+const PAYMENTS_PAGE = 20;
+
+function loadPayments(): Payment[] {
+  let raw = '';
+  try { raw = readFileSync(PAYMENTS_FILE, 'utf8'); } catch { return []; }
+  // Append-only, so a crash can leave a torn last line: skip lines that do not parse.
+  return raw.split('\n').flatMap((line) => {
+    try { const r = PaymentRow.safeParse(JSON.parse(line)); return r.success ? [r.data] : []; } catch { return []; }
+  });
+}
+// ponytail: whole history in memory, filtered per request; move to SQLite if it grows past a few thousand rows.
+const payments: Payment[] = loadPayments();
 const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') });
 
 const client = createPublicClient({ transport: viemHttp(network.rpcUrl, { timeout: 30_000 }) });
@@ -158,7 +216,7 @@ function orchestratorFor(from: string): Orchestrator {
   const getTransaction = transactionFor(from);
   const stubs = createStubs({
     chain_id: network.chainId,
-    addressBook: BOOK,
+    addressBook: book,
     pastCounterparties: [],
     getTransaction: async (hash) => {
       const t = await getTransaction(hash);
@@ -167,8 +225,8 @@ function orchestratorFor(from: string): Orchestrator {
   });
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [] },
+    sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [from] }),
+    resolverEnv: { addressBook: book, userAddresses: [from], userAddress: from, pastCounterparties: [] },
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
@@ -202,8 +260,13 @@ let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 
 interface Job {
+  /** The orchestrator the request started on. Saving a contact builds a new one for later requests; this one finishes. */
+  o: Orchestrator;
+  from: string;
   submission?: Submission;
   error?: string;
+  /** The exception behind `error`, for the page's "More info". Local, token-gated API: the reader is the user. */
+  errorDetail?: string;
   running: boolean;
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
@@ -214,17 +277,49 @@ const jobs = new Map<string, Job>();
 let busy = false;
 let turn = 0;
 
+function recordPayment(s: Submission, from: string): void {
+  if (!s.tx_hash || payments.some((p) => p.request_id === s.request_id)) return;
+  const field = (key: string) => s.pending?.render_model.fields.find((f) => f.key === key)?.display ?? null;
+  const p: Payment = {
+    request_id: s.request_id, ts: new Date().toISOString(), from, chain_id: network.chainId, tx_hash: s.tx_hash,
+    status: s.flow.state, recipient: field('recipient'), amount: field('amount'), asset: field('asset') ?? field('token'),
+  };
+  payments.push(p);
+  appendFile(PAYMENTS_FILE, `${JSON.stringify(p)}\n`).catch((e: unknown) => console.error('[ui-server] could not save payment history:', e));
+}
+
 /** Runs one step at a time, so a second click cannot race the first one through the state machine. */
 function runInBackground(job: Job, step: () => Promise<Submission>): void {
   busy = true;
   job.running = true;
   void step()
-    .then((s) => { job.submission = s; })
+    .then((s) => {
+      job.submission = s;
+      recordPayment(s, job.from);
+    })
     .catch((e: unknown) => {
       console.error('[ui-server] step failed:', e);
-      job.error = 'This request stopped with an internal error. Details are in the server log.';
+      job.error = 'This request stopped with an internal error.';
+      job.errorDetail = (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 500);
     })
     .finally(() => { busy = false; job.running = false; });
+}
+
+/** Contact changes run one at a time, so two saves cannot both read the old list and drop each other's entry. */
+let bookQueue: Promise<unknown> = Promise.resolve();
+function changeBook(f: (current: Contact[]) => Contact[] | Reply): Promise<Reply> {
+  const run = bookQueue.then(async (): Promise<Reply> => {
+    const next = f(book);
+    if (!Array.isArray(next)) return next;
+    // Written first: a failed save changes nothing.
+    await writeFile(CONTACTS_FILE, JSON.stringify(next, null, 2));
+    book = next;
+    // The sanitiser reads the book when it is built, so later requests get a fresh orchestrator.
+    if (account) orchestrator = orchestratorFor(account);
+    return { status: 200, body: { contacts: book } };
+  });
+  bookQueue = run.catch(() => undefined);
+  return run;
 }
 
 /** What the screen needs from a submission. Everything else stays on the server. */
@@ -267,7 +362,11 @@ const Submit = z.strictObject({
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
-const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
+const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
+const Connect = z.strictObject({ address: z.string().regex(ADDRESS_RE) });
+const SaveContact = ContactRow.pick({ label: true, address: true }).strict();
+const RemoveContact = z.strictObject({ contact_id: z.uuid() });
+const Page = z.strictObject({ offset: z.number().int().min(0).max(1_000_000) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
@@ -282,7 +381,7 @@ const bad: Reply = { status: 400, body: { error: 'bad_request' } };
 const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
-function parse<T>(schema: z.ZodType<T>, body: string): T | null {
+function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
     const r = schema.safeParse(JSON.parse(body));
     return r.success ? r.data : null;
@@ -324,6 +423,33 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
+  if (path === '/api/contacts') return { status: 200, body: { contacts: book } };
+
+  if (path === '/api/contacts/save') {
+    const input = parse(SaveContact, body);
+    if (!input) return bad;
+    return changeBook((current) => {
+      if (current.length >= MAX_CONTACTS) return { status: 409, body: { error: 'too_many_contacts' } };
+      if (current.some((c) => c.label.toLowerCase() === input.label.toLowerCase())) return { status: 409, body: { error: 'duplicate_name' } };
+      return [...current, { contact_id: randomUUID(), label: input.label, address: getAddress(input.address), provenance: 'ADDRESS_BOOK', added_at: new Date().toISOString() }];
+    });
+  }
+
+  if (path === '/api/contacts/remove') {
+    const input = parse(RemoveContact, body);
+    if (!input) return bad;
+    return changeBook((current) => (current.some((c) => c.contact_id === input.contact_id) ? current.filter((c) => c.contact_id !== input.contact_id) : notFound));
+  }
+
+  // Only the connected account's payments on this chain, newest first, one page at a time.
+  if (path === '/api/payments') {
+    const input = parse(Page, body);
+    if (!input) return bad;
+    const from = account?.toLowerCase();
+    const mine = payments.filter((p) => p.from.toLowerCase() === from && p.chain_id === network.chainId).reverse();
+    return { status: 200, body: { payments: mine.slice(input.offset, input.offset + PAYMENTS_PAGE), more: input.offset + PAYMENTS_PAGE < mine.length } };
+  }
+
   if (path === '/api/connect') {
     const input = parse(Connect, body);
     if (!input || wallet !== 'metamask') return bad;
@@ -340,9 +466,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
     const o = orchestrator;
-    if (busy || !o) return conflict;
+    const from = account;
+    if (busy || !o || !from) return conflict;
     const request_id = randomUUID();
-    const job: Job = { running: false };
+    const job: Job = { o, from, running: false };
     jobs.set(request_id, job);
     turn += 1;
     const t = turn;
@@ -357,7 +484,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
   // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
@@ -367,27 +494,30 @@ async function handler(path: string, body: string): Promise<Reply> {
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
     const s = job.submission;
-    const o = orchestrator;
-    if (busy || !s || !o || s.flow.state !== 'VERIFIED') return conflict;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
     runInBackground(job, () => o.resume(s));
     return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/confirm' || path === '/api/reject') {
-    const input = parse(ById, body);
+    const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
+    const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
     if (!input) return bad;
+    const gas: GasMode = confirm?.gas ?? 'medium';
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
     const s = job.submission;
-    const o = orchestrator;
-    if (busy || !s || !o || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
-    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
+    // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
+    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
     runInBackground(job, async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
