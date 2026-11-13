@@ -125,6 +125,14 @@ export class Sanitizer {
     this.#hexTail = '';
   }
 
+  /**
+   * A fresh `$doc_n` for a document attached outside the message (an upload). Same allocator as the pasted blocks
+   * in step 4, so an upload and a paste in this conversation never share a handle.
+   */
+  docHandle(): string {
+    return this.#allocator.next('doc');
+  }
+
   sanitize(input: SanitizeInput): SanitizeResult {
     // 0. Segments must describe exactly this message (a mismatch is a caller bug, never guessed around).
     if (input.segments && input.segments.map((s) => s.text).join('') !== input.text) {
