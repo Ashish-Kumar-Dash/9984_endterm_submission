@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import {
   runOfflineSmokeSuite,
   FakeSmokeTarget,
@@ -17,7 +17,7 @@ import {
   checkOutcomeAssertionsOracle,
   evaluateSmokeOracles,
   type SignedArtifact,
-} from '../src/smoke/index.js';
+} from '../src/smoke/index.ts';
 import { getAddress } from 'viem';
 
 describe('Offline Smoke Runner & Oracles (smoke/)', () => {

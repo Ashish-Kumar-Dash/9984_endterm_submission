@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Fallback ERC-7710 Delegation EIP-712 Typed Data Builder
  *
  * Implements Architecture §5.12 (Session Path & SPIKE Fallback):
@@ -22,8 +22,8 @@ import {
   type Hex,
 } from 'viem';
 import { TypedDataEncoder } from 'ethers';
-import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.js';
-import { getFrameworkAddress } from './frameworkAddresses.js';
+import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.ts';
+import { getFrameworkAddress } from './frameworkAddresses.ts';
 
 export interface CaveatConfig {
   /** Target token contract (e.g. USDC or WETH address) */

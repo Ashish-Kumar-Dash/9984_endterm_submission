@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+﻿import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
@@ -6,7 +6,7 @@ import {
   resolveAllowedOrigins,
   DEFAULT_EXTENSION_ORIGINS,
   type CheckingListenerConfig,
-} from '../src/listener.js';
+} from '../src/listener.ts';
 
 describe('Checking RPC Listener & Local Surface Hardening (listener.ts)', () => {
   let mockInternalServer: http.Server;

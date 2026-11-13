@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Token Registry Schema and Validation
  *
  * Requirements:
@@ -17,7 +17,7 @@ import {
   CHAIN_ID_ANVIL,
   CHAIN_ID_SEPOLIA,
   type SupportedChainId,
-} from './chain.js';
+} from './chain.ts';
 
 /**
  * Checks if a string is a strictly valid EIP-55 checksummed address.

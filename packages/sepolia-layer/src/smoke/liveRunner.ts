@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Live Smoke Runner for Sepolia Testnet
  *
  * Architecture reference: §16 & AGENTS.md:
@@ -11,10 +11,10 @@
 
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { ALL_SMOKE_SCENARIOS } from './scenarios.js';
-import type { SmokeTarget, SmokeExecutionResult, SmokeScenario } from './types.js';
-import { FakeSmokeTarget } from './fakeTarget.js';
-import { evaluateSmokeOracles } from './oracles.js';
+import { ALL_SMOKE_SCENARIOS } from './scenarios.ts';
+import type { SmokeTarget, SmokeExecutionResult, SmokeScenario } from './types.ts';
+import { FakeSmokeTarget } from './fakeTarget.ts';
+import { evaluateSmokeOracles } from './oracles.ts';
 
 function askConfirmation(query: string): Promise<boolean> {
   const rl = readline.createInterface({

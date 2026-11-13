@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import {
   loadHeliosConfigFromEnv,
   validateHeliosConfig,
@@ -7,8 +7,8 @@ import {
   HELIOS_SEPOLIA_SUPPORT_STATUS,
   HeliosConfigValidationError,
   type HeliosConfig,
-} from '../src/helios.js';
-import { SEPOLIA_CHAIN_ID } from '../src/chain.js';
+} from '../src/helios.ts';
+import { SEPOLIA_CHAIN_ID } from '../src/chain.ts';
 
 describe('Helios Configuration & Validation (helios.ts)', () => {
   const VALID_CHECKPOINT =

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Offline Smoke Runner
  *
  * Runs all smoke scenarios (T1, T2, T5_ATTACK) against an offline target or Anvil stand-in.
@@ -6,10 +6,10 @@
  * Must pass in CI.
  */
 
-import { ALL_SMOKE_SCENARIOS } from './scenarios.js';
-import { FakeSmokeTarget } from './fakeTarget.js';
-import { evaluateSmokeOracles, type ScenarioEvaluationReport } from './oracles.js';
-import type { SmokeTarget, SmokeScenario } from './types.js';
+import { ALL_SMOKE_SCENARIOS } from './scenarios.ts';
+import { FakeSmokeTarget } from './fakeTarget.ts';
+import { evaluateSmokeOracles, type ScenarioEvaluationReport } from './oracles.ts';
+import type { SmokeTarget, SmokeScenario } from './types.ts';
 
 export interface SmokeSuiteReport {
   readonly timestamp: string;
