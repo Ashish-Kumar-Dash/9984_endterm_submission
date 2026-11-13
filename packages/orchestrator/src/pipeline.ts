@@ -257,3 +257,12 @@ export class Orchestrator {
     return null;
   }
 }
+
+/** SmokeTarget adapter interface for sepolia-layer smoke integration (§11.5, §16) */
+export interface OrchestratorSmokeResult {
+  readonly status: 'SUCCESS' | 'BLOCKED';
+  readonly signedPayloads: readonly UnsignedPayload[];
+  readonly renderModel: RenderModel | null;
+  readonly txHash?: Hex;
+}
+
