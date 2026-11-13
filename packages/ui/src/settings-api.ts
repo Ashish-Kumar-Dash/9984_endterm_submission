@@ -1,0 +1,325 @@
+/**
+ * The user's settings as the UI server holds them (docs/user-settings.md): signing preset, per-token limits, privacy.
+ *
+ * - Loaded once at start from `$ACL_SETTINGS` or `~/.acl/settings.json`. A missing file gives the safe defaults, unsaved
+ *   until the user saves from the Settings panel. A file that does not validate is reported, never reset: every request
+ *   is refused until the user fixes it by hand or resets it from the panel (the bad file is kept next to the new one).
+ * - The only writers are `save` and `reset` here, reached only through `/api/settings/*` behind the launch-token check.
+ *   The orchestrator gets a read-only view (`liveSettings`), so neither the model nor a pipeline step can change a
+ *   setting.
+ * - A saved change applies from the next request: `beginRequest` takes a snapshot, and the view serves it until the next
+ *   one. The snapshot also recomputes `daily_remaining` from what was sent today.
+ * - Lowering a limit always saves. Raising one (or setting a limit for a token that had none) is refused until the
+ *   request says `confirm_raise`, which the panel sends only after showing the old and new values.
+ * - Options that cannot work yet are refused even when posted directly (`NOT_AVAILABLE`). A value already in the file
+ *   (set with `pnpm settings`) is kept as it is, so saving limits does not silently change the preset.
+ */
+import { renameSync } from 'node:fs';
+import { formatUnits } from 'viem';
+import { z } from 'zod';
+import type { Settings } from '@acl/orchestrator';
+import {
+  DEFAULT_PRIVACY, PERMISSION_PRESETS, Privacy, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
+  type PermissionPreset, type TokenChoice, type TokenLimitSetting,
+} from '@acl/settings';
+
+export type Reply = { status: number; body: unknown };
+
+const NO_DELEGATION = 'Automatic signing needs a session delegation in your wallet, and the app does not set one up yet.';
+
+/** Options shown in the panel but not offered, with the reason. The API refuses a change to any of them. */
+export const NOT_AVAILABLE = {
+  permission: { CONFIRM_ABOVE_LIMIT: NO_DELEGATION, SESSION_AUTO: NO_DELEGATION } as Partial<Record<PermissionPreset, string>>,
+  model: { REMOTE_WITH_PREVIEW: 'The app only runs the model on this computer; there is no remote provider with a preview step yet.' } as Partial<Record<Privacy['model'], string>>,
+  broadcast: { TOR: 'There is no Tor connection built in yet, so transactions cannot be sent through Tor.' } as Partial<Record<Privacy['broadcast'], string>>,
+};
+
+/** Why `daily_remaining` may be higher than the user expects. Shown in the panel. */
+export const SPENT_TODAY_NOTE = 'Counted from sends confirmed on chain since this server started. The audit log is new on every start, so a restart forgets earlier sends.';
+
+type State = { kind: 'ok'; settings: UserSettings; saved: boolean } | { kind: 'invalid'; error: string };
+
+/** What the orchestrator reads per request. Frozen, so a holder of the view cannot change it. */
+interface Snapshot {
+  path: Settings['path'];
+  act_mode: boolean;
+  limits: Settings['limits'];
+  privacy: NonNullable<Settings['privacy']>;
+}
+
+/** Fails closed: no limits (R4 halts every amount), confirm everything, nothing kept. Used only while the file is invalid. */
+const CLOSED: Snapshot = Object.freeze({ path: 'PER_ACTION', act_mode: false, limits: Object.freeze([]), privacy: Object.freeze({ transcripts: 'OFF', broadcast: 'DIRECT' }) });
+
+export interface SettingsApiOptions {
+  /** The settings file (`settingsPath()` in @acl/settings). */
+  path: string;
+  /** The active network's tokens (`tokenChoices(network)`); the panel shows limits for these. */
+  tokens: readonly TokenChoice[];
+  /** True while a request runs; settings are not changed under it. */
+  isBusy: () => boolean;
+  /** Spent today per token in base units, keyed `'eth'` or lower-cased address (`spentToday(log)`). */
+  spentToday?: () => ReadonlyMap<string, bigint>;
+  /** Called after every successful write, so the server can apply what the view cannot (the audit log's options). */
+  onSaved?: (next: UserSettings) => void;
+}
+
+/** The safe defaults: confirm everything, the suggested limits per token, local model, direct broadcast, no transcripts. */
+export function defaultSettings(tokens: readonly TokenChoice[]): UserSettings {
+  return UserSettings.parse({
+    version: 'US.v1',
+    permission: 'CONFIRM_ALL',
+    limits: tokens.map((t): TokenLimitSetting => {
+      const per = toBaseUnits(t.default_per_tx, t.decimals)!.toString();
+      const daily = toBaseUnits(t.default_daily, t.decimals)!.toString();
+      return { token: t.token, symbol: t.symbol, decimals: t.decimals, per_tx: per, daily, hard_cap: daily, approve_max: per };
+    }),
+    privacy: DEFAULT_PRIVACY,
+  });
+}
+
+function describe(e: unknown): string {
+  if (e instanceof z.ZodError) return e.issues.map((i) => `${i.path.join('.') || '(file)'}: ${i.message}`).join('; ');
+  if (e instanceof SyntaxError) return `not valid JSON (${e.message})`;
+  return e instanceof Error ? e.message : String(e);
+}
+
+const SaveBody = z.strictObject({
+  permission: z.enum(PERMISSION_PRESETS),
+  /** Whole units as typed ("100", "0.25"); stored in base units. Tokens not listed keep what the file has. */
+  limits: z.array(z.strictObject({ token: z.string().min(1).max(64), per_tx: z.string().max(40), daily: z.string().max(40) })).max(32),
+  privacy: Privacy,
+  confirm_raise: z.boolean().optional(),
+});
+
+const LIMIT_FIELDS = ['per_tx', 'daily', 'hard_cap', 'approve_max'] as const;
+
+export class SettingsApi {
+  private state: State;
+  private snap: Snapshot = CLOSED;
+  private readonly opts: SettingsApiOptions;
+
+  constructor(opts: SettingsApiOptions) {
+    this.opts = opts;
+    this.state = this.read();
+    // Nothing sent yet, and the caller's log may not exist yet; `beginRequest` reads spentToday before every request.
+    this.refresh(new Map());
+  }
+
+  private read(): State {
+    try {
+      const s = loadSettings(this.opts.path);
+      return s ? { kind: 'ok', settings: s, saved: true } : { kind: 'ok', settings: defaultSettings(this.opts.tokens), saved: false };
+    } catch (e) {
+      return { kind: 'invalid', error: describe(e) };
+    }
+  }
+
+  private spent(): ReadonlyMap<string, bigint> {
+    return this.opts.spentToday?.() ?? new Map();
+  }
+
+  private refresh(spent: ReadonlyMap<string, bigint> = this.spent()): void {
+    if (this.state.kind !== 'ok') {
+      this.snap = CLOSED;
+      return;
+    }
+    const s = this.state.settings;
+    const p = policySettings(s, (token) => spent.get(token.toLowerCase()) ?? 0n);
+    this.snap = Object.freeze({
+      path: p.path,
+      act_mode: p.act_mode,
+      limits: Object.freeze(p.limits.map((l) => Object.freeze({ ...l }))),
+      privacy: Object.freeze({ transcripts: s.privacy.transcripts, broadcast: s.privacy.broadcast }),
+    });
+  }
+
+  /** The saved settings, or null while the file is invalid. */
+  current(): UserSettings | null {
+    return this.state.kind === 'ok' ? this.state.settings : null;
+  }
+
+  /** The privacy level to open the audit log with. The default (nothing kept) while the file is invalid. */
+  privacy(): Privacy {
+    return this.state.kind === 'ok' ? this.state.settings.privacy : DEFAULT_PRIVACY;
+  }
+
+  /** One line for the server log at start. */
+  describe(): string {
+    if (this.state.kind === 'invalid') return `${this.opts.path} is INVALID, requests are refused until it is fixed or reset: ${this.state.error}`;
+    return `${this.opts.path} (${this.state.saved ? 'saved' : 'not saved yet, using the defaults'})`;
+  }
+
+  /**
+   * Called before each request. Refuses (423) while the file is invalid, or while it asks for Tor, which does not exist
+   * yet: sending directly instead would break the user's choice, so it fails closed. Otherwise takes the snapshot this
+   * request runs with.
+   */
+  beginRequest(): Reply | null {
+    if (this.state.kind === 'invalid') return { status: 423, body: { error: 'settings_invalid' } };
+    if (this.state.settings.privacy.broadcast === 'TOR') return { status: 423, body: { error: 'tor_unavailable' } };
+    this.refresh();
+    return null;
+  }
+
+  /**
+   * Settings for the orchestrator with `path`, `act_mode`, `limits` and `privacy` read from the current snapshot. The
+   * object is frozen and those four are getters only: assigning to them throws.
+   */
+  liveSettings(base: Omit<Settings, 'path' | 'act_mode' | 'limits' | 'privacy'>): Settings {
+    const view = { ...base };
+    Object.defineProperties(view, {
+      path: { get: () => this.snap.path, enumerable: true },
+      act_mode: { get: () => this.snap.act_mode, enumerable: true },
+      limits: { get: () => this.snap.limits, enumerable: true },
+      privacy: { get: () => this.snap.privacy, enumerable: true },
+    });
+    return Object.freeze(view) as Settings;
+  }
+
+  /** The `/api/settings/*` routes; null for any other path. */
+  handle(path: string, body: string): Reply | null {
+    if (path === '/api/settings/get') {
+      // A file the user is fixing by hand is read again, so the panel picks the fix up.
+      if (this.state.kind === 'invalid') {
+        this.state = this.read();
+        this.refresh();
+      }
+      return { status: 200, body: this.view() };
+    }
+    if (path === '/api/settings/save') return this.save(body);
+    if (path === '/api/settings/reset') return this.reset();
+    return null;
+  }
+
+  private view() {
+    const common = { path: this.opts.path, not_available: NOT_AVAILABLE, spent_today_note: SPENT_TODAY_NOTE };
+    if (this.state.kind === 'invalid') return { status: 'invalid' as const, error: this.state.error, ...common };
+    const s = this.state.settings;
+    const spent = this.spent();
+    return {
+      status: 'ok' as const,
+      saved: this.state.saved,
+      permission: s.permission,
+      privacy: s.privacy,
+      tokens: this.opts.tokens.map((t) => {
+        const l = s.limits.find((x) => x.token.toLowerCase() === t.token.toLowerCase());
+        const used = spent.get(t.token.toLowerCase()) ?? 0n;
+        const human = (v: string | bigint) => formatUnits(BigInt(v), t.decimals);
+        return {
+          token: t.token,
+          symbol: t.symbol,
+          decimals: t.decimals,
+          // Null when the file sets no limit for this token: every amount in it halts at R4 until one is set.
+          per_tx: l ? human(l.per_tx) : null,
+          daily: l ? human(l.daily) : null,
+          per_tx_base: l?.per_tx ?? null,
+          daily_base: l?.daily ?? null,
+          spent_today: human(used),
+          spent_today_base: used.toString(),
+        };
+      }),
+      ...common,
+    };
+  }
+
+  private save(raw: string): Reply {
+    let input: z.infer<typeof SaveBody>;
+    try {
+      const r = SaveBody.safeParse(JSON.parse(raw));
+      if (!r.success) return { status: 400, body: { error: 'bad_request', issues: r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`) } };
+      input = r.data;
+    } catch {
+      return { status: 400, body: { error: 'bad_request' } };
+    }
+    if (this.opts.isBusy()) return { status: 409, body: { error: 'busy' } };
+    if (this.state.kind !== 'ok') return { status: 409, body: { error: 'settings_invalid' } };
+    const prev = this.state.settings;
+
+    for (const [field, value, before] of [
+      ['permission', input.permission, prev.permission],
+      ['model', input.privacy.model, prev.privacy.model],
+      ['broadcast', input.privacy.broadcast, prev.privacy.broadcast],
+    ] as const) {
+      const reason = (NOT_AVAILABLE[field] as Partial<Record<string, string>>)[value];
+      if (reason && value !== before) return { status: 400, body: { error: 'not_available', field, value, reason } };
+    }
+
+    const limits = prev.limits.map((l) => ({ ...l }));
+    const seen = new Set<string>();
+    for (const posted of input.limits) {
+      const t = this.opts.tokens.find((x) => x.token.toLowerCase() === posted.token.toLowerCase());
+      if (!t) return { status: 400, body: { error: 'unknown_token', token: posted.token } };
+      if (seen.has(t.token.toLowerCase())) return { status: 400, body: { error: 'duplicate_token', token: t.token } };
+      seen.add(t.token.toLowerCase());
+      const per = toBaseUnits(posted.per_tx, t.decimals);
+      const daily = toBaseUnits(posted.daily, t.decimals);
+      if (per === null) return { status: 400, body: { error: 'invalid_amount', token: t.token, field: 'per_tx' } };
+      if (daily === null) return { status: 400, body: { error: 'invalid_amount', token: t.token, field: 'daily' } };
+      const at = limits.findIndex((l) => l.token.toLowerCase() === t.token.toLowerCase());
+      const old = at >= 0 ? limits[at] : undefined;
+      // Derived as in the first-run step: hard cap = daily, approval maximum = per transaction.
+      const entry: TokenLimitSetting = { token: t.token, symbol: t.symbol, decimals: t.decimals, per_tx: per.toString(), daily: daily.toString(), hard_cap: daily.toString(), approve_max: per.toString() };
+      // Kept only for the preset that reads it; lowered with the per-transaction limit, never raised.
+      if (input.permission === 'CONFIRM_ABOVE_LIMIT' && old?.auto_sign_max !== undefined) entry.auto_sign_max = (BigInt(old.auto_sign_max) < per ? BigInt(old.auto_sign_max) : per).toString();
+      if (at >= 0) limits[at] = entry;
+      else limits.push(entry);
+    }
+
+    const parsed = UserSettings.safeParse({
+      version: 'US.v1',
+      permission: input.permission,
+      limits,
+      privacy: input.privacy,
+      ...(input.privacy.broadcast === 'TOR' && prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
+    });
+    if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
+    const next = parsed.data;
+
+    const raises = raisesBetween(prev, next);
+    if (raises.length > 0 && input.confirm_raise !== true) return { status: 409, body: { error: 'confirm_raise', raises } };
+
+    return this.write(next);
+  }
+
+  /** Only for an invalid file: keeps it as `<file>.invalid-<time>` and writes the defaults. */
+  private reset(): Reply {
+    if (this.opts.isBusy()) return { status: 409, body: { error: 'busy' } };
+    if (this.state.kind !== 'invalid') return { status: 409, body: { error: 'not_invalid' } };
+    const kept = `${this.opts.path}.invalid-${Date.now()}`;
+    try {
+      renameSync(this.opts.path, kept);
+    } catch {
+      return { status: 500, body: { error: 'write_failed' } };
+    }
+    const reply = this.write(defaultSettings(this.opts.tokens));
+    return reply.status === 200 ? { status: 200, body: { ...(reply.body as object), kept } } : reply;
+  }
+
+  private write(next: UserSettings): Reply {
+    try {
+      saveSettings(this.opts.path, next);
+    } catch {
+      return { status: 500, body: { error: 'write_failed' } };
+    }
+    this.state = { kind: 'ok', settings: next, saved: true };
+    this.refresh();
+    this.opts.onSaved?.(next);
+    return { status: 200, body: { ok: true, settings: this.view() } };
+  }
+}
+
+/** Every limit that goes up, including a token that had none. Shown to the user before the save goes through. */
+export function raisesBetween(prev: UserSettings, next: UserSettings) {
+  const out: Array<{ token: string; symbol: string; field: (typeof LIMIT_FIELDS)[number]; old: string | null; new: string; old_base: string | null; new_base: string }> = [];
+  for (const l of next.limits) {
+    const before = prev.limits.find((p) => p.token.toLowerCase() === l.token.toLowerCase());
+    for (const field of LIMIT_FIELDS) {
+      const was = before ? BigInt(before[field]) : null;
+      const now = BigInt(l[field]);
+      if (was === null || now > was) {
+        out.push({ token: l.token, symbol: l.symbol, field, old: was === null ? null : formatUnits(was, l.decimals), new: formatUnits(now, l.decimals), old_base: was?.toString() ?? null, new_base: now.toString() });
+      }
+    }
+  }
+  return out;
+}
