@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Helios Light Client Configuration & Validation (Sepolia)
  *
  * Architecture references: §5.14, §5.15 (v2.1 M4):

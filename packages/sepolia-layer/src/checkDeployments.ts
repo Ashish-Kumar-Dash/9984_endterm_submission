@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 /**
  * CLI tool: pnpm --filter sepolia-layer sepolia:check-deployments
  *
