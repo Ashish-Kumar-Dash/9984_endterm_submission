@@ -398,6 +398,7 @@ export class RpcBackendManager {
   // =========================================================================
   private async tryActivateTier3(reason?: string): Promise<boolean> {
     const port = this.config.tier3LocalAnvil.internalPort;
+    const snapshotPath = this.config.tier3LocalAnvil.snapshotPath;
     const anvilUrl = `http://127.0.0.1:${port}`;
     let warning: string | undefined;
 
