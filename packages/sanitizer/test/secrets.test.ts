@@ -173,4 +173,13 @@ describe('other secrets', () => {
     });
     expect(run(s, `0x${TEST_KEY}`).intake.blocked?.kind).toBe('PRIVATE_KEY');
   });
+
+  it('reads the address book on every message, so a contact saved mid-conversation feeds derive-and-match too', () => {
+    // The UI's book is one array changed in place while the conversation's Sanitizer holds it.
+    const book: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = [];
+    const s = new Sanitizer({ addressBook: book });
+    expect(run(s, `0x${TEST_KEY}`).intake.blocked).toBeUndefined();
+    book.push({ contact_id: 'c-later', label: 'Savings', address: TEST_KEY_ADDRESS, provenance: 'ADDRESS_BOOK' });
+    expect(run(s, `0x${TEST_KEY}`, 2).intake.blocked?.kind).toBe('PRIVATE_KEY');
+  });
 });
