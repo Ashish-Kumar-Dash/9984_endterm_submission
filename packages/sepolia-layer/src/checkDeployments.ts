@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * CLI tool: pnpm --filter sepolia-layer sepolia:check-deployments
  *
@@ -9,9 +9,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDeployments, type DeploymentManifest } from './deployments.js';
-import { getRpcUrl, SEPOLIA_CHAIN_ID } from './chain.js';
-import type { EIP1193Provider } from './capabilities.js';
+import { loadDeployments, type DeploymentManifest } from './deployments.ts';
+import { getRpcUrl, SEPOLIA_CHAIN_ID } from './chain.ts';
+import type { EIP1193Provider } from './capabilities.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

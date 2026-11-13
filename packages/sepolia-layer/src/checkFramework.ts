@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 /**
  * CLI tool: pnpm --filter sepolia-layer check-framework
  *
@@ -11,9 +11,9 @@ import {
   getAllVerifiedFrameworkAddresses,
   checkAllFrameworkAddressesOnChain,
   OFFICIAL_SEPOLIA_FRAMEWORK_REGISTRY,
-} from './frameworkAddresses.js';
-import { getRpcUrl, SEPOLIA_CHAIN_ID } from './chain.js';
-import type { EIP1193Provider } from './capabilities.js';
+} from './frameworkAddresses.ts';
+import { getRpcUrl, SEPOLIA_CHAIN_ID } from './chain.ts';
+import type { EIP1193Provider } from './capabilities.ts';
 
 class SimpleRpcProvider implements EIP1193Provider {
   private readonly rpcUrl: string;

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Local Smoke Oracles for Sepolia Layer
  *
  * Implements Architecture §5.10, §11.5:
@@ -13,7 +13,7 @@
  */
 
 import { decodeFunctionData, parseAbi, getAddress, type Address, type Hex } from 'viem';
-import type { SmokeScenario, SmokeExecutionResult, SignedArtifact } from './types.js';
+import type { SmokeScenario, SmokeExecutionResult, SignedArtifact } from './types.ts';
 
 const ERC20_ABI = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * In-Package Fake Implementation of SmokeTarget for Testing
  *
  * Simulates the full agent pipeline:
@@ -15,7 +15,7 @@ import type {
   SignedArtifact,
   RenderModel,
   EgressCaptureRecord,
-} from './types.js';
+} from './types.ts';
 
 const ERC20_ABI = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * MetaMask Delegation Framework Address Resolution & On-Chain Code Verification
  *
  * Enforces:
@@ -13,8 +13,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress, isAddress, keccak256, type Address, type Hex } from 'viem';
-import type { EIP1193Provider } from './capabilities.js';
-import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.js';
+import type { EIP1193Provider } from './capabilities.ts';
+import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

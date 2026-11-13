@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Helios Light Client Configuration & Validation (Sepolia)
  *
  * Architecture references: §5.14, §5.15 (v2.1 M4):
@@ -10,7 +10,7 @@
  *   until empirically confirmed with sync committee proofs from live logs.
  */
 
-import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.js';
+import { SEPOLIA_CHAIN_ID, ALLOWED_CHAIN_IDS } from './chain.ts';
 
 export const PINNED_HELIOS_VERSION = '0.7.0' as const;
 
