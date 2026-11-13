@@ -1,12 +1,15 @@
-import { Moon, Sun, Wallet } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Moon, SignOut, Sun, Wallet } from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { formatEther } from 'viem';
 import { api, ApiError, errorDetail, takeToken, type Action, type Session, type TraceEvent, type View } from './api.ts';
 import { Details, Thread } from './Chat.tsx';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
+import { Resizer, useWidth } from './Resizer.tsx';
 import { Side } from './Side.tsx';
 import { Trace } from './Trace.tsx';
-import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
+import { connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -58,6 +61,9 @@ export function App() {
   const [pane, setPane] = useState<'side' | 'chat' | 'trace'>('chat');
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [gas, setGas] = useState<GasMode>(initialGas);
+  const [sessionName, setSessionName] = useState('');
+  const [leftW, setLeftW] = useWidth('acl.leftWidth', 260, 200, 480);
+  const [rightW, setRightW] = useWidth('acl.rightWidth', 380, 300, 640);
   // Read when MetaMask is asked to sign, which happens inside a poll loop that started before any later change.
   const gasRef = useRef(gas);
   const following = useRef(new Set<string>());
@@ -68,6 +74,8 @@ export function App() {
     document.documentElement.dataset.theme = theme;
     try { localStorage.setItem('acl.theme', theme); } catch { /* not critical */ }
   }, [theme]);
+
+  useEffect(() => { document.title = sessionName.trim() ? `${sessionName.trim()} · Access Layer` : 'Access Layer'; }, [sessionName]);
 
   useEffect(() => {
     gasRef.current = gas;
@@ -164,6 +172,7 @@ export function App() {
       const { from } = await client.connect(address);
       setSession((s) => (s ? { ...s, from } : s));
       setTurns([]);
+      setSessionName('');
       setSelected(null);
       setNotice(null);
     } catch (e) {
@@ -177,6 +186,23 @@ export function App() {
     if ('error' in r) setNotice({ text: r.error });
     else await switchAccount(r.address);
   }, [session, switchAccount]);
+
+  /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
+  const disconnectWallet = useCallback(async () => {
+    if (!client) return;
+    try {
+      await client.disconnect();
+    } catch (e) {
+      setNotice({ text: e instanceof ApiError && e.status === 409 ? 'Finish the current request before disconnecting.' : 'Could not reach the local server.', detail: errorDetail(e) });
+      return;
+    }
+    await walletDisconnect();
+    setSession((s) => (s ? { ...s, from: null } : s));
+    setTurns([]);
+    setSessionName('');
+    setSelected(null);
+    setNotice(null);
+  }, [client]);
 
   const isMetaMask = session?.wallet === 'metamask';
   const chainId = session?.chain_id;
@@ -198,28 +224,67 @@ export function App() {
     };
   }, [isMetaMask, from, chainId, switchAccount]);
 
+  // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
+  const finished = turns.filter((t) => !t.running).length;
+  const [balanceWei, setBalanceWei] = useState<string | null>(null);
+  useEffect(() => {
+    if (!client || !from) return setBalanceWei(null);
+    let live = true;
+    client.balance().then((r) => { if (live) setBalanceWei(r.wei); }).catch(() => { if (live) setBalanceWei(null); });
+    return () => { live = false; };
+  }, [client, from, finished]);
+
   if (fatal) return <Fatal reason={fatal} />;
 
   const busy = turns.some((t) => t.running);
   const current = turns.find((t) => t.id === selected) ?? turns.at(-1) ?? null;
-  const finished = turns.filter((t) => !t.running).length;
   const openTurn = (id: string) => {
     setSelected(id);
     setPane('chat');
     requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   };
+  /** Switches theme with a circle growing from the toggle (View Transitions). Instant without support or with reduced motion. */
+  const toggleTheme = (e: MouseEvent<HTMLButtonElement>) => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark';
+    const doc = document as Document & { startViewTransition?: (update: () => void) => { ready: Promise<void> } };
+    if (!doc.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return setTheme(next);
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const t = doc.startViewTransition(() => {
+      // The new snapshot must already have the new colours, so apply them synchronously.
+      document.documentElement.dataset.theme = next;
+      flushSync(() => setTheme(next));
+    });
+    void t.ready.then(() => document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 550, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+    ));
+  };
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
-    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[240px_minmax(0,1fr)_minmax(320px,400px)] xl:grid-cols-[280px_minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
+    <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)] lg:grid-rows-[auto_minmax(0,1fr)]">
       <header className="col-span-full flex h-14 items-center gap-2 border-b border-line px-3 sm:gap-3 sm:px-4 lg:px-6">
-        <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
+        <span className="shrink-0 font-mono text-[13px] font-medium tracking-tight" aria-label="access layer">
+          <span className="sm:hidden" aria-hidden>acl</span>
+          <span className="hidden sm:inline" aria-hidden>access&#8239;layer</span>
+        </span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
             <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
             {session.rpc_tier && (
               <span className={`hidden rounded-md border px-2 py-1 font-mono text-xs sm:inline ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              </span>
+            )}
+            {session.model && (
+              <span
+                className={`hidden max-w-[22ch] truncate rounded-md border px-2 py-1 font-mono sm:inline ${session.model.remote ? 'border-warn/40 text-warn' : 'border-line text-ink-2'}`}
+                title={`Model: ${session.model.name ?? 'unknown'} via ${session.model.provider}${session.model.remote ? '. Prompts leave this machine.' : ', on this machine.'}`}
+              >
+                {session.model.name ?? session.model.provider}
               </span>
             )}
             {stubbed.length > 0 && (
@@ -233,9 +298,21 @@ export function App() {
         )}
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {session && (session.from ? (
-            <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
-              {session.from.slice(0, 6)}…{session.from.slice(-4)}
-            </span>
+            <>
+              <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
+                {session.from.slice(0, 6)}…{session.from.slice(-4)}
+              </span>
+              {balanceWei !== null && (
+                <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink tabular-nums md:inline" title={`${formatEther(BigInt(balanceWei))} ETH`}>
+                  {Number(formatEther(BigInt(balanceWei))).toLocaleString(undefined, { maximumFractionDigits: 4 })} ETH
+                </span>
+              )}
+              {isMetaMask && (
+                <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
+                  <SignOut size={16} aria-hidden /> <span className="hidden xl:inline">Disconnect</span>
+                </button>
+              )}
+            </>
           ) : (
             <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
@@ -254,14 +331,15 @@ export function App() {
               </button>
             ))}
           </div>
-          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-9 place-items-center sm:size-10 rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          <button onClick={toggleTheme} className="grid size-9 place-items-center sm:size-10 rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
         </div>
       </header>
 
-      <nav aria-label="Session" className={`min-h-0 border-line lg:border-r ${pane === 'side' ? 'block' : 'hidden'} lg:block`}>
-        <Side client={client} session={session} turns={turns} selected={current?.id ?? null} onSelect={openTurn} refresh={finished} />
+      <nav aria-label="Session" className={`relative min-h-0 border-line lg:border-r ${pane === 'side' ? 'block' : 'hidden'} lg:block`}>
+        <Side client={client} session={session} turns={turns} selected={current?.id ?? null} onSelect={openTurn} refresh={finished} name={sessionName} onRename={setSessionName} />
+        <Resizer side="start" value={leftW} onChange={setLeftW} initial={260} min={200} max={480} label="Resize the history panel" />
       </nav>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
@@ -272,7 +350,8 @@ export function App() {
         </div>
       </main>
 
-      <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+      <aside className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+        <Resizer side="end" value={rightW} onChange={setRightW} initial={380} min={300} max={640} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
     </div>
