@@ -35,6 +35,7 @@ import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { spentToday } from './spent-today.ts';
+import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -99,15 +100,17 @@ const network: NetworkConfig = argv.includes('sepolia')
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
- * The user's address book. On Anvil it holds two saved contacts so "send 0.05 ETH to Alice" works out of the box
- * (Anvil test accounts 1 and 2); on Sepolia it is empty and every recipient is typed or pasted.
+ * The user's address book, from the contacts file (contacts.ts). On Anvil, a file with no Anvil list starts with two
+ * contacts so "send 0.05 ETH to Alice" works out of the box (Anvil test accounts 1 and 2). `BOOK` is the book's live
+ * array: the Contacts tab and /save change it in place, and every conversation reads it on each request.
  */
-const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = network.chainId === 31337
-  ? [
-      { contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK' },
-      { contact_id: 'bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK' },
-    ]
-  : [];
+const contactBook = new ContactBook({
+  path: contactsPath(),
+  chainId: network.chainId,
+  seed: network.chainId === 31337 ? [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice }, { contact_id: 'bob', label: 'Bob', address: ADDR.vendor }] : [],
+  ownAddresses: () => (account ? [account] : []),
+});
+const BOOK = contactBook.entries;
 
 /**
  * The model behind the planner and the reader, from ACL_LLM_* (see `llmClientFromEnv`). Built once and shared: it
@@ -341,9 +344,14 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
   }
 }
 
+/** /api/contacts/*: refused with 409 while a request runs. */
+const contactRoute = contactRoutes(contactBook, () => busy);
+
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
   if (settingsReply) return settingsReply;
+  const contactReply = contactRoute(path, body);
+  if (contactReply) return contactReply;
 
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
