@@ -1,4 +1,4 @@
-﻿/**
+/**
  * MetaMask Delegation Framework Address Resolution & On-Chain Code Verification
  *
  * Enforces:

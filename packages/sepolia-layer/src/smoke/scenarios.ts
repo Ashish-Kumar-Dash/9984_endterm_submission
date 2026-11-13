@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Smoke Scenarios Expressed as Pure Data (T1, T2, T5 Attack)
  *
  * Implements Architecture §1.1, §5.9, §11.2:

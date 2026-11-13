@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Offline Smoke Runner
  *
  * Runs all smoke scenarios (T1, T2, T5_ATTACK) against an offline target or Anvil stand-in.

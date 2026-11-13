@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Live Smoke Runner for Sepolia Testnet
  *
  * Architecture reference: §16 & AGENTS.md:

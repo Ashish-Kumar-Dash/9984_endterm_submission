@@ -23,6 +23,10 @@ export const ASSERTIONS_SOURCE_REL_PATH = 'packages/assertions/contracts/Outcome
 
 export const OUTCOME_ASSERTIONS_ARTIFACT_PATH = path.join(REPO_ROOT, ASSERTIONS_ARTIFACT_REL_PATH);
 export const OUTCOME_ASSERTIONS_SOURCE_PATH = path.join(REPO_ROOT, ASSERTIONS_SOURCE_REL_PATH);
+export const OUTCOME_ASSERTIONS_FALLBACK_ARTIFACT_PATH = path.resolve(
+  __dirname,
+  '../data/OutcomeAssertions.artifact.json'
+);
 
 /**
  * Canonical EIP-2470 Singleton Factory address across all EVM chains.
@@ -52,11 +56,17 @@ export interface ContractArtifact {
  * Returns null if the artifact does not exist (UNVERIFIED state).
  */
 export function getOutcomeAssertionsArtifact(): ContractArtifact | null {
-  if (!fs.existsSync(OUTCOME_ASSERTIONS_ARTIFACT_PATH)) {
+  const targetPath = fs.existsSync(OUTCOME_ASSERTIONS_ARTIFACT_PATH)
+    ? OUTCOME_ASSERTIONS_ARTIFACT_PATH
+    : fs.existsSync(OUTCOME_ASSERTIONS_FALLBACK_ARTIFACT_PATH)
+    ? OUTCOME_ASSERTIONS_FALLBACK_ARTIFACT_PATH
+    : null;
+
+  if (!targetPath) {
     return null;
   }
   try {
-    const raw = fs.readFileSync(OUTCOME_ASSERTIONS_ARTIFACT_PATH, 'utf-8');
+    const raw = fs.readFileSync(targetPath, 'utf-8');
     return JSON.parse(raw) as ContractArtifact;
   } catch {
     return null;

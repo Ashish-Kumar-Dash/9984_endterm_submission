@@ -1,4 +1,4 @@
-﻿/**
+/**
  * CLI Token Registry Checker for Sepolia Layer
  *
  * Invoked via:
