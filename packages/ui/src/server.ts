@@ -23,15 +23,18 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
+import { auditLogOptions, settingsPath, tokenChoices } from '@acl/settings';
 import { llmClientFromEnv, type HardenedLLMClient } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http as viemHttp, parseEther, parseUnits, type Hex } from 'viem';
+import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
+import { SettingsApi } from './settings-api.ts';
+import { spentToday } from './spent-today.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -116,25 +119,35 @@ if (model) {
   console.log(`[ui-server] model: ${p.kind} ${p.model ?? ''} at ${p.endpoint}`);
 }
 
-/**
- * Per-token limits: the network's native-ETH limits plus the registry tokens. A token with no entry halts at R4 on
- * every amount, so without these no USDC payment could ever be prepared.
- */
-function tokenLimits() {
-  const unit = (t: { decimals: number }, n: string) => parseUnits(n, t.decimals).toString();
-  const tokens = Object.values(network.registryTokens).map((t) => ({
-    token: t.address,
-    ...(t.symbol === 'USDC'
-      ? { per_tx: unit(t, '100'), daily_remaining: unit(t, '500'), hard_cap: unit(t, '1000'), approve_max: unit(t, '1000') }
-      : { per_tx: unit(t, '1'), daily_remaining: unit(t, '5'), hard_cap: unit(t, '10'), approve_max: unit(t, '10') }),
-  }));
-  return [...limitsFromNetwork(network), ...tokens];
-}
-
 const dir = join(process.cwd(), '.demo');
 mkdirSync(dir, { recursive: true });
 rmSync(join(dir, 'ui-audit.db'), { force: true });
-const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') });
+const logOptions = { path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') };
+
+/**
+ * The user's settings (settings-api.ts): signing preset, per-token limits and privacy, from $ACL_SETTINGS or
+ * ~/.acl/settings.json. Changed only from the Settings panel; each request runs with the values saved before it began.
+ */
+const userSettings = new SettingsApi({
+  path: settingsPath(),
+  tokens: tokenChoices(network),
+  isBusy: () => busy,
+  spentToday: () => spentToday(log),
+  // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
+  // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
+  // rather than confirmed later. Saving is refused while a request runs.
+  onSaved: (next) => {
+    if (auditLogOptions(next.privacy).keepRawText === logKeepsText) return;
+    log.close();
+    logKeepsText = auditLogOptions(next.privacy).keepRawText;
+    log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
+    if (account) orchestrator = orchestratorFor(account);
+    jobs.clear();
+    turn = 0;
+  },
+});
+let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
+let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 
 const client = createPublicClient({ transport: viemHttp(network.rpcUrl, { timeout: 30_000 }) });
 const rpc = client as unknown as Eip1193;
@@ -179,12 +192,10 @@ const config: ComponentConfig = {
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
-  const settings: Settings = {
+  // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
+  const settings: Settings = userSettings.liveSettings({
     from,
     chain_id: network.chainId,
-    limits: tokenLimits(),
-    path: 'PER_ACTION',
-    act_mode: false,
     within_delegation_scope: null,
     assertion_contract: network.outcomeAssertionsAddress,
     // Plain EOAs in MetaMask cannot batch atomically, so requests run simulation-only and the screen says so.
@@ -192,7 +203,7 @@ function orchestratorFor(from: string): Orchestrator {
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
-  };
+  });
   const getTransaction = transactionFor(from);
   const stubs = createStubs({
     chain_id: network.chainId,
@@ -331,6 +342,9 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
 }
 
 async function handler(path: string, body: string): Promise<Reply> {
+  const settingsReply = userSettings.handle(path, body);
+  if (settingsReply) return settingsReply;
+
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
     return {
@@ -382,6 +396,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
     const o = orchestrator;
     if (busy || !o) return conflict;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
     const request_id = randomUUID();
     const job: Job = { running: false };
     jobs.set(request_id, job);
@@ -414,6 +430,8 @@ async function handler(path: string, body: string): Promise<Reply> {
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
     const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
     runInBackground(job, async () => {
@@ -457,6 +475,7 @@ if (chainId !== network.chainId) {
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
+console.log(`[ui-server] settings: ${userSettings.describe()}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
 const cleanup = async () => {

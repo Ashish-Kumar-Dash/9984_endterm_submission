@@ -1,8 +1,9 @@
-import { Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { GearSix, Moon, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
 import { Thread } from './Chat.tsx';
 import { Composer, type Segment } from './Composer.tsx';
+import { Settings } from './Settings.tsx';
 import { Trace } from './Trace.tsx';
 import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
 
@@ -39,6 +40,7 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const following = useRef(new Set<string>());
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
@@ -105,6 +107,12 @@ export function App() {
       void follow(request_id, 0);
       return true;
     } catch (e) {
+      // 423: the server refuses requests until the settings file is fixed (or asks for Tor, which is not built yet).
+      if (e instanceof ApiError && e.status === 423) {
+        setNotice('Your settings need attention before requests can run.');
+        setSettingsOpen(true);
+        return false;
+      }
       setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
       return false;
     }
@@ -208,6 +216,9 @@ export function App() {
               </button>
             ))}
           </div>
+          <button onClick={() => setSettingsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Settings" title="Settings">
+            <GearSix size={18} />
+          </button>
           <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
@@ -225,6 +236,7 @@ export function App() {
       <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
         <Trace turn={current} />
       </aside>
+      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
     </div>
   );
 }
