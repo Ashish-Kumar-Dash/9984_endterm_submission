@@ -3,6 +3,7 @@
  * server repeats them and decides the type from the bytes, never from the name.
  */
 import { ApiError } from './api.ts';
+import { MAX_DOC_LABEL } from './documents-check.ts';
 
 export { ACCEPT, MAX_DOC_BYTES, formatSize, precheck } from './documents-check.ts';
 
@@ -18,7 +19,7 @@ export interface StoredDoc {
 export function uploadError(name: string, e: unknown): string {
   const code = e instanceof DocApiError ? e.code : null;
   switch (code) {
-    case 'too_large': return `${name} is over the 10 MB limit.`;
+    case 'too_large': return `${name} is over the ${MAX_DOC_LABEL} limit.`;
     case 'unsupported_type': return `${name} is not a PDF, HTML or text file (checked from its contents, not its name).`;
     case 'contains_secret': return `${name} contains what looks like a secret (a seed phrase or private key), so it was not stored.`;
     case 'unreadable': return `${name} could not be read.`;
@@ -56,7 +57,7 @@ export function documentsApi(token: string) {
     return (await res.json()) as T;
   };
   return {
-    // A 10 MB PDF is also parsed once on the server (secret check), so it gets longer than the other calls.
+    // A large PDF is also parsed once on the server (secret check), so it gets longer than the other calls.
     upload: async (file: File) => (await post<{ document: StoredDoc }>('upload', { name: file.name, data: await toBase64(file) }, 60_000)).document,
     list: async () => (await post<{ documents: StoredDoc[] }>('list', {})).documents,
     remove: (id: string) => post<{ ok: true }>('delete', { id }),
