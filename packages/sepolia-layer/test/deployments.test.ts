@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+﻿import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -18,14 +18,14 @@ import {
   OUTCOME_ASSERTIONS_SALT,
   getOutcomeAssertionsArtifact,
   predictOutcomeAssertionsAddress,
-} from '../src/config.js';
+} from '../src/config.ts';
 import {
   loadDeployments,
   loadDeploymentsFromFile,
   type DeploymentManifest,
-} from '../src/deployments.js';
-import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.js';
-import type { EIP1193Provider } from '../src/capabilities.js';
+} from '../src/deployments.ts';
+import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.ts';
+import type { EIP1193Provider } from '../src/capabilities.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

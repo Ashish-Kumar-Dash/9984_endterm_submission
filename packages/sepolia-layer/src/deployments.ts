@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Deployment Configuration and Verification Loader for Sepolia Layer
  *
  * Enforces:
@@ -12,8 +12,8 @@
 import fs from 'node:fs';
 import { getAddress, isAddress, keccak256, type Address, type Hex } from 'viem';
 import { z } from 'zod';
-import type { EIP1193Provider } from './capabilities.js';
-import { ALLOWED_CHAIN_IDS } from './chain.js';
+import type { EIP1193Provider } from './capabilities.ts';
+import { ALLOWED_CHAIN_IDS } from './chain.ts';
 
 export const DeploymentRecordSchema = z.object({
   address: z

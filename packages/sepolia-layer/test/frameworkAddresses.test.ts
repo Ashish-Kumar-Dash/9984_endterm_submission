@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+﻿import { describe, it, expect } from 'vitest';
 import { getAddress, keccak256, type Address, type Hex } from 'viem';
 import {
   getFrameworkAddress,
@@ -8,9 +8,9 @@ import {
   inspectNodeModulesForKit,
   UnverifiedFrameworkContractError,
   OFFICIAL_SEPOLIA_FRAMEWORK_REGISTRY,
-} from '../src/frameworkAddresses.js';
-import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.js';
-import type { EIP1193Provider } from '../src/capabilities.js';
+} from '../src/frameworkAddresses.ts';
+import { SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from '../src/chain.ts';
+import type { EIP1193Provider } from '../src/capabilities.ts';
 
 describe('MetaMask Framework Address Resolution (frameworkAddresses.ts)', () => {
   it('resolves canonical DelegationManager on Sepolia', () => {

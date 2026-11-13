@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Smoke Scenarios Expressed as Pure Data (T1, T2, T5 Attack)
  *
  * Implements Architecture §1.1, §5.9, §11.2:
@@ -8,8 +8,8 @@
  */
 
 import { getAddress, type Address } from 'viem';
-import { SEPOLIA_CHAIN_ID } from '../chain.js';
-import type { SmokeScenario } from './types.js';
+import { SEPOLIA_CHAIN_ID } from '../chain.ts';
+import type { SmokeScenario } from './types.ts';
 export type { SmokeScenario };
 
 export const SEPOLIA_USDC_ADDRESS: Address = getAddress(
