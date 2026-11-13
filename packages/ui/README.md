@@ -137,5 +137,27 @@ the real sanitiser and resolver.
   `AnvilTestSigner` on Anvil only; Sepolia needs MetaMask, which is not wired yet.
 - Fonts are bundled (`@fontsource`), so opening the UI makes no third-party request.
 
-Not built yet: documents (`@acl/docnorm`), answering a clarification with candidates, MetaMask, a production bundle
-served by the API.
+## Documents
+
+- **Attach.** The paperclip beside the message box takes `.pdf`, `.html`/`.htm`, `.txt`, `.md` and `.csv` up to
+  5 MB, at most 3 per message (the normaliser itself reads up to 10 MB; 5 MB is plenty for an invoice and keeps
+  uploads light). The browser checks the extension and size for a quick answer; the server checks again
+  and decides the type by sniffing the bytes (`sniffType`), never from the name, so a PNG named `invoice.pdf` is
+  refused. The upload route alone may send a body up to the base64 of 5 MB, about 7 MB (`uploadBodyLimit`); every other route
+  keeps the 1 MiB cap, and an over-long `content-length` is refused before anything is read.
+- **Stored encrypted.** An accepted file is kept as its original bytes in the audit log's SQLCipher database, under
+  the same key (`log.documents`, `document-store.ts` in `@acl/orchestrator`). An upload is run once through the full
+  normaliser first, so a document holding a seed phrase or private key is refused rather than stored.
+- **Documents list.** The folder icon in the header lists every stored document: name, type, size, date added. *Use*
+  attaches it to the next message; *Delete* removes the row and its bytes (the connection runs `secure_delete`, so the
+  freed pages are overwritten).
+- **Always untrusted.** A message sends only document ids. The server reads the stored bytes and the pipeline's
+  document stage (`documents.ts` in `@acl/orchestrator`) runs them through `@acl/docnorm` and `@acl/candidates` on
+  every use, as origin UPLOAD with a `$doc_n` handle labelled UNTRUSTED_EXTERNAL. Saving or reusing a document never
+  makes its contents trusted, and the planner only ever sees the handle. Long pasted text that [1a] quarantines takes
+  the same path (origin PASTED). The audit log records ids, hashes, flags and counts, never document text.
+- A secret anywhere in a document blocks the whole request, as one typed into the chat would.
+- **Lifetime.** The demo server deletes `.demo/ui-audit.db` and draws a new random key on every start, so stored
+  documents last as long as the server does. Keeping them across restarts needs the key hierarchy (§5.12).
+
+Not built yet: answering a clarification with candidates, a production bundle served by the API.
