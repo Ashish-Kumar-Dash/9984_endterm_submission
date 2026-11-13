@@ -23,12 +23,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
+import { llmClientFromEnv, type HardenedLLMClient } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
+import { createPublicClient, getAddress, http as viemHttp, parseEther, parseUnits, type Hex } from 'viem';
 import { z } from 'zod';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
@@ -90,8 +91,41 @@ const network: NetworkConfig = argv.includes('sepolia')
   : ANVIL_CONFIG;
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
-// The user's address book. Empty: every recipient is typed or pasted, and policy treats it as a first-time payee.
-const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = [];
+/**
+ * The user's address book. On Anvil it holds two saved contacts so "send 0.05 ETH to Alice" works out of the box
+ * (Anvil test accounts 1 and 2); on Sepolia it is empty and every recipient is typed or pasted.
+ */
+const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = network.chainId === 31337
+  ? [
+      { contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK' },
+      { contact_id: 'bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK' },
+    ]
+  : [];
+
+/**
+ * The model behind the planner and the reader, from ACL_LLM_* (see `llmClientFromEnv`). Built once and shared: it
+ * holds no conversation state. Not built with `--stub`, which runs no model.
+ */
+const model: HardenedLLMClient | undefined = useStubs ? undefined : llmClientFromEnv();
+if (model) {
+  const p = model.getProvider();
+  console.log(`[ui-server] model: ${p.kind} ${p.model ?? ''} at ${p.endpoint}`);
+}
+
+/**
+ * Per-token limits: the network's native-ETH limits plus the registry tokens. A token with no entry halts at R4 on
+ * every amount, so without these no USDC payment could ever be prepared.
+ */
+function tokenLimits() {
+  const unit = (t: { decimals: number }, n: string) => parseUnits(n, t.decimals).toString();
+  const tokens = Object.values(network.registryTokens).map((t) => ({
+    token: t.address,
+    ...(t.symbol === 'USDC'
+      ? { per_tx: unit(t, '100'), daily_remaining: unit(t, '500'), hard_cap: unit(t, '1000'), approve_max: unit(t, '1000') }
+      : { per_tx: unit(t, '1'), daily_remaining: unit(t, '5'), hard_cap: unit(t, '10'), approve_max: unit(t, '10') }),
+  }));
+  return [...limitsFromNetwork(network), ...tokens];
+}
 
 const dir = join(process.cwd(), '.demo');
 mkdirSync(dir, { recursive: true });
@@ -144,7 +178,7 @@ function orchestratorFor(from: string): Orchestrator {
   const settings: Settings = {
     from,
     chain_id: network.chainId,
-    limits: limitsFromNetwork(network),
+    limits: tokenLimits(),
     path: 'PER_ACTION',
     act_mode: false,
     within_delegation_scope: null,
@@ -168,10 +202,11 @@ function orchestratorFor(from: string): Orchestrator {
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
     sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [] },
+    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(network) },
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
+    ...(model ? { plannerClient: model } : {}),
   });
   return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
 }
@@ -415,7 +450,7 @@ if (chainId !== network.chainId) {
 
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
-console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}`);
+console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
 const cleanup = async () => {

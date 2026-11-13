@@ -12,15 +12,37 @@ Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never rede
 
 ## Run it
 
-Three terminals, from the repo root:
+Four terminals, from the repo root. The model runs on CPU through Ollama; `qwen3:4b-instruct-2507` was the best
+planner on a CPU-only laptop (docs/samples/planner-bench.md on feat/model-compare).
 
 ```bash
-anvil --hardfork prague
-corepack pnpm --filter @acl/ui server:stub   # or `server` for the real [1a] and [2]-[5] (needs llama-server)
+anvil --hardfork prague                    # local chain on 8545 (Foundry)
+corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
+```
+
+```bash
+# Ollama, CPU only, on its own port (a desktop Ollama that tries a switched-off GPU crashes on load)
+OLLAMA_HOST=127.0.0.1:11435 CUDA_VISIBLE_DEVICES=-1 OLLAMA_LLM_LIBRARY=cpu ollama serve
+```
+
+```bash
+cd packages/ui
+ACL_LLM_PROVIDER=ollama ACL_LLM_URL=http://127.0.0.1:11435 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M   node --conditions=acl-test-build src/server.ts anvil
+```
+
+```bash
 corepack pnpm --filter @acl/ui dev
 ```
 
 Open the link the server prints (`http://127.0.0.1:5173/#token=...`). The token is new on every launch.
+`--stub` instead runs the spine with no model. With llama-server instead of Ollama: `ACL_LLM_PROVIDER=llamacpp
+ACL_LLM_URL=http://127.0.0.1:8080 ACL_LLM_API_KEY=<the --api-key you started it with>`. Other settings:
+`ACL_LLM_THINKING=on` (off by default), `ACL_LLM_TIMEOUT_MS` (120000), `ACL_CAST_PATH` (the verifier's K1 second
+decoder; found in ~/.foundry/bin otherwise).
+
+On Anvil the address book has Alice (Anvil account 1) and Bob (account 2). Things to try: "Send 0.05 ETH to Alice",
+"Pay Bob 25 USDC", "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC", "Send 2 ETH to Alice"
+(over the 1 ETH per-transaction limit), or a seed phrase (blocked before the model sees it).
 
 ## How it fits together
 
