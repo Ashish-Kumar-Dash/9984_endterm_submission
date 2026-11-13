@@ -44,7 +44,7 @@ export type SignOutcome =
   | { status: 'ATOMIC_UNSUPPORTED'; capability: 'unsupported' };
 
 export const SIGNER_ERRORS = [
-  'WRONG_CHAIN', 'WALLET_ERROR', 'UNSUPPORTED_KIND', 'SIGNATURE_MISMATCH', 'POLICY_REFUSED', 'PAYLOAD_MISMATCH', 'NOT_A_TEST_ACCOUNT', 'NOT_A_TEST_BUILD',
+  'WRONG_CHAIN', 'ACCOUNT_MISMATCH', 'WALLET_ERROR', 'UNSUPPORTED_KIND', 'SIGNATURE_MISMATCH', 'POLICY_REFUSED', 'PAYLOAD_MISMATCH', 'NOT_A_TEST_ACCOUNT', 'NOT_A_TEST_BUILD',
 ] as const;
 export type SignerErrorCode = (typeof SIGNER_ERRORS)[number];
 
@@ -88,6 +88,14 @@ export const chainHex = (chainId: number): Hex => toHex(chainId);
 export const rpcCall = (c: { to: string; value: string; data: string }) => ({ to: c.to, value: toHex(BigInt(c.value)), data: c.data });
 
 /** Refuses to sign if the provider is on a different chain than the payload. */
+/** The wallet must hold the account the payload is from; otherwise it rejects without a prompt and only a generic error comes back. */
+export async function assertAccount(rpc: Eip1193, from: string): Promise<void> {
+  const accounts = await rpc.request({ method: 'eth_accounts' }).catch(() => {
+    throw new SignerError('WALLET_ERROR');
+  });
+  if (!Array.isArray(accounts) || !accounts.some((a) => typeof a === 'string' && a.toLowerCase() === from.toLowerCase())) throw new SignerError('ACCOUNT_MISMATCH');
+}
+
 export async function assertChain(rpc: Eip1193, chainId: number): Promise<void> {
   const reported = await rpc.request({ method: 'eth_chainId' }).catch(() => {
     throw new SignerError('WALLET_ERROR');
