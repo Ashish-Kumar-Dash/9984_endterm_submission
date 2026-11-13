@@ -20,6 +20,7 @@
     "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
     "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
     "@acl/orchestrator": "workspace:*",
     "@acl/sanitizer": "workspace:*",
     "@acl/settings": "workspace:*",
