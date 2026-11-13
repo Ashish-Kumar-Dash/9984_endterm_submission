@@ -1,6 +1,6 @@
 import { Moon, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, takeToken, type Action, type Session, type TraceEvent, type View } from './api.ts';
 import { Thread } from './Chat.tsx';
 import { Composer, type Segment } from './Composer.tsx';
 import { Trace } from './Trace.tsx';
@@ -110,7 +110,7 @@ export function App() {
     }
   }, [client, follow]);
 
-  const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
+  const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null }));

@@ -80,6 +80,9 @@ export function takeToken(): string | null {
   try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
 }
 
+/** What a user can do to a request from the chat. */
+export type Action = 'confirm' | 'reject' | 'resume';
+
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
     const res = await fetch(`/api/${path}`, {
@@ -99,5 +102,6 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
   };
 }

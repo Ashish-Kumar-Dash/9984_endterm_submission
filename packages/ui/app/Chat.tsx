@@ -1,7 +1,7 @@
 import { ArrowSquareOut, ClipboardText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { RenderField, Session, View } from './api.ts';
+import type { Action, RenderField, Session, View } from './api.ts';
 import type { Turn } from './App.tsx';
 import { digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
 
@@ -15,7 +15,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
 }) {
@@ -107,7 +107,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; onAct: (turn: Turn, action: 'confirm' | 'reject') => void }) {
+function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; onAct: (turn: Turn, action: Action) => void }) {
   const v = turn.view;
   if (turn.error) return <Note tone="bad">{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
@@ -121,6 +121,15 @@ function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; 
       const rejected = turn.events.some((e) => (e.data['detail'] as { reason?: string } | undefined)?.reason === 'USER_REJECTED');
       return <Note tone={rejected ? 'neutral' : 'bad'}>{rejected ? 'Rejected. Nothing was signed.' : v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
+    case 'VERIFIED':
+      return (
+        <div className="space-y-3">
+          <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
+          <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+            Sign this request
+          </button>
+        </div>
+      );
     case 'EXPLAINED':
       return <Note tone="neutral">{v.verdict?.reason ?? 'Explained. Nothing will be signed.'}</Note>;
     case 'AWAITING_CONFIRM':
@@ -198,7 +207,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
 }) {
   const rm = pending.render_model;
   const taint = rm.confirmation === 'TAINT_EXPLICIT';
