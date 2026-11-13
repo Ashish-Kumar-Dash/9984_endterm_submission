@@ -153,6 +153,7 @@ function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode
 const FAILURES: Record<string, string> = {
   REJECTED: 'You declined in MetaMask. Nothing was sent.',
   WRONG_CHAIN: 'MetaMask is on a different network. Switch it back and try again.',
+  ACCOUNT_MISMATCH: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.',
   WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send.',
   RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
   REVERTED: 'The transaction was mined but reverted.',
