@@ -236,5 +236,21 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Interface change.** `PolicyInput` gains a required field (owner H1). A branch that also adds fields to
   `PolicyInput` (for example `pasted`, proposal 1 in INTERFACE_CHANGES.md) will conflict on adjacent lines only.
 
+## D-035 Three-Tier RPC Backend Architecture and Trust Taxonomy (§5.14, §5.15, v2.1 M4)
+- **Context.** Component [13] Egress Gateway is the single outbound network boundary for our application and MetaMask's network RPC. The upstream execution layer requires resilient, privacy-preserving, and verified operation across varying network states (Helios verified light client, keyless public Sepolia endpoints, and pure local Anvil offline execution).
+- **Options.**
+  (a) Hardcode a single Sepolia RPC: brittle, fails whenever public endpoints experience rate limits or downtime (e.g. `rpc.sepolia.org` 404).
+  (b) Fan-out queries across multiple providers simultaneously: violates §5.14 privacy principles (leaks query patterns and timing correlations to multiple commercial endpoints).
+  (c) Three-tier sequential failover architecture: Tier 1 (Helios verified with consensus proofs), Tier 2 (keyless public Sepolia RPC pool with sequential failover, circuit breakers, and staleness bounds, explicitly tagged UNVERIFIED), Tier 3 (pure local Anvil chainId 31337 tagged LOCAL MODE).
+- **Decision.** Adopt option (c). Implemented in `@acl/egress` as `RpcBackendManager`.
+  - **Tier 1 (Helios):** Spawns Helios light client child process verifying execution data with `eth_getProof` upstream pre-flight compatibility check and pinned weak-subjectivity checkpoint. Skips cleanly if binary missing.
+  - **Tier 2 (Keyless Public RPCs):** Sequential single-endpoint failover across verified keyless public endpoints (`ethereum-sepolia-rpc.publicnode.com`, `sepolia.gateway.tenderly.co`, `sepolia.drpc.org`, `public.1rpc.io/sepolia`, `ethereum-sepolia.blockpi.network`). Exposes `trust = "UNVERIFIED"`, `mode = "PUBLIC_RPC"`. Enforces 4s timeouts, exponential backoff with jitter, per-endpoint circuit breaker (3 failures -> 30s cooldown), and staleness detection ($N \le 5$ blocks behind best seen).
+  - **Tier 3 (Pure Local Anvil):** Pure local Anvil on `127.0.0.1:<internalPort>`, chainId `31337`, `--hardfork prague`, loading state snapshot. Exposes `mode = "LOCAL_MODE"`, `trust = "LOCAL"`.
+  - **Fail Closed:** If no tier passes health checks, fails closed with `{ code: -32000, message: "cannot verify chain state right now" }`.
+  - **DLP & URL Redaction:** Outbound bodies are scanned with `@acl/sanitizer`'s `containsSecret` before egress. Logs and error messages never include raw full upstream URLs (masked via `redactUrl`).
+- **Consequences.**
+  - Downstream consumers receive a typed status object: `{ tier, mode, trust, urlRedacted, healthy, chainId, lastSwitchReason }`.
+  - ChainId 31337 ensures Sepolia transactions (chainId 11155111) can never execute against Tier 3 silently.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
