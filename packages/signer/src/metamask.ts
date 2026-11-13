@@ -4,7 +4,7 @@
  */
 import type { UnsignedPayload } from '@acl/interfaces';
 import { isAddressEqual, recoverTypedDataAddress, type Hex } from 'viem';
-import { SignerError, assertChain, chainHex, isHash, isHexBytes, rpcCall, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from './adapter.ts';
+import { SignerError, assertAccount, assertChain, chainHex, isHash, isHexBytes, rpcCall, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from './adapter.ts';
 
 export type AtomicCapability = 'supported' | 'ready' | 'unsupported';
 
@@ -42,6 +42,7 @@ export class MetaMaskAdapter implements SignerAdapter {
     // Product MetaMask signer strictly refuses local test chain 31337 (§5.12, §16)
     if (payload.chain_id === 31337) throw new SignerError('WRONG_CHAIN');
     await assertChain(this.provider, payload.chain_id);
+    await assertAccount(this.provider, payload.from);
     try {
       return await this.send(payload);
     } catch (e) {
