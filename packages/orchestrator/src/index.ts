@@ -2,6 +2,8 @@ export * from './machine.ts';
 export * from './audit.ts';
 export * from './audit-store.ts';
 export * from './document-store.ts';
+export * from './history-store.ts';
+export * from './vault.ts';
 export * from './documents.ts';
 export * from './local-surface.ts';
 export * from './registry.ts';

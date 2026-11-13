@@ -196,11 +196,14 @@ function Done({ view, explorer }: { view: View; explorer: string | null }) {
 
 const FIELD_LABEL: Record<string, string> = { chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset' };
 
+/** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
 function source(f: RenderField): string {
-  if (f.untrusted) return 'From a document';
-  if (f.source.kind === 'ADDRESS_BOOK') return 'Address book';
-  if (f.source.kind === 'USER') return 'From your request';
-  return f.source.kind.toLowerCase().replace(/_/g, ' ');
+  const s = f.source;
+  if (s.kind === 'DOCUMENT') return 'From a document: check it';
+  if (s.kind === 'ADDRESS_BOOK_FROM_EXTERNAL') return `Contact "${s.contact_label ?? ''}", saved from a paste: check it`;
+  if (s.kind === 'ADDRESS_BOOK') return f.untrusted ? `Contact "${s.contact_label ?? ''}", pasted: check it` : `Contact "${s.contact_label ?? ''}"`;
+  if (s.kind === 'USER') return f.untrusted ? 'Pasted: check it' : 'From your request';
+  return s.kind.toLowerCase().replace(/_/g, ' ');
 }
 
 /**

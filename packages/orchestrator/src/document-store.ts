@@ -1,8 +1,8 @@
 /**
  * Stored documents (§5.2b, §5.13). Owner: H2.
  *
- * Attached files are kept in the audit log's SQLCipher database, under the same key, so a document at rest is as
- * protected as the log. Nothing here makes a document trusted: the store keeps the original bytes and a little
+ * Attached files are kept in the user's vault (vault.ts), a SQLCipher database that survives restarts, so a document at
+ * rest is encrypted. Nothing here makes a document trusted: the store keeps the original bytes and a little
  * metadata, and every use reads the bytes back and runs them through the full normaliser [1b] again, as an UPLOAD
  * labelled UNTRUSTED_EXTERNAL (see documents.ts).
  *
@@ -39,7 +39,7 @@ export class DocumentStore {
   private readonly db: Db;
   private readonly now: () => Date;
 
-  /** Called by `AuditLog` once the database is keyed. Use `log.documents`, not this constructor. */
+  /** Called by `Vault` once the database is keyed. Use `vault.documents`, not this constructor. */
   constructor(db: Db, now: () => Date) {
     this.db = db;
     this.now = now;

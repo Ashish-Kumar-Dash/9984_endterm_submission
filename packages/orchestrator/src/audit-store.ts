@@ -7,7 +7,6 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import Database, { type Db } from 'better-sqlite3-multiple-ciphers';
 import { canonicalEvent, chainHash, AuditEvent, GENESIS_HASH, SecretRegistry, flowEventToAudit, redactDeep, verifyChain, type AuditInput, type ChainResult, type ChainRow } from './audit.ts';
-import { DocumentStore } from './document-store.ts';
 import type { AuditSink } from './machine.ts';
 import type { Hex } from 'viem';
 
@@ -50,8 +49,6 @@ export class AuditLog {
   private readonly keepRawText: boolean;
   private readonly onAlert: NonNullable<AuditLogOptions['onAlert']>;
   private readonly now: () => Date;
-  /** Attached documents, in this same encrypted database under the same key (document-store.ts). */
-  readonly documents: DocumentStore;
 
   constructor(opts: AuditLogOptions) {
     if (!/^[0-9a-fA-F]{64}$/.test(opts.keyHex)) throw new Error('keyHex must be 64 hex characters');
@@ -64,7 +61,6 @@ export class AuditLog {
     this.db = new Database(opts.path);
     try {
       this.init(opts.keyHex);
-      this.documents = new DocumentStore(this.db, this.now);
     } catch (e) {
       this.db.close(); // a wrong key must not leave the file open
       throw e;
