@@ -1,0 +1,24 @@
+diff --git a/packages/egress/src/rpcBackendManager.ts b/packages/egress/src/rpcBackendManager.ts
+index 7807936..50b6347 100644
+--- a/packages/egress/src/rpcBackendManager.ts
++++ b/packages/egress/src/rpcBackendManager.ts
+@@ -108,6 +108,8 @@ export class RpcBackendManager {
+   private heliosProcess: ChildProcess | null = null;
+   private anvilProcess: ChildProcess | null = null;
+   private heliosInternalServer: http.Server | null = null;
++  /** Hardened checking RPC listener proxying Helios (§5.14, sepolia-layer) */
++  private checkingListenerServer: http.Server | null = null;
+ 
+   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
+   private readonly onEgressRecord?: (rec: EgressRecord) => void;
+@@ -187,6 +189,10 @@ export class RpcBackendManager {
+       await new Promise<void>((resolve) => this.heliosInternalServer!.close(() => resolve()));
+       this.heliosInternalServer = null;
+     }
++    if (this.checkingListenerServer) {
++      await new Promise<void>((resolve) => this.checkingListenerServer!.close(() => resolve()));
++      this.checkingListenerServer = null;
++    }
+     this.setStatus({
+       tier: null,
+       mode: 'NONE',

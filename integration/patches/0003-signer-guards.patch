@@ -1,0 +1,13 @@
+diff --git a/packages/signer/src/metamask.ts b/packages/signer/src/metamask.ts
+index 5773609..0de02e1 100644
+--- a/packages/signer/src/metamask.ts
++++ b/packages/signer/src/metamask.ts
+@@ -39,6 +39,8 @@ export class MetaMaskAdapter implements SignerAdapter {
+   }
+ 
+   async sign({ payload }: SignRequest): Promise<SignOutcome> {
++    // Product MetaMask signer strictly refuses local test chain 31337 (§5.12, §16)
++    if (payload.chain_id === 31337) throw new SignerError('WRONG_CHAIN');
+     await assertChain(this.provider, payload.chain_id);
+     try {
+       return await this.send(payload);
