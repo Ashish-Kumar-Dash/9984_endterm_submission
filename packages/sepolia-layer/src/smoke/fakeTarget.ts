@@ -1,4 +1,4 @@
-﻿/**
+/**
  * In-Package Fake Implementation of SmokeTarget for Testing
  *
  * Simulates the full agent pipeline:

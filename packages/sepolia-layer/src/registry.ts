@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Token Registry Schema and Validation
  *
  * Requirements:
