@@ -222,6 +222,12 @@ export function decodeActionFields(
       canonical: 'transfer_native',
       display: 'Native ETH Transfer',
     });
+    // Which asset moves, as for an ERC-20 transfer: the screen must show every security field (G8).
+    fields.set('token', {
+      key: 'token',
+      canonical: 'eth',
+      display: 'ETH',
+    });
     fields.set('recipient', {
       key: 'recipient',
       canonical: actionCall.to.toLowerCase(),
