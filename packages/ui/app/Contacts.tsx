@@ -70,7 +70,7 @@ const button = {
 /* The Contacts tab                                                                                                  */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-export function Contacts({ state, busy, network, prefill }: { state: ContactsState; busy: boolean; network: string | null; prefill?: PaidAddress | null }) {
+export function Contacts({ state, busy, network, prefill, onUse }: { state: ContactsState; busy: boolean; network: string | null; prefill?: PaidAddress | null; onUse?: (c: Contact) => void }) {
   const { contacts, loaded } = state;
   return (
     <div className="flex flex-col gap-5">
@@ -86,7 +86,7 @@ export function Contacts({ state, busy, network, prefill }: { state: ContactsSta
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No contacts yet.</p>
         ) : (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-            {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} />)}
+            {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} onUse={onUse} />)}
           </ul>
         )}
       </section>
@@ -234,7 +234,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
   );
 }
 
-function ContactRow({ contact, state, busy }: { contact: Contact; state: ContactsState; busy: boolean }) {
+function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: ContactsState; busy: boolean; onUse?: (c: Contact) => void }) {
   const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
   const [draft, setDraft] = useState(contact.label);
   const [error, setError] = useState<string | null>(null);
@@ -257,6 +257,17 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:px-5">
       <div className="flex items-start gap-2">
+        {mode === 'view' && onUse ? (
+          // The name, not the address, goes into the message: the resolver then pays the saved address and keeps the
+          // contact's provenance (a pasted contact stays pasted), which a raw address in the text would not.
+          <button type="button" onClick={() => onUse(contact)} title={`Write ${contact.label} into the message`} className="-mx-2 -my-1 min-w-0 flex-1 rounded-lg px-2 py-1 text-left hover:bg-raised">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-[15px] font-medium break-words">{contact.label}</span>
+              <ProvenanceBadge provenance={contact.provenance} />
+            </span>
+            <span className="mt-1 block font-mono text-xs break-normal text-ink-2">{groupsOf(contact.address).join(' ')}</span>
+          </button>
+        ) : (
         <div className="min-w-0 flex-1">
           {mode === 'rename' ? (
             <form onSubmit={(e) => { e.preventDefault(); void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
@@ -273,6 +284,7 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
           )}
           <p className="mt-1 font-mono text-xs break-normal text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
         </div>
+        )}
         {mode === 'view' && (
           <div className="flex shrink-0">
             <button onClick={() => { setDraft(contact.label); setMode('rename'); }} disabled={busy} className={button.icon} aria-label={`Rename ${contact.label}`}><PencilSimple size={16} /></button>

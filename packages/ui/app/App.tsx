@@ -109,6 +109,8 @@ export function App() {
   const [panelOpen, setPanelOpen] = useState(false);
   // A paid address handed to the Contacts form by "Save as a contact".
   const [prefill, setPrefill] = useState<PaidAddress | null>(null);
+  // A contact's name sent to the message box.
+  const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
   // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
   const wide = useWide();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -504,7 +506,7 @@ export function App() {
 
       <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
         {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
-        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} />}
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} onUse={(c) => { setInsert((p) => ({ text: c.label, n: (p?.n ?? 0) + 1 })); setPane('chat'); if (!wide) setPanelOpen(false); }} />}
         {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'documents' && (
           <DocumentsList
@@ -524,6 +526,7 @@ export function App() {
           <Composer
             disabled={!session?.from || busy}
             onSend={send}
+            insert={insert}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
           />
