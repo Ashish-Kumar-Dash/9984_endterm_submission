@@ -595,7 +595,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
       ]);
       const spent = vault.history.spentToday(network.chainId, account);
-      const today = (userSettings.current()?.limits ?? []).map((l) => ({ symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
+      const today = (userSettings.current()?.limits ?? []).map((l) => ({ token: l.token, symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
       const tokens = registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null }));
       return { status: 200, body: { wei: wei.toString(), tokens, today } };
     } catch (e) {
