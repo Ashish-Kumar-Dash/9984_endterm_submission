@@ -109,7 +109,13 @@ export function createReal(opts: RealOptions): Components {
     // The real [1a] takes typed/pasted runs, not character offsets: offsets do not survive normalisation and
     // redaction (§5.2, v2.1 M3). A caller that has no paste events sends one typed segment.
     const segments = input.segments ?? [{ text: input.text, pasted: false }];
-    const res = opts.sanitizer.sanitize({ request_id: input.request_id, turn: input.turn, text: input.text, segments });
+    const res = opts.sanitizer.sanitize({
+      request_id: input.request_id,
+      turn: input.turn,
+      text: input.text,
+      segments,
+      ...(input.confirmed_tx_hash_refs?.length ? { confirmedTxHashRefs: new Set(input.confirmed_tx_hash_refs) } : {}),
+    });
     const intake: SanitizedIntake = withAttachmentHandles(res.intake, input.attachments ?? [], () => opts.sanitizer.docHandle());
     return { intake, quarantine: res.quarantine.map(({ handle_id, doc_id, sha256, text }) => ({ handle_id, doc_id, sha256, text })) };
   };

@@ -11,12 +11,13 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, onConnect, onLocal }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
   onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAnswerHash: (turn: Turn, yes: boolean) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
@@ -71,7 +72,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
         ) : (
           <li key={t.id} className="flex flex-col gap-3">
             <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
-              {t.view?.state === 'BLOCKED_SECRET' ? (
+              {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
               ) : (
                 <>
@@ -93,7 +94,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onSuggest, o
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} />
             </motion.div>
           </li>
         ))}
@@ -121,7 +122,13 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; onAct: (turn: Turn, action: 'confirm' | 'reject') => void }) {
+function Reply({ turn, session, onAct, onAnswerHash, busy }: {
+  turn: Turn;
+  session: Session | null;
+  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAnswerHash: (turn: Turn, yes: boolean) => void;
+  busy: boolean;
+}) {
   const v = turn.view;
   if (turn.error) return <Note tone="bad">{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
@@ -130,6 +137,10 @@ function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; 
     case 'BLOCKED_SECRET':
       return <Note tone="bad">I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
     case 'CLARIFYING':
+      if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
+      if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
+      if (v.hash_question) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
+      // falls through to the planner's own question
       return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
     case 'DENIED': {
       const reason = lastReason(turn);
@@ -138,7 +149,8 @@ function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; 
       return <Note tone="bad">{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
     case 'EXPLAINED':
-      return <Note tone="neutral">{v.verdict?.reason ?? 'Explained. Nothing will be signed.'}</Note>;
+      // The pipeline stops here for an explain request, but nothing looks the transaction up or explains it yet.
+      return <Note tone="neutral">I understood that you want an explanation, but explaining transactions and signatures is not built yet. Nothing was looked up or signed.</Note>;
     case 'AWAITING_CONFIRM':
       return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} /> : null;
     case 'SENT_TO_WALLET':
@@ -160,6 +172,23 @@ const lastReason = (turn: Turn) => {
   }
   return null;
 };
+
+/**
+ * [1a]'s question about a 32-byte value. A transaction hash and a private key look the same, and a hash may be looked
+ * up on the network, so only the user can say which it is. The value itself is never shown back.
+ */
+function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (yes: boolean) => void }) {
+  return (
+    <div className="rounded-xl border-l-2 border-warn/40 bg-panel px-4 py-3 text-[15px]">
+      <p>Your message has a 64-character hex value. A transaction hash and a private key look exactly the same. Is it a transaction hash?</p>
+      <p className="mt-1 text-sm text-ink-2">If it is a private key, say no: it stays on this machine and is forgotten.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button disabled={disabled} onClick={() => onAnswer(true)} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Yes, a transaction hash</button>
+        <button disabled={disabled} onClick={() => onAnswer(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">No</button>
+      </div>
+    </div>
+  );
+}
 
 const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', neutral: 'border-line text-ink' };
 function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode }) {

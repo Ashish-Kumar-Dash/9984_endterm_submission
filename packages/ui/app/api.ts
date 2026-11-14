@@ -50,6 +50,8 @@ export interface View {
   sign_request: SignRequest | null;
   tx_hash: string | null;
   post_verified: boolean | null;
+  /** The sanitiser asked whether a 32-byte value is a transaction hash: answer with answerHash, not a new message. */
+  hash_question: boolean;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
@@ -114,6 +116,8 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
+    answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
   };
 }
