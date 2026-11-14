@@ -135,14 +135,27 @@ export class Orchestrator {
   private readonly settings: Settings;
   private readonly rpc: Eip1193 | undefined;
   private readonly documents: DocumentStage | undefined;
+  private readonly verifyFxQuoteBeforeSign:
+    | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
+    | undefined;
 
   /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
-  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193; documents?: DocumentStage }) {
+  constructor(opts: {
+    registry: Registry;
+    log: AuditLog;
+    settings: Settings;
+    rpc?: Eip1193;
+    documents?: DocumentStage;
+    verifyFxQuoteBeforeSign?: (
+      quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>,
+    ) => Promise<{ ok: boolean; reason?: string }>;
+  }) {
     this.registry = opts.registry;
     this.log = opts.log;
     this.settings = opts.settings;
     this.rpc = opts.rpc;
     this.documents = opts.documents;
+    this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -223,6 +236,7 @@ export class Orchestrator {
       docs,
       candidates,
       clarifications: input.clarifications ?? [],
+      ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
     });
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
@@ -268,6 +282,14 @@ export class Orchestrator {
   /** The user approved what `pending` showed. Binds the approval, hands the payload to the signer, and checks what was mined. */
   async confirm(s: Submission, signer: SignerAdapter): Promise<Submission> {
     if (!s.pending) throw new Error('nothing is waiting for confirmation');
+    const fxQuote = s.resolved?.slots?.amount?.fx_quote;
+    if (fxQuote && this.verifyFxQuoteBeforeSign) {
+      const check = await this.verifyFxQuoteBeforeSign(fxQuote);
+      if (!check.ok) {
+        s.flow.deny(check.reason ?? 'FX_SLIPPAGE_EXCEEDED');
+        return { ...s, state: s.flow.state };
+      }
+    }
     const { payload, assertion_spec, render_model, digest } = s.pending;
     s.flow.approve({ request_id: s.request_id, digest });
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
