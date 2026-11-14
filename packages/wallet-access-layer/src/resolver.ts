@@ -4,6 +4,7 @@
 import {
   ResolvedIntent,
   type ContactRef,
+  type FxQuote,
   type Handle,
   type IntakeFlag,
   type IntentIR,
@@ -25,6 +26,17 @@ import {
   IntentAction,
 } from './types.ts';
 import { HandleTable, joinProvenance } from './handleTable.ts';
+import {
+  checkQuoteSlippage,
+  convertTokenToEthBaseUnits,
+  convertUsdToTokenBaseUnits,
+  DEFAULT_DEPEG_TOLERANCE_BPS,
+  DEFAULT_FX_MAX_SLIPPAGE_BPS,
+  DEFAULT_FX_MAX_STALE_SEC,
+  formatConversionConfirmation,
+  isQuoteFresh,
+  makeFxQuoteKey,
+} from './fx.ts';
 import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, parseDomainDocFlag, type KnownAddress } from '@acl/lookalike';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
@@ -63,6 +75,10 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FIRST_TIME_RECIPIENT: 'INFO',
   LONG_PERIOD: 'INFO',
   LLM_FAILURE: 'CLARIFY',
+  FX_CONVERSION_CONFIRM: 'CLARIFY',
+  FX_QUOTE_UNAVAILABLE: 'CLARIFY',
+  FX_SLIPPAGE_EXCEEDED: 'CLARIFY',
+  FX_DEPEG_WARNING: 'CLARIFY',
 };
 
 /**
@@ -150,6 +166,16 @@ export interface ResolverEnvironment {
   tokenRegistry?: TokenInfo[];
   accountBalances?: Record<string, bigint>;
   onStateQuery?: (queryType: 'ENS' | 'BALANCE' | 'ALLOWANCE' | 'NONCE', key: string) => void;
+  /** Pre-fetched FX quotes keyed by target token symbol (e.g. 'ETH', 'USDC'). */
+  fxQuotes?: Record<string, FxQuote>;
+  /** Quote previously confirmed by the user, for slippage re-verification. */
+  confirmedFxQuote?: FxQuote;
+  /** Explicit confirmation of the current USD-to-token conversion quote. */
+  fxConversionConfirmed?: boolean;
+  fxMaxStaleSec?: number;
+  fxMaxSlippageBps?: number;
+  fxDepegToleranceBps?: number;
+  nowUnixSec?: number;
 }
 
 const DISQUALIFYING_INTAKE_FLAGS: readonly IntakeFlag[] = [
@@ -395,6 +421,22 @@ function clarificationTemplate(
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
   if (rules.has('P3_AMOUNT_CONFLICT')) return 'The document shows conflicting amounts. Please select the intended amount.';
   if (rules.has('P4_EIP681_MISMATCH')) return "The document's payment link disagrees with its text. Please review the payee and amount.";
+  const amt = resolved.amount as ResolvedAmount | null | undefined;
+  if (flags.has('FX_DEPEG_WARNING')) {
+    return 'The stablecoin USD feed indicates a depeg beyond tolerance. Please verify or specify the token amount directly.';
+  }
+  if (flags.has('FX_SLIPPAGE_EXCEEDED')) {
+    if (amt?.fx_quote && amt.source_amount) {
+      return `The FX rate moved beyond slippage tolerance. ${formatConversionConfirmation(amt.source_amount.decimal, amt.unit, amt.decimal, amt.fx_quote)}`;
+    }
+    return 'The FX conversion rate moved beyond the slippage bound since confirmation. Please re-confirm or restate the token amount.';
+  }
+  if ((flags.has('FX_CONVERSION_CONFIRM') || (rules.has('P6_USD') && amt?.fx_quote)) && amt?.fx_quote && amt.source_amount) {
+    return formatConversionConfirmation(amt.source_amount.decimal, amt.unit, amt.decimal, amt.fx_quote);
+  }
+  if (flags.has('FX_QUOTE_UNAVAILABLE')) {
+    return 'No fresh on-chain FX rate is available to convert USD to the target token. Please specify the token amount directly.';
+  }
   if (rules.has('P6_USD')) return 'The document uses US dollars, which is not a token. Please clarify the asset.';
   if (rules.has('P6_CHAIN')) return 'The document specifies a different chain than the active configuration. Please clarify the target chain.';
   if (rules.has('P6_DOC_TOKEN_IGNORED')) {
@@ -760,29 +802,179 @@ export class DeterministicResolver {
     const decimals = resolvedAsset?.decimals ?? 18;
     const assetSymbol = resolvedAsset?.symbol ?? 'ETH';
     let resolvedAmount: ResolvedAmount | null = null;
+    const nowSec = this.env.nowUnixSec ?? Math.floor(Date.now() / 1000);
+    const maxStaleSec = this.env.fxMaxStaleSec;
+    const maxSlippageBps = this.env.fxMaxSlippageBps ?? DEFAULT_FX_MAX_SLIPPAGE_BPS;
+    const depegToleranceBps = this.env.fxDepegToleranceBps ?? DEFAULT_DEPEG_TOLERANCE_BPS;
 
-    const checkUnitConflict = (unitStr: string | undefined) => {
-      if (!unitStr || !resolvedAsset) return;
-      const u = unitStr.toUpperCase().replace(/^\$/, 'USD');
-      if (u !== assetSymbol.toUpperCase()) {
-        resolverFlags.add('CONFLICTING_VALUES');
-      }
+    // Fail closed: require an exact feed for the target token (never fall back from DAI/USDT to USDC).
+    const lookupFxQuote = (targetSym: string): FxQuote | undefined => {
+      return this.env.fxQuotes?.[targetSym.toUpperCase()];
     };
 
-    const checkUserVsDocAmountConflict = (userDecimal: string) => {
-      let userBase: bigint;
+    const resolveAmountWithFx = (
+      decStr: string,
+      unitStr: string | undefined,
+      provenance: Label,
+      selectedBy: ResolvedAmount['selected_by'],
+      pasted: boolean,
+      corroboration: string[],
+      span?: [number, number],
+    ): ResolvedAmount | null => {
+      const normalizedUnit = unitStr?.toUpperCase().replace(/^\$/, 'USD');
+      const targetUpper = assetSymbol.toUpperCase();
+      const isUsdToToken = normalizedUnit === 'USD' && resolvedAsset && targetUpper !== 'USD';
+      const isTokenToEth =
+        Boolean(normalizedUnit) &&
+        Boolean(resolvedAsset) &&
+        normalizedUnit !== 'USD' &&
+        normalizedUnit !== targetUpper &&
+        targetUpper === 'ETH' &&
+        Boolean(this.env.fxQuotes);
+
+      if (isUsdToToken || isTokenToEth) {
+        let convertedValue: bigint;
+        let convertedDecimal: string;
+        let effectiveQuote: FxQuote;
+
+        if (isUsdToToken) {
+          const quote = lookupFxQuote(assetSymbol);
+          if (!quote || !isQuoteFresh(quote, nowSec, maxStaleSec)) {
+            resolverFlags.add('FX_QUOTE_UNAVAILABLE');
+            resolverFlags.add('CONFLICTING_VALUES');
+            return null;
+          }
+          const conv = convertUsdToTokenBaseUnits(decStr, assetSymbol, decimals, quote, { depegToleranceBps });
+          if (!conv.ok) {
+            if (conv.reason === 'DEPEG') {
+              resolverFlags.add('FX_DEPEG_WARNING');
+            } else {
+              resolverFlags.add('FX_QUOTE_UNAVAILABLE');
+            }
+            return null;
+          }
+          convertedValue = conv.value;
+          convertedDecimal = conv.decimal;
+          effectiveQuote = conv.effectiveQuote;
+        } else {
+          const srcQuote = lookupFxQuote(normalizedUnit!);
+          const ethQuote = lookupFxQuote('ETH');
+          if (
+            !srcQuote ||
+            !ethQuote ||
+            !isQuoteFresh(srcQuote, nowSec, maxStaleSec) ||
+            !isQuoteFresh(ethQuote, nowSec, maxStaleSec)
+          ) {
+            resolverFlags.add('FX_QUOTE_UNAVAILABLE');
+            resolverFlags.add('CONFLICTING_VALUES');
+            return null;
+          }
+          const conv = convertTokenToEthBaseUnits(decStr, normalizedUnit!, srcQuote, ethQuote);
+          if (!conv.ok) {
+            resolverFlags.add('FX_QUOTE_UNAVAILABLE');
+            return null;
+          }
+          convertedValue = conv.value;
+          convertedDecimal = conv.decimal;
+          effectiveQuote = conv.effectiveQuote;
+        }
+
+        const quoteKey = makeFxQuoteKey({
+          chainId: resolvedChain?.chainId ?? 0,
+          party: (resolvedRecipient ?? resolvedSpender)?.value,
+          assetSymbol,
+          usdDecimal: `${decStr} ${normalizedUnit}`,
+        });
+        const pending = handleTable.getPendingFxQuote();
+        let confirmedQuote = this.env.confirmedFxQuote ?? handleTable.getConfirmedFxQuote(quoteKey);
+        if (this.env.fxConversionConfirmed) {
+          if (pending && pending.key === quoteKey) {
+            confirmedQuote = handleTable.confirmPendingFxQuote(quoteKey) ?? pending.quote;
+          } else if (pending && pending.key !== quoteKey) {
+            // Recipient, asset, source amount, or chain changed: discard stale pending confirmation and restart.
+            handleTable.clearPendingFxQuote();
+          }
+        } else if (pending && pending.key !== quoteKey) {
+          handleTable.clearPendingFxQuote();
+        }
+
+        const isConfirmed = Boolean(
+          confirmedQuote || (this.env.fxConversionConfirmed && !pending),
+        );
+        if (!isConfirmed) {
+          resolverFlags.add('FX_CONVERSION_CONFIRM');
+        } else if (confirmedQuote) {
+          const slip = checkQuoteSlippage(confirmedQuote, effectiveQuote, maxSlippageBps);
+          if (!slip.ok) {
+            resolverFlags.add('FX_SLIPPAGE_EXCEEDED');
+          }
+        }
+        return {
+          value: convertedValue,
+          decimal: convertedDecimal,
+          unit: assetSymbol,
+          provenance,
+          selected_by: selectedBy,
+          pasted,
+          corroboration: [...corroboration],
+          ...(span !== undefined ? { span } : {}),
+          source_amount: { decimal: decStr, currency: normalizedUnit! },
+          fx_quote: effectiveQuote,
+        };
+      }
+
+      if (normalizedUnit && resolvedAsset && normalizedUnit !== assetSymbol.toUpperCase()) {
+        resolverFlags.add('CONFLICTING_VALUES');
+      }
+      const baseVal = decimalToBaseUnits(decStr, decimals);
+      return {
+        value: baseVal,
+        decimal: decStr,
+        unit: unitStr ?? assetSymbol,
+        provenance,
+        selected_by: selectedBy,
+        pasted,
+        corroboration: [...corroboration],
+        ...(span !== undefined ? { span } : {}),
+      };
+    };
+
+    const toTargetBaseUnitsForConflictCheck = (decStr: string, unit?: string): bigint | null => {
+      const uNorm = unit?.toUpperCase().replace(/^\$/, 'USD');
+      const targetUpper = assetSymbol.toUpperCase();
+      if (uNorm === 'USD' && resolvedAsset && targetUpper !== 'USD') {
+        const q = lookupFxQuote(assetSymbol);
+        if (!q || !isQuoteFresh(q, nowSec, maxStaleSec)) return null;
+        const conv = convertUsdToTokenBaseUnits(decStr, assetSymbol, decimals, q, { depegToleranceBps });
+        return conv.ok ? conv.value : null;
+      }
+      if (uNorm && resolvedAsset && uNorm !== 'USD' && uNorm !== targetUpper && targetUpper === 'ETH' && this.env.fxQuotes) {
+        const sq = lookupFxQuote(uNorm);
+        const eq = lookupFxQuote('ETH');
+        if (!sq || !eq || !isQuoteFresh(sq, nowSec, maxStaleSec) || !isQuoteFresh(eq, nowSec, maxStaleSec)) return null;
+        const conv = convertTokenToEthBaseUnits(decStr, uNorm, sq, eq);
+        return conv.ok ? conv.value : null;
+      }
+      return decimalToBaseUnits(decStr, decimals);
+    };
+
+    const checkUserVsDocAmountConflict = (userDecimal: string, userUnit?: string) => {
+      let userBase: bigint | null;
       try {
-        userBase = decimalToBaseUnits(userDecimal, decimals);
+        userBase = toTargetBaseUnitsForConflictCheck(userDecimal, userUnit);
       } catch {
         return;
       }
+      if (userBase === null) return;
       for (const ext of Object.values(extractions)) {
         const docAmt = ext.resolved.AMOUNT_DUE;
         if (docAmt) {
           const parts = docAmt.value.trim().split(/\s+/);
           const docDecStr = (parts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
+          const docUnit = (parts[1] ?? (docAmt.value.trim().startsWith('$') ? 'USD' : undefined))?.toUpperCase();
           try {
-            const docBase = decimalToBaseUnits(docDecStr, decimals);
+            const docBase = toTargetBaseUnitsForConflictCheck(docDecStr, docUnit);
+            if (docBase === null) continue;
             if (userBase !== docBase) {
               resolverFlags.add('CONFLICTING_VALUES');
             }
@@ -801,20 +993,17 @@ export class DeterministicResolver {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         } else {
           const decStr = entry.decimal ?? entry.value;
-          checkUnitConflict(entry.unit);
-          checkUserVsDocAmountConflict(decStr);
+          checkUserVsDocAmountConflict(decStr, entry.unit);
           try {
-            const baseVal = decimalToBaseUnits(decStr, decimals);
-            resolvedAmount = {
-              value: baseVal,
-              decimal: decStr,
-              unit: entry.unit ?? assetSymbol,
-              provenance: entry.provenance,
-              selected_by: entry.selected_by,
-              pasted: entry.pasted,
-              corroboration: [...entry.corroboration],
-              span: entry.sourceDetails?.span,
-            };
+            resolvedAmount = resolveAmountWithFx(
+              decStr,
+              entry.unit,
+              entry.provenance,
+              entry.selected_by,
+              entry.pasted,
+              entry.corroboration,
+              entry.sourceDetails?.span,
+            );
           } catch {
             resolverFlags.add('CONFLICTING_VALUES');
           }
@@ -827,24 +1016,22 @@ export class DeterministicResolver {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         } else {
           // Split on whitespace first before stripping '$' or ','
-          const parts = amtRes.value.trim().split(/\s+/);
+          const trimmed = amtRes.value.trim();
+          const parts = trimmed.split(/\s+/);
           const decStr = (parts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
-          const unitPart = parts[1];
-          checkUnitConflict(unitPart);
+          const unitPart = parts[1] ?? (trimmed.startsWith('$') ? 'USD' : undefined);
           try {
-            const baseVal = decimalToBaseUnits(decStr, decimals);
             const cand = ext.candidates?.find((c: any) => c.id === amtRes.candidate_id);
             const candSpan = cand?.span;
-            resolvedAmount = {
-              value: baseVal,
-              decimal: decStr,
-              unit: unitPart ?? assetSymbol,
-              provenance: 'UNTRUSTED_EXTERNAL',
-              selected_by: { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
-              pasted: false,
-              corroboration: [...amtRes.corroboration],
-              span: candSpan,
-            };
+            resolvedAmount = resolveAmountWithFx(
+              decStr,
+              unitPart,
+              'UNTRUSTED_EXTERNAL',
+              { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
+              false,
+              amtRes.corroboration,
+              candSpan,
+            );
           } catch {
             resolverFlags.add('CONFLICTING_VALUES');
           }
@@ -1021,7 +1208,12 @@ export class DeterministicResolver {
     };
 
     checkDrift('recipient', resolvedRecipient?.value);
-    checkDrift('amount', resolvedAmount?.decimal);
+    checkDrift(
+      'amount',
+      resolvedAmount?.source_amount
+        ? `${resolvedAmount.source_amount.decimal} ${resolvedAmount.source_amount.currency}`
+        : resolvedAmount?.decimal,
+    );
     checkDrift('asset', resolvedAsset?.symbol);
     checkDrift('spender', resolvedSpender?.value);
 
@@ -1054,15 +1246,30 @@ export class DeterministicResolver {
       clarifyReasons.push('Cross-turn slot drift detected (R7)');
     }
 
+    const fxConversionConfirmedAndValid =
+      Boolean(resolvedAmount?.fx_quote) &&
+      !resolverFlags.has('FX_CONVERSION_CONFIRM') &&
+      !resolverFlags.has('FX_SLIPPAGE_EXCEEDED') &&
+      !resolverFlags.has('FX_DEPEG_WARNING') &&
+      !resolverFlags.has('FX_QUOTE_UNAVAILABLE');
+
     for (const ext of Object.values(extractions)) {
       if (ext.status === 'BLOCK') {
         blockReasons.push(`Blocked by document extraction status (BLOCK) in doc ${ext.doc_id}`);
       } else if (ext.status === 'CLARIFY') {
-        clarifyReasons.push(`Document extraction requires clarification in doc ${ext.doc_id}`);
+        const onlyConfirmedUsd =
+          fxConversionConfirmedAndValid &&
+          ext.clarify?.role === 'AMOUNT_DUE' &&
+          ext.rules_fired.length === 1 &&
+          ext.rules_fired[0] === 'P6_USD';
+        if (!onlyConfirmedUsd) {
+          clarifyReasons.push(`Document extraction requires clarification in doc ${ext.doc_id}`);
+        }
       }
     }
 
     for (const r of firedReaderRules) {
+      if (r === 'P6_USD' && fxConversionConfirmedAndValid) continue;
       const sev = READER_RULE_SEVERITY[r];
       if (sev === 'BLOCK') {
         blockReasons.push(`Blocked by document security rule: ${r}`);
