@@ -21,6 +21,9 @@
   --ok: #1d7f55;
   --warn: #9a6008;
   --bad: #c3303a;
+  /* Pasted text (untrusted): a highlight behind it and a dotted underline, so it does not rely on colour alone. */
+  --paste: #fbe6b4;
+  --paste-line: #9a6008;
   color-scheme: light;
 }
 
@@ -38,6 +41,8 @@
     --ok: #45c08b;
     --warn: #e6a23c;
     --bad: #f0707a;
+    --paste: #46360f;
+    --paste-line: #e6a23c;
     color-scheme: dark;
   }
 }
@@ -55,6 +60,8 @@
   --ok: #45c08b;
   --warn: #e6a23c;
   --bad: #f0707a;
+  --paste: #46360f;
+  --paste-line: #e6a23c;
   color-scheme: dark;
 }
 
@@ -71,6 +78,8 @@
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
+  --color-paste: var(--paste);
+  --color-paste-line: var(--paste-line);
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 }

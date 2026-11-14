@@ -1,8 +1,17 @@
-import { Moon, Sun, Wallet } from '@phosphor-icons/react';
+import { GearSix, Moon, SidebarSimple, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
+import { AttachButton, AttachmentChips } from './Attach.tsx';
+import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
+import { History, useHistory } from './History.tsx';
+import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
+import { documentsApi } from './documents-api.ts';
 import { Thread } from './Chat.tsx';
+import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
+import { Settings } from './Settings.tsx';
+import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
+import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
 import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
 
@@ -13,7 +22,15 @@ export interface Turn {
   view: View | null;
   running: boolean;
   error: string | null;
+  /** A chat command's result, made in the page. Never sent to /api/submit, so it has no events and no trace. */
+  local?: LocalMessage;
+  /** How the user answered this turn's "is this a transaction hash?" question. */
+  hashAnswer?: 'yes' | 'no';
 }
+
+/** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
+const YES = /^\s*(?:y|yes|yeah|yep|yup|correct|it is|it's a (?:tx|transaction) hash)\s*[.!]*\s*$/i;
+const NO = /^\s*(?:n|no|nope|it is not|it's not|no it'?s not)\s*[.!]*\s*$/i;
 
 const POLL_MS = 200;
 /** Consecutive failed polls before the page gives up on a request; a single blip must not stop a pending MetaMask step. */
@@ -38,10 +55,18 @@ export function App() {
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
+  const contacts = useContacts(token);
+  const localCount = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const following = useRef(new Set<string>());
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
+  const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
+  const showTab = useCallback((t: PanelTab) => { setPanelTab(t); rememberPanelTab(t); }, []);
+  const history = useHistory(useMemo(() => (client ? client.history : null), [client]));
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -95,20 +120,72 @@ export function App() {
     }
   }, [client, patch]);
 
-  const send = useCallback(async (segments: Segment[]) => {
+  const appendLocal = useCallback((local: LocalMessage) => {
+    const id = `local-${++localCount.current}`;
+    setTurns((ts) => [...ts, { id, segments: [], events: [], view: null, running: false, error: null, local }]);
+    return id;
+  }, []);
+  const updateLocal = useCallback((id: string, local: LocalMessage) => patch(id, (t) => ({ ...t, local })), [patch]);
+  const commands = useCommands(contacts, appendLocal, updateLocal);
+
+  /**
+   * Answers the sanitiser's "is this a transaction hash?" (Chat.tsx shows the buttons). Code decides this, never the
+   * model: yes runs the same message again with that value marked as a hash; no treats it as a private key and stops.
+   */
+  const answerHash = useCallback(async (turn: Turn, yes: boolean) => {
     if (!client) return false;
     try {
-      const { request_id } = await client.submit(segments);
+      const { request_id } = await client.answerHash(turn.id, yes);
+      // "No" means it was a private key: drop it from the page too, as a blocked secret is.
+      patch(turn.id, (t) => ({ ...t, hashAnswer: yes ? 'yes' : 'no', segments: yes ? t.segments : [] }));
+      setNotice(null);
+      if (request_id) {
+        setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Yes, it is a transaction hash.', pasted: false }], events: [], view: null, running: true, error: null }]);
+        setSelected(request_id);
+        void follow(request_id, 0);
+      }
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That question is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
+  const send = useCallback(async (segments: Segment[]) => {
+    if (!client) return false;
+    // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
+    // Always true, so the composer clears even on a refusal (a secret typed after a command must not stay on screen).
+    if (isCommand(segments)) {
+      setNotice(null);
+      await commands.handle(segments);
+      return true;
+    }
+    // A typed "yes" or "no" right after the transaction-hash question answers it, like the buttons do.
+    const open = turns.filter((t) => !t.local).at(-1);
+    if (open?.view?.hash_question && !open.hashAnswer && !open.running && segments.every((s) => !s.pasted)) {
+      const typed = segments.map((s) => s.text).join('');
+      if (YES.test(typed)) return answerHash(open, true);
+      if (NO.test(typed)) return answerHash(open, false);
+    }
+    try {
+      const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
+      docs.clearAttached();
       setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
       setSelected(request_id);
       setNotice(null);
       void follow(request_id, 0);
       return true;
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : 'Could not reach the local server.');
+      // 423: the server refuses requests until the settings file is fixed (or asks for Tor, which is not built yet).
+      if (e instanceof ApiError && e.status === 423) {
+        setNotice('Your settings need attention before requests can run.');
+        setSettingsOpen(true);
+        return false;
+      }
+      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
-  }, [client, follow]);
+  }, [client, follow, commands, docs, turns, answerHash]);
 
   const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
     if (!client) return;
@@ -167,12 +244,16 @@ export function App() {
   if (fatal) return <Fatal reason={fatal} />;
 
   const busy = turns.some((t) => t.running);
-  const current = turns.find((t) => t.id === selected) ?? turns.at(-1) ?? null;
+  const requests = turns.filter((t) => !t.local);
+  const current = requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null;
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
     <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
       <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
+        <button onClick={() => setPanelOpen(true)} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
+          <SidebarSimple size={20} />
+        </button>
         <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
@@ -208,6 +289,9 @@ export function App() {
               </button>
             ))}
           </div>
+          <button onClick={() => setSettingsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Settings" title="Settings">
+            <GearSix size={18} />
+          </button>
           <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
@@ -215,16 +299,35 @@ export function App() {
       </header>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
-          {notice && <p role="status" className="mb-2 text-sm text-warn">{notice}</p>}
-          <Composer disabled={!session?.from || busy} onSend={send} />
+          {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
+          <Composer
+            disabled={!session?.from || busy}
+            onSend={send}
+            attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
+            attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
+          />
         </div>
       </main>
+      <SidePanel open={panelOpen} tab={panelTab} onTab={showTab} onClose={() => setPanelOpen(false)}>
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
+        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={panelOpen && panelTab === 'history'} />}
+        {panelTab === 'documents' && (
+          <DocumentsList
+            docs={docs.docs}
+            attachedIds={new Set(docs.attached.map((d) => d.id))}
+            canAttach={docs.attached.length < MAX_ATTACHMENTS}
+            onUse={(d) => { docs.attach(d); setPanelOpen(false); }}
+            onDelete={(id) => void docs.remove(id)}
+          />
+        )}
+      </SidePanel>
 
       <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
         <Trace turn={current} />
       </aside>
+      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
     </div>
   );
 }

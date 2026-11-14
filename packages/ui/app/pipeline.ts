@@ -117,6 +117,8 @@ export function describe(e: EventLike): string {
     case 'request.received': return 'Request received, stored as a keyed hash';
     case 'sanitised': return 'Sanitised';
     case 'secret.blocked': return `Blocked a secret (${String(detail['kind'] ?? 'unknown').toLowerCase()})`;
+    case 'paste.quarantined': return `Pasted text moved to ${String(d['handle_id'])}, read only as untrusted`;
+    case 'doc.normalised': return `${String(d['handle_id'])} (${d['origin'] === 'UPLOAD' ? 'attached' : 'pasted'}) normalised: ${Number(d['blocks'])} blocks, ${Number(d['candidates'])} candidates${Array.isArray(d['flags']) && d['flags'].length ? `, ${(d['flags'] as string[]).join(' ')}` : ''}`;
     case 'intent.proposed': return `Intent: ${String(d['action'])}, mode ${String(d['mode'])}`;
     case 'resolved': return 'Handles resolved against your address book';
     case 'policy.verdict': return `Verdict ${String(detail['status'] ?? '')}${Array.isArray(detail['rule_ids']) ? `, rules ${(detail['rule_ids'] as string[]).join(' ')}` : ''}`;
