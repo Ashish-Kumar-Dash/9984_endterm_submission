@@ -14,6 +14,8 @@ export interface Session {
   /** The sending account. Null until MetaMask is connected. */
   from: string | null;
   components: Record<string, 'stub' | 'real'>;
+  /** True when started by scripts/app.ts, which can restart the server on the other network. */
+  can_switch?: boolean;
 }
 
 export interface TraceEvent {
@@ -109,6 +111,7 @@ export function api(token: string) {
   };
   return {
     session: () => post<Session>('session'),
+    switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
     connect: (address: string) => post<{ from: string }>('connect', { address }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. */
