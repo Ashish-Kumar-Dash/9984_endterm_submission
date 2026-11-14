@@ -21,6 +21,7 @@ const fire = (rule_id: RuleId, status: PolicyStatus, detail?: string): Outcome =
 const NON_PROPOSABLE: ReadonlySet<string> = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
 const READER_CONFLICTS: ReadonlySet<string> = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
 const SLOTS = ['recipient', 'spender', 'target', 'delegate'] as const;
+const ALLOWED_CHAINS: ReadonlySet<number> = new Set([31337, 11155111]);
 
 const isSigning = (pi: PolicyInput) => pi.mode === 'PREPARE' || pi.mode === 'EXECUTE';
 const sensitive = (pi: PolicyInput) => SLOTS.flatMap((name) => (pi[name] ? [{ name, slot: pi[name] }] : []));
@@ -32,7 +33,9 @@ const r1: Rule = (pi) =>
     : [];
 
 const r2: Rule = (pi) =>
-  pi.requested_chain_ids.some((c) => c !== pi.configured_chain_id) ? [fire('R2', 'BLOCK_VIOLATION', 'The request names a different network than the configured one.')] : [];
+  !ALLOWED_CHAINS.has(pi.configured_chain_id) || pi.requested_chain_ids.some((c) => !ALLOWED_CHAINS.has(c) || c !== pi.configured_chain_id)
+    ? [fire('R2', 'BLOCK_VIOLATION', 'The request names an unsupported network or a different network than configured.')]
+    : [];
 
 const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
 
