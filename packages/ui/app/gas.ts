@@ -18,7 +18,7 @@ const HEADROOM: Record<GasMode, bigint> = { slow: 5n, medium: 8n, fast: 12n };
 const toHex = (n: bigint) => `0x${n.toString(16)}`;
 
 /** EIP-1559 fees for a speed, from the last five blocks. */
-export async function feesFor(request: Request, mode: GasMode): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+export async function feesFor(request: Request, mode: GasMode): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; baseFeePerGas: bigint }> {
   const h = (await request({ method: 'eth_feeHistory', params: ['0x5', 'latest', PERCENTILES] })) as { baseFeePerGas?: string[]; reward?: string[][] };
   // The last entry is the base fee of the next block, the one this transaction can land in.
   const next = h.baseFeePerGas?.at(-1);
@@ -26,7 +26,7 @@ export async function feesFor(request: Request, mode: GasMode): Promise<{ maxFee
   const tips = (h.reward ?? []).map((r) => BigInt(r[PICK[mode]] ?? '0x0'));
   const avg = tips.length ? tips.reduce((a, b) => a + b, 0n) / BigInt(tips.length) : 0n;
   const tip = avg > TIP_FLOOR[mode] ? avg : TIP_FLOOR[mode];
-  return { maxPriorityFeePerGas: tip, maxFeePerGas: (BigInt(next) * HEADROOM[mode]) / 4n + tip };
+  return { maxPriorityFeePerGas: tip, maxFeePerGas: (BigInt(next) * HEADROOM[mode]) / 4n + tip, baseFeePerGas: BigInt(next) };
 }
 
 /** A provider that adds the chosen fees to `eth_sendTransaction`. If fees cannot be read, the wallet picks its own. */
