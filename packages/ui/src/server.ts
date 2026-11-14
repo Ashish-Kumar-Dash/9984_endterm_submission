@@ -1,7 +1,11 @@
 /**
  * [U] local API for the chat UI (§5.1, §5.15). Owner: H2. Dev entry point:
  *
- *   node --conditions=acl-test-build packages/ui/src/server.ts [anvil|sepolia] [--stub] [--metamask]
+ *   node --conditions=acl-test-build packages/ui/src/server.ts [anvil|sepolia] [--stub] [--metamask] [--profile <id>]
+ *
+ * With a model: start `llama-server -m <gguf> --port 8080 --api-key <key> --no-slots`, export
+ * `ACL_LLM_API_KEY=<key>`, and pass `--profile qwen3-4b-2507` (or your own id). Without `--stub` and without a key
+ * the server refuses to start rather than answering every request with a clarification.
  *
  * Wraps the real `Orchestrator` behind `startApiServer`, so the UI gets the same localhost checks as any other client:
  * 127.0.0.1 only, the per-launch token, an allowed Host and the UI's Origin. A request runs in the background and the
@@ -20,7 +24,7 @@ import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createModelClients, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -43,6 +47,31 @@ const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
+/**
+ * `--profile <id>` picks the model profile: which `prompts/<role>/<id>.md` the planner and reader use, and the
+ * record/replay fingerprint. An id with no profile file and no builtin falls back to generic settings and
+ * `prompts/<role>/default.md`, so an unknown model runs but is not tuned.
+ */
+const profileId = ((i) => (i >= 0 ? argv[i + 1] : undefined))(argv.indexOf('--profile'));
+
+/**
+ * The clients [3] and [4] call, built once because each holds its own record/replay state. `--stub` needs none.
+ * The client refuses to start without an API key (§5.15: llama-server must not listen unauthenticated), so say what
+ * to do here rather than letting every request fall back to CLARIFY and look like a model that cannot understand.
+ */
+const llm = (() => {
+  if (useStubs) return undefined;
+  try {
+    return createModelClients({
+      ...(process.env.ACL_LLM_API_KEY ? { apiKey: process.env.ACL_LLM_API_KEY } : {}),
+      ...(profileId ? { profileId } : {}),
+    });
+  } catch (e) {
+    console.error(`[ui-server] cannot build the model client: ${e instanceof Error ? e.message : String(e)}`);
+    console.error('[ui-server] start llama-server with --api-key <key>, set ACL_LLM_API_KEY=<key>, or run with --stub.');
+    process.exit(2);
+  }
+})();
 const network: NetworkConfig = argv.includes('sepolia')
   ? { ...SEPOLIA_CONFIG, rpcUrl: process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC }
   : ANVIL_CONFIG;
@@ -130,6 +159,8 @@ function orchestratorFor(from: string): Orchestrator {
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
+    ...(llm ? { llm } : {}),
+    ...(profileId ? { profile: profileId } : {}),
   });
   return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
 }
@@ -349,4 +380,11 @@ if (chainId !== network.chainId) {
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}`);
+// Which model the planner and reader will actually call, so a run is never ambiguous about what produced the intent.
+if (llm) {
+  const p = llm.planner.getProvider();
+  console.log(`[ui-server] model ${p.kind} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+} else {
+  console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
+}
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);

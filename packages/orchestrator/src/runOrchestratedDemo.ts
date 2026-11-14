@@ -21,7 +21,7 @@ import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignerAdapter } from '@acl/signer';
 import { AuditLog } from './audit-store.ts';
 import { Orchestrator, type Settings } from './pipeline.ts';
-import { createReal, limitsFromNetwork } from './real.ts';
+import { createModelClients, createReal, limitsFromNetwork } from './real.ts';
 import { createRegistry, type ComponentConfig } from './registry.ts';
 import { createStubs, type StubWorld } from './stubs.ts';
 // Test builds only: resolves to the real signer under `--conditions=acl-test-build`, and to the disabled stub otherwise.
