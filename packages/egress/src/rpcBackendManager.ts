@@ -76,6 +76,25 @@ export function findBinary(binName: string): string | null {
   return null;
 }
 
+/**
+ * Fetches the current finalized consensus block root from the beacon API (§5.14).
+ *
+ * Lives here rather than in index.ts so the manager can call it without importing its own importer. Returns null
+ * on any failure: an unreachable beacon node means "no checkpoint to pin", not a fatal error, and the caller
+ * decides what to do about it.
+ */
+export async function fetchFinalizedBeaconCheckpoint(consensusRpcUrl: string): Promise<string | null> {
+  try {
+    const url = `${consensusRpcUrl.replace(/\/+$/, '')}/eth/v1/beacon/headers/finalized`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as any;
+    return data?.data?.root ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export interface RpcBackendManagerOptions {
   onBackendSwitch?: (status: RpcBackendStatus) => void;
   onEgressRecord?: (rec: EgressRecord) => void;
@@ -110,7 +129,7 @@ export class RpcBackendManager {
   private heliosInternalServer: http.Server | null = null;
 
   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
-  private readonly onEgressRecord?: (rec: EgressRecord) => void;
+  private onEgressRecord?: (rec: EgressRecord) => void;
   private readonly rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
@@ -123,6 +142,17 @@ export class RpcBackendManager {
     for (const ep of this.config.tier2PublicRpc.endpoints) {
       this.tier2Breakers.set(ep, new EndpointCircuitBreaker(this.config.tier2PublicRpc.circuitBreaker));
     }
+  }
+
+  /**
+   * Routes this manager's egress records to the gateway's sink (§5.13, §5.14, Oracle G5).
+   *
+   * `startCheckingRpcListener` calls this so there is exactly one recorder for the whole path. A manager
+   * constructed with its own `onEgressRecord` keeps it: an explicit choice by the caller wins over the default
+   * wiring, and the gateway never silently replaces a sink that was deliberately set.
+   */
+  attachEgressRecorder(record: (rec: EgressRecord) => void): void {
+    if (!this.onEgressRecord) this.onEgressRecord = record;
   }
 
   getStatus(): RpcBackendStatus {
@@ -320,8 +350,14 @@ export class RpcBackendManager {
       '--consensus-rpc',
       this.config.tier1Helios.consensusRpcUrl,
     ];
-    if (this.config.tier1Helios.weakSubjectivityCheckpoint) {
-      args.push('--checkpoint', this.config.tier1Helios.weakSubjectivityCheckpoint);
+    // A pinned checkpoint is only usable while it is inside the weak-subjectivity period, so an unpinned config
+    // asks the beacon node for the current finalized root instead of shipping a root that goes stale on a shelf
+    // (§5.14). If the beacon node cannot be reached, Helios starts without --checkpoint and applies its own default.
+    const checkpoint =
+      this.config.tier1Helios.weakSubjectivityCheckpoint ??
+      (await fetchFinalizedBeaconCheckpoint(this.config.tier1Helios.consensusRpcUrl));
+    if (checkpoint) {
+      args.push('--checkpoint', checkpoint);
     }
 
     try {

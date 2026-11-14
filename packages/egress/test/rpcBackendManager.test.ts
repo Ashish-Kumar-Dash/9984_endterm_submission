@@ -265,6 +265,10 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
       listenPort: EXPOSED_PORT,
       uiOrigin: 'http://127.0.0.1:5173',
       metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+      launchToken: 'test-launch-token',
+      internalSecret: 'test-internal-secret',
+      secretsToBlock: [],
+      onEgressRecord: () => {},
       backendManager: manager,
     });
 

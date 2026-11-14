@@ -13,9 +13,7 @@
       "https://public.1rpc.io/sepolia",
       "https://ethereum-sepolia.blockpi.network/v1/rpc/public"
     ],
-    "consensusRpcUrl": "https://ethereum-sepolia-beacon-api.publicnode.com",
-    "weakSubjectivityCheckpoint": "0x32132d744b8ee7ea4563a15dc45492dcfd466981881b5ffcfb7ce6ff037d4e3e",
-    "checkpointTimestamp": 1731369600000
+    "consensusRpcUrl": "https://ethereum-sepolia-beacon-api.publicnode.com"
   },
   "tier2PublicRpc": {
     "endpoints": [
