@@ -1,14 +1,14 @@
 import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { formatEther } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type Session, type TraceEvent, type View } from './api.ts';
+import { formatEther, formatUnits } from 'viem';
+import { api, ApiError, errorDetail, takeToken, type Action, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
-import { Thread } from './Chat.tsx';
+import { Thread, type PaidAddress } from './Chat.tsx';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
@@ -97,6 +97,8 @@ export function App() {
   const signing = useRef(new Set<string>());
   const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
   const [panelOpen, setPanelOpen] = useState(false);
+  // A paid address handed to the Contacts form by "Save as a contact".
+  const [prefill, setPrefill] = useState<PaidAddress | null>(null);
   // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
   const wide = useWide();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -350,13 +352,14 @@ export function App() {
   }, [client, turns.length]);
   // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
   const finished = turns.filter((t) => !t.running).length;
-  const [balanceWei, setBalanceWei] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<WalletStatus | null>(null);
   useEffect(() => {
-    if (!client || !from) return setBalanceWei(null);
+    if (!client || !from) return setWallet(null);
     let live = true;
-    client.balance().then((r) => { if (live) setBalanceWei(r.wei); }).catch(() => { if (live) setBalanceWei(null); });
+    client.balance().then((r) => { if (live) setWallet(r); }).catch(() => { if (live) setWallet(null); });
     return () => { live = false; };
   }, [client, from, finished]);
+  const balanceWei = wallet?.wei ?? null;
 
   if (fatal) return <Fatal reason={fatal} />;
 
@@ -383,6 +386,13 @@ export function App() {
     ));
   };
   const showPanel = wide ? leftOpen : panelOpen;
+  const savedAddresses = new Set(contacts.contacts.map((c) => c.address.toLowerCase()));
+  const saveContact = (paid: PaidAddress) => {
+    setPrefill(paid);
+    showTab('contacts');
+    if (wide) setLeftOpen(true);
+    else setPanelOpen(true);
+  };
   const closePanel = () => (wide ? setLeftOpen(false) : setPanelOpen(false));
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
@@ -439,11 +449,7 @@ export function App() {
               <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
                 {session.from.slice(0, 6)}…{session.from.slice(-4)}
               </span>
-              {balanceWei !== null && (
-                <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink tabular-nums md:inline" title={`${formatEther(BigInt(balanceWei))} ETH`}>
-                  {Number(formatEther(BigInt(balanceWei))).toLocaleString(undefined, { maximumFractionDigits: 4 })} ETH
-                </span>
-              )}
+              {wallet && balanceWei !== null && <WalletMenu wallet={wallet} wei={balanceWei} />}
               {isMetaMask && (
                 <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
                   <SignOut size={16} aria-hidden /> <span className="hidden xl:inline">Disconnect</span>
@@ -478,7 +484,7 @@ export function App() {
       </header>
 
       <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
-        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} />}
         {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'documents' && (
           <DocumentsList
@@ -492,7 +498,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer
@@ -510,6 +516,57 @@ export function App() {
       </aside>
       {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
     </div>
+  );
+}
+
+const amount = (base: string, decimals: number) => Number(formatUnits(BigInt(base), decimals)).toLocaleString(undefined, { maximumFractionDigits: 4 });
+
+/** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
+function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  // <details> stays open on its own; close it on a click elsewhere or Escape.
+  useEffect(() => {
+    const close = (e: Event) => {
+      const el = menu.current;
+      if (el?.open && (e instanceof KeyboardEvent ? e.key === 'Escape' : !el.contains(e.target as Node))) el.open = false;
+    };
+    addEventListener('pointerdown', close);
+    addEventListener('keydown', close);
+    return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', close); };
+  }, []);
+  return (
+    <details ref={menu} className="relative hidden md:block">
+      <summary className="cursor-pointer list-none rounded-md border border-line px-2 py-1 font-mono text-xs text-ink tabular-nums hover:bg-raised" title={`${formatEther(BigInt(wei))} ETH`}>
+        {amount(wei, 18)} ETH
+      </summary>
+      <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">
+        <p className="mb-1 font-medium text-ink-2">Balances</p>
+        <ul className="mb-3 space-y-1 font-mono tabular-nums">
+          <li className="flex justify-between"><span>ETH</span><span>{amount(wei, 18)}</span></li>
+          {wallet.tokens.map((t) => (
+            <li key={t.symbol} className="flex justify-between"><span>{t.symbol}</span><span>{t.amount === null ? 'n/a' : amount(t.amount, t.decimals)}</span></li>
+          ))}
+        </ul>
+        <p className="mb-1 font-medium text-ink-2">Left today</p>
+        <ul className="space-y-2">
+          {wallet.today.map((l) => {
+            const daily = BigInt(l.daily);
+            const spent = BigInt(l.spent);
+            const left = spent >= daily ? 0n : daily - spent;
+            const used = daily === 0n ? 100 : Number((spent * 100n) / daily);
+            return (
+              <li key={l.symbol}>
+                <div className="flex justify-between font-mono tabular-nums"><span>{l.symbol}</span><span>{amount(left.toString(), l.decimals)} of {amount(l.daily, l.decimals)}</span></div>
+                <div className="mt-1 h-1 rounded-full bg-raised" role="progressbar" aria-label={`${l.symbol} daily limit used`} aria-valuenow={Math.min(used, 100)} aria-valuemin={0} aria-valuemax={100}>
+                  <div className={`h-1 rounded-full ${used >= 100 ? 'bg-bad' : used >= 80 ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(used, 100)}%` }} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-3 text-[11px] text-ink-3">Change limits in Settings.</p>
+      </div>
+    </details>
   );
 }
 
