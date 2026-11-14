@@ -341,7 +341,7 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
 
   it('a payload for another chain is refused by the test signer and marked failed', async () => {
     await onAnvil(async (_client, rpc) => {
-      const { orchestrator } = setup({ ...SETTINGS, chain_id: 1 }, { ...WORLD, chain_id: 1 }, rpc);
+      const { orchestrator } = setup({ ...SETTINGS, chain_id: 11155111 }, { ...WORLD, chain_id: 11155111 }, rpc);
       const waiting = await go(orchestrator, 'Send 0.05 ETH to Alice');
       expect(waiting.state).toBe('AWAITING_CONFIRM');
       expect((await orchestrator.confirm(waiting, new AnvilTestSigner(rpc))).state).toBe('FAILED');
