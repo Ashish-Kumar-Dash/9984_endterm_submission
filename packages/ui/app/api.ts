@@ -1,6 +1,13 @@
 /** Client for the local API in src/server.ts. Every call is a POST with the launch token (local-surface.ts). */
 import type { GasMode } from './gas.ts';
 
+/** /api/fee: the network fee for a request waiting for approval, in wei. */
+export interface FeeQuote {
+  gas_units: string;
+  likely_wei: string;
+  max_wei: string;
+}
+
 /** /api/balance. Amounts are base-unit strings; a token amount is null when it could not be read. */
 export interface WalletStatus {
   wei: string | null;
@@ -156,6 +163,7 @@ export function api(token: string) {
     connect: (address: string) => post<{ from: string }>('connect', { address }),
     disconnect: () => post<{ from: null }>('disconnect'),
     balance: () => post<WalletStatus>('balance'),
+    fee: (request_id: string, gas: GasMode) => post<FeeQuote>('fee', { request_id, gas }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. Only text and pasted go to the server (strict schema). */
     submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => {

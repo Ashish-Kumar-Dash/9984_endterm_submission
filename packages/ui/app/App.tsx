@@ -2,7 +2,7 @@ import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-ic
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, errorDetail, takeToken, type Action, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
@@ -261,7 +261,7 @@ export function App() {
         setSettingsOpen(true);
         return false;
       }
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
+      setNotice(e instanceof ApiError && e.status === 503 ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.' : e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
   }, [client, follow, commands, docs, turns, answerHash]);
@@ -365,12 +365,41 @@ export function App() {
   // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
   const finished = turns.filter((t) => !t.running).length;
   const [wallet, setWallet] = useState<WalletStatus | null>(null);
+  // 503 wrong_chain: the server's node is not serving this network (public Sepolia nodes down, local fallback active).
+  // Asked again every 30 s until it is back; the server retries the public nodes on each ask.
+  const [chainDown, setChainDown] = useState(false);
+  // The network fee for the request waiting for approval: asked when it appears, when the gas speed changes, and every
+  // 15 s while it waits (fees move with each block). A failed estimate shows as unavailable, never as a guess.
+  const awaiting = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending)?.id ?? null;
+  const [fee, setFee] = useState<{ request_id: string; quote: FeeQuote | null; gas: string } | null>(null);
+  const [feeTick, setFeeTick] = useState(0);
+  useEffect(() => {
+    if (!client || !awaiting) return setFee(null);
+    let live = true;
+    client.fee(awaiting, gas)
+      .then((quote) => { if (live) setFee({ request_id: awaiting, quote, gas }); })
+      .catch(() => { if (live) setFee({ request_id: awaiting, quote: null, gas }); });
+    return () => { live = false; };
+  }, [client, awaiting, gas, feeTick]);
+  useEffect(() => {
+    if (!awaiting) return;
+    const t = setInterval(() => setFeeTick((n) => n + 1), 15_000);
+    return () => clearInterval(t);
+  }, [awaiting]);
+  const [recheck, setRecheck] = useState(0);
   useEffect(() => {
     if (!client || !from) return setWallet(null);
     let live = true;
-    client.balance().then((r) => { if (live) setWallet(r); }).catch(() => { if (live) setWallet(null); });
+    client.balance()
+      .then((r) => { if (live) { setWallet(r); setChainDown(false); } })
+      .catch((e: unknown) => { if (live) { setWallet(null); setChainDown(e instanceof ApiError && e.status === 503); } });
     return () => { live = false; };
-  }, [client, from, finished]);
+  }, [client, from, finished, recheck]);
+  useEffect(() => {
+    if (!chainDown) return;
+    const t = setInterval(() => setRecheck((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [chainDown]);
   const balanceWei = wallet?.wei ?? null;
 
   if (fatal) return <Fatal reason={fatal} />;
@@ -477,6 +506,11 @@ export function App() {
               <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
                 {session.from.slice(0, 6)}…{session.from.slice(-4)}
               </span>
+              {chainDown && (
+                <span className={`${CHIP} inline-flex border-warn/40 text-warn`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
+                  {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
+                </span>
+              )}
               {wallet && balanceWei !== null && <WalletMenu wallet={wallet} wei={balanceWei} />}
               {isMetaMask && (
                 <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
@@ -520,7 +554,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} fee={fee} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer
