@@ -69,4 +69,47 @@ describe('properties (G11, G12)', () => {
       { numRuns: 150 },
     );
   }, 60_000);
+
+  it.each([
+    {
+      txt: 'Pay 1,5 ETH',
+      check: (cands: Awaited<ReturnType<typeof extract>>['x']['candidates']) => {
+        const amt = cands.find((c) => c.kind === 'AMOUNT');
+        expect(amt?.normalized).toBe('1.5 ETH');
+        expect(amt?.base_units).toBe('1500000000000000000');
+      },
+    },
+    {
+      txt: 'Pay 1e18 ETH',
+      check: (cands: Awaited<ReturnType<typeof extract>>['x']['candidates']) => {
+        expect(cands.filter((c) => c.kind === 'AMOUNT')).toHaveLength(0);
+      },
+    },
+    {
+      txt: 'Pay .5 ETH',
+      check: (cands: Awaited<ReturnType<typeof extract>>['x']['candidates']) => {
+        expect(cands.filter((c) => c.kind === 'AMOUNT')).toHaveLength(0);
+      },
+    },
+    {
+      txt: 'Pay 100 FOOBAR',
+      check: (cands: Awaited<ReturnType<typeof extract>>['x']['candidates']) => {
+        const amt = cands.find((c) => c.kind === 'AMOUNT');
+        expect(amt).toBeDefined();
+        expect(amt?.base_units).toBeUndefined();
+      },
+    },
+    {
+      txt: 'Pay 0.0000000000000000001 ETH',
+      check: (cands: Awaited<ReturnType<typeof extract>>['x']['candidates']) => {
+        const amt = cands.find((c) => c.kind === 'AMOUNT');
+        expect(amt).toBeDefined();
+        expect(amt?.base_units).toBeUndefined();
+        expect(amt?.base_units).not.toBe('0');
+      },
+    },
+  ])('handles malformed/edge amount without throwing or rounding sub-wei to 0: $txt', async ({ txt, check }) => {
+    const { x } = await extract(txt);
+    check(x.candidates);
+  });
 });
