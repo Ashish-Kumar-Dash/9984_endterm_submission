@@ -8,6 +8,7 @@
  * open page keeps working. It also owns Anvil: started for Anvil, stopped for Sepolia, because both need 127.0.0.1:8545
  * (Anvil, or the checking gateway [13] MetaMask uses). Run the UI as usual with `corepack pnpm app:ui`.
  */
+import { ANVIL_CONFIG } from '@acl/config';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -30,19 +31,26 @@ let stopping = false;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function chainAt8545(): Promise<number | null> {
+async function rpc(method: string, params: unknown[]): Promise<string | null> {
   try {
     const res = await fetch(RPC, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(1_000),
     });
-    return Number(((await res.json()) as { result?: string }).result ?? NaN) || null;
+    return ((await res.json()) as { result?: string }).result ?? null;
   } catch {
     return null;
   }
 }
+
+const chainAt8545 = async () => Number(await rpc('eth_chainId', [])) || null;
+
+const hasTestTokens = async () => {
+  const codes = await Promise.all(Object.values(ANVIL_CONFIG.registryTokens).map((t) => rpc('eth_getCode', [t.address, 'latest'])));
+  return codes.every((c) => !!c && c !== '0x');
+};
 
 function run(script: string, args: string[] = []): Promise<number | null> {
   return new Promise((done) => spawn(process.execPath, [resolve(here, script), ...args], { stdio: 'inherit' }).on('exit', done));
@@ -57,7 +65,8 @@ async function startAnvil(): Promise<void> {
   anvil.on('exit', () => { anvil = null; });
   for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);
   if ((await chainAt8545()) !== 31337) throw new Error('Anvil did not start on 8545');
-  if ((await run('anvil-setup.ts')) !== 0) throw new Error('anvil-setup failed');
+  // The state file keeps the test tokens; set them up only on a new chain, so balances are not minted again.
+  if (!(await hasTestTokens()) && (await run('anvil-setup.ts')) !== 0) throw new Error('anvil-setup failed');
 }
 
 async function stopAnvil(): Promise<void> {

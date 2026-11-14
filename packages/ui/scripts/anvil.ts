@@ -10,8 +10,9 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadRepoEnv } from '../src/env.ts';
+import { vaultPath } from '../src/vault-key.ts';
 
 loadRepoEnv();
 
@@ -21,7 +22,13 @@ export function anvilBinary(): string {
   return existsSync(local) ? local : 'anvil';
 }
 
-export const ANVIL_ARGS = ['--hardfork', 'prague', '--port', '8545'];
+/**
+ * The chain is kept in a state file next to the vault, so a restart keeps its transactions and balances, and the
+ * history the vault recorded for them (server.ts drops Anvil history the node no longer knows). Written every second,
+ * because a killed process (the only kind of stop on Windows) never gets to write it on exit.
+ */
+export const ANVIL_STATE = process.env.ACL_ANVIL_STATE || join(dirname(vaultPath()), 'anvil-state.json');
+export const ANVIL_ARGS = ['--hardfork', 'prague', '--port', '8545', '--state', ANVIL_STATE, '--state-interval', '1'];
 
 // Imported by scripts/app.ts for anvilBinary; only start Anvil when run directly.
 if (import.meta.main) {
