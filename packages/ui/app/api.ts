@@ -61,6 +61,15 @@ export interface Poll {
   view: View | null;
 }
 
+export interface AgentProposalItem {
+  request_id: string;
+  to: string;
+  amount: string;
+  token: string;
+  chain_id: number;
+  created_at: number;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number) {
     super(`http ${status}`);
@@ -97,6 +106,7 @@ export function api(token: string) {
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
     submit: (segments: Array<{ text: string; pasted: boolean }>) => post<{ request_id: string }>('submit', { segments }),
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
+    proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
   };
