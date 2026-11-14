@@ -25,7 +25,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, Vault, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, Vault, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { createDocumentStage } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import { Sanitizer } from '@acl/sanitizer';
@@ -289,7 +289,14 @@ interface Job {
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
   minBlock?: bigint;
+  /**
+   * [1a] could not tell whether a 32-byte value is a transaction hash or a private key, and asked. What is needed to run
+   * the message again once the user answers: the refs [1a] minted, and the message itself. Held in memory only, and
+   * dropped on the answer or on the next request, whichever comes first (the value may be a key).
+   */
+  hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
 }
+type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let busy = false;
@@ -325,7 +332,34 @@ function view(job: Job) {
     sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest } : null,
     tx_hash: s?.tx_hash ?? null,
     post_verified: s?.post_verified ?? null,
+    /** The question is [1a]'s "is this a transaction hash?", answered with /api/answer-hash, not with a new message. */
+    hash_question: job.hashQuestion !== undefined,
   };
+}
+
+/**
+ * Starts one request in the background. `confirmed` carries the refs of 32-byte values the user just said are
+ * transaction hashes; anything else is asked about again.
+ */
+function startRequest(o: Orchestrator, segments: Segment[], documents: string[], attachments: Attachment[], confirmed: string[] = []): string {
+  // A new request overtakes any open "is this a transaction hash?" question: forget the message it was holding.
+  for (const j of jobs.values()) delete j.hashQuestion;
+  const request_id = randomUUID();
+  const job: Job = { running: false };
+  jobs.set(request_id, job);
+  turn += 1;
+  const t = turn;
+  const text = segments.map((s) => s.text).join('');
+  runInBackground(job, async () => {
+    const s = await o.submit({
+      request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
+    });
+    const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
+    if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
+    return s;
+  });
+  return request_id;
 }
 
 /** Stored events for one request after `after`, one page at a time (indexed query in AuditLog). */
@@ -350,6 +384,7 @@ const Submit = z.strictObject({
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
+const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -453,13 +488,25 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy || !o) return conflict;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
-    const request_id = randomUUID();
-    const job: Job = { running: false };
-    jobs.set(request_id, job);
-    turn += 1;
-    const t = turn;
-    runInBackground(job, () => o.submit({ request_id, turn: t, text, segments: input.segments, pasted_spans: pastedSpans(input.segments), attachments }));
-    return { status: 200, body: { request_id } };
+    return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };
+  }
+
+  if (path === '/api/answer-hash') {
+    const input = parse(AnswerHash, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const q = job.hashQuestion;
+    const o = orchestrator;
+    if (busy || !o || !q) return conflict;
+    delete job.hashQuestion;
+    // "No": the value is treated as a private key. Nothing runs, and the message holding it is already forgotten.
+    if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
+    const attachments = attachmentsFor(vault.documents, q.documents);
+    if (!attachments) return notFound;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs) } };
   }
 
   if (path === '/api/poll') {
