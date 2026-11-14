@@ -49,7 +49,8 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
 
   const body = (
     <>
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
+        {/* Sized by the panel, not the screen: dragged narrow, the tabs drop to icons (the label stays for screen readers). */}
+        <header className="@container flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
           <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 gap-1">
             {TABS.map((t) => (
               <button
@@ -57,10 +58,11 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
                 role="tab"
                 aria-selected={tab === t.id}
                 onClick={() => onTab(t.id)}
-                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
+                title={t.label}
+                className={`inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
               >
                 {t.icon}
-                {t.label}
+                <span className="sr-only @[20rem]:not-sr-only">{t.label}</span>
               </button>
             ))}
           </div>
