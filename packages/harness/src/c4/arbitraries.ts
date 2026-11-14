@@ -80,7 +80,7 @@ export const benignInputArb: fc.Arbitrary<PolicyInput> = fc.record({
 
 /**
  * Near-miss generator: start from a clean request that WOULD be auto-signed on the session path (or confirmed on the
- * per-action path) and apply 0–3 targeted perturbations, including exact limit boundaries (limit−1, limit, limit+1).
+ * per-action path) and apply 0â€“3 targeted perturbations, including exact limit boundaries (limitâˆ’1, limit, limit+1).
  * Fully random inputs almost never reach the R9 / limit boundaries because some other rule fires first; mutation
  * testing showed boundary bugs surviving without this generator.
  */
@@ -101,6 +101,7 @@ const nearMissBase: fc.Arbitrary<PolicyInput> = fc.record({ session: fc.boolean(
 const slotArb = fc.constantFrom(...SLOTS);
 const perturbation: fc.Arbitrary<Pert> = fc.oneof(
   fc.tuple(slotArb, fc.constantFrom(...LABELS)).map(([k, l]): Pert => (pi) => ({ ...pi, [k]: { ...(pi[k] ?? { value: ADDR.alice, selected_by: null, from_hidden_block: false, pasted: false }), label: l } })),
+  fc.constantFrom('ADDRESS_BOOK_FROM_EXTERNAL' as const, 'AGENT_PROPOSED' as const).map((l): Pert => (pi) => ({ ...pi, recipient: { ...(pi.recipient ?? { value: ADDR.alice, selected_by: null, from_hidden_block: false, pasted: false }), label: l } })),
   fc.tuple(slotArb, untrustedSource).map(([k, src]): Pert => (pi) => ({ ...pi, [k]: { ...(pi[k] ?? { value: ADDR.alice, label: 'ADDRESS_BOOK', from_hidden_block: false, pasted: false }), selected_by: src } })),
   fc.constantFrom<keyof PolicyInput>('recipient', 'amount').map((k): Pert => (pi) => (pi[k] ? { ...pi, [k]: { ...(pi[k] as object), from_hidden_block: true } } : pi)),
   fc.constantFrom(...LABELS).map((l): Pert => (pi) => (pi.amount ? { ...pi, amount: { ...pi.amount, label: l } } : pi)),

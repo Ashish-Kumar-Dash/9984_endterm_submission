@@ -1,0 +1,129 @@
+# Using `@acl/mcp-gateway` with Claude Code, Cursor, and Codex
+
+`@acl/mcp-gateway` is a **zero-authority MCP stdio server** that lets external AI coding agents (Claude Code, Cursor, Codex) propose Ethereum transfers into your local wallet access layer without ever holding keys, approving transactions, or signing.
+
+Every proposal enters the orchestrator tagged as `AGENT_PROPOSED` (`untrusted: true`), passes deterministic validation (`@acl/sanitizer`, `@acl/lookalike`, `@acl/policy`, `@acl/builder`, `@acl/verifier`), and stops at `AWAITING_CONFIRM` until **you** explicitly confirm or reject it in the `@acl/ui` web interface.
+
+---
+
+## 1. Prerequisites
+
+- **Node.js 24.15+** (required to run TypeScript `.ts` entry points directly)
+- **Foundry (`anvil`, `cast`)** if testing on a local Anvil chain (`31337`)
+
+---
+
+## 2. Start the Wallet Stack & MCP Bridge
+
+The `@acl/ui` API server (`packages/ui/src/server.ts`) automatically starts the loopback MCP proposal bridge (`startProposalBridgeServer`) on `127.0.0.1:43123` (configurable via `ACL_GATEWAY_PORT`).
+
+### Option A: Local Anvil (`chainId: 31337`, no LLM needed for MCP proposals)
+
+1. **Terminal 1 — Start Anvil:**
+   ```bash
+   corepack pnpm anvil
+   ```
+
+2. **Terminal 2 — Deploy test tokens & start the UI API server + MCP bridge:**
+   ```bash
+   corepack pnpm anvil:setup
+   ACL_GATEWAY_TOKEN=my-local-gateway-token node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub
+   ```
+   - Omit `--stub` if you also want to use the UI's chat box with a local model (`llama-server` or Ollama configured in `.env`).
+   - Setting a fixed `ACL_GATEWAY_TOKEN` keeps your MCP client config working across server restarts. If omitted, `server.ts` generates a random token per launch and prints `ACL_GATEWAY_SINK_URL` and `ACL_GATEWAY_SINK_TOKEN` to stdout.
+
+3. **Terminal 3 — Start the React UI:**
+   ```bash
+   corepack pnpm app:ui
+   ```
+   Open the `http://127.0.0.1:5173/#token=...` link printed by Terminal 2.
+
+### Option B: Sepolia with MetaMask (`chainId: 11155111`)
+
+1. Start the API server + MCP bridge on Sepolia:
+   ```bash
+   ACL_GATEWAY_TOKEN=my-local-gateway-token node packages/ui/src/server.ts sepolia --stub
+   ```
+2. Start the React UI (`corepack pnpm app:ui`), open the printed `#token=...` URL, and click **Connect MetaMask**.
+   *(Before MetaMask is connected, `prepare_transfer` fails closed with `WALLET_NOT_CONNECTED`.)*
+
+---
+
+## 3. Connect Your AI Coding Agent
+
+All MCP clients spawn `packages/mcp-gateway/src/index.ts` over **stdio** (`stdout` is strictly reserved for JSON-RPC 2.0 frames; diagnostics go to `stderr`).
+
+### Claude Code
+
+Add a `.mcp.json` file in your project root (replace `/abs/path/to/MP2` with your repo path, and use `"11155111"` for Sepolia):
+
+```json
+{
+  "mcpServers": {
+    "acl-wallet": {
+      "command": "node",
+      "args": ["/abs/path/to/MP2/packages/mcp-gateway/src/index.ts"],
+      "env": {
+        "ACL_GATEWAY_SINK_URL": "http://127.0.0.1:43123",
+        "ACL_GATEWAY_SINK_TOKEN": "my-local-gateway-token",
+        "ACL_GATEWAY_CHAIN_ID": "31337"
+      }
+    }
+  }
+}
+```
+
+Or register it via the Claude Code CLI:
+
+```bash
+claude mcp add acl-wallet \
+  -e ACL_GATEWAY_SINK_URL=http://127.0.0.1:43123 \
+  -e ACL_GATEWAY_SINK_TOKEN=my-local-gateway-token \
+  -e ACL_GATEWAY_CHAIN_ID=31337 \
+  -- node /abs/path/to/MP2/packages/mcp-gateway/src/index.ts
+```
+
+### Cursor
+
+Add the same `mcpServers` block to `.cursor/mcp.json` (project-level) or `~/.cursor/mcp.json` (global), then enable `acl-wallet` in Cursor's MCP settings.
+
+### Codex
+
+Add an `acl-wallet` MCP server entry in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.acl-wallet]
+command = "node"
+args = ["/abs/path/to/MP2/packages/mcp-gateway/src/index.ts"]
+
+[mcp_servers.acl-wallet.env]
+ACL_GATEWAY_SINK_URL = "http://127.0.0.1:43123"
+ACL_GATEWAY_SINK_TOKEN = "my-local-gateway-token"
+ACL_GATEWAY_CHAIN_ID = "31337"
+```
+
+---
+
+## 4. End-to-End Flow
+
+Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8"*):
+
+1. **`list_capabilities`**: The agent discovers supported chains (`31337`, `11155111`), supported tokens (`ETH`, `USDC`, `WETH`), and sees it has no signing or approval authority.
+2. **`prepare_transfer`**:
+   - Validates `0x` recipient format (ENS names are rejected with `ENS_UNSUPPORTED`), token/chain support, exact decimal precision, secrets (`@acl/sanitizer`), look-alikes (`@acl/lookalike`), and policy limits (`@acl/policy`).
+   - Sends the proposal over loopback HTTP (`x-acl-gateway-token`) to `server.ts`, which queues it via `Orchestrator.submitProposal()` and returns `{ request_id, status: "AWAITING_CONFIRM" }`.
+3. **Human confirmation in `@acl/ui`**:
+   - The UI polls `/api/proposals`, displays the proposal in the chat thread with its `RenderModel`, explicit `AGENT_PROPOSED` taint warning (`REQUIRE_EXPLICIT_TAINT_CONFIRM`), and audit trace.
+   - Click **Confirm** (signs via `AnvilTestSigner` or MetaMask) or **Reject**.
+4. **`get_request_status`**: The agent can poll `get_request_status(request_id)` to observe `AWAITING_CONFIRM`, `SENT_TO_WALLET`, `REJECTED`, `DENIED`, or `EXPIRED`.
+
+---
+
+## 5. Security Boundaries & Current Limits
+
+- **Zero agent authority**: There is no `sign`, `approve`, or raw RPC tool. `ALLOW_AUTO` is never permitted for `AGENT_PROPOSED` requests (R3/R9).
+- **Loopback + token isolation**: The HTTP proposal bridge binds `127.0.0.1` only, validates `x-acl-gateway-token` with constant-time comparison, and exposes only `submit` and `status` (never `confirm`).
+- **Rate limiting**: The bridge enforces a server-side rate limit (default 30 proposals per 60 seconds) that persists even if the MCP stdio process restarts.
+- **Current stubs / limits**:
+  - `explain_tx` currently returns `NOT_IMPLEMENTED`.
+  - ENS names are rejected (`ENS_UNSUPPORTED`); pass `0x` addresses.
