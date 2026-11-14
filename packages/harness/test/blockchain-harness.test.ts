@@ -11,6 +11,7 @@ import {
 } from 'viem';
 import {
   startCheckingRpcListener,
+  LAUNCH_TOKEN_HEADER,
   type EgressGatewayConfig,
 } from '../../egress/src/index.ts';
 import {
@@ -141,10 +142,25 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
       expect(json.error).toContain('FORBIDDEN_METHOD_FROM_BROWSER');
     });
 
-    it('runs outbound DLP scan and blocks request containing registered secrets', async () => {
+    it('refuses an originless request that does not hold the launch token', async () => {
+      // Omitting Origin is not proof of being the orchestrator: any local program can do it. Without the token the
+      // request is refused before its body is read, so an unauthenticated caller cannot reach the proxy at all.
       const res = await fetch(`http://127.0.0.1:${egressPort}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+      });
+      expect(res.status).toBe(403);
+      const json = await res.json();
+      expect(json.error).toBe('FORBIDDEN_MISSING_LAUNCH_TOKEN');
+    });
+
+    it('runs outbound DLP scan and blocks request containing registered secrets', async () => {
+      // Orchestrator-style call: no Origin, so it must carry the launch token or it is refused before the body is
+      // ever read. Sending the token is what puts this request on the path the DLP scanner guards.
+      const res = await fetch(`http://127.0.0.1:${egressPort}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [LAUNCH_TOKEN_HEADER]: LAUNCH_TOKEN },
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,
