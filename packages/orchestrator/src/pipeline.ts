@@ -5,15 +5,16 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SanitizedIntake, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
+import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
+import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -67,6 +68,14 @@ const RECEIPT_TIMEOUT_MS = 180_000;
  * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
  * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
  */
+/** Placeholders [1a] leaves where it removed something from the user's text (sanitize.ts). */
+const REDACTION_MARK = /\[(?:PENDING_HEX32_\d+|REDACTED:[a-z0-9-]+)\]/i;
+
+/** Did [1a] take anything out of this message (or out of a block it quarantined)? */
+function sanitizerRedacted(s: Sanitized): boolean {
+  return s.intake.pending_questions.length > 0 || REDACTION_MARK.test(s.intake.text) || s.quarantine.some((q) => REDACTION_MARK.test(q.text));
+}
+
 function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved): string {
   if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
   if (key !== 'amount' && key !== 'allowance') return display;
@@ -81,13 +90,38 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
 }
 
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
-  const provenance = resolved.slots.recipient?.provenance;
-  const recipientSource: RenderModel['fields'][number]['source'] = provenance === 'ADDRESS_BOOK' ? { kind: 'ADDRESS_BOOK', contact_label: 'address book' } : { kind: 'USER' };
+type FieldSource = RenderModel['fields'][number]['source'];
+
+/**
+ * Where a counterparty address came from, for the confirmation screen: a document (and which one), a saved contact
+ * (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for anything the user did
+ * not type themselves (a document, a paste, a contact saved from a paste), so the screen says so next to the address.
+ * Pure projection of [5]'s slot; it decides nothing.
+ */
+function counterpartySource(slot: NonNullable<Resolved['slots']['recipient']>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
+  const sb = slot.selected_by as { source?: string; doc_id?: string; sha256: string; block_id?: string; span?: unknown } | null;
+  if (sb) {
+    return { source: { kind: 'DOCUMENT', doc_id: sb.doc_id ?? sb.source ?? 'document', sha256: sb.sha256, block_id: sb.block_id ?? 'unknown' }, untrusted: true };
+  }
+  if (slot.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
+    return { source: { kind: 'ADDRESS_BOOK_FROM_EXTERNAL', contact_label: contactLabel ?? 'saved contact', origin_note: 'saved from pasted text or a document' }, untrusted: true };
+  }
+  if (slot.provenance === 'ADDRESS_BOOK') return { source: { kind: 'ADDRESS_BOOK', contact_label: contactLabel ?? 'saved contact' }, untrusted: slot.pasted };
+  return { source: { kind: 'USER' }, untrusted: slot.pasted || slot.provenance === 'UNTRUSTED_EXTERNAL' };
+}
+
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake): RenderModel {
+  // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
+  const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
+  const contactLabel = contacts.length === 1 ? contacts[0]! : null;
+  const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
+    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : null;
+    return slot ? counterpartySource(slot, contactLabel) : { source: { kind: 'USER' }, untrusted: false };
+  };
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), ...sourceOf(f.key) })),
     warnings: verdict.warnings,
     assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
     public_disclosure: bundle.public_disclosure,
@@ -100,12 +134,15 @@ export class Orchestrator {
   private readonly log: AuditLog;
   private readonly settings: Settings;
   private readonly rpc: Eip1193 | undefined;
+  private readonly documents: DocumentStage | undefined;
 
-  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193 }) {
+  /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
+  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193; documents?: DocumentStage }) {
     this.registry = opts.registry;
     this.log = opts.log;
     this.settings = opts.settings;
     this.rpc = opts.rpc;
+    this.documents = opts.documents;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -155,19 +192,36 @@ export class Orchestrator {
     };
     const flow = new RequestFlow(request_id, sink);
 
-    const intake = c.sanitizer(input);
+    const sanitized = c.sanitizer(input);
+    let intake = sanitized.intake;
     // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
     // auditLogOptions in @acl/settings), and never for a request the sanitiser blocked.
-    const keepText = this.settings.privacy?.transcripts === 'ON';
+    // Nor for one where [1a] redacted something: a 32-byte value it asked about (it may be a private key), part of a
+    // seed phrase, long partial hex or an xpub. The raw text still holds it; only a keyed hash is stored then.
+    const keepText = this.settings.privacy?.transcripts === 'ON' && !sanitizerRedacted(sanitized);
     this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text), ...(keepText ? { text: input.text } : {}) } });
+    const docs: unknown[] = [...(input.docs ?? [])];
+    const candidates: unknown[] = [...(input.candidates ?? [])];
+    const attachments = attachmentHandles(intake, input.attachments ?? []);
+    if (!intake.blocked && this.documents && (sanitized.quarantine.length > 0 || attachments.length > 0)) {
+      const prepared = await this.documents({ quarantine: sanitized.quarantine, attachments });
+      for (const d of prepared.docs) {
+        if (d.doc.origin === 'PASTED') this.log.append({ request_id, event: 'paste.quarantined', data: { handle_id: d.handle_id, doc_id: d.doc.doc_id, sha256: d.doc.sha256 } });
+        this.log.append({ request_id, event: 'doc.normalised', data: docAuditData(d) });
+        docs.push(d.doc);
+        candidates.push(...d.candidates);
+      }
+      // A secret anywhere in a document blocks the whole request, as one typed into the chat would (§5.2b).
+      if (prepared.blocked) intake = SanitizedIntake.parse({ ...intake, text: '', handles: [], pending_questions: [], blocked: { kind: prepared.blocked.kind, count: 1 } });
+    }
     flow.sanitised(intake.blocked);
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
 
     const { intent, resolved } = await c.understand(intake, {
       turn: input.turn,
-      docs: input.docs ?? [],
-      candidates: input.candidates ?? [],
+      docs,
+      candidates,
       clarifications: input.clarifications ?? [],
     });
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
@@ -205,7 +259,7 @@ export class Orchestrator {
     }
     const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
     out.verdict = finalVerdict;
-    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict);
+    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, intake);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
     return { ...out, state: flow.state };

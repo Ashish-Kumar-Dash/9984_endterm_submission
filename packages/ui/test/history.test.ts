@@ -1,0 +1,91 @@
+/** History entries from what the user approved (src/history.ts), and the list route's receipt refresh. */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Vault, type Submission } from '@acl/orchestrator';
+import { entryFor, historyRoutes, transferOf, type ReceiptCheck } from '../src/history.ts';
+
+const ME = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const CAROL = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+const USDC = '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0';
+const HASH = `0x${'ab'.repeat(32)}` as const;
+const transferData = `0xa9059cbb${CAROL.slice(2).toLowerCase().padStart(64, '0')}${(1_000_000n).toString(16).padStart(64, '0')}`;
+
+/** Only the parts of a Submission that entryFor reads. */
+function approved(over: { action?: string; source?: object; calls?: unknown[] } = {}): Submission {
+  return {
+    request_id: '6f9619ff-8b86-4011-b42d-00c04fc964ff',
+    resolved: { action: over.action ?? 'TRANSFER_ERC20' },
+    pending: {
+      payload: { kind: 'TX', chain_id: 31337, from: ME, calls: over.calls ?? [{ to: USDC, value: '0', data: transferData }] },
+      render_model: {
+        fields: [
+          { key: 'token', canonical: USDC.toLowerCase(), display: USDC, source: { kind: 'USER' }, untrusted: false },
+          { key: 'recipient', canonical: CAROL.toLowerCase(), display: CAROL, source: over.source ?? { kind: 'ADDRESS_BOOK', contact_label: 'Carol' }, untrusted: false },
+          { key: 'amount', canonical: '1000000', display: '1 USDC (1000000 base units)', source: { kind: 'USER' }, untrusted: false },
+        ],
+      },
+    },
+  } as unknown as Submission;
+}
+const done = (over: Partial<Submission> = {}) => ({ tx_hash: HASH, post_verified: true, ...over }) as unknown as Submission;
+const ctx = (receipt: ReceiptCheck = async () => 'success') => ({ chain_id: 31337, account: ME, receipt });
+
+const dirs: string[] = [];
+const vaults: Vault[] = [];
+afterEach(() => {
+  for (const v of vaults.splice(0)) v.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe('history entries', () => {
+  it('records what the confirmation screen showed: amount as read, contact name, checksummed address', async () => {
+    expect(await entryFor(approved(), done(), ctx())).toMatchObject({
+      action: 'TRANSFER_ERC20', token: USDC.toLowerCase(), amount: '1000000', amount_display: '1 USDC',
+      counterparty: CAROL, counterparty_label: 'Carol', tx_hash: HASH, status: 'CONFIRMED',
+    });
+  });
+
+  it('nothing broadcast, nothing recorded', async () => {
+    expect(await entryFor(approved(), done({ tx_hash: undefined }), ctx())).toBeNull();
+  });
+
+  it('status from the receipt when K6 did not confirm: reverted is FAILED, mined is UNVERIFIED, none is PENDING', async () => {
+    const not = done({ post_verified: false });
+    expect((await entryFor(approved(), not, ctx(async () => 'reverted')))!.status).toBe('FAILED');
+    expect((await entryFor(approved(), not, ctx(async () => 'success')))!.status).toBe('UNVERIFIED');
+    expect((await entryFor(approved(), not, ctx(async () => null)))!.status).toBe('PENDING');
+  });
+
+  it('a typed address keeps no contact name', async () => {
+    expect((await entryFor(approved({ source: { kind: 'USER' } }), done(), ctx()))!.counterparty_label).toBeNull();
+  });
+
+  it('reads native and ERC-20 transfers from the signed payload, and nothing from an approval', () => {
+    expect(transferOf({ calls: [{ to: CAROL, value: '5', data: '0x' }] })).toEqual({ token: 'eth', amount: 5n });
+    expect(transferOf({ calls: [{ to: USDC, value: '0', data: transferData }] })).toEqual({ token: USDC.toLowerCase(), amount: 1_000_000n });
+    expect(transferOf({ calls: [{ to: USDC, value: '0', data: `0x095ea7b3${'00'.repeat(64)}` }] })).toBeNull();
+  });
+});
+
+describe('history route', () => {
+  it('lists the account\'s entries and settles a pending one from its receipt', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ui-hist-'));
+    dirs.push(dir);
+    const vault = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
+    vaults.push(vault);
+    vault.history.record((await entryFor(approved(), done({ post_verified: false }), ctx(async () => null)))!);
+    let mined = false;
+    const route = historyRoutes(() => vault.history, { chain_id: 31337, account: () => ME, receipt: async () => (mined ? 'success' : null) });
+    const first = (await route('/api/history/list'))!.body as { entries: Array<{ status: string; counterparty_label: string }> };
+    expect(first.entries).toHaveLength(1);
+    expect(first.entries[0]).toMatchObject({ status: 'PENDING', counterparty_label: 'Carol' });
+    mined = true;
+    const second = (await route('/api/history/list'))!.body as { entries: Array<{ status: string }> };
+    expect(second.entries[0]!.status).toBe('UNVERIFIED');
+    expect(await route('/api/other')).toBeNull();
+    const none = historyRoutes(() => vault.history, { chain_id: 31337, account: () => null, receipt: async () => null });
+    expect(((await none('/api/history/list'))!.body as { entries: unknown[] }).entries).toEqual([]);
+  });
+});
