@@ -24,6 +24,9 @@ import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
+import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
+import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer } from '@acl/sanitizer';
 import { llmClientFromEnv, type HardenedLLMClient } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -38,6 +41,8 @@ loadRepoEnv();
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
+const GATEWAY_PORT = Number(process.env.ACL_GATEWAY_PORT ?? 43123);
+const GATEWAY_TOKEN = process.env.ACL_GATEWAY_TOKEN?.trim() || undefined;
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
 const MAX_TEXT = 4000;
 /**
@@ -239,6 +244,7 @@ class BrowserWallet implements SignerAdapter {
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
+let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator }) : null;
 
 interface Job {
   submission?: Submission;
@@ -371,9 +377,22 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = getAddress(input.address);
     orchestrator = orchestratorFor(account);
+    proposalSink = new OrchestratorProposalSink({ orchestrator });
     jobs.clear();
     turn = 0;
     return { status: 200, body: { from: account } };
+  }
+
+  if (path === '/api/proposals') {
+    const proposals = (proposalSink?.pending() ?? []).map(({ proposal }) => ({
+      request_id: proposal.request_id,
+      to: proposal.to,
+      amount: proposal.amount,
+      token: proposal.token,
+      chain_id: proposal.chain_id,
+      created_at: proposal.created_at,
+    }));
+    return { status: 200, body: { proposals } };
   }
 
   if (path === '/api/submit') {
@@ -410,16 +429,23 @@ async function handler(path: string, body: string): Promise<Reply> {
     const o = orchestrator;
     if (busy || !s || !o || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
+      proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
     const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
+    const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
     runInBackground(job, async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
       if (job.wallet) job.minBlock = await client.getBlockNumber();
+      if (isAgentProposal && proposalSink) {
+        const updated = await proposalSink.confirm(input.request_id, signer);
+        if (!updated) throw new Error('Agent proposal is no longer awaiting confirmation.');
+        return updated as Submission;
+      }
       return o.confirm(s, signer);
     });
     return { status: 200, body: { ok: true } };
@@ -456,10 +482,34 @@ if (chainId !== network.chainId) {
 
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
+
+const bridgeSink: ProposalSink = {
+  async submit(proposal: PendingProposal) {
+    if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
+    const res = await proposalSink.submit(proposal);
+    const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
+    if (queued) jobs.set(res.request_id, { submission: queued.submission as Submission, running: false });
+    return res;
+  },
+  async status(requestId: string) {
+    if (!proposalSink) return null;
+    return proposalSink.status(requestId);
+  },
+};
+
+let proposalBridge: ProposalBridgeServer | null = null;
+try {
+  proposalBridge = await startProposalBridgeServer({ sink: bridgeSink, port: GATEWAY_PORT, ...(GATEWAY_TOKEN ? { token: GATEWAY_TOKEN } : {}) });
+  console.log(`[ui-server] MCP proposal bridge on ${proposalBridge.url} (ACL_GATEWAY_SINK_URL=${proposalBridge.url} ACL_GATEWAY_SINK_TOKEN=${proposalBridge.token})`);
+} catch (err: any) {
+  console.warn(`[ui-server] Could not start MCP proposal bridge on port ${GATEWAY_PORT}:`, err.message);
+}
+
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
 const cleanup = async () => {
+  if (proposalBridge) await proposalBridge.close();
   if (backendManager) await backendManager.stop();
   if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
 };

@@ -2,6 +2,8 @@
 
 Zero-authority MCP stdio server for external AI agents (Claude Code, Codex, Cursor). Agents can only **propose** transfers (`AGENT_PROPOSED`); they never hold keys, approve, or sign.
 
+For full end-to-end setup with `@acl/ui`, Anvil/Sepolia, Claude Code, Cursor, and Codex, see [`docs/mcp-gateway.md`](../../docs/mcp-gateway.md).
+
 ## Tools
 
 - `list_capabilities` — public chains, tokens, and actions (no private limits or contacts).
