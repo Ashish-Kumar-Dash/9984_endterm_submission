@@ -2,6 +2,7 @@ import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPum
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Action, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { DoubleCheck } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
@@ -12,7 +13,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, fee }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approval }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -26,8 +27,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
-  /** The network fee for the request waiting for approval, at the chosen gas speed. */
-  fee?: { request_id: string; quote: FeeQuote | null; gas: string } | null;
+  /** Extras for the request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
+  approval?: Approval | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -100,7 +101,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} fee={fee?.request_id === t.id ? fee : null} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approval?.request_id === t.id ? approval : null} />
             </motion.div>
           </li>
         ))}
@@ -128,7 +129,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact, fee }: {
+function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact, approval }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action) => void;
@@ -136,7 +137,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSav
   busy: boolean;
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
-  fee?: { quote: FeeQuote | null; gas: string } | null;
+  approval?: Approval | null;
 }) {
   const v = turn.view;
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
@@ -170,7 +171,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSav
       // The pipeline stops here for an explain request, but nothing looks the transaction up or explains it yet.
       return <Note tone="neutral">I understood that you want an explanation, but explaining transactions and signatures is not built yet. Nothing was looked up or signed.</Note>;
     case 'AWAITING_CONFIRM':
-      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} fee={fee ?? null} /> : null;
+      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
@@ -346,7 +347,16 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
 }
 
 /** The fee is not part of what is approved (the digest binds recipient, amount and calldata), so it can change with the gas speed. */
-function NetworkFee({ fee }: { fee: { quote: FeeQuote | null; gas: string } | null }) {
+/** What the page adds to the approval card: the fee, and the user's own ask-twice rule when it applies. */
+export interface Approval {
+  request_id: string;
+  gas: string;
+  estimating: boolean;
+  quote: FeeQuote | null;
+  double: DoubleCheck | null;
+}
+
+function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   const eth = (wei: string) => {
     const n = Number(formatEther(BigInt(wei)));
     return n > 0 && n < 0.000001 ? '<0.000001' : n.toLocaleString(undefined, { maximumSignificantDigits: 3 });
@@ -355,7 +365,7 @@ function NetworkFee({ fee }: { fee: { quote: FeeQuote | null; gas: string } | nu
   return (
     <p className="flex gap-2 text-ink-2" aria-live="polite">
       <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
-      {!fee ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
         <span>
           Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
           {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}
@@ -382,16 +392,19 @@ function source(f: RenderField): string {
  * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
  * these fields, so the screen never reformats a value it did not receive.
  */
-function Confirm({ turn, pending, verdict, metamask, canSign, onAct, fee }: {
+function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }: {
   turn: Turn;
   pending: NonNullable<View['pending']>;
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
   onAct: (turn: Turn, action: Action) => void;
-  fee: { quote: FeeQuote | null; gas: string } | null;
+  approval: Approval | null;
 }) {
   const rm = pending.render_model;
+  // The user's own "ask twice" preference: the first Sign press asks again instead of signing.
+  const [again, setAgain] = useState(false);
+  const double = approval?.double ?? null;
   const taint = rm.confirmation === 'TAINT_EXPLICIT';
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
@@ -418,7 +431,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, fee }: {
         {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
         {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
         <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
-        <NetworkFee fee={fee} />
+        <NetworkFee approval={approval} />
       </div>
 
       <div className="border-t border-line bg-raised/60 px-5 py-4">
@@ -436,9 +449,21 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, fee }: {
       )}
 
       <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
-          {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
-        </button>
+        {double && again ? (
+          <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
+            <p className="text-sm">You asked to confirm twice for payments above {double.above} {double.symbol}. Sign this one?</p>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+                Yes, sign <span className="font-mono">{groups[0]}</span>
+              </button>
+              <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
+            </div>
+          </div>
+        ) : (
+          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm'))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+            {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
+          </button>
+        )}
         <button onClick={() => onAct(turn, 'reject')} disabled={turn.running} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
           Reject
         </button>
