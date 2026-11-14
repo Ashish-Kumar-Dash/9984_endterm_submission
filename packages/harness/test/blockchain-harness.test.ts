@@ -44,6 +44,11 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
   const ASSERTIONS_ADDRESS: Address = '0x29aa2FF7484548305307182604EE39985A1C2928';
   const DELEGATION_MANAGER: Address = '0xDb6f1920A889355780Af7570498428a801B65896';
 
+  // The gateway refuses an originless request that does not carry the launch token (§5.15), so the orchestrator-
+  // style calls below send it in LAUNCH_TOKEN_HEADER.
+  const LAUNCH_TOKEN = 'harness-launch-token-0123456789';
+  const INTERNAL_SECRET = 'harness-internal-secret-0123456789';
+
   let mockUpstreamServer: http.Server;
   let egressGatewayServer: http.Server;
   const upstreamPort = 9871;
@@ -64,6 +69,8 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
       internalHeliosRpcUrl: `http://127.0.0.1:${upstreamPort}`,
       uiOrigin: 'http://127.0.0.1:5173',
       metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+      launchToken: LAUNCH_TOKEN,
+      internalSecret: INTERNAL_SECRET,
       secretsToBlock: ['mySuperSecretSeedPhraseWordListCandidate1234'],
       onEgressRecord: (r) => recordedEgress.push(r),
       rawTxValidator: (tx) => {
