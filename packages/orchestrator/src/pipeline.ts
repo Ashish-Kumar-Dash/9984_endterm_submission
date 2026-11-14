@@ -7,7 +7,7 @@
  */
 import { approvalDigest, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
-import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
+import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
@@ -151,14 +151,17 @@ export class Orchestrator {
     this.log.append({ request_id, event, data, ...(this.registry.isStub(name) ? { stub: true } : {}) });
   }
 
-  private policyContext(verifier_passed: boolean): PolicyContext {
+  private policyContext(verifier_passed: boolean, hidden_only_values?: ReadonlySet<string>): PolicyContext {
     const s = this.settings;
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     return {
+      // R9: act_mode is user-settings-only; submit() only handles direct user commands.
       path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
-      // R8/R12: a spender is allowlisted only when the settings name it (the network's bundled spender list).
+      // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
+      ...(hidden_only_values ? { hidden_only_values } : {}),
     };
   }
 
@@ -236,9 +239,27 @@ export class Orchestrator {
 
     out.resolved = resolved;
     flow.resolved();
+    const hidden = hiddenOnlyValues(candidates as Array<{ kind?: string; normalized: string; base_units?: string; visible: boolean }>);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
-    const verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
+    let verdict: PolicyVerdict;
+    try {
+      verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true, hidden)));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message.slice(0, 200) : 'Policy evaluation failed.';
+      const blocked: PolicyVerdict = {
+        version: 'I4.v2',
+        request_id,
+        status: 'BLOCK_VIOLATION',
+        rule_ids: ['R1'],
+        outcomes: [{ rule_id: 'R1', status: 'BLOCK_VIOLATION', detail: 'Invalid policy input.' }],
+        reason: `R1 Action must be in enabled task set: ${detail}`.slice(0, 500),
+        warnings: [],
+      };
+      out.verdict = blocked;
+      flow.policyChecked(blocked);
+      return { ...out, state: flow.state };
+    }
     out.verdict = verdict;
     flow.policyChecked(verdict);
     if ((flow.state as State) === 'EXPLAINED' && c.explain) {
@@ -291,7 +312,13 @@ export class Orchestrator {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };
     }
-    const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
+    let finalVerdict: PolicyVerdict;
+    try {
+      finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified, hidden)));
+    } catch {
+      flow.deny('POLICY_ERROR');
+      return { ...out, state: flow.state };
+    }
     out.verdict = finalVerdict;
     renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, intake);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
