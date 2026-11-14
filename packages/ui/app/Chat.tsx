@@ -13,7 +13,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approval }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -27,8 +27,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
-  /** Extras for the request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
-  approval?: Approval | null;
+  /** Extras for a request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
+  approvalFor?: (turn: Turn) => Approval | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -101,7 +101,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approval?.request_id === t.id ? approval : null} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
             </motion.div>
           </li>
         ))}
@@ -346,7 +346,6 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   );
 }
 
-/** The fee is not part of what is approved (the digest binds recipient, amount and calldata), so it can change with the gas speed. */
 /** What the page adds to the approval card: the fee, and the user's own ask-twice rule when it applies. */
 export interface Approval {
   request_id: string;
@@ -354,9 +353,14 @@ export interface Approval {
   estimating: boolean;
   quote: FeeQuote | null;
   double: DoubleCheck | null;
+  /** The newest waiting request, the one whose fee is fetched. */
+  latest: boolean;
 }
 
+/** The fee is not part of what is approved (the digest binds recipient, amount and calldata), so it can change with the gas speed. */
 function NetworkFee({ approval: fee }: { approval: Approval | null }) {
+  // Fees are fetched for the newest waiting request only; an older card shows none rather than a stale one.
+  if (fee && !fee.latest) return null;
   const eth = (wei: string) => {
     const n = Number(formatEther(BigInt(wei)));
     return n > 0 && n < 0.000001 ? '<0.000001' : n.toLocaleString(undefined, { maximumSignificantDigits: 3 });

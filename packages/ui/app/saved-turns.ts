@@ -1,5 +1,8 @@
 /** The parts of App's Turn this file reads (App.tsx is JSX, which the root typecheck does not compile). */
-type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown } | null; running: boolean; error: string | null; local?: unknown };
+type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string };
+
+/** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
+const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
 
 /**
  * The conversation, kept in this browser per chain and account so a reload or a server restart does not lose it.
@@ -10,17 +13,24 @@ const INTERRUPTED = 'Interrupted: the page reloaded or the server restarted befo
 const key = (chainId: number, from: string) => `acl.turns.${chainId}.${from.toLowerCase()}`;
 
 /**
- * What is safe to keep. Never the text of a message the sanitiser blocked (the chat promises it was not stored), nor of
- * one it has not checked yet. A running request's job lives in the server and is gone after a restart, so it is kept
- * as interrupted.
+ * What is safe to keep. Never the text of a message the sanitiser blocked (the chat promises it was not stored), of one
+ * it has not checked yet, or of one holding a 32-byte value the user has not said is a transaction hash (it may be a
+ * private key; the server keeps that message in memory only). A request that had not ended comes back as interrupted,
+ * with nothing to act on: its server job is gone after a restart, so Sign or an answer would only fail.
  */
 export function toSaved<T extends Savable>(turns: readonly T[]): T[] {
-  return turns.slice(-MAX_TURNS).map((t) => ({
-    ...t,
-    segments: t.local || (t.view && !t.view.blocked) ? t.segments : [],
-    running: false,
-    error: t.running ? INTERRUPTED : t.error,
-  }));
+  return turns.slice(-MAX_TURNS).map((t) => {
+    if (t.local) return t;
+    const keepText = t.view && !t.view.blocked && !(t.view.hash_question && t.hashAnswer !== 'yes');
+    const ended = !t.running && (t.error !== null || FINAL.has(t.view?.state ?? ''));
+    return {
+      ...t,
+      segments: keepText ? t.segments : [],
+      running: false,
+      error: ended ? t.error : t.error ?? INTERRUPTED,
+      view: ended || !t.view ? t.view : { ...t.view, pending: null, sign_request: null, hash_question: false },
+    };
+  });
 }
 
 export function loadTurns<T extends Savable>(chainId: number, from: string): T[] {
