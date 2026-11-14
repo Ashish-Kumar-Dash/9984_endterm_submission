@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ADDR, PolicyInput, UINT256_MAX, type PolicyStatus, type RuleId } from '@acl/interfaces';
 import { referencePolicy } from '@acl/harness';
+import { evaluatePolicy } from '../../policy/src/index.ts';
 import { UNKNOWN_CHAIN_ID, hiddenOnlyValues, limitsFor, toPolicyInput, type PolicyContext, type ResolvedIntentLike } from '../src/index.ts';
 
 /** Real output of AI1's DeterministicResolver (#7), so these tests hold the bridge to what it actually emits. */
@@ -308,4 +309,49 @@ describe('field mapping', () => {
     const pi = toPolicyInput(on({ slots: { ...BASE.slots, recipient: slot(ADDR.alice, { selected_by: { source: 'inv', sha256: SHA } }) } }), CTX);
     expect(pi.recipient?.selected_by).toMatchObject({ span: [0, 1], block_id: 'unknown' });
   });
+});
+it('hole 4: hidden human-readable amount ("1.5 ETH") vs wei amount.value', () => {
+  const hidden = hiddenOnlyValues([{ normalized: '1.5 ETH', visible: false }]);
+  const pi = toPolicyInput(
+    {
+      request_id: 'req-h4',
+      mode: 'EXECUTE',
+      action: 'TRANSFER_NATIVE',
+      slots: {
+        recipient: { value: '0x1111111111111111111111111111111111111111', provenance: 'USER', selected_by: null, pasted: false },
+        amount: { value: 1500000000000000000n, provenance: 'UNTRUSTED_EXTERNAL', selected_by: null, pasted: false },
+        asset: { symbol: 'ETH' },
+        chain: { chainId: 11155111 },
+      },
+      fired_reader_rules: [],
+      resolver_flags: [],
+      status: 'RESOLVED',
+    },
+    {
+      path: 'PER_ACTION',
+      act_mode: false,
+      imperative: true,
+      prescheduled: false,
+      configured_chain_id: 11155111,
+      limits: [],
+      within_delegation_scope: null,
+      verifier_passed: null,
+      contract_unknown: false,
+      calldata_has_note_or_pii: false,
+      disclosure_beyond_policy: false,
+      tokenHasDescriptor: () => true,
+      spenderAllowlisted: () => false,
+      spenderSeenBefore: () => false,
+      hidden_only_values: hidden,
+    },
+  );
+  expect(pi.amount?.from_hidden_block).toBe(true);
+  expect(referencePolicy(pi).rule_ids).toContain('R14');
+});
+
+it('hole 4 fail-closed: hidden AMOUNT candidate with missing base_units still triggers R14', () => {
+  const hidden = hiddenOnlyValues([{ kind: 'AMOUNT', normalized: '100 FOOBAR', visible: false }]);
+  const pi = toPolicyInput(on({}), { ...CTX, hidden_only_values: hidden });
+  expect(pi.amount?.from_hidden_block).toBe(true);
+  expect(evaluatePolicy(pi).rule_ids).toContain('R14');
 });

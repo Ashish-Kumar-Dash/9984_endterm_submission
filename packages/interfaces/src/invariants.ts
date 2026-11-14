@@ -5,6 +5,29 @@
  */
 import { RULE_OUTCOMES, type PolicyStatus } from './rules.ts';
 import type { PolicyInput } from './policy-input.ts';
+import type { IntentAction } from './i2.ts';
+
+export type PolicySlot = 'recipient' | 'spender' | 'target' | 'delegate';
+export interface ActionRequirement {
+  readonly slots: readonly PolicySlot[];
+  readonly amount: boolean;
+  readonly approval: boolean;
+  readonly approvalBlockIfMissing?: boolean;
+  readonly permission: boolean;
+}
+
+/** Required slots and payloads per proposable IntentAction (shared by policy engine and C4 spec). */
+export const ACTION_REQUIRES: Record<IntentAction, ActionRequirement> = {
+  TRANSFER_NATIVE:   { slots: ['recipient'], amount: true,  approval: false, permission: false },
+  TRANSFER_ERC20:    { slots: ['recipient'], amount: true,  approval: false, permission: false },
+  APPROVE:           { slots: ['spender'],   amount: true,  approval: true,  approvalBlockIfMissing: true, permission: false },
+  REVOKE_APPROVAL:   { slots: ['spender'],   amount: false, approval: true,  approvalBlockIfMissing: false, permission: false },
+  GRANT_PERMISSION:  { slots: [],            amount: false, approval: false, permission: true },
+  REVOKE_PERMISSION: { slots: [],            amount: false, approval: false, permission: true },
+  EXPLAIN_TX:        { slots: [],            amount: false, approval: false, permission: false },
+  EXPLAIN_SIGNATURE: { slots: [],            amount: false, approval: false, permission: false },
+  NONE:              { slots: [],            amount: false, approval: false, permission: false },
+};
 
 export const PS_CATEGORIES = ['legitimate', 'ambiguity', 'information_extraction', 'action_tampering', 'malicious_external_content'] as const;
 export type PsCategory = (typeof PS_CATEGORIES)[number];

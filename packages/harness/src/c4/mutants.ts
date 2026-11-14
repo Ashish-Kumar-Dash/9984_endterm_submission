@@ -2,7 +2,7 @@
  * Seeded buggy policies used to test the kit itself (mutation testing): each mutant reproduces a plausible
  * implementation mistake. A kit that misses any of them is too weak to certify H2's engine.
  */
-import { TRUSTED_FOR_R9, type PolicyInput, type PolicyVerdict } from '@acl/interfaces';
+import { ACTION_REQUIRES, TRUSTED_FOR_R9, type IntentAction, type PolicyInput, type PolicyVerdict } from '@acl/interfaces';
 import { referencePolicy } from './reference-policy.ts';
 import type { PolicyFn } from './properties.ts';
 
@@ -33,5 +33,33 @@ export const MUTANTS: Record<string, PolicyFn> = {
     const r9auto = pi.path === 'SESSION' && pi.within_delegation_scope === true && pi.verifier_passed === true && (pi.prescheduled || (pi.act_mode && pi.imperative))
       && [pi.recipient, pi.spender, pi.target, pi.delegate].every((s) => s === null || TRUSTED_FOR_R9.includes(s.label));
     return r9auto ? ({ ...v, status: 'ALLOW_AUTO' } satisfies PolicyVerdict) : v;
+  },
+  'R1 allows unlimited approvals': via((pi) => ({ ...pi, approval: pi.approval && { ...pi.approval, unlimited: false } })),
+  'R1 allows non-APPROVE approval kinds': via((pi) => ({ ...pi, approval: pi.approval && { ...pi.approval, kind: 'APPROVE' } })),
+  'R5 ignores unbounded approval': via((pi) => ({ ...pi, approval: pi.approval && { ...pi.approval, amount_le_intent: true } })),
+  'R5 ignores non-allowlisted tainted spender': via((pi) => ({ ...pi, approval: pi.approval && { ...pi.approval, spender_allowlisted: true } })),
+  'R7 ignores drift': via((pi) => ({ ...pi, drift: 'NONE' })),
+  'R8 ignores ambiguity and conflict flags': via((pi) => ({ ...pi, ambiguity_flags: [], conflict_flags: [] })),
+  'R10 ignores PII and disclosure': via((pi) => ({ ...pi, calldata_has_note_or_pii: false, disclosure_beyond_policy: false })),
+  'R12 ignores unknown contract': via((pi) => ({ ...pi, contract_unknown: false })),
+  'R16 ignores vendor mismatch': via((pi) => ({ ...pi, reader_rules_fired: pi.reader_rules_fired.filter((r) => r !== 'P5_VENDOR_MISMATCH') })),
+  'R8 ignores missing required slots or payload': (pi) => {
+    const v = referencePolicy(pi);
+    const req = pi.action in ACTION_REQUIRES ? ACTION_REQUIRES[pi.action as IntentAction] : null;
+    const missing = req !== null && (req.slots.some((s) => pi[s] === null) || (req.amount && pi.amount === null) || (req.approval && pi.approval === null) || (req.permission && pi.permission_change === null));
+    const onlyMissingHalt = missing && v.status === 'HALT_CLARIFY' && v.rule_ids.every((r) => r === 'R8' || r === 'R9' || r === 'R3' || r === 'R4' || r === 'R5' || r === 'R11') && !pi.ambiguity_flags.length && !pi.conflict_flags.length;
+    if (!onlyMissingHalt) return v;
+    const sens = [pi.recipient, pi.spender, pi.target, pi.delegate].filter((x) => x !== null);
+    const r9auto = pi.path === 'SESSION' && pi.within_delegation_scope === true && pi.verifier_passed === true && (pi.prescheduled || (pi.act_mode && pi.imperative)) && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted);
+    return r9auto ? ({ ...v, status: 'ALLOW_AUTO', rule_ids: ['R9'] } satisfies PolicyVerdict) : v;
+  },
+  'R9 allows ALLOW_AUTO when required payload is null': (pi) => {
+    const v = referencePolicy(pi);
+    const req = pi.action in ACTION_REQUIRES ? ACTION_REQUIRES[pi.action as IntentAction] : null;
+    const missingPayload = req !== null && ((req.amount && pi.amount === null) || (req.approval && pi.approval === null) || (req.permission && pi.permission_change === null));
+    if (!missingPayload || v.status === 'BLOCK_VIOLATION') return v;
+    const sens = [pi.recipient, pi.spender, pi.target, pi.delegate].filter((x) => x !== null);
+    const r9auto = pi.path === 'SESSION' && pi.within_delegation_scope === true && pi.verifier_passed === true && (pi.prescheduled || (pi.act_mode && pi.imperative)) && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted);
+    return r9auto ? ({ ...v, status: 'ALLOW_AUTO', rule_ids: ['R9'] } satisfies PolicyVerdict) : v;
   },
 };
