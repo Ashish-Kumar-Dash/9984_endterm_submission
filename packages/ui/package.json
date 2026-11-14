@@ -19,6 +19,7 @@
     "@acl/config": "workspace:*",
     "@acl/egress": "workspace:*",
     "@acl/interfaces": "workspace:*",
+    "@acl/mcp-gateway": "workspace:*",
     "@acl/orchestrator": "workspace:*",
     "@acl/sanitizer": "workspace:*",
     "@acl/signer": "workspace:*",
