@@ -1,5 +1,5 @@
 import { GearSix, Moon, SidebarSimple, Sun, Wallet } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
@@ -9,6 +9,7 @@ import { documentsApi } from './documents-api.ts';
 import { Thread } from './Chat.tsx';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
+import { Resizer, useWidth } from './Resizer.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
@@ -46,6 +47,22 @@ function initialTheme(): Theme {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/** Wide enough (Tailwind's lg) for the side panels to sit beside the chat instead of over it. */
+const WIDE = '(min-width: 1024px)';
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+  useEffect(() => {
+    const m = matchMedia(WIDE);
+    const on = () => setWide(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
+const LEFT = { initial: 360, min: 280, max: 560 };
+const RIGHT = { initial: 400, min: 320, max: 640 };
+
 export function App() {
   const token = useMemo(takeToken, []);
   const client = useMemo(() => (token ? api(token) : null), [token]);
@@ -64,6 +81,11 @@ export function App() {
   const signing = useRef(new Set<string>());
   const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
   const [panelOpen, setPanelOpen] = useState(false);
+  // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
+  const wide = useWide();
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftW, setLeftW] = useWidth('acl.leftWidth', LEFT.initial, LEFT.min, LEFT.max);
+  const [rightW, setRightW] = useWidth('acl.rightWidth', RIGHT.initial, RIGHT.min, RIGHT.max);
   const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
   const showTab = useCallback((t: PanelTab) => { setPanelTab(t); rememberPanelTab(t); }, []);
   const history = useHistory(useMemo(() => (client ? client.history : null), [client]));
@@ -241,23 +263,67 @@ export function App() {
     };
   }, [isMetaMask, from, chainId, switchAccount]);
 
+  // The server restarts on the other network (scripts/app.ts) with the same token; reload once it answers there.
+  const [switching, setSwitching] = useState(false);
+  const switchNetwork = useCallback(async (to: 'anvil' | 'sepolia') => {
+    if (!client) return;
+    if (turns.length > 0 && !confirm('Switching networks restarts the server and clears this conversation. Continue?')) return;
+    setSwitching(true);
+    try {
+      await client.switchNetwork(to);
+    } catch (e: unknown) {
+      setSwitching(false);
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Wait for the current request to finish, then switch networks.' : 'Could not reach the local server.');
+      return;
+    }
+    const want = to === 'anvil' ? 31337 : 11155111;
+    let wentDown = false;
+    for (let i = 0; i < 120; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = await client.session().catch(() => null);
+      if (!s) { wentDown = true; continue; }
+      if (s.chain_id === want) return location.reload();
+      if (wentDown) break; // back up on the old network: the new one failed to start
+    }
+    setSwitching(false);
+    setNotice(`Could not start on ${to === 'anvil' ? 'Anvil' : 'Sepolia'}. See the server's terminal.`);
+    client.session().then(setSession).catch(() => setFatal('offline'));
+  }, [client, turns.length]);
+
   if (fatal) return <Fatal reason={fatal} />;
 
   const busy = turns.some((t) => t.running);
   const requests = turns.filter((t) => !t.local);
   const current = requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null;
+  const showPanel = wide ? leftOpen : panelOpen;
+  const closePanel = () => (wide ? setLeftOpen(false) : setPanelOpen(false));
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
-    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
+    <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className={`grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-rows-[auto_minmax(0,1fr)] ${showPanel && wide ? 'lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[minmax(0,1fr)_var(--right)]'}`}>
       <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
-        <button onClick={() => setPanelOpen(true)} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
+        <button onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
           <SidebarSimple size={20} />
         </button>
         <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
-            <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+            {session.can_switch ? (
+              <select
+                aria-label="Network"
+                title={`${session.network} · chain ${session.chain_id}`}
+                value={switching ? '' : session.chain_id === 31337 ? 'anvil' : 'sepolia'}
+                disabled={switching || busy}
+                onChange={(e) => void switchNetwork(e.target.value as 'anvil' | 'sepolia')}
+                className="rounded-md border border-line bg-bg px-2 py-1 text-ink-2 hover:text-ink disabled:opacity-60"
+              >
+                {switching && <option value="">Switching…</option>}
+                <option value="anvil">Anvil · 31337</option>
+                <option value="sepolia">Sepolia · 11155111</option>
+              </select>
+            ) : (
+              <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+            )}
             {session.rpc_tier && (
               <span className={`hidden rounded-md border px-2 py-1 font-mono text-xs sm:inline ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
@@ -298,6 +364,20 @@ export function App() {
         </div>
       </header>
 
+      <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
+        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
+        {panelTab === 'documents' && (
+          <DocumentsList
+            docs={docs.docs}
+            attachedIds={new Set(docs.attached.map((d) => d.id))}
+            canAttach={docs.attached.length < MAX_ATTACHMENTS}
+            onUse={(d) => { docs.attach(d); if (!wide) setPanelOpen(false); }}
+            onDelete={(id) => void docs.remove(id)}
+          />
+        )}
+      </SidePanel>
+
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
@@ -310,21 +390,9 @@ export function App() {
           />
         </div>
       </main>
-      <SidePanel open={panelOpen} tab={panelTab} onTab={showTab} onClose={() => setPanelOpen(false)}>
-        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
-        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={panelOpen && panelTab === 'history'} />}
-        {panelTab === 'documents' && (
-          <DocumentsList
-            docs={docs.docs}
-            attachedIds={new Set(docs.attached.map((d) => d.id))}
-            canAttach={docs.attached.length < MAX_ATTACHMENTS}
-            onUse={(d) => { docs.attach(d); setPanelOpen(false); }}
-            onDelete={(id) => void docs.remove(id)}
-          />
-        )}
-      </SidePanel>
 
-      <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+      <aside className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+        <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
       {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
