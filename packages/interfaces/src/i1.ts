@@ -31,7 +31,7 @@ export const AddressHandle = z.strictObject({
    * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
    */
   pasted: z.boolean(),
-  label: z.literal('USER'),
+  label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
 export const EnsHandle = z.strictObject({
@@ -46,7 +46,7 @@ export const EnsHandle = z.strictObject({
    * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
    */
   pasted: z.boolean(),
-  label: z.literal('USER'),
+  label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
 /**
@@ -59,7 +59,7 @@ export const AmountHandle = z.strictObject({
   raw: z.string().min(1).max(64),
   decimal: DecimalString,
   unit: z.string().min(1).max(12).optional(),
-  label: z.literal('USER'),
+  label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
 export const TxHashHandle = z.strictObject({
