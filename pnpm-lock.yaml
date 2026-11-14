@@ -435,6 +435,9 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/mcp-gateway':
+        specifier: workspace:*
+        version: link:../mcp-gateway
       '@acl/orchestrator':
         specifier: workspace:*
         version: link:../orchestrator
