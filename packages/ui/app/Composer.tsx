@@ -34,8 +34,10 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments }: {
+export function Composer({ disabled, onSend, attachButton, attachments, insert }: {
   disabled: boolean;
+  /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
+  insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
@@ -137,6 +139,21 @@ export function Composer({ disabled, onSend, attachButton, attachments }: {
       history.current = NO_HISTORY;
     }
   };
+
+  // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
+  // user chose it; the undo history gets it like any edit.
+  useEffect(() => {
+    if (!insert) return;
+    const prev = current.current;
+    const text = prev.text === '' ? `${SAMPLE}${insert.text}` : `${prev.text}${/\s$/.test(prev.text) ? '' : ' '}${insert.text}`;
+    const at = prev.text.length;
+    history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'typed', ...describeEdit(prev.text, text, at) });
+    const next = applyEdit(prev, text, 'typed', at);
+    current.current = next;
+    restoreSel.current = { start: text.length, end: text.length };
+    setDraft(next);
+    area.current?.focus();
+  }, [insert]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
