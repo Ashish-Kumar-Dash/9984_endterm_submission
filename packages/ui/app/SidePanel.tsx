@@ -71,7 +71,7 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
             </button>
           )}
         </header>
-        <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
           {children}
         </div>
     </>

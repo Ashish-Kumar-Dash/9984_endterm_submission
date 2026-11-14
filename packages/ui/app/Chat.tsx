@@ -328,7 +328,7 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
         <p className="mt-2 flex flex-wrap items-center gap-2">
           <TxLink hash={view.tx_hash} explorer={explorer} />
           <button onClick={() => copy(view.tx_hash!)} className="inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs text-ink-2 hover:bg-raised hover:text-ink" aria-label="Copy transaction hash">
-            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : 'Copy'}
+            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
           </button>
         </p>
       )}
