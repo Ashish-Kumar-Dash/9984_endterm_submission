@@ -1,0 +1,22 @@
+import { describe, expect, it } from 'vitest';
+import type { Turn } from '../app/App.tsx';
+import { toSaved } from '../app/saved-turns.ts';
+
+const turn = (over: Partial<Turn>): Turn => ({ id: 'r', segments: [{ text: 'send 1 ETH to Alice', pasted: false }], events: [], view: null, running: false, error: null, ...over });
+const view = (blocked: Turn['view'] extends infer V ? (V extends { blocked: infer B } ? B : never) : never) => ({ state: 'DONE', blocked }) as unknown as Turn['view'];
+
+describe('toSaved', () => {
+  it('keeps a checked message', () => {
+    expect(toSaved([turn({ view: view(null) })])[0]!.segments).toHaveLength(1);
+  });
+  it('never keeps the text of a blocked message, or of one not checked yet', () => {
+    const [blocked, unchecked] = toSaved([turn({ view: view({ kind: 'SEED_PHRASE', count: 1 }) }), turn({ view: null })]);
+    expect(blocked!.segments).toEqual([]);
+    expect(unchecked!.segments).toEqual([]);
+  });
+  it('keeps a running request as interrupted', () => {
+    const [t] = toSaved([turn({ view: view(null), running: true })]);
+    expect(t!.running).toBe(false);
+    expect(t!.error).toMatch(/Interrupted/);
+  });
+});
