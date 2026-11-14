@@ -34,6 +34,9 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   base: { chainId: 8453, name: 'base' },
   arbitrum: { chainId: 42161, name: 'arbitrum' },
   optimism: { chainId: 10, name: 'optimism' },
+  // Local dev chain (Foundry Anvil). Only matches when the app is configured for it: on any other configured chain a
+  // request naming "anvil" still gets UNSUPPORTED_CHAIN, like any chain that is not the configured one.
+  anvil: { chainId: 31337, name: 'anvil' },
 };
 
 export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';

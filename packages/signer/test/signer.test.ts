@@ -23,19 +23,20 @@ const TYPED_DATA = {
 const request = (payload: UnsignedPayload, policy_snapshot?: PolicySnapshot) => ({ request_id: 'req-1', payload, approval_digest: DIGEST, ...(policy_snapshot ? { policy_snapshot } : {}) });
 
 /** A wallet that answers from a table and records what it was asked. */
-function wallet(answers: Record<string, unknown>, chainId = SEPOLIA) {
+function wallet(answers: Record<string, unknown>, chainId = SEPOLIA, accounts: string[] = [ADDR.user]) {
   const calls: Array<{ method: string; params?: unknown }> = [];
   const provider: Eip1193 = {
     async request(args) {
       calls.push(args);
       if (args.method === 'eth_chainId') return toHex(chainId);
+      if (args.method === 'eth_accounts') return accounts;
       const a = answers[args.method];
       if (a instanceof Error) throw a;
       if (typeof a === 'function') return (a as (p: unknown) => unknown)(args.params);
       return a;
     },
   };
-  return { provider, calls, sent: () => calls.filter((c) => c.method !== 'eth_chainId' && c.method !== 'wallet_getCapabilities') };
+  return { provider, calls, sent: () => calls.filter((c) => c.method !== 'eth_chainId' && c.method !== 'eth_accounts' && c.method !== 'wallet_getCapabilities') };
 }
 const refuses = async (p: Promise<unknown>, code: SignerErrorCode) => expect(p).rejects.toMatchObject({ code });
 const atomic = (status: string, chainId = SEPOLIA) => ({ [toHex(chainId)]: { atomic: { status } } });
@@ -52,6 +53,18 @@ describe('MetaMask adapter', () => {
     const w = wallet({ eth_sendTransaction: HASH }, 1);
     await refuses(new MetaMaskAdapter(w.provider).sign(request(TX)), 'WRONG_CHAIN');
     expect(w.sent()).toEqual([]);
+  });
+
+  it('refuses to sign a payload from an account MetaMask is not connected with, and sends nothing', async () => {
+    // Otherwise MetaMask rejects eth_sendTransaction without a prompt and the user only sees a generic wallet error.
+    const w = wallet({ eth_sendTransaction: HASH }, SEPOLIA, [ADDR.alice]);
+    await refuses(new MetaMaskAdapter(w.provider).sign(request(TX)), 'ACCOUNT_MISMATCH');
+    expect(w.sent()).toEqual([]);
+  });
+
+  it('matches the account case-insensitively', async () => {
+    const w = wallet({ eth_sendTransaction: HASH }, SEPOLIA, [ADDR.user.toLowerCase()]);
+    expect(await new MetaMaskAdapter(w.provider).sign(request(TX))).toEqual({ status: 'SUBMITTED', kind: 'TX', tx_hash: HASH });
   });
 
   it.each(['supported', 'ready'])('sends a batch atomically when the wallet reports %s', async (status) => {
@@ -83,21 +96,23 @@ describe('MetaMask adapter', () => {
     const owner = privateKeyToAccount(generatePrivateKey());
     const payload: UnsignedPayload = { kind: 'TYPED_DATA', chain_id: SEPOLIA, from: owner.address, typed_data: TYPED_DATA };
     const signWith = (signer: typeof owner) => signer.signTypedData(TYPED_DATA as Parameters<typeof signer.signTypedData>[0]);
+    /** MetaMask connected with the owner, the account the typed data is from. */
+    const ownerWallet = (answers: Record<string, unknown>) => wallet(answers, SEPOLIA, [owner.address]);
 
     it('accepts a signature that recovers to the user', async () => {
       const signature = await signWith(owner);
-      const w = wallet({ eth_signTypedData_v4: signature });
+      const w = ownerWallet({ eth_signTypedData_v4: signature });
       expect(await new MetaMaskAdapter(w.provider).sign(request(payload))).toEqual({ status: 'SIGNED', kind: 'TYPED_DATA', signature });
       expect(w.sent()).toEqual([{ method: 'eth_signTypedData_v4', params: [owner.address, JSON.stringify(TYPED_DATA)] }]);
     });
 
     it('refuses a signature from anyone else', async () => {
-      const w = wallet({ eth_signTypedData_v4: await signWith(privateKeyToAccount(generatePrivateKey())) });
+      const w = ownerWallet({ eth_signTypedData_v4: await signWith(privateKeyToAccount(generatePrivateKey())) });
       await refuses(new MetaMaskAdapter(w.provider).sign(request(payload)), 'SIGNATURE_MISMATCH');
     });
 
     it('refuses a malformed signature', async () => {
-      await refuses(new MetaMaskAdapter(wallet({ eth_signTypedData_v4: '0x1234' }).provider).sign(request(payload)), 'SIGNATURE_MISMATCH');
+      await refuses(new MetaMaskAdapter(ownerWallet({ eth_signTypedData_v4: '0x1234' }).provider).sign(request(payload)), 'SIGNATURE_MISMATCH');
     });
   });
 

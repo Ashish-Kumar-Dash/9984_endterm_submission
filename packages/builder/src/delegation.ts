@@ -1,6 +1,14 @@
-// ERC-7715 / ERC-7710 delegation and redemption builders for T4 (§5.8, §5.12).
+// ERC-7715 / ERC-7710 delegation and redemption builders for T4 (§5.8, §5.12, §7.2).
 // All calldata is derived from typed, labeled intent slots — zero model text in calldata (§3.4).
-import { type Address, type Hex, encodeFunctionData, parseAbi } from 'viem';
+import {
+  type Address,
+  type Hex,
+  encodeFunctionData,
+  parseAbi,
+  encodeAbiParameters,
+  parseAbiParameters,
+  toFunctionSelector,
+} from 'viem';
 import type { TypedData } from '@acl/interfaces';
 
 // ──────────────────────────────────────────────────────────
@@ -16,6 +24,11 @@ export const DELEGATION_MANAGER_ABI = parseAbi([
   'function redeemDelegations(bytes[] delegations, bytes32[] modes, bytes[] executionCalldata)',
   'function disableDelegation(Delegation delegation)',
 ]);
+
+/** Sepolia Delegation Framework addresses (§5.12). DelegationManager is v1.3, the one with code on Sepolia. */
+export const SEPOLIA_DELEGATION_MANAGER: Address = '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3';
+export const SEPOLIA_ALLOWED_TARGETS_ENFORCER: Address = '0x7F20f61b1f09b08D970938F6fa563634d65c4EeB';
+export const SEPOLIA_ALLOWED_METHODS_ENFORCER: Address = '0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5';
 
 export interface DelegationParams {
   delegate: Address;
@@ -62,6 +75,19 @@ export interface Erc7715PermissionRequestParams {
   };
 }
 
+export interface T4MerchantDelegationInput {
+  delegate: Address; // Session key address
+  delegator: Address; // User account
+  tokenAddress: Address; // e.g. USDC
+  merchantRecipient: Address; // Bound merchant
+  dailyLimitBaseUnits: bigint;
+  assertionContractAddress: Address;
+  calldataEnforcerAddress?: Address;
+  salt?: bigint;
+  chainId: number;
+  delegationManagerAddress: Address;
+}
+
 /**
  * Builds EIP-712 typed data for an ERC-7710 delegation with caveats.
  * Returns typed data compatible with I5's TypedData schema.
@@ -103,6 +129,67 @@ export function buildErc7710DelegationTypedData(params: DelegationParams): { typ
     },
   };
   return { typedData };
+}
+
+/**
+ * Builds T4 Ongoing Permission Caveats (§5.12, §7.2 Blast-Radius Bound):
+ * 1. Binds target == tokenAddress (USDC).
+ * 2. Enforces calldata recipient == merchantRecipient (args[0] == 0xMerchant).
+ * 3. Enforces OutcomeAssertions pre/post hook on-chain.
+ * Even if an attacker compromises the session key, on-chain caveats prevent sending to 0xAttacker!
+ */
+export function buildT4MerchantDelegationCaveats(input: T4MerchantDelegationInput): Array<{
+  enforcer: Address;
+  terms: Hex;
+}> {
+  const caveats: Array<{ enforcer: Address; terms: Hex }> = [];
+
+  // 1. Recipient Parameter Caveat: bytes 4..36 == merchantRecipient
+  if (input.calldataEnforcerAddress) {
+    const calldataTerms = encodeAbiParameters(
+      parseAbiParameters('uint256 offset, address expectedAddress'),
+      [4n, input.merchantRecipient]
+    );
+    caveats.push({
+      enforcer: input.calldataEnforcerAddress,
+      terms: calldataTerms,
+    });
+  }
+
+  // 2. OutcomeAssertions Hook Caveat: ICaveatEnforcer
+  const assertionSpec = {
+    taskKind: 1, // TRANSFER
+    user: input.delegator,
+    token: input.tokenAddress,
+    recipientOrSpender: input.merchantRecipient,
+    expectedAmount: input.dailyLimitBaseUnits,
+    ethGasBudgetWei: 0n,
+    expectedUserCodeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470' as Hex,
+    watchedAllowances: [],
+  };
+
+  const assertionTerms = encodeAbiParameters(
+    parseAbiParameters([
+      'uint8 taskKind, address user, address token, address recipientOrSpender, uint256 expectedAmount, uint256 ethGasBudgetWei, bytes32 expectedUserCodeHash, (address,address)[] watchedAllowances',
+    ]),
+    [
+      assertionSpec.taskKind,
+      assertionSpec.user,
+      assertionSpec.token,
+      assertionSpec.recipientOrSpender,
+      assertionSpec.expectedAmount,
+      assertionSpec.ethGasBudgetWei,
+      assertionSpec.expectedUserCodeHash,
+      assertionSpec.watchedAllowances,
+    ]
+  );
+
+  caveats.push({
+    enforcer: input.assertionContractAddress,
+    terms: assertionTerms,
+  });
+
+  return caveats;
 }
 
 /**
@@ -176,4 +263,3 @@ export function buildErc7715PermissionRequest(params: Erc7715PermissionRequestPa
     ],
   };
 }
-

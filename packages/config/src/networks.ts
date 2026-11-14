@@ -1,4 +1,13 @@
-import type { Address, Hex } from 'viem';
+import {
+  type Address,
+  type Hex,
+  createPublicClient,
+  fallback,
+  http,
+  type PublicClient,
+  type Transport,
+} from 'viem';
+import { sepolia, localhost } from 'viem/chains';
 
 export interface TokenMetadata {
   address: Address;
@@ -15,7 +24,12 @@ export interface NetworkConfig {
   networkId: 'anvil' | 'sepolia';
   name: string;
   chainId: number;
-  rpcUrl: string;
+  rpcUrl: string; // Default endpoint (routes through [13] Egress Gateway)
+  heliosInternalRpcUrl?: string; // Internal Helios port (127.0.0.1:8546)
+  upstreamExecutionRpcUrl?: string; // Upstream Sepolia Execution RPC
+  fallbackExecutionRpcUrls?: string[]; // Upstream fallback Execution RPCs
+  consensusRpcUrl?: string; // Upstream Beacon Consensus RPC for Helios
+  weakSubjectivityCheckpoint?: string; // Pinned consensus checkpoint root
   explorerUrl?: string;
   isLocal: boolean;
   outcomeAssertionsAddress: Address;
@@ -30,6 +44,13 @@ export interface NetworkConfig {
 }
 
 /**
+ * Deterministic CREATE2 address for OutcomeAssertions across Anvil and Sepolia (§5.9.8).
+ * Factory: 0x4e59b44847b379578588920cA78FbF26c0B4956C | salt: bytes32(0)
+ */
+export const DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS: Address =
+  '0x29aa2FF7484548305307182604EE39985A1C2928';
+
+/**
  * 1. Anvil Local Configuration (100% Offline / Harness Testing)
  * Chain ID: 31337
  * Used for Deliverable #3, #4, fast CI, and offline un-plug test.
@@ -40,7 +61,7 @@ export const ANVIL_CONFIG: NetworkConfig = {
   chainId: 31337,
   rpcUrl: process.env.ANVIL_RPC_URL || 'http://127.0.0.1:8545',
   isLocal: true,
-  outcomeAssertionsAddress: '0x5FbDB2315678afecb367f032d93F642f64180aa3',
+  outcomeAssertionsAddress: DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS,
   registryTokens: {
     USDC: {
       address: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0',
@@ -79,15 +100,28 @@ export const ANVIL_CONFIG: NetworkConfig = {
  * 2. Sepolia Testnet Configuration (Public Testnet / MetaMask Demo)
  * Chain ID: 11155111
  * Used for Deliverable #1 (MetaMask EIP-7702 atomic batches, real OutcomeAssertions, Helios verification).
+ * §5.14: rpcUrl points through [13] Egress Gateway checking listener, which routes to Helios light client
+ * (or fails over across upstream public execution RPCs without stable identifiers/API keys).
  */
 export const SEPOLIA_CONFIG: NetworkConfig = {
   networkId: 'sepolia',
   name: 'Ethereum Sepolia Testnet',
   chainId: 11155111,
-  rpcUrl: process.env.SEPOLIA_RPC_URL || 'https://rpc.sepolia.org',
+  rpcUrl: process.env.EGRESS_RPC_URL || 'http://127.0.0.1:8545',
+  heliosInternalRpcUrl: process.env.HELIOS_INTERNAL_RPC_URL || 'http://127.0.0.1:8546',
+  upstreamExecutionRpcUrl:
+    process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com',
+  fallbackExecutionRpcUrls: [
+    'https://sepolia.drpc.org',
+    'https://public.1rpc.io/sepolia',
+  ],
+  consensusRpcUrl:
+    process.env.SEPOLIA_CONSENSUS_RPC_URL ||
+    'https://ethereum-sepolia-beacon-api.publicnode.com',
+  weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
-  outcomeAssertionsAddress: '0x42906E668616127E382A4E08B39B27357A684C23',
+  outcomeAssertionsAddress: '0x6d91041Fc0418b997F16938Dd899432C7f3321Fc', // Verified CREATE2 address from sepolia-layer deployment manifest
   registryTokens: {
     USDC: {
       address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', // Official Sepolia USDC (Circle)
@@ -106,8 +140,16 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
       label: 'Canonical Permit2',
     },
     MetaMaskDelegationManager: {
-      address: '0xDb6f1920A889355780Af7570498428a801B65896', // Official Sepolia MetaMask DelegationManager
+      address: '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3', // MetaMask DelegationManager v1.3 (has code on Sepolia; 0xDb6f…5896 has none)
       label: 'MetaMask Delegation Framework (Sepolia)',
+    },
+    AllowedTargetsEnforcer: {
+      address: '0x7F20f61b1f09b08D970938F6fa563634d65c4EeB',
+      label: 'MetaMask AllowedTargetsEnforcer',
+    },
+    AllowedMethodsEnforcer: {
+      address: '0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5',
+      label: 'MetaMask AllowedMethodsEnforcer',
     },
     UniswapRouter: {
       address: '0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E', // Official Sepolia SwapRouter02
@@ -126,6 +168,41 @@ export const SUPPORTED_NETWORKS: Record<number, NetworkConfig> = {
   31337: ANVIL_CONFIG,
   11155111: SEPOLIA_CONFIG,
 };
+
+/**
+ * Creates a viem PublicClient with fallback failover (§5.14).
+ * On Sepolia: routes through [13] Egress Gateway -> Helios, failing over across upstream RPCs.
+ * On Anvil: connects directly to local Anvil port.
+ */
+export function createViemClientForNetwork(network: NetworkConfig): PublicClient {
+  const chain = network.isLocal ? localhost : sepolia;
+
+  if (network.isLocal) {
+    return createPublicClient({
+      chain,
+      transport: http(network.rpcUrl, { timeout: 10_000 }),
+    });
+  }
+
+  const transports: Transport[] = [
+    http(network.rpcUrl, { timeout: 10_000 }),
+  ];
+
+  if (network.upstreamExecutionRpcUrl) {
+    transports.push(http(network.upstreamExecutionRpcUrl, { timeout: 10_000 }));
+  }
+
+  if (network.fallbackExecutionRpcUrls) {
+    for (const fb of network.fallbackExecutionRpcUrls) {
+      transports.push(http(fb, { timeout: 10_000 }));
+    }
+  }
+
+  return createPublicClient({
+    chain,
+    transport: fallback(transports, { rank: false, retryCount: 2 }),
+  });
+}
 
 /**
  * Resolves active network configuration from environment variable `CHAIN_ENV` ('anvil' | 'sepolia')
@@ -154,4 +231,3 @@ export function getPolicyConfigForNetwork(network: NetworkConfig, spentToday: bi
     allowlistedSpenders: allowlisted,
   };
 }
-

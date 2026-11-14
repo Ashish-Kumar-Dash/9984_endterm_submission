@@ -1,0 +1,20 @@
+diff --git a/packages/builder/src/builder.ts b/packages/builder/src/builder.ts
+index fd5fd95..ce8988e 100644
+--- a/packages/builder/src/builder.ts
++++ b/packages/builder/src/builder.ts
+@@ -41,6 +41,7 @@ export interface BuilderInput {
+   registryTokens: Address[];
+   knownSpenders: Address[];
+   atomicSupported: boolean;
++  simulationMode?: boolean;
+ }
+ 
+ export function compileAndBuildAction(input: BuilderInput) {
+@@ -105,6 +106,7 @@ export function compileAndBuildAction(input: BuilderInput) {
+       calls: [actionCall],
+       assertionSpec,
+       atomicRequired: false,
++      simulationMode: true,
+     };
+   }
+ 

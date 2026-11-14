@@ -1,4 +1,7 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   type Address,
@@ -10,11 +13,23 @@ import {
   parseAbiParameters,
   toBytes,
   concatHex,
+  recoverTypedDataAddress,
 } from 'viem';
 import { Interface, TypedDataEncoder } from 'ethers';
 import { ERC20_ABI, OUTCOME_ASSERTIONS_ABI, type CallObject } from '../../builder/src/builder.ts';
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * The `cast` binary: ACL_CAST_PATH when set, else Foundry's default install folder (~/.foundry/bin, where foundryup
+ * puts it) when it exists there, else `cast` on PATH. A server started from an IDE or a service often has no
+ * ~/.foundry/bin on PATH, and without `cast` every ERC-20 request fails K1.
+ */
+export function castBinary(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  if (env.ACL_CAST_PATH) return env.ACL_CAST_PATH;
+  const local = join(homedir(), '.foundry', 'bin', process.platform === 'win32' ? 'cast.exe' : 'cast');
+  return existsSync(local) ? local : 'cast';
+}
 
 /**
  * K1 Second Decoder: Foundry `cast calldata-decode` subprocess (Rust implementation).
@@ -30,7 +45,7 @@ export async function decodeWithCastSubprocess(
 
   try {
     const { stdout } = await execFileAsync(
-      'cast',
+      castBinary(),
       ['calldata-decode', '--', signatureFromRegistry, calldata],
       {
         env: sanitizedEnv,
@@ -153,6 +168,29 @@ export function verifyK1TypedDataDigest(typedData: {
     throw new Error('K1_TYPED_DATA_MISMATCH: viem and ethers v6 EIP-712 digests disagree!');
   }
   return { k1Pass: true, digest: viemDigest };
+}
+
+/**
+ * Verifies ecrecover on signed typed data recovers the expected user's address (§5.11).
+ */
+export async function verifyRecoveredSigner(
+  typedData: {
+    domain: Record<string, any>;
+    types: Record<string, Array<{ name: string; type: string }>>;
+    primaryType: string;
+    message: Record<string, any>;
+  },
+  signature: Hex,
+  expectedUser: Address
+): Promise<boolean> {
+  const recovered = await recoverTypedDataAddress({
+    domain: typedData.domain,
+    types: typedData.types,
+    primaryType: typedData.primaryType,
+    message: typedData.message,
+    signature,
+  });
+  return recovered.toLowerCase() === expectedUser.toLowerCase();
 }
 
 /**

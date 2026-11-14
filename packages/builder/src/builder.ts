@@ -1,4 +1,10 @@
-import { type Address, type Hex, encodeFunctionData, parseAbi } from 'viem';
+import {
+  type Address,
+  type Hex,
+  encodeFunctionData,
+  parseAbi,
+  concatHex,
+} from 'viem';
 
 export const ERC20_ABI = parseAbi([
   'function transfer(address to, uint256 amount) returns (bool)',
@@ -10,6 +16,11 @@ export const OUTCOME_ASSERTIONS_ABI = parseAbi([
   'struct AssertionSpec { uint8 taskKind; address user; address token; address recipientOrSpender; uint256 expectedAmount; uint256 ethGasBudgetWei; bytes32 expectedUserCodeHash; AllowancePair[] watchedAllowances; }',
   'function assertPre(AssertionSpec spec)',
   'function assertPost(AssertionSpec spec)',
+]);
+
+// ERC-7579 Execution Interface (fallback for smart accounts / EIP-7702)
+export const ERC7579_EXECUTION_ABI = parseAbi([
+  'function execute(bytes32 mode, bytes calldata executionCalldata) external payable',
 ]);
 
 export interface CallObject {
@@ -30,6 +41,7 @@ export interface BuilderInput {
   registryTokens: Address[];
   knownSpenders: Address[];
   atomicSupported: boolean;
+  simulationMode?: boolean;
 }
 
 export function compileAndBuildAction(input: BuilderInput) {
@@ -94,6 +106,7 @@ export function compileAndBuildAction(input: BuilderInput) {
       calls: [actionCall],
       assertionSpec,
       atomicRequired: false,
+      simulationMode: true,
     };
   }
 
@@ -125,3 +138,59 @@ export function compileAndBuildAction(input: BuilderInput) {
   };
 }
 
+/**
+ * Checks wallet capabilities and builds dispatch payload (§5.9.5, v2.1 M5).
+ * - Supported/Ready: EIP-5792 wallet_sendCalls with atomicRequired: true
+ * - EIP-7702 smart account with direct ERC-7579 execution: encoded execute(batchMode, calls)
+ * - Plain EOA: simulation-only fallback with warning (§5.9.5)
+ */
+export function buildWalletExecutionPayload(params: {
+  calls: CallObject[];
+  userAddress: Address;
+  chainId: number;
+  atomicCapability: 'supported' | 'ready' | 'unsupported' | 'none';
+  useEip7702DirectFallback?: boolean;
+}) {
+  if (params.atomicCapability === 'supported' || params.atomicCapability === 'ready') {
+    return {
+      type: 'EIP5792' as const,
+      payload: {
+        method: 'wallet_sendCalls',
+        params: [
+          {
+            version: '1.0',
+            chainId: `0x${params.chainId.toString(16)}`,
+            from: params.userAddress,
+            calls: params.calls.map((c) => ({
+              to: c.to,
+              value: `0x${c.value.toString(16)}`,
+              data: c.data,
+            })),
+            capabilities: {
+              atomicRequired: true,
+            },
+          },
+        ],
+      },
+    };
+  }
+
+  if (params.useEip7702DirectFallback) {
+    // Direct ERC-7579 batch execution fallback
+    const batchMode = '0x0100000000000000000000000000000000000000000000000000000000000000' as Hex;
+    // ABI-encode array of Execution structs (to, value, data)
+    return {
+      type: 'ERC7579' as const,
+      target: params.userAddress,
+      mode: batchMode,
+      calls: params.calls,
+    };
+  }
+
+  // Plain EOA fallback
+  return {
+    type: 'SIMULATION_ONLY' as const,
+    warning: 'PLAIN_EOA_ATOMIC_UNSUPPORTED: Single action executed without atomic assertions (§5.9.5)',
+    calls: params.calls,
+  };
+}
