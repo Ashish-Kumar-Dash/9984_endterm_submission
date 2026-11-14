@@ -53,6 +53,9 @@ function initialTheme(): Theme {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/** One size for every chip and select in the header. */
+const CHIP = 'h-8 items-center rounded-md border border-line px-2 text-xs';
+
 /** Wide enough (Tailwind's lg) for the side panels to sit beside the chat instead of over it. */
 const WIDE = '(min-width: 1024px)';
 function useWide(): boolean {
@@ -398,11 +401,11 @@ export function App() {
 
   return (
     <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className={`grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-rows-[auto_minmax(0,1fr)] ${showPanel && wide ? 'lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[minmax(0,1fr)_var(--right)]'}`}>
-      <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
+      <header className="col-span-full flex min-h-14 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 lg:px-6">
         <button onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
           <SidebarSimple size={20} />
         </button>
-        <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
+        <span className="hidden shrink-0 font-mono text-[13px] font-medium tracking-tight sm:inline">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
             {session.can_switch ? (
@@ -412,41 +415,50 @@ export function App() {
                 value={switching ? '' : session.chain_id === 31337 ? 'anvil' : 'sepolia'}
                 disabled={switching || busy}
                 onChange={(e) => void switchNetwork(e.target.value as 'anvil' | 'sepolia')}
-                className="rounded-md border border-line bg-bg px-2 py-1 text-ink-2 hover:text-ink disabled:opacity-60"
+                className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink hover:border-ink-3 disabled:cursor-wait disabled:opacity-60`}
               >
                 {switching && <option value="">Switching…</option>}
-                <option value="anvil">Anvil · 31337</option>
-                <option value="sepolia">Sepolia · 11155111</option>
+                <option value="anvil">Anvil</option>
+                <option value="sepolia">Sepolia</option>
               </select>
             ) : (
-              <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+              <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && (
-              <span className={`hidden rounded-md border px-2 py-1 font-mono text-xs sm:inline ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
             {session.model && (
               <span
-                className={`hidden max-w-[22ch] truncate rounded-md border px-2 py-1 font-mono sm:inline ${session.model.remote ? 'border-warn/40 text-warn' : 'border-line text-ink-2'}`}
+                className={`${CHIP} hidden max-w-[16ch] truncate font-mono md:inline-flex ${session.model.remote ? 'border-warn/40 text-warn' : 'border-line text-ink-2'}`}
                 title={`Model: ${session.model.name ?? 'unknown'} via ${session.model.provider}${session.model.remote ? '. Prompts leave this machine.' : ', on this machine.'}`}
               >
-                {session.model.name ?? session.model.provider}
+                {/* "qwen3:4b-instruct-2507-q4_K_M" reads as "qwen3:4b"; the title has the full name. */}
+                {session.model.name?.split('-')[0] ?? session.model.provider}
               </span>
             )}
             {stubbed.length > 0 && (
-              <span className="truncate rounded-md border border-warn/40 px-2 py-1 text-warn" title={`Stubbed components: ${stubbed.join(', ')}`}>
+              <span className={`${CHIP} inline-flex truncate border-warn/40 text-warn`} title={`Stubbed components: ${stubbed.join(', ')}`}>
                 Stubbed<span className="hidden sm:inline">: {stubbed.join(', ')}</span>
               </span>
             )}
           </div>
         ) : (
-          <span className="h-6 w-40 animate-pulse rounded-md bg-raised" aria-hidden />
+          <span className="h-8 w-28 animate-pulse rounded-md bg-raised" aria-hidden />
         )}
+        {/* Phones: a full-width second row under the header; tablets: inline. */}
+        <div className="order-last flex basis-full rounded-lg border border-line p-0.5 text-xs sm:order-none sm:basis-auto lg:hidden" role="tablist" aria-label="View">
+          {([['chat', 'Chat'], ['trace', 'Trace']] as const).map(([p, label]) => (
+            <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 flex-1 rounded-md px-3 transition-colors ${pane === p ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {session && (session.from ? (
             <>
-              <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
+              <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
                 {session.from.slice(0, 6)}…{session.from.slice(-4)}
               </span>
               {wallet && balanceWei !== null && <WalletMenu wallet={wallet} wei={balanceWei} />}
@@ -461,19 +473,12 @@ export function App() {
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <label className="flex items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
+          <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
             <span className="hidden sm:inline">Gas</span>
-            <select value={gas} onChange={(e) => setGas(e.target.value as GasMode)} aria-label="Gas speed" className="min-h-9 rounded-lg border border-line bg-panel px-1 sm:px-2 text-xs text-ink capitalize focus:border-ink-3 focus:outline-none">
+            <select value={gas} onChange={(e) => setGas(e.target.value as GasMode)} aria-label="Gas speed" className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink capitalize hover:border-ink-3`}>
               {GAS_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
           </label>
-          <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
-            {([['chat', 'Chat'], ['trace', 'Trace']] as const).map(([p, label]) => (
-              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-2 sm:px-3 ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
           <button onClick={() => setSettingsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Settings" title="Settings">
             <GearSix size={18} />
           </button>
@@ -536,7 +541,7 @@ function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
   }, []);
   return (
     <details ref={menu} className="relative hidden md:block">
-      <summary className="cursor-pointer list-none rounded-md border border-line px-2 py-1 font-mono text-xs text-ink tabular-nums hover:bg-raised" title={`${formatEther(BigInt(wei))} ETH`}>
+      <summary className={`${CHIP} flex cursor-pointer list-none font-mono text-ink tabular-nums hover:border-ink-3 [&::-webkit-details-marker]:hidden`} title={`${formatEther(BigInt(wei))} ETH`}>
         {amount(wei, 18)} ETH
       </summary>
       <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">

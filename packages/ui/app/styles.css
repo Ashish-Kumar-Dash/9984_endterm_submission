@@ -111,8 +111,54 @@
     border-radius: 6px;
   }
 
+  /* Tailwind v4 leaves buttons on the default cursor. Every control gets a pointer, a short colour transition and a
+     1px press, so the interface answers the hand; reduced motion keeps the colours and drops the movement. */
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  [role='tab'] {
+    cursor: pointer;
+  }
+  button,
+  a,
+  summary,
+  select {
+    touch-action: manipulation;
+  }
+  button,
+  summary,
+  select,
+  a {
+    transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 100ms ease;
+  }
+  button:not(:disabled):active {
+    transform: translateY(1px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button:not(:disabled):active {
+      transform: none;
+    }
+  }
+
+  /* No orphaned last words in prose. */
+  p {
+    text-wrap: pretty;
+  }
+  h1,
+  h2 {
+    text-wrap: balance;
+  }
+
   .scroll-thin {
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
   }
+}
+
+/* A disabled accent button reads as unavailable, not as a faded accent. Unlayered, so it wins over the utilities'
+   disabled:opacity-40 on every accent button at once. */
+button.bg-accent:disabled {
+  background: var(--raised);
+  color: var(--ink-3);
+  opacity: 1;
 }

@@ -161,10 +161,10 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
   };
 
   return (
-    <section aria-label="Add a contact" className="rounded-2xl border border-line bg-panel">
+    <section aria-label="Add a contact" className="@container rounded-2xl border border-line bg-panel">
       <form onSubmit={check} className="flex flex-col gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold"><UserPlus size={18} aria-hidden /> Add a contact</h2>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+        <div className="grid gap-3 @md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-ink-3">Name</span>
             <input
@@ -175,7 +175,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
               autoComplete="off"
               spellCheck={false}
               placeholder="Alice"
-              className="min-h-11 rounded-lg border border-line bg-bg px-3 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              className="min-h-11 rounded-lg border border-line bg-bg px-3 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3"
             />
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -191,7 +191,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
               autoComplete="off"
               spellCheck={false}
               placeholder="0x…"
-              className="min-h-11 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              className="min-h-11 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-ink-3"
             />
           </label>
         </div>
@@ -251,7 +251,7 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
           {mode === 'rename' ? (
             <form onSubmit={(e) => { e.preventDefault(); void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`rename-${contact.contact_id}`}>New name</label>
-              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3 focus:outline-none" />
+              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
               <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>Save</button>
               <button type="button" onClick={() => { setMode('view'); setDraft(contact.label); setError(null); }} className={button.quiet}>Cancel</button>
             </form>
@@ -261,7 +261,7 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
               <ProvenanceBadge provenance={contact.provenance} />
             </p>
           )}
-          <p className="mt-1 font-mono text-xs break-all text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
+          <p className="mt-1 font-mono text-xs break-normal text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
         </div>
         {mode === 'view' && (
           <div className="flex shrink-0">
@@ -406,7 +406,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
               {m.contacts.map((c) => (
                 <li key={c.contact_id} className="flex flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2 font-medium">{c.label} <ProvenanceBadge provenance={c.provenance} /></span>
-                  <span className="font-mono text-xs break-all text-ink-2">{groupsOf(c.address).join(' ')}</span>
+                  <span className="font-mono text-xs break-normal text-ink-2">{groupsOf(c.address).join(' ')}</span>
                 </li>
               ))}
             </ul>
@@ -446,7 +446,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
             <span className="font-semibold">{m.contact.label}</span>
             <ProvenanceBadge provenance={m.contact.provenance} />
           </div>
-          <p className="font-mono text-xs break-all text-ink-2">{groupsOf(m.contact.address).join(' ')}</p>
+          <p className="font-mono text-xs break-normal text-ink-2">{groupsOf(m.contact.address).join(' ')}</p>
           {m.status === 'ask' && (
             <div className="flex flex-wrap gap-2">
               <button onClick={() => onAct(id, m, 'confirm')} disabled={busy} className="inline-flex min-h-10 items-center rounded-lg bg-bad px-3 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40">Delete contact</button>
