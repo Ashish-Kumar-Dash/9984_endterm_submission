@@ -20,6 +20,9 @@ import {
 
 export type { Segment } from './provenance.ts';
 
+/** What Tab fills into an empty box; the user adds the address. */
+const SAMPLE = 'send 0.001 ETH to ';
+
 /** Shared by the textarea and the highlight layer behind it: any difference here breaks the alignment. */
 const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
 
@@ -143,6 +146,16 @@ export function Composer({ disabled, onSend, attachButton, attachments }: {
       travel(key === 'y' || e.shiftKey ? 'redo' : 'undo');
       return;
     }
+    // Tab in an empty box takes the sample (typed, since the user chose it); otherwise Tab moves focus as usual.
+    if (e.key === 'Tab' && !e.shiftKey && !mod && !e.altKey && current.current.text === '') {
+      e.preventDefault();
+      const next = applyEdit(EMPTY, SAMPLE, 'typed');
+      history.current = record(history.current, { ...EMPTY, selStart: 0, selEnd: 0 }, { source: 'typed', insertedText: SAMPLE, deleted: false });
+      restoreSel.current = { start: SAMPLE.length, end: SAMPLE.length };
+      current.current = next;
+      setDraft(next);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
@@ -176,7 +189,7 @@ export function Composer({ disabled, onSend, attachButton, attachments }: {
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder="e.g. send 0.001 ETH to 0x…"
+            placeholder={`e.g. ${SAMPLE}0x… (Tab to use)`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
