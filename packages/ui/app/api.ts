@@ -50,6 +50,22 @@ export interface View {
   sign_request: SignRequest | null;
   tx_hash: string | null;
   post_verified: boolean | null;
+  /** The sanitiser asked whether a 32-byte value is a transaction hash: answer with answerHash, not a new message. */
+  hash_question: boolean;
+}
+
+export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
+
+/** One transaction this app sent (src/history.ts). */
+export interface HistoryEntry {
+  request_id: string;
+  created_at: string;
+  action: string;
+  amount_display: string;
+  counterparty: string;
+  counterparty_label: string | null;
+  tx_hash: string;
+  status: HistoryStatus;
 }
 
 export type WalletOutcome = { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string } | { status: 'REJECTED' } | { status: 'ERROR'; code: string };
@@ -95,9 +111,13 @@ export function api(token: string) {
     session: () => post<Session>('session'),
     connect: (address: string) => post<{ from: string }>('connect', { address }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
-    submit: (segments: Array<{ text: string; pasted: boolean }>) => post<{ request_id: string }>('submit', { segments }),
+    /** `documents`: ids of stored documents (documents-api.ts) this request carries. */
+    submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => post<{ request_id: string }>('submit', documents.length ? { segments, documents } : { segments }),
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
+    answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
+    history: () => post<{ entries: HistoryEntry[] }>('history/list'),
   };
 }

@@ -244,9 +244,15 @@ importers:
       '@acl/builder':
         specifier: workspace:*
         version: link:../builder
+      '@acl/candidates':
+        specifier: workspace:*
+        version: link:../candidates
       '@acl/config':
         specifier: workspace:*
         version: link:../config
+      '@acl/docnorm':
+        specifier: workspace:*
+        version: link:../docnorm
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -405,18 +411,27 @@ importers:
       '@acl/config':
         specifier: workspace:*
         version: link:../config
+      '@acl/docnorm':
+        specifier: workspace:*
+        version: link:../docnorm
       '@acl/egress':
         specifier: workspace:*
         version: link:../egress
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/lookalike':
+        specifier: workspace:*
+        version: link:../lookalike
       '@acl/orchestrator':
         specifier: workspace:*
         version: link:../orchestrator
       '@acl/sanitizer':
         specifier: workspace:*
         version: link:../sanitizer
+      '@acl/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer

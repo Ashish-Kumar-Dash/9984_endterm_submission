@@ -78,6 +78,21 @@ const orchestrator = new Orchestrator({
 `Prompt` is `{ ask(question): Promise<string>; say(text): void }`, so the same step runs in the terminal, in a UI, or in
 a test.
 
+## In the chat UI
+
+The UI server (`packages/ui/src/server.ts`) reads the same file at start and applies it to every request; it has no
+hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/src/settings-api.ts`:
+
+- No file: the safe defaults apply until the first save. An invalid file is reported and requests are refused until the
+  user fixes or resets it; it is never reset silently.
+- Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
+- `daily_remaining` uses what was sent today, read from the audit log (transfers confirmed on chain). The UI server's
+  log is new on every launch, so this counts since the server started.
+- Not offered yet, and refused by the API: `CONFIRM_ABOVE_LIMIT` and `SESSION_AUTO` (no session delegation is wired, so
+  `within_delegation_scope` is always null), `REMOTE_WITH_PREVIEW` (the app's model client is local-only), `TOR` (see
+  below). A file that already holds a `TOR` setting makes the UI server refuse requests rather than broadcast directly.
+- Transcripts is live: switching it reopens the audit log with `auditLogOptions(privacy)` and starts a new conversation.
+
 ## PolicyInput changes (proposal 1 in `INTERFACE_CHANGES.md`)
 
 - `pasted: boolean` on every labelled value. R9 refuses ALLOW_AUTO when any sensitive slot was pasted. The bridge no
