@@ -38,7 +38,7 @@ import { createModelClients } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
@@ -563,11 +563,22 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
-  // The connected account's native balance, read from the chain (through the egress gateway on Sepolia).
+  // The connected account's balances (ETH and the registry tokens), read from the chain (through the egress gateway on
+  // Sepolia), and today's sends against the daily limits, from the vault's history. Amounts in base units.
   if (path === '/api/balance') {
-    if (!account) return { status: 200, body: { wei: null } };
+    if (!account) return { status: 200, body: { wei: null, tokens: [], today: [] } };
+    const owner = account as Hex;
+    const registry = Object.values(network.registryTokens);
     try {
-      return { status: 200, body: { wei: (await client.getBalance({ address: account as Hex })).toString() } };
+      const [wei, ...held] = await Promise.all([
+        client.getBalance({ address: owner }),
+        // One token failing to read (no contract on this chain) must not hide the others.
+        ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
+      ]);
+      const spent = vault.history.spentToday(network.chainId, account);
+      const today = (userSettings.current()?.limits ?? []).map((l) => ({ symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
+      const tokens = registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null }));
+      return { status: 200, body: { wei: wei.toString(), tokens, today } };
     } catch (e) {
       console.error('[ui-server] balance read failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };

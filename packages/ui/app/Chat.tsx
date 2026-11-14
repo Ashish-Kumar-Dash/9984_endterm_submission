@@ -1,4 +1,4 @@
-import { ArrowSquareOut, CaretDown, ClipboardText, FileText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Action, RenderField, Session, View } from './api.ts';
@@ -11,7 +11,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -22,6 +22,9 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
   onLocal: (id: string, m: LocalMessage, a: LocalAction) => void;
+  /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -94,7 +97,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />
             </motion.div>
           </li>
         ))}
@@ -122,12 +125,14 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, busy }: {
+function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   busy: boolean;
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
 }) {
   const v = turn.view;
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
@@ -166,7 +171,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
-      return <Done view={v} explorer={session?.explorer_url ?? null} />;
+      return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
     case 'FAILED':
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
     default:
@@ -293,12 +298,45 @@ function TxLink({ hash, explorer }: { hash: string; explorer: string | null }) {
   );
 }
 
-function Done({ view, explorer }: { view: View; explorer: string | null }) {
+/** A paid address; `untrusted` when it came from pasted text or a document, so a saved contact is marked pasted. */
+export interface PaidAddress { address: string; untrusted: boolean }
+
+/** The recipient address the user approved, from the `approved` event's render model (the view drops it once sent). */
+function approvedRecipient(turn: Turn): PaidAddress | null {
+  const rm = turn.events.find((e) => e.event === 'approved')?.data['render_model'] as { fields?: RenderField[] } | undefined;
+  const f = rm?.fields?.find((x) => x.key === 'recipient');
+  return f && /^0x[0-9a-fA-F]{40}$/.test(f.canonical) ? { address: f.canonical, untrusted: f.untrusted } : null;
+}
+
+function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
+  view: View;
+  explorer: string | null;
+  recipient: PaidAddress | null;
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = (hash: string) => {
+    void navigator.clipboard.writeText(hash).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined);
+  };
+  const offerSave = recipient && onSaveContact && savedAddresses && !savedAddresses.has(recipient.address.toLowerCase());
   return (
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
       <p className="mt-1 text-sm text-ink-2">The mined transaction matches the payload you approved (K6).</p>
-      {view.tx_hash && <p className="mt-2"><TxLink hash={view.tx_hash} explorer={explorer} /></p>}
+      {view.tx_hash && (
+        <p className="mt-2 flex flex-wrap items-center gap-2">
+          <TxLink hash={view.tx_hash} explorer={explorer} />
+          <button onClick={() => copy(view.tx_hash!)} className="inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs text-ink-2 hover:bg-raised hover:text-ink" aria-label="Copy transaction hash">
+            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : 'Copy'}
+          </button>
+        </p>
+      )}
+      {offerSave && (
+        <button onClick={() => onSaveContact(recipient)} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">
+          <UserPlus size={16} aria-hidden /> Save {recipient.address.slice(0, 6)}…{recipient.address.slice(-4)} as a contact
+        </button>
+      )}
     </div>
   );
 }
