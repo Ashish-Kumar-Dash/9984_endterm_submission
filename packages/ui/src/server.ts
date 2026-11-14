@@ -49,7 +49,7 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
-import { GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
+import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
@@ -462,6 +462,7 @@ const Submit = z.strictObject({
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
+const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
@@ -503,6 +504,23 @@ const receipt: ReceiptCheck = async (hash) => {
   }
 };
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
+
+/**
+ * True when the node behind [13] serves this server's chain. When every public Sepolia node fails its check, the
+ * gateway falls back to a fresh local chain (Tier 3); reading balances, estimating fees or simulating a request there
+ * would answer about the wrong chain. So retry the public nodes (at most every 30 s, the checks take seconds), and say
+ * no rather than answer from the fallback.
+ */
+let lastChainRetry = 0;
+async function onConfiguredChain(): Promise<boolean> {
+  if (!backendManager || backendManager.getStatus().chainId === network.chainId) return true;
+  if (Date.now() - lastChainRetry < 30_000) return false;
+  lastChainRetry = Date.now();
+  backendManager.resetCircuitBreakers();
+  await backendManager.tryActivateTier(2, `not serving chain ${network.chainId}; retrying the public nodes`).catch(() => false);
+  return backendManager.getStatus().chainId === network.chainId;
+}
+const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
@@ -567,6 +585,7 @@ async function handler(path: string, body: string): Promise<Reply> {
   // Sepolia), and today's sends against the daily limits, from the vault's history. Amounts in base units.
   if (path === '/api/balance') {
     if (!account) return { status: 200, body: { wei: null, tokens: [], today: [] } };
+    if (!(await onConfiguredChain())) return wrongChain;
     const owner = account as Hex;
     const registry = Object.values(network.registryTokens);
     try {
@@ -581,6 +600,32 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { wei: wei.toString(), tokens, today } };
     } catch (e) {
       console.error('[ui-server] balance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // The network fee for a request waiting for approval, at a gas speed: gas units estimated per call against the node in
+  // use, priced from the last blocks' fees (gas.ts). Shown before signing; fees are not part of what the user approves.
+  // `likely` is the next base fee plus the tip; `max` is the most the transaction can cost. The Anvil test signer sends
+  // legacy transactions at the max fee, so there the two are the same.
+  if (path === '/api/fee') {
+    const input = parse(FeeQuery, body);
+    if (!input) return bad;
+    const pending = jobs.get(input.request_id)?.submission?.pending;
+    if (!pending) return notFound;
+    if (!(await onConfiguredChain())) return wrongChain;
+    const { payload } = pending;
+    // A typed-data signature is not a transaction: no gas.
+    if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0' } };
+    try {
+      const [units, fees] = await Promise.all([
+        Promise.all(payload.calls.map((c) => client.estimateGas({ account: payload.from as Hex, to: c.to as Hex, value: BigInt(c.value), data: c.data as Hex }))).then((g) => g.reduce((a, b) => a + b, 0n)),
+        feesFor((a) => rpc.request(a), input.gas),
+      ]);
+      const likelyPrice = wallet === 'anvil-test' ? fees.maxFeePerGas : fees.baseFeePerGas + fees.maxPriorityFeePerGas;
+      return { status: 200, body: { gas_units: units.toString(), likely_wei: (units * likelyPrice).toString(), max_wei: (units * fees.maxFeePerGas).toString() } };
+    } catch (e) {
+      console.error('[ui-server] fee estimate failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };
     }
   }
@@ -615,6 +660,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
+    if (!(await onConfiguredChain())) return wrongChain;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };

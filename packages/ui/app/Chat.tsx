@@ -1,7 +1,8 @@
-import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, RenderField, Session, View } from './api.ts';
+import type { Action, FeeQuote, RenderField, Session, View } from './api.ts';
+import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
@@ -11,7 +12,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, fee }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -25,6 +26,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
+  /** The network fee for the request waiting for approval, at the chosen gas speed. */
+  fee?: { request_id: string; quote: FeeQuote | null; gas: string } | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -97,7 +100,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} fee={fee?.request_id === t.id ? fee : null} />
             </motion.div>
           </li>
         ))}
@@ -125,7 +128,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact }: {
+function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact, fee }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action) => void;
@@ -133,6 +136,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSav
   busy: boolean;
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
+  fee?: { quote: FeeQuote | null; gas: string } | null;
 }) {
   const v = turn.view;
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
@@ -166,7 +170,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSav
       // The pipeline stops here for an explain request, but nothing looks the transaction up or explains it yet.
       return <Note tone="neutral">I understood that you want an explanation, but explaining transactions and signatures is not built yet. Nothing was looked up or signed.</Note>;
     case 'AWAITING_CONFIRM':
-      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} /> : null;
+      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} fee={fee ?? null} /> : null;
     case 'SENT_TO_WALLET':
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
@@ -341,6 +345,27 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   );
 }
 
+/** The fee is not part of what is approved (the digest binds recipient, amount and calldata), so it can change with the gas speed. */
+function NetworkFee({ fee }: { fee: { quote: FeeQuote | null; gas: string } | null }) {
+  const eth = (wei: string) => {
+    const n = Number(formatEther(BigInt(wei)));
+    return n > 0 && n < 0.000001 ? '<0.000001' : n.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  };
+  const q = fee?.quote;
+  return (
+    <p className="flex gap-2 text-ink-2" aria-live="polite">
+      <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
+      {!fee ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+        <span>
+          Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
+          {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}
+          <span className="text-ink-3"> ({BigInt(q.gas_units).toLocaleString()} gas). Not part of what you approve.</span>
+        </span>
+      )}
+    </p>
+  );
+}
+
 const FIELD_LABEL: Record<string, string> = { chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset' };
 
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
@@ -357,13 +382,14 @@ function source(f: RenderField): string {
  * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
  * these fields, so the screen never reformats a value it did not receive.
  */
-function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
+function Confirm({ turn, pending, verdict, metamask, canSign, onAct, fee }: {
   turn: Turn;
   pending: NonNullable<View['pending']>;
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
   onAct: (turn: Turn, action: Action) => void;
+  fee: { quote: FeeQuote | null; gas: string } | null;
 }) {
   const rm = pending.render_model;
   const taint = rm.confirmation === 'TAINT_EXPLICIT';
@@ -392,6 +418,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
         {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
         {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
         <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
+        <NetworkFee fee={fee} />
       </div>
 
       <div className="border-t border-line bg-raised/60 px-5 py-4">
