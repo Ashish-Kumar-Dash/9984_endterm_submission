@@ -14,6 +14,15 @@ describe('toSaved', () => {
     expect(blocked!.segments).toEqual([]);
     expect(unchecked!.segments).toEqual([]);
   });
+  it('never keeps a message whose hash question is open: the value may be a private key', () => {
+    const [open] = toSaved([turn({ view: { state: 'CLARIFYING', blocked: null, hash_question: true } as Turn['view'] })]);
+    expect(open!.segments).toEqual([]);
+  });
+  it('restores an unfinished approval as interrupted, with nothing to sign', () => {
+    const [t] = toSaved([turn({ view: { state: 'AWAITING_CONFIRM', blocked: null, pending: { digest: '0x1' } } as unknown as Turn['view'] })]);
+    expect(t!.error).toMatch(/Interrupted/);
+    expect((t!.view as unknown as { pending: unknown }).pending).toBeNull();
+  });
   it('keeps a running request as interrupted', () => {
     const [t] = toSaved([turn({ view: view(null), running: true })]);
     expect(t!.running).toBe(false);
