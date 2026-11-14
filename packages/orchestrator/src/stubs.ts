@@ -6,11 +6,13 @@ import { IntentIR, SanitizedIntake, SimulatedBundle, type Handle, type UnsignedP
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
+import { withAttachmentHandles } from './documents.ts';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 export interface StubWorld {
   chain_id: number;
-  addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string }>;
+  /** `provenance` defaults to ADDRESS_BOOK; a contact saved from pasted text is ADDRESS_BOOK_FROM_EXTERNAL. */
+  addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string; provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }>;
   pastCounterparties: readonly string[];
   /** For K6: reads the mined transaction. */
   getTransaction?: (hash: Hex) => Promise<{ to?: string | null; value: string; input: string } | null>;
@@ -26,14 +28,24 @@ function hasSeedPhrase(text: string): boolean {
   return false;
 }
 
+/** The stub [1a] quarantines nothing; attachments still get their `$doc_n` handles, numbered per request. */
 function sanitizer(world: StubWorld) {
+  const intakeOf = intakeFor(world);
+  return (input: SanitizeInput) => {
+    let docs = 0;
+    return { intake: withAttachmentHandles(intakeOf(input), input.attachments ?? [], () => `$doc_${++docs}`), quarantine: [] };
+  };
+}
+
+function intakeFor(world: StubWorld) {
   return ({ request_id, turn, text, pasted_spans = [] }: SanitizeInput) => {
     const working = text.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '');
     const flags: SanitizedIntake['flags'] = working === text ? [] : ['ZERO_WIDTH_REMOVED'];
     if (hasSeedPhrase(working)) return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: '', handles: [], blocked: { kind: 'BIP39', count: 1 }, pending_questions: [], flags });
 
     const handles: Handle[] = [];
-    const inSpan = (at: number) => pasted_spans.some(([a, b]) => at >= a && at < b);
+    // Any overlap with a pasted range marks the whole address pasted (an edited paste is still a paste).
+    const inSpan = (at: number) => pasted_spans.some(([a, b]) => at < b && a < at + 42);
     let out = working.replace(/0x[0-9a-fA-F]{40}/g, (value, at: number) => {
       const id = `$addr_${handles.length + 1}` as Handle['id'];
       // I1: `value` is the EIP-55 checksummed form computed by code; `eip55` records how the user typed it.
@@ -49,9 +61,10 @@ function sanitizer(world: StubWorld) {
     });
     let contacts = 0;
     for (const label of new Set(world.addressBook.map((c) => c.label))) {
-      out = out.replace(new RegExp(`\\b${label}\\b`, 'i'), () => {
+      out = out.replace(new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), () => {
         const id = `$contact_${++contacts}` as Handle['id'];
-        handles.push({ id, kind: 'CONTACT', contact_id: world.addressBook.find((c) => c.label === label)!.contact_id, display_label: label, label: 'ADDRESS_BOOK' } as Handle);
+        const contact = world.addressBook.find((c) => c.label === label)!;
+        handles.push({ id, kind: 'CONTACT', contact_id: contact.contact_id, display_label: label, label: contact.provenance ?? 'ADDRESS_BOOK' } as Handle);
         return id;
       });
     }

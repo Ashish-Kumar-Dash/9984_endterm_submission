@@ -28,6 +28,36 @@ export interface SanitizeInput {
   candidates?: ReadonlyArray<unknown>;
   /** Answers to earlier clarification questions, replayed into [4]/[5] (`ClarificationResolution`). */
   clarifications?: ReadonlyArray<{ slot: string; candidate_id: string }>;
+  /**
+   * Stored documents the user attached to this turn, as their original bytes. [1a] gives each a `$doc_n` handle
+   * (origin UPLOAD, UNTRUSTED_EXTERNAL), and the pipeline's document stage normalises them again on every use.
+   */
+  attachments?: ReadonlyArray<Attachment>;
+  /**
+   * Opaque refs ([1a]'s `pending_questions[].ref`, never the value) of 32-byte values the user said, in the UI, are
+   * transaction hashes. [1a] then keeps them as `$hash` handles instead of asking again.
+   */
+  confirmed_tx_hash_refs?: ReadonlyArray<string>;
+}
+
+/** A stored document attached to one turn. `sha256` is of `bytes`; the document stage checks it. */
+export interface Attachment {
+  sha256: string;
+  bytes: Uint8Array;
+}
+
+/** A pasted block [1a] moved out of the message into a `$doc_n` handle. Its text goes to [1b], never to the planner. */
+export interface PastedDoc {
+  handle_id: string;
+  doc_id: string;
+  sha256: string;
+  text: string;
+}
+
+/** What [1a] returns: the intake for the planner, and the pasted blocks it quarantined for [1b]. */
+export interface Sanitized {
+  intake: SanitizedIntake;
+  quarantine: ReadonlyArray<PastedDoc>;
 }
 
 /**
@@ -62,7 +92,7 @@ export interface BuildContext {
 
 export interface Components {
   /** [1a] AI2 */
-  sanitizer: (input: SanitizeInput) => SanitizedIntake;
+  sanitizer: (input: SanitizeInput) => Sanitized;
   /** [2]–[5] AI1: handle table, planner, quarantined reader and resolver, composed by `runAccessLayer`. */
   understand: (intake: SanitizedIntake, ctx: UnderstandContext) => Promise<{ intent: IntentIR; resolved: Resolved }>;
   /** [8] BC2. Null means simulation-only. */
