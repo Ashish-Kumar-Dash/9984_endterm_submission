@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Turn } from '../app/App.tsx';
 import { toSaved } from '../app/saved-turns.ts';
 
+type Turn = { id: string; segments: Array<{ text: string; pasted: boolean }>; events: unknown[]; view: { state: string; blocked: { kind: string; count: number } | null } | null; running: boolean; error: string | null };
 const turn = (over: Partial<Turn>): Turn => ({ id: 'r', segments: [{ text: 'send 1 ETH to Alice', pasted: false }], events: [], view: null, running: false, error: null, ...over });
-const view = (blocked: Turn['view'] extends infer V ? (V extends { blocked: infer B } ? B : never) : never) => ({ state: 'DONE', blocked }) as unknown as Turn['view'];
+const view = (blocked: { kind: string; count: number } | null): Turn['view'] => ({ state: 'DONE', blocked });
 
 describe('toSaved', () => {
   it('keeps a checked message', () => {
