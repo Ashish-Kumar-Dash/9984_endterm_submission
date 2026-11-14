@@ -52,6 +52,8 @@ export interface View {
   post_verified: boolean | null;
   /** The sanitiser asked whether a 32-byte value is a transaction hash: answer with answerHash, not a new message. */
   hash_question: boolean;
+  /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
+  fx_question: string | null;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
@@ -118,6 +120,8 @@ export function api(token: string) {
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
+    /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
+    answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
   };
 }

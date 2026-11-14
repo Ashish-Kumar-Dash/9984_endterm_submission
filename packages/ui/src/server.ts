@@ -29,7 +29,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, Vault, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { createDocumentStage } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import { Sanitizer } from '@acl/sanitizer';
@@ -291,6 +291,7 @@ function orchestratorFor(from: string): Orchestrator {
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
+    fxClient: client,
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
     ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
@@ -301,7 +302,14 @@ function orchestratorFor(from: string): Orchestrator {
     candidateOptions: { userAddresses: [from], addressBook: BOOK, registry: Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })), chainId: network.chainId },
     secrets: { knownAddresses: [from] },
   });
-  return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc, documents });
+  return new Orchestrator({
+    registry: createRegistry(config, stubs, real),
+    log,
+    settings,
+    rpc,
+    documents,
+    verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
+  });
 }
 
 /**
@@ -342,6 +350,8 @@ interface Job {
    * dropped on the answer or on the next request, whichever comes first (the value may be a key).
    */
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
+  /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
+  fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
 }
 type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
@@ -381,6 +391,8 @@ function view(job: Job) {
     post_verified: s?.post_verified ?? null,
     /** The question is [1a]'s "is this a transaction hash?", answered with /api/answer-hash, not with a new message. */
     hash_question: job.hashQuestion !== undefined,
+    /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
+    fx_question: job.fxQuestion?.question ?? null,
   };
 }
 
@@ -388,9 +400,19 @@ function view(job: Job) {
  * Starts one request in the background. `confirmed` carries the refs of 32-byte values the user just said are
  * transaction hashes; anything else is asked about again.
  */
-function startRequest(o: Orchestrator, segments: Segment[], documents: string[], attachments: Attachment[], confirmed: string[] = []): string {
-  // A new request overtakes any open "is this a transaction hash?" question: forget the message it was holding.
-  for (const j of jobs.values()) delete j.hashQuestion;
+function startRequest(
+  o: Orchestrator,
+  segments: Segment[],
+  documents: string[],
+  attachments: Attachment[],
+  confirmed: string[] = [],
+  confirmFxConversion = false,
+): string {
+  // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
+  for (const j of jobs.values()) {
+    delete j.hashQuestion;
+    delete j.fxQuestion;
+  }
   const request_id = randomUUID();
   const job: Job = { running: false };
   jobs.set(request_id, job);
@@ -401,9 +423,17 @@ function startRequest(o: Orchestrator, segments: Segment[], documents: string[],
     const s = await o.submit({
       request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
+      ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
     });
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
+    if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
+      job.fxQuestion = {
+        question: s.resolved.clarification_question ?? 'Confirm FX conversion?',
+        segments,
+        documents,
+      };
+    }
     return s;
   });
   return request_id;
@@ -432,6 +462,7 @@ const Submit = z.strictObject({
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
+const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -554,6 +585,23 @@ async function handler(path: string, body: string): Promise<Reply> {
     const refused = userSettings.beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs) } };
+  }
+
+  if (path === '/api/answer-fx') {
+    const input = parse(AnswerFx, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const q = job.fxQuestion;
+    const o = orchestrator;
+    if (busy || !o || !q || job.submission?.flow.state !== 'CLARIFYING') return conflict;
+    delete job.fxQuestion;
+    if (!input.confirm) return { status: 200, body: { request_id: null } };
+    const attachments = attachmentsFor(vault.documents, q.documents);
+    if (!attachments) return notFound;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true) } };
   }
 
   if (path === '/api/poll') {

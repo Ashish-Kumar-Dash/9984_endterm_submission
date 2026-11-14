@@ -11,13 +11,14 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onSuggest, onConnect, onLocal }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
   onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
+  onAnswerFx: (turn: Turn, confirm: boolean) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
@@ -94,7 +95,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} busy={turns.some((x) => x.running)} />
             </motion.div>
           </li>
         ))}
@@ -122,11 +123,12 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, busy }: {
+function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
+  onAnswerFx: (turn: Turn, confirm: boolean) => void;
   busy: boolean;
 }) {
   const v = turn.view;
@@ -140,6 +142,9 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
       if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
       if (v.hash_question) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
+      if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
+      if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
+      if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
       // falls through to the planner's own question
       return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
     case 'DENIED': {
@@ -185,6 +190,18 @@ function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (ye
       <div className="mt-3 flex flex-wrap gap-2">
         <button disabled={disabled} onClick={() => onAnswer(true)} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Yes, a transaction hash</button>
         <button disabled={disabled} onClick={() => onAnswer(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">No</button>
+      </div>
+    </div>
+  );
+}
+
+function FxQuestion({ question, disabled, onAnswer }: { question: string; disabled: boolean; onAnswer: (confirm: boolean) => void }) {
+  return (
+    <div className="rounded-xl border-l-2 border-warn/40 bg-panel px-4 py-3 text-[15px]">
+      <p>{question}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button disabled={disabled} onClick={() => onAnswer(true)} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Confirm conversion</button>
+        <button disabled={disabled} onClick={() => onAnswer(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">Cancel</button>
       </div>
     </div>
   );
