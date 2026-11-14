@@ -45,6 +45,7 @@ import { SettingsApi } from './settings-api.ts';
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
+import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -52,6 +53,8 @@ loadRepoEnv();
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
+/** Started by scripts/app.ts, which restarts this server on the other network when it exits with a SWITCH_EXIT code. */
+const SUPERVISED = process.env.ACL_SUPERVISED === '1';
 const MAX_TEXT = 4000;
 /**
  * How long the server waits for the user to answer in MetaMask. MetaMask has no way to withdraw an open prompt, so the
@@ -447,6 +450,8 @@ const bad: Reply = { status: 400, body: { error: 'bad_request' } };
 const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
+const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
+
 function parse<T>(schema: z.ZodType<T>, body: string): T | null {
   try {
     const r = schema.safeParse(JSON.parse(body));
@@ -496,8 +501,22 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet,
         from: account,
         components: config,
+        can_switch: SUPERVISED,
       },
     };
+  }
+
+  if (path === '/api/network/switch') {
+    const input = parse(NetworkSwitch, body);
+    if (!input) return bad;
+    if (!SUPERVISED) return { status: 409, body: { error: 'not_supervised' } };
+    if (busy) return conflict;
+    if ((input.network === 'anvil') === (network.chainId === 31337)) return { status: 200, body: { ok: true } };
+    // Reply first, then free the ports and exit; the supervisor starts this server again on the other network.
+    // Marked busy so no request or settings save starts in the gap.
+    busy = true;
+    setTimeout(() => void cleanup().finally(() => process.exit(SWITCH_EXIT[input.network])), 100);
+    return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/rpc/status') {
@@ -637,7 +656,9 @@ if (network.chainId === 31337 && account) {
 }
 console.log(`[ui-server] vault: ${VAULT}`);
 
-const token = newLaunchToken();
+// Under the supervisor the token survives a network switch, so the open page keeps working.
+const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
+const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] settings: ${userSettings.describe()}`);

@@ -1,0 +1,105 @@
+/**
+ * Runs the API server so the UI can switch between Anvil and Sepolia:
+ *
+ *   corepack pnpm --filter @acl/ui app [anvil|sepolia] [--stub] [--profile <id>]
+ *
+ * The network is fixed when server.ts starts, so a switch from the UI makes the server exit with a code naming the next
+ * network (src/network-switch.ts) and this script starts it again on that network with the same launch token, so the
+ * open page keeps working. It also owns Anvil: started for Anvil, stopped for Sepolia, because both need 127.0.0.1:8545
+ * (Anvil, or the checking gateway [13] MetaMask uses). Run the UI as usual with `corepack pnpm app:ui`.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { resolve } from 'node:path';
+import { loadRepoEnv } from '../src/env.ts';
+import { networkForExit, type Network } from '../src/network-switch.ts';
+import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
+
+loadRepoEnv();
+
+const RPC = 'http://127.0.0.1:8545';
+const argv = process.argv.slice(2);
+let network: Network = argv.includes('anvil') ? 'anvil' : 'sepolia';
+const passThrough = argv.filter((a) => a !== 'anvil' && a !== 'sepolia');
+const token = randomBytes(32).toString('hex');
+const here = import.meta.dirname;
+
+let anvil: ChildProcess | null = null;
+let server: ChildProcess | null = null;
+let stopping = false;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function chainAt8545(): Promise<number | null> {
+  try {
+    const res = await fetch(RPC, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+      signal: AbortSignal.timeout(1_000),
+    });
+    return Number(((await res.json()) as { result?: string }).result ?? NaN) || null;
+  } catch {
+    return null;
+  }
+}
+
+function run(script: string, args: string[] = []): Promise<number | null> {
+  return new Promise((done) => spawn(process.execPath, [resolve(here, script), ...args], { stdio: 'inherit' }).on('exit', done));
+}
+
+async function startAnvil(): Promise<void> {
+  if ((await chainAt8545()) === 31337) {
+    console.log('[app] Anvil already running on 8545 (not started here, so switching to Sepolia cannot stop it)');
+    return;
+  }
+  anvil = spawn(anvilBinary(), ANVIL_ARGS, { stdio: 'ignore' });
+  anvil.on('exit', () => { anvil = null; });
+  for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);
+  if ((await chainAt8545()) !== 31337) throw new Error('Anvil did not start on 8545');
+  if ((await run('anvil-setup.ts')) !== 0) throw new Error('anvil-setup failed');
+}
+
+async function stopAnvil(): Promise<void> {
+  if (!anvil) return;
+  const exited = new Promise((r) => anvil!.once('exit', r));
+  anvil.kill();
+  await exited;
+}
+
+async function prepare(): Promise<void> {
+  if (network === 'anvil') await startAnvil();
+  else await stopAnvil();
+}
+
+function startServer(fallback: Network | null): void {
+  // Same flags as the package scripts: only Anvil's test signer needs the test-build condition.
+  const flags = network === 'anvil' ? ['--conditions=acl-test-build'] : [];
+  server = spawn(process.execPath, [...flags, resolve(here, '..', 'src', 'server.ts'), network, ...passThrough], {
+    stdio: 'inherit',
+    env: { ...process.env, ACL_SUPERVISED: '1', ACL_LAUNCH_TOKEN: token },
+  });
+  server.on('exit', (code) => {
+    server = null;
+    const next = networkForExit(code);
+    if (stopping || (!next && !fallback)) return void stopAnvil().then(() => process.exit(code ?? 0));
+    // A switch, or a failed start right after one (Sepolia RPC down, say): go back to the network that worked.
+    const from = network;
+    network = next ?? fallback!;
+    console.log(next ? `[app] switching ${from} -> ${network}` : `[app] ${from} failed to start; back to ${network}`);
+    prepare()
+      .then(() => startServer(next ? from : null))
+      .catch((e: Error) => { console.error(`[app] ${e.message}`); return stopAnvil().then(() => process.exit(1)); });
+  });
+}
+
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    stopping = true;
+    if (server) server.kill(sig);
+    else void stopAnvil().then(() => process.exit(0));
+  });
+}
+
+await prepare();
+startServer(null);
