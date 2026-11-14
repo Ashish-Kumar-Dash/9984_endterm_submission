@@ -128,13 +128,28 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
     reset();
   };
 
-  const check = async (e: FormEvent) => {
+  const commit = async (p: SavePreview) => {
+    if (!state.ops) return;
+    const c = await state.ops.save(p.label, p.address, pasted);
+    setSaved(c.label);
+    setLabel('');
+    setAddress('');
+    setPasted(false);
+    setPreview(null);
+  };
+
+  // One step: the server checks the contact and it saves at once. It stops for the user only on a warning that can mean
+  // address poisoning (a look-alike, or an address already saved under another name). "Pasted" is only a note: the
+  // contact keeps that mark and payments to it ask for a re-check.
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!state.ops || working) return;
     setWorking(true);
     reset();
     try {
-      setPreview(await state.ops.preview(label, address, pasted));
+      const p = await state.ops.preview(label, address, pasted);
+      if (p.warnings.some((w) => w.code !== 'FROM_EXTERNAL')) setPreview(p);
+      else await commit(p);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -143,15 +158,10 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
   };
 
   const save = async () => {
-    if (!state.ops || !preview || working) return;
+    if (!preview || working) return;
     setWorking(true);
     try {
-      const c = await state.ops.save(preview.label, preview.address, pasted);
-      setSaved(c.label);
-      setLabel('');
-      setAddress('');
-      setPasted(false);
-      setPreview(null);
+      await commit(preview);
     } catch (err) {
       setError(errorText(err));
       setPreview(null);
@@ -162,7 +172,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
 
   return (
     <section aria-label="Add a contact" className="@container rounded-2xl border border-line bg-panel">
-      <form onSubmit={check} className="flex flex-col gap-3 p-4 sm:p-5">
+      <form onSubmit={submit} className="flex flex-col gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold"><UserPlus size={18} aria-hidden /> Add a contact</h2>
         <div className="grid gap-3 @md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
           <label className="flex flex-col gap-1 text-sm">
@@ -197,7 +207,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
         </div>
         {!preview && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={busy || working || !label.trim() || !address.trim()} className={button.primary}>Check</button>
+            <button type="submit" disabled={busy || working || !label.trim() || !address.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
             {busy && <p className="text-xs text-ink-3">A request is running. You can save once it finishes.</p>}
           </div>
         )}
@@ -207,7 +217,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
 
       {preview && (
         <div className="flex flex-col gap-3 border-t border-line bg-raised/60 p-4 sm:p-5">
-          <p className="text-sm text-ink-2">Check the address against where you got it, group by group, before saving.</p>
+          <p className="text-sm text-ink-2">Not saved yet. Check the address against where you got it, group by group.</p>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[15px] font-semibold">{preview.label}</span>
             <ProvenanceBadge provenance={preview.provenance} />
@@ -215,7 +225,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
           <Grouped groups={preview.groups} />
           <Warnings warnings={preview.warnings} />
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void save()} disabled={busy || working} className={button.primary}>Save contact</button>
+            <button type="button" onClick={() => void save()} disabled={busy || working} className={button.primary}>Save anyway</button>
             <button type="button" onClick={() => setPreview(null)} disabled={working} className={button.quiet}>Edit</button>
           </div>
         </div>
