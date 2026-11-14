@@ -24,7 +24,13 @@ export interface Turn {
   error: string | null;
   /** A chat command's result, made in the page. Never sent to /api/submit, so it has no events and no trace. */
   local?: LocalMessage;
+  /** How the user answered this turn's "is this a transaction hash?" question. */
+  hashAnswer?: 'yes' | 'no';
 }
+
+/** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
+const YES = /^\s*(?:y|yes|yeah|yep|yup|correct|it is|it's a (?:tx|transaction) hash)\s*[.!]*\s*$/i;
+const NO = /^\s*(?:n|no|nope|it is not|it's not|no it'?s not)\s*[.!]*\s*$/i;
 
 const POLL_MS = 200;
 /** Consecutive failed polls before the page gives up on a request; a single blip must not stop a pending MetaMask step. */
@@ -122,6 +128,29 @@ export function App() {
   const updateLocal = useCallback((id: string, local: LocalMessage) => patch(id, (t) => ({ ...t, local })), [patch]);
   const commands = useCommands(contacts, appendLocal, updateLocal);
 
+  /**
+   * Answers the sanitiser's "is this a transaction hash?" (Chat.tsx shows the buttons). Code decides this, never the
+   * model: yes runs the same message again with that value marked as a hash; no treats it as a private key and stops.
+   */
+  const answerHash = useCallback(async (turn: Turn, yes: boolean) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.answerHash(turn.id, yes);
+      // "No" means it was a private key: drop it from the page too, as a blocked secret is.
+      patch(turn.id, (t) => ({ ...t, hashAnswer: yes ? 'yes' : 'no', segments: yes ? t.segments : [] }));
+      setNotice(null);
+      if (request_id) {
+        setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Yes, it is a transaction hash.', pasted: false }], events: [], view: null, running: true, error: null }]);
+        setSelected(request_id);
+        void follow(request_id, 0);
+      }
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That question is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
     // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
@@ -130,6 +159,13 @@ export function App() {
       setNotice(null);
       await commands.handle(segments);
       return true;
+    }
+    // A typed "yes" or "no" right after the transaction-hash question answers it, like the buttons do.
+    const open = turns.filter((t) => !t.local).at(-1);
+    if (open?.view?.hash_question && !open.hashAnswer && !open.running && segments.every((s) => !s.pasted)) {
+      const typed = segments.map((s) => s.text).join('');
+      if (YES.test(typed)) return answerHash(open, true);
+      if (NO.test(typed)) return answerHash(open, false);
     }
     try {
       const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
@@ -149,7 +185,7 @@ export function App() {
       setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
-  }, [client, follow, commands, docs]);
+  }, [client, follow, commands, docs, turns, answerHash]);
 
   const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
     if (!client) return;
@@ -263,7 +299,7 @@ export function App() {
       </header>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer
