@@ -20,14 +20,14 @@
 import { compileAssertionSpec } from '@acl/assertions';
 import { compileAndBuildAction, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
-import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
-import { runAccessLayer, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
+import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
+import { QuarantinedExplainer, buildDeterministicNarrative, resubstituteUntrustedPlaceholders, runAccessLayer, sanitizeBundleWithPlaceholders, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment, type SimulatedBundle as WalSimulatedBundle } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
-import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
+import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
 export const NATIVE_TOKEN: Address = '0x0000000000000000000000000000000000000000';
@@ -98,6 +98,8 @@ export interface RealOptions {
   plannerClient?: HardenedLLMClient;
   /** The model behind the quarantined reader [4]. Defaults to the planner's client; absent means rules only. */
   readerClient?: HardenedLLMClient;
+  /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
+  explainerClient?: HardenedLLMClient;
 }
 
 /**
@@ -208,7 +210,125 @@ export function createReal(opts: RealOptions): Components {
     return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls)).k6Pass;
   };
 
-  return { sanitizer, understand, assertions, builder, verifier, postVerify };
+  const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
+
+  const explain: Components['explain'] = async (input: ExplainInput): Promise<ExplanationOutput | null> => {
+    const knownContracts = opts.knownContracts.map((c) => getAddress(c));
+    const subject = (input.resolved.slots as { subject?: { kind?: string; value?: string } | null }).subject;
+    const action = input.resolved.action;
+
+    let payload: UnsignedPayload | null = null;
+    let untrustedKeys = new Set<string>();
+
+    if (action === 'EXPLAIN_TX' && subject?.kind === 'TX_HASH' && subject.value) {
+      const tx = await input.lookupTransaction(subject.value as Hex).catch(() => null);
+      if (!tx) {
+        return {
+          status: 'NOT_FOUND',
+          note: 'Transaction was not found on the configured RPC (or no RPC is configured).',
+        };
+      }
+      const target = tx.to ? getAddress(tx.to) : NATIVE_TOKEN;
+      const from = tx.from ? getAddress(tx.from) : NATIVE_TOKEN;
+      payload = UnsignedPayload.parse({
+        kind: 'TX',
+        chain_id: tx.chainId > 0 ? tx.chainId : input.chain_id,
+        from,
+        calls: [{ to: target, value: tx.value.toString(), data: tx.input }],
+      });
+    } else if (action === 'EXPLAIN_SIGNATURE' || subject?.kind === 'DOC') {
+      const td = extractTypedDataFromDocs(input.docs as NormalisedDoc[]);
+      if (!td) {
+        return {
+          status: 'UNSUPPORTED',
+          note: 'No EIP-712 typed-data signature payload was found in the pasted or attached text.',
+        };
+      }
+      const chainId = typeof td.domain.chainId === 'number' && td.domain.chainId > 0
+        ? td.domain.chainId
+        : typeof td.domain.chainId === 'string' && /^\d+$/.test(td.domain.chainId)
+          ? Number(td.domain.chainId)
+          : input.chain_id;
+      const from = opts.resolverEnv.userAddress ? getAddress(opts.resolverEnv.userAddress) : NATIVE_TOKEN;
+      payload = UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: chainId, from, typed_data: td });
+      untrustedKeys = new Set(['action', 'domain_name']);
+    } else {
+      return {
+        status: 'UNSUPPORTED',
+        note: 'Provide a transaction hash (EXPLAIN_TX) or paste/attach an EIP-712 typed-data payload (EXPLAIN_SIGNATURE).',
+      };
+    }
+
+    const decoded = decodeActionFields(payload);
+    const riskFlags = computeRiskFlags(payload, { configuredChainId: input.chain_id, knownContracts });
+    const actionField = decoded.find((f) => f.key === 'action');
+    const decodedFields: WalSimulatedBundle['decoded_fields'] = decoded.map((f) => ({
+      name: f.key,
+      value: f.display,
+      untrusted: untrustedKeys.has(f.key) && !/^0x[0-9a-fA-F]+$/.test(f.display) && !/^\d+$/.test(f.display),
+    }));
+    if (payload.kind === 'TYPED_DATA' && typeof payload.typed_data.domain.name === 'string' && payload.typed_data.domain.name.trim()) {
+      decodedFields.push({ name: 'domain_name', value: payload.typed_data.domain.name, untrusted: true });
+    }
+
+    const target = payload.kind === 'TYPED_DATA'
+      ? (typeof payload.typed_data.domain.verifyingContract === 'string' ? getAddress(payload.typed_data.domain.verifyingContract) : NATIVE_TOKEN)
+      : payload.calls[0]!.to;
+    const valueWei = payload.kind === 'TYPED_DATA' ? '0' : payload.calls[0]!.value;
+
+    const bundle: WalSimulatedBundle = {
+      version: 'I5.v2',
+      bundle_id: input.request_id,
+      target,
+      chain_id: payload.chain_id,
+      value_wei: valueWei,
+      ...(payload.kind === 'TX' ? { unsigned_payload: { to: payload.calls[0]!.to, value: payload.calls[0]!.value, data: payload.calls[0]!.data, chain_id: payload.chain_id } } : {}),
+      decoded_action: payload.kind === 'TYPED_DATA' ? 'typed_data_signature' : (actionField?.canonical ?? action.toLowerCase()),
+      decoded_fields: decodedFields,
+      risk_flags: riskFlags,
+      cast_decode_match: true,
+      atomic_capability: 'unsupported',
+      simulation_mode: 'local',
+    };
+
+    const res = await explainer.explainBundle(bundle);
+    const { sanitizedBundle, placeholderMap } = sanitizeBundleWithPlaceholders(bundle);
+    const fallbackNarrative = resubstituteUntrustedPlaceholders(buildDeterministicNarrative(sanitizedBundle), placeholderMap);
+    return {
+      status: 'EXPLAINED',
+      facts_panel: res.facts_panel,
+      rendered_narrative: res.rendered_narrative,
+      fallback_narrative: fallbackNarrative,
+      llm_prose_accepted: res.llm_prose_accepted,
+      summary_dropped: res.summary_dropped ?? false,
+      rejection_reasons: res.rejection_reasons,
+      risk_flags: riskFlags,
+    };
+  };
+
+  return { sanitizer, understand, assertions, builder, verifier, postVerify, explain };
+}
+
+/** Extracts the first valid EIP-712 TypedData JSON object from visible blocks of normalised documents. */
+function extractTypedDataFromDocs(docs: ReadonlyArray<NormalisedDoc>): TypedData | null {
+  for (const doc of docs) {
+    if (!doc?.blocks) continue;
+    const text = doc.blocks.filter((b) => b.visible).map((b) => b.text).join('\n');
+    const start = text.indexOf('{');
+    const end = text.lastIndexOf('}');
+    if (start === -1 || end <= start) continue;
+    try {
+      const raw = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+      const candidate = raw && typeof raw === 'object'
+        ? { domain: raw.domain, types: raw.types, primaryType: raw.primaryType, message: raw.message }
+        : raw;
+      const parsed = TypedData.safeParse(candidate);
+      if (parsed.success) return parsed.data;
+    } catch {
+      // ignore non-JSON documents
+    }
+  }
+  return null;
 }
 
 /** Settings and build context derived from a network config, so the demo and the harness agree on both. */
