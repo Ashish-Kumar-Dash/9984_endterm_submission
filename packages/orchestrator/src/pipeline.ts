@@ -234,7 +234,11 @@ export class Orchestrator {
     const buildCtx = this.buildContext();
     const spec = c.assertions(resolved, buildCtx);
     const payload = c.builder(resolved, buildCtx);
-    if (!payload) throw new Error('builder cannot build this action yet');
+    // Policy can confirm an action [7] has no builder for yet (GRANT_PERMISSION, EXPLAIN_*). That is a refusal, not a crash.
+    if (!payload) {
+      flow.deny('BUILDER_UNSUPPORTED');
+      return { ...out, state: flow.state };
+    }
     this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     flow.prepared(payload, spec);
 

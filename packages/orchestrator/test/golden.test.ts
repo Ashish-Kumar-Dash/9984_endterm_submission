@@ -231,6 +231,14 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.pending).toBeUndefined();
   });
 
+  it('an action the builder cannot build is denied, not thrown', async () => {
+    // e.g. the model reads "let the router spend 20 USDC" as GRANT_PERMISSION, which policy confirms but [7] cannot build.
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, { builder: () => null });
+    const s = await go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(s.state).toBe('DENIED');
+    expect(s.pending).toBeUndefined();
+  });
+
   it('stores a keyed hash of the user text, never the text', async () => {
     const { orchestrator, log, events } = setup();
     await go(orchestrator, 'Send 0.05 ETH to Alice');
