@@ -121,7 +121,7 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
-  outcomeAssertionsAddress: DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS,
+  outcomeAssertionsAddress: '0x6d91041Fc0418b997F16938Dd899432C7f3321Fc', // Verified CREATE2 address from sepolia-layer deployment manifest
   registryTokens: {
     USDC: {
       address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', // Official Sepolia USDC (Circle)
@@ -140,8 +140,16 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
       label: 'Canonical Permit2',
     },
     MetaMaskDelegationManager: {
-      address: '0xDb6f1920A889355780Af7570498428a801B65896', // Official Sepolia MetaMask DelegationManager
+      address: '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3', // MetaMask DelegationManager v1.3 (has code on Sepolia; 0xDb6f…5896 has none)
       label: 'MetaMask Delegation Framework (Sepolia)',
+    },
+    AllowedTargetsEnforcer: {
+      address: '0x7F20f61b1f09b08D970938F6fa563634d65c4EeB',
+      label: 'MetaMask AllowedTargetsEnforcer',
+    },
+    AllowedMethodsEnforcer: {
+      address: '0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5',
+      label: 'MetaMask AllowedMethodsEnforcer',
     },
     UniswapRouter: {
       address: '0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E', // Official Sepolia SwapRouter02

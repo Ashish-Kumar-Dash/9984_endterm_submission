@@ -64,6 +64,13 @@ export interface LLMRuntimeConfig {
   seed?: number;
   timeoutMs?: number;
   /**
+   * false turns off a thinking model's hidden reasoning before it answers (Qwen3, Qwen3.5). The output schema already
+   * holds the answer, and on a CPU the reasoning is most of the latency (about 10x on Qwen3-1.7B). Sent as
+   * `reasoning_effort: "none"` to Ollama and remote providers, and as `chat_template_kwargs.enable_thinking` to
+   * llama-server. Unset sends nothing, so the model's own default applies.
+   */
+  thinking?: boolean;
+  /**
    * 'strict' applies the alias pass and the preview to every request. Always strict when the provider leaves the
    * device; set it explicitly for a closed-weight model running locally.
    */
@@ -86,6 +93,12 @@ export interface LLMCompletionRequest<T> {
   channel?: 'AI1_PLANNER' | 'AI2_READER' | 'AI1_EXPLAINER' | string;
   /** Extra strings the strict pass must hide, such as contact labels. Ignored when privacy is standard. */
   sensitiveTerms?: readonly string[];
+  /**
+   * The output grammar (a JSON Schema) when it is stricter than what `schema` exports, e.g. the planner's
+   * IntentIRGrammar (D-020): slot rules that live in superRefine never reach a schema generated from `schema`.
+   * The output is still parsed with `schema`.
+   */
+  grammar?: Record<string, unknown>;
 }
 
 export interface LLMCompletionResponse<T> {
@@ -127,6 +140,7 @@ export class HardenedLLMClient {
     temperature: number;
     seed: number;
     timeoutMs: number;
+    thinking?: boolean;
   };
   private readonly provider: ResolvedProvider;
   private readonly strict: boolean;
@@ -162,6 +176,7 @@ export class HardenedLLMClient {
       temperature: config.temperature ?? config.profile?.temperature ?? 0,
       seed: config.seed ?? config.profile?.seed ?? 42,
       timeoutMs: config.timeoutMs ?? 30000,
+      ...(config.thinking !== undefined ? { thinking: config.thinking } : {}),
     };
   }
 
@@ -200,7 +215,7 @@ export class HardenedLLMClient {
     const temp = request.temperature ?? this.config.temperature;
     const seed = request.seed ?? this.config.seed;
     const schemaName = request.schemaName ?? 'output_schema';
-    const jsonSchema = zodToJsonSchema(request.schema);
+    const jsonSchema = request.grammar ?? zodToJsonSchema(request.schema);
     const { messages, aliases } = this.strict
       ? aliasForRemote(request.messages, request.sensitiveTerms ?? [])
       : { messages: request.messages, aliases: [] as AliasEntry[] };
@@ -211,8 +226,16 @@ export class HardenedLLMClient {
       seed,
       stream: false,
       response_format: { type: 'json_schema', json_schema: { name: schemaName, strict: true, schema: jsonSchema } },
+      ...this.thinkingFields(),
     });
     return { body, messages, aliases, temp, seed, schemaName, jsonSchema };
+  }
+
+  private thinkingFields(): Record<string, unknown> {
+    const t = this.config.thinking;
+    if (t === undefined) return {};
+    if (this.provider.kind === 'llamacpp') return { chat_template_kwargs: { enable_thinking: t } };
+    return t ? {} : { reasoning_effort: 'none' };
   }
 
   private toPreview(b: BuiltRequest, channel?: string): EgressPreview {
@@ -255,6 +278,7 @@ export class HardenedLLMClient {
           seed: built.seed,
           schemaName: built.schemaName,
           jsonSchema: built.jsonSchema,
+          ...(this.config.thinking !== undefined ? { thinking: this.config.thinking } : {}),
         }),
       )
       .digest('hex');
@@ -348,4 +372,59 @@ export class HardenedLLMClient {
       profileId: this.profileId,
     };
   }
+}
+
+/**
+ * The model client a running app uses, from the environment (the same variables as `providerFromEnv`):
+ *
+ *   ACL_LLM_PROVIDER=llamacpp|ollama   ACL_LLM_URL=http://127.0.0.1:11434   ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
+ *   ACL_LLM_API_KEY=...                (llama-server only)
+ *   ACL_LLM_THINKING=on|off            (default off: on a CPU the hidden reasoning is most of the latency)
+ *   ACL_LLM_TIMEOUT_MS=120000          (default 120 s, sized for a 4B model on a laptop CPU)
+ *
+ * Always local only: a server has no screen to show the remote-egress preview on, so a remote provider is refused.
+ */
+export function llmConfigFromEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  overrides: { profileId?: string } = {},
+): LLMRuntimeConfig {
+  const kind = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() as ProviderKind;
+  const thinking = (env.ACL_LLM_THINKING ?? 'off').trim().toLowerCase();
+  const timeoutMs = Number(env.ACL_LLM_TIMEOUT_MS ?? 120_000);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error(`ACL_LLM_TIMEOUT_MS must be a positive number of milliseconds`);
+  return {
+    provider: {
+      kind,
+      ...(env.ACL_LLM_URL ? { baseUrl: env.ACL_LLM_URL } : {}),
+      ...(env.ACL_LLM_API_KEY ? { apiKey: env.ACL_LLM_API_KEY } : {}),
+      ...(env.ACL_LLM_MODEL ? { model: env.ACL_LLM_MODEL } : {}),
+    },
+    localOnly: true,
+    timeoutMs,
+    thinking: thinking === 'on' || thinking === 'true' || thinking === '1',
+    ...(overrides.profileId ? { profileId: overrides.profileId } : {}),
+  };
+}
+
+/** One client from the environment. An app wants `createModelClients`: [3] and [4] must not share one. */
+export function llmClientFromEnv(env: Readonly<Record<string, string | undefined>> = process.env): HardenedLLMClient {
+  return new HardenedLLMClient(llmConfigFromEnv(env));
+}
+
+/**
+ * The two clients the access layer needs: one for the planner [3], one for the quarantined reader [4]. Same settings,
+ * deliberately not the same object.
+ *
+ * [4] reads attacker-controlled document text and [3] does not, so the two sit on opposite sides of a trust boundary.
+ * A shared client would give them one record/replay fingerprint stream and one alias allocator - a channel between the
+ * two roles that the design does not intend, and one that no test would notice until it mattered.
+ *
+ * `overrides.profileId` is how a CLI flag beats the environment without a second copy of the parsing above.
+ */
+export function createModelClients(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  overrides: { profileId?: string } = {},
+): { planner: HardenedLLMClient; reader: HardenedLLMClient } {
+  const config = llmConfigFromEnv(env, overrides);
+  return { planner: new HardenedLLMClient(config), reader: new HardenedLLMClient(config) };
 }
