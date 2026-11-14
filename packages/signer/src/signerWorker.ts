@@ -20,11 +20,15 @@ export interface SignRedemptionRequest {
     maxPeriodSpend: string;
     currentPeriodSpend: string;
     requestedAmount: string;
-    /** R9 provenance invariants (§5.12, I-E4, v2.1 M3) */
-    slotsProvenanceOk?: boolean;
-    selectedByNull?: boolean;
-    pastedFalse?: boolean;
-    actModeOrPrescheduled?: boolean;
+    /**
+     * R9 provenance invariants (§5.12, I-E4, v2.1 M3). Mandatory, and each must be asserted `true` by the caller.
+     * [S] re-verifies R9 precisely because it does not trust the caller, so an absent field is treated as a failed
+     * invariant rather than an unchecked one: optional flags would let a caller skip the check by omission.
+     */
+    slotsProvenanceOk: boolean;
+    selectedByNull: boolean;
+    pastedFalse: boolean;
+    actModeOrPrescheduled: boolean;
   };
 }
 
@@ -128,11 +132,11 @@ process.on('message', async (msg: SignRedemptionRequest) => {
     // 1. Re-verify Policy Snapshot R9 inside [S] (§5.12, I-E4, v2.1 M3)
     if (
       msg.policySnapshot.status !== 'ALLOW_AUTO' ||
-      !msg.policySnapshot.withinDelegationScope ||
-      msg.policySnapshot.slotsProvenanceOk === false ||
-      msg.policySnapshot.selectedByNull === false ||
-      msg.policySnapshot.pastedFalse === false ||
-      msg.policySnapshot.actModeOrPrescheduled === false
+      msg.policySnapshot.withinDelegationScope !== true ||
+      msg.policySnapshot.slotsProvenanceOk !== true ||
+      msg.policySnapshot.selectedByNull !== true ||
+      msg.policySnapshot.pastedFalse !== true ||
+      msg.policySnapshot.actModeOrPrescheduled !== true
     ) {
       throw new Error('SIGNER_POLICY_REJECT: Request does not satisfy ALLOW_AUTO and R9 conditions (I-E4, v2.1 M3)');
     }
