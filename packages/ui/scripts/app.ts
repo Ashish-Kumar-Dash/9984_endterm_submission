@@ -52,10 +52,6 @@ const hasTestTokens = async () => {
   return codes.every((c) => !!c && c !== '0x');
 };
 
-function run(script: string, args: string[] = []): Promise<number | null> {
-  return new Promise((done) => spawn(process.execPath, [resolve(here, script), ...args], { stdio: 'inherit' }).on('exit', done));
-}
-
 async function startAnvil(): Promise<void> {
   if ((await chainAt8545()) === 31337) {
     console.log('[app] Anvil already running on 8545 (not started here, so switching to Sepolia cannot stop it)');
@@ -66,7 +62,9 @@ async function startAnvil(): Promise<void> {
   for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);
   if ((await chainAt8545()) !== 31337) throw new Error('Anvil did not start on 8545');
   // The state file keeps the test tokens; set them up only on a new chain, so balances are not minted again.
-  if (!(await hasTestTokens()) && (await run('anvil-setup.ts')) !== 0) throw new Error('anvil-setup failed');
+  if (await hasTestTokens()) return;
+  const code = await new Promise((done) => spawn(process.execPath, [resolve(here, 'anvil-setup.ts')], { stdio: 'inherit' }).on('exit', done));
+  if (code !== 0) throw new Error('anvil-setup failed');
 }
 
 async function stopAnvil(): Promise<void> {
