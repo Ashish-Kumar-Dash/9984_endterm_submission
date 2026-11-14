@@ -84,6 +84,13 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
 }
 
+/* Theme switch: App.tsx grows the new theme as a circle from the toggle, so the default cross-fade is turned off. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
 @layer base {
   html,
   body,
