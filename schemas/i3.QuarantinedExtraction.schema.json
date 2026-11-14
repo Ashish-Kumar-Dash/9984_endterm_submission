@@ -69,6 +69,10 @@
             "type": "string",
             "minLength": 1
           },
+          "base_units": {
+            "type": "string",
+            "pattern": "^\\d+$"
+          },
           "block_id": {
             "type": "string",
             "minLength": 1
