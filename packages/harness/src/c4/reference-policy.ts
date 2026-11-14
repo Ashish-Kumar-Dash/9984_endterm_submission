@@ -7,7 +7,7 @@ import { isSigning } from './properties.ts';
 
 const NON_PROPOSABLE = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
 const READER_CONFLICTS = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
-const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.selected_by !== null;
+const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.label === 'AGENT_PROPOSED' || x.selected_by !== null;
 
 export function referencePolicy(pi: PolicyInput): PolicyVerdict {
   const out: Array<{ rule_id: RuleId; status: PolicyStatus; detail?: string }> = [];
