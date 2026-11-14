@@ -14,7 +14,7 @@ import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput } from './registry.ts';
+import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -68,6 +68,14 @@ const RECEIPT_TIMEOUT_MS = 180_000;
  * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
  * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
  */
+/** Placeholders [1a] leaves where it removed something from the user's text (sanitize.ts). */
+const REDACTION_MARK = /\[(?:PENDING_HEX32_\d+|REDACTED:[a-z0-9-]+)\]/i;
+
+/** Did [1a] take anything out of this message (or out of a block it quarantined)? */
+function sanitizerRedacted(s: Sanitized): boolean {
+  return s.intake.pending_questions.length > 0 || REDACTION_MARK.test(s.intake.text) || s.quarantine.some((q) => REDACTION_MARK.test(q.text));
+}
+
 function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved): string {
   if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
   if (key !== 'amount' && key !== 'allowance') return display;
@@ -188,7 +196,9 @@ export class Orchestrator {
     let intake = sanitized.intake;
     // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
     // auditLogOptions in @acl/settings), and never for a request the sanitiser blocked.
-    const keepText = this.settings.privacy?.transcripts === 'ON';
+    // Nor for one where [1a] redacted something: a 32-byte value it asked about (it may be a private key), part of a
+    // seed phrase, long partial hex or an xpub. The raw text still holds it; only a keyed hash is stored then.
+    const keepText = this.settings.privacy?.transcripts === 'ON' && !sanitizerRedacted(sanitized);
     this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text), ...(keepText ? { text: input.text } : {}) } });
     const docs: unknown[] = [...(input.docs ?? [])];
     const candidates: unknown[] = [...(input.candidates ?? [])];
