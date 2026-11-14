@@ -14,26 +14,38 @@ Spec: `architecture_v2.md`. Shared types come from `@acl/interfaces`; never rede
 
 The model runs in llama-server (llama.cpp) on this machine, CPU only. Settings live in the repo's `.env`
 (gitignored): copy `.env.example`, set `ACL_LLM_API_KEY` to a long random string and `ACL_LLAMA_MODEL` to the GGUF.
-qwen3:4b-instruct-2507 Q4_K_M was the best planner on a CPU-only laptop. Then four terminals, from the repo root:
+qwen3:4b-instruct-2507 Q4_K_M was the best planner on a CPU-only laptop.
+
+**Sepolia (the default).** Three terminals, from the repo root:
 
 ```bash
-anvil --hardfork prague                    # local chain on 8545 (Foundry)
-```
-
-```bash
-corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
 corepack pnpm llama                        # llama-server on 127.0.0.1:8080 with the .env key and model
 ```
 
 ```bash
-corepack pnpm app:server                   # the API, all components real; reads .env
+corepack pnpm app:server                   # the API on Sepolia, all components real; reads .env
 ```
 
 ```bash
 corepack pnpm app:ui
 ```
 
-Open the link the API server prints (`http://127.0.0.1:5173/#token=...`). The token is new on every launch.
+Open the link the API server prints (`http://127.0.0.1:5173/#token=...`) in a browser with MetaMask, and press
+*Connect MetaMask*: on Sepolia MetaMask signs, the app never holds a key. The server starts the local checking gateway
+on 127.0.0.1:8545 and asks MetaMask to use it, so nothing else may hold that port (stop Anvil first). The account needs
+Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise a public endpoint is used. The token is new on every
+launch.
+
+**Anvil (local test chain).** Instead of `app:server`:
+
+```bash
+corepack pnpm anvil                        # local chain on 8545 (finds ~/.foundry/bin/anvil or ACL_ANVIL)
+```
+
+```bash
+corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
+corepack pnpm app:anvil                    # the API on Anvil, signing with Anvil's test account
+```
 
 - `pnpm llama` finds llama-server through `ACL_LLAMA_SERVER`, winget's install folder, or PATH. It passes
   `--device none -ngl 0` (CPU only) unless `ACL_LLAMA_GPU=on`, and `--jinja` so the model's own chat template applies.
