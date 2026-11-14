@@ -1,7 +1,9 @@
 /**
  * [U] local API for the chat UI (§5.1, §5.15). Owner: H2. Dev entry point:
  *
- *   node --conditions=acl-test-build packages/ui/src/server.ts [anvil|sepolia] [--stub] [--metamask]
+ *   node packages/ui/src/server.ts [sepolia|anvil] [--stub] [--metamask]
+ *
+ * Sepolia is the default. `anvil` (the local test chain) needs `--conditions=acl-test-build` for its test signer.
  *
  * Wraps the real `Orchestrator` behind `startApiServer`, so the UI gets the same localhost checks as any other client:
  * 127.0.0.1 only, the per-launch token, an allowed Host and the UI's Origin. A request runs in the background and the
@@ -97,9 +99,10 @@ if (await isPortFree(EGRESS_PORT)) {
   console.log(`[ui-server] Port ${EGRESS_PORT} already in use; routing through existing endpoint.`);
 }
 
-const network: NetworkConfig = argv.includes('sepolia')
-  ? { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) }
-  : ANVIL_CONFIG;
+// Sepolia unless `anvil` is asked for.
+const network: NetworkConfig = argv.includes('anvil')
+  ? ANVIL_CONFIG
+  : { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) };
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
