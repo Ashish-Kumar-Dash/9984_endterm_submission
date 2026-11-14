@@ -1,5 +1,6 @@
 import { AddressBook, Check, ClipboardText, Keyboard, PencilSimple, Trash, UserPlus, Warning, X } from '@phosphor-icons/react';
-import { useCallback, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import type { PaidAddress } from './Chat.tsx';
 import { HELP, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
 import { ContactError, type Contact, type ContactsState, type Provenance, type SavePreview } from './contacts-api.ts';
 
@@ -69,7 +70,7 @@ const button = {
 /* The Contacts tab                                                                                                  */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-export function Contacts({ state, busy, network }: { state: ContactsState; busy: boolean; network: string | null }) {
+export function Contacts({ state, busy, network, prefill }: { state: ContactsState; busy: boolean; network: string | null; prefill?: PaidAddress | null }) {
   const { contacts, loaded } = state;
   return (
     <div className="flex flex-col gap-5">
@@ -77,7 +78,7 @@ export function Contacts({ state, busy, network }: { state: ContactsState; busy:
         Save a name once, then write “send 5 USDC to Alice”. Contacts are stored on this computer only{network ? `, for ${network}` : ''}. In the chat, <span className="font-mono">/save</span>, <span className="font-mono">/contacts</span> and <span className="font-mono">/forget</span> do the same.
       </p>
 
-      <AddContact state={state} busy={busy} />
+      <AddContact state={state} busy={busy} prefill={prefill ?? null} />
 
       <section aria-label="Saved contacts">
         <h3 className="mb-2 text-sm font-medium text-ink-2">{loaded ? `${contacts.length} saved` : 'Loading…'}</h3>
@@ -97,7 +98,7 @@ export function Contacts({ state, busy, network }: { state: ContactsState; busy:
  * Add form. A paste, a drop or an autofill into the address field marks the address as pasted
  * (ADDRESS_BOOK_FROM_EXTERNAL), and only emptying the field clears that: editing a pasted address keeps the mark.
  */
-function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
+function AddContact({ state, busy, prefill }: { state: ContactsState; busy: boolean; prefill: PaidAddress | null }) {
   const [label, setLabel] = useState('');
   const [address, setAddress] = useState('');
   const [pasted, setPasted] = useState(false);
@@ -107,6 +108,16 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
   const [saved, setSaved] = useState<string | null>(null);
 
   const reset = () => { setPreview(null); setError(null); setSaved(null); };
+  const nameInput = useRef<HTMLInputElement>(null);
+
+  // "Save as a contact" on a sent payment: the paid address, keeping whether it came from untrusted text.
+  useEffect(() => {
+    if (!prefill) return;
+    setAddress(prefill.address);
+    setPasted(prefill.untrusted);
+    reset();
+    nameInput.current?.focus();
+  }, [prefill]);
 
   const onAddress = (e: ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value;
@@ -157,6 +168,7 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-ink-3">Name</span>
             <input
+              ref={nameInput}
               value={label}
               onChange={(e) => { setLabel(e.target.value); reset(); }}
               maxLength={32}
