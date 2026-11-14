@@ -9,12 +9,20 @@ import { homedir } from 'node:os';
 import { parseTransaction, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
-import { RpcBackendManager, redactUrl } from './rpcBackendManager.ts';
+import { RpcBackendManager, redactUrl, fetchFinalizedBeaconCheckpoint } from './rpcBackendManager.ts';
+import type { EgressRecord } from './types.ts';
 
 export * from './internal-port.ts';
 export * from './types.ts';
 export * from './circuitBreaker.ts';
-export { RpcBackendManager, redactUrl, findBinary, SEPOLIA_CHAIN_ID, ANVIL_CHAIN_ID } from './rpcBackendManager.ts';
+export {
+  RpcBackendManager,
+  redactUrl,
+  findBinary,
+  fetchFinalizedBeaconCheckpoint,
+  SEPOLIA_CHAIN_ID,
+  ANVIL_CHAIN_ID,
+} from './rpcBackendManager.ts';
 
 export const PACKAGE = '@acl/egress' as const;
 
@@ -27,15 +35,25 @@ const sameSecret = (given: unknown, secret: string) => typeof given === 'string'
 
 export interface EgressGatewayConfig {
   listenPort: number; // Exposed on 127.0.0.1:<listenPort>
-  internalHeliosRpcUrl?: string; // Internal Helios/Anvil port, guarded by internalSecret
+  /**
+   * Internal Helios/Anvil port, guarded by internalSecret. Only optional when `backendManager` is supplied:
+   * the manager owns backend selection in that case. `startCheckingRpcListener` refuses a config with neither.
+   */
+  internalHeliosRpcUrl?: string;
   uiOrigin: string; // e.g., "http://127.0.0.1:5173"
   metamaskOrigin: string; // e.g., "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn"
-  /** A request with no Origin (the orchestrator, or any local program) must carry this in LAUNCH_TOKEN_HEADER if configured. */
-  launchToken?: string;
-  /** Sent to the internal port in INTERNAL_SECRET_HEADER, so that port can refuse everyone else. */
-  internalSecret?: string;
-  secretsToBlock?: string[];
-  onEgressRecord?: (rec: { dest: string; bytes: number; purpose: string }) => void;
+  /**
+   * A request with no Origin (the orchestrator, or any local program) must carry this in LAUNCH_TOKEN_HEADER.
+   * Mandatory: "no Origin" is not proof of being the orchestrator, because any local program can omit the header.
+   * Making this optional would admit every local process, so the listener refuses to start without it.
+   */
+  launchToken: string;
+  /** Sent to the internal port in INTERNAL_SECRET_HEADER, so that port can refuse everyone else. Mandatory. */
+  internalSecret: string;
+  /** Extra literal strings to refuse in an outbound body, on top of the `@acl/sanitizer` detectors. May be empty. */
+  secretsToBlock: string[];
+  /** Privacy Table / Oracle G5 egress sink (§5.13, §5.14). Mandatory: a dropped record is an unaudited egress. */
+  onEgressRecord: (rec: EgressRecord) => void;
   /** TOCTOU validation hook for eth_sendRawTransaction (§5.14) */
   rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
   /** Dynamic multi-tier RPC manager (§5.14, §5.15, v2.1 M4) */
@@ -49,6 +67,19 @@ const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
  * Enforces DNS-rebinding guards, CSRF origin verification, launch tokens, DLP scans, and RPC method allowlists.
  */
 export function startCheckingRpcListener(config: EgressGatewayConfig): http.Server {
+  // Start-up preconditions. These are the controls the gateway exists to enforce, so a config that omits one is a
+  // wiring bug, not a lenient mode: refuse at start-up rather than admit traffic that nothing is checking.
+  if (!config.launchToken) throw new Error('startCheckingRpcListener: launchToken is mandatory (§5.15, v2.1 M4)');
+  if (!config.internalSecret) throw new Error('startCheckingRpcListener: internalSecret is mandatory (§5.15)');
+  if (!config.backendManager && !config.internalHeliosRpcUrl) {
+    throw new Error('startCheckingRpcListener: either backendManager or internalHeliosRpcUrl is required (§5.14)');
+  }
+
+  // One egress sink, not two. When a backendManager routes the request it reports its own destination, so the
+  // gateway's recorder is handed to it here; otherwise a caller that set onEgressRecord on this config alone would
+  // silently record nothing and the Privacy Table would under-report (§5.13, Oracle G5).
+  config.backendManager?.attachEgressRecorder(config.onEgressRecord);
+
   const allowedBrowserOrigins = new Set([config.uiOrigin, config.metamaskOrigin]);
 
   const server = http.createServer(async (req, res) => {
@@ -93,8 +124,8 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       return;
     }
 
-    // "No Origin" is not proof of being the orchestrator: if launchToken is configured, verify it.
-    if (origin === undefined && config.launchToken && !sameSecret(req.headers[LAUNCH_TOKEN_HEADER], config.launchToken)) {
+    // "No Origin" is not proof of being the orchestrator: any local program can omit it. It must hold the launch token.
+    if (origin === undefined && !sameSecret(req.headers[LAUNCH_TOKEN_HEADER], config.launchToken)) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'FORBIDDEN_MISSING_LAUNCH_TOKEN' }));
       return;
@@ -127,13 +158,11 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
       return;
     }
-    if (config.secretsToBlock) {
-      for (const secret of config.secretsToBlock) {
-        if (secret.length >= 8 && bodyStr.toLowerCase().includes(secret.toLowerCase())) {
-          res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
-          return;
-        }
+    for (const secret of config.secretsToBlock) {
+      if (secret.length >= 8 && bodyStr.toLowerCase().includes(secret.toLowerCase())) {
+        res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
+        return;
       }
     }
 
@@ -192,24 +221,19 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       return;
     }
 
-    // Fallback: direct forward to internalHeliosRpcUrl (for simple mock/legacy wiring)
-    const destUrl = config.internalHeliosRpcUrl || 'http://127.0.0.1:8546';
-    if (config.onEgressRecord) {
-      config.onEgressRecord({
-        dest: redactUrl(destUrl),
-        bytes: Buffer.byteLength(bodyStr),
-        purpose: requests.map((r: any) => r.method).join(','),
-      });
-    }
+    // Fallback: direct forward to the internal Helios/Anvil port. `internalHeliosRpcUrl` is checked at start-up,
+    // so there is no default destination here: a missing URL must fail loudly rather than silently pick a port.
+    const destUrl = config.internalHeliosRpcUrl!;
+    config.onEgressRecord({
+      dest: redactUrl(destUrl),
+      bytes: Buffer.byteLength(bodyStr),
+      purpose: requests.map((r: any) => r.method).join(','),
+    });
 
     try {
-      const forwardHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (config.internalSecret) {
-        forwardHeaders[INTERNAL_SECRET_HEADER] = config.internalSecret;
-      }
       const upstreamRes = await fetch(destUrl, {
         method: 'POST',
-        headers: forwardHeaders,
+        headers: { 'Content-Type': 'application/json', [INTERNAL_SECRET_HEADER]: config.internalSecret },
         body: bodyStr,
       });
       const upstreamText = await upstreamRes.text();
@@ -247,21 +271,6 @@ export function findHeliosBinary(): string | null {
   const homeHelios = join(homedir(), '.helios', 'bin', process.platform === 'win32' ? 'helios.exe' : 'helios');
   if (existsSync(homeHelios)) return homeHelios;
   return null;
-}
-
-/**
- * Auto-fetches latest finalized consensus block root from beacon API (§5.14).
- */
-export async function fetchFinalizedBeaconCheckpoint(consensusRpcUrl: string): Promise<string | null> {
-  try {
-    const url = `${consensusRpcUrl.replace(/\/+$/, '')}/eth/v1/beacon/headers/finalized`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
-    if (!res.ok) return null;
-    const data = (await res.json()) as any;
-    return data?.data?.root ?? null;
-  } catch {
-    return null;
-  }
 }
 
 /**

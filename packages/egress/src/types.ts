@@ -38,7 +38,7 @@ export const Tier2PublicRpcConfigSchema = z.object({
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
-  circuitBreaker: CircuitBreakerConfigSchema.default({}),
+  circuitBreaker: CircuitBreakerConfigSchema.prefault({}),
 });
 export type Tier2PublicRpcConfig = z.infer<typeof Tier2PublicRpcConfigSchema>;
 
@@ -61,10 +61,10 @@ export const RpcBackendConfigSchema = z.object({
   exposedPort: z.number().int().positive().default(8545),
   uiOrigin: z.string().default('http://127.0.0.1:5173'),
   metamaskOrigin: z.string().default('chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn'),
-  tier1Helios: Tier1HeliosConfigSchema.default({}),
-  tier2PublicRpc: Tier2PublicRpcConfigSchema.default({}),
-  tier3LocalAnvil: Tier3LocalAnvilConfigSchema.default({}),
-  tor: TorConfigSchema.default({}),
+  tier1Helios: Tier1HeliosConfigSchema.prefault({}),
+  tier2PublicRpc: Tier2PublicRpcConfigSchema.prefault({}),
+  tier3LocalAnvil: Tier3LocalAnvilConfigSchema.prefault({}),
+  tor: TorConfigSchema.prefault({}),
   secretsToBlock: z.array(z.string()).default([]),
 });
 export type RpcBackendConfig = z.infer<typeof RpcBackendConfigSchema>;
