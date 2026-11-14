@@ -216,6 +216,8 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.pending?.payload).toEqual({ kind: 'TX', chain_id: 31337, from: ADDR.user, calls: [{ to: ALICE, value: '50000000000000000', data: '0x' }] });
     expect(s.pending?.render_model.assertions_plain[0]).toMatch(/Simulation-only/);
+    // The screen says the recipient is the saved contact, by name, and not something the user pasted.
+    expect(s.pending?.render_model.fields.find((f) => f.key === 'recipient')).toMatchObject({ source: { kind: 'ADDRESS_BOOK', contact_label: 'Alice' }, untrusted: false });
   });
 
   it('a failed verification stops the request', async () => {
@@ -341,7 +343,9 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
 
   it('a payload for another chain is refused by the test signer and marked failed', async () => {
     await onAnvil(async (_client, rpc) => {
-      const { orchestrator } = setup({ ...SETTINGS, chain_id: 1 }, { ...WORLD, chain_id: 1 }, rpc);
+      // Sepolia: a chain policy allows (R2 admits only Anvil and Sepolia, so mainnet would stop at policy), but not the
+      // chain this Anvil runs, so it is the test signer that must refuse it.
+      const { orchestrator } = setup({ ...SETTINGS, chain_id: 11155111 }, { ...WORLD, chain_id: 11155111 }, rpc);
       const waiting = await go(orchestrator, 'Send 0.05 ETH to Alice');
       expect(waiting.state).toBe('AWAITING_CONFIRM');
       expect((await orchestrator.confirm(waiting, new AnvilTestSigner(rpc))).state).toBe('FAILED');

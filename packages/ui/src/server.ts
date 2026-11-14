@@ -1,7 +1,9 @@
 /**
  * [U] local API for the chat UI (§5.1, §5.15). Owner: H2. Dev entry point:
  *
- *   node --conditions=acl-test-build packages/ui/src/server.ts [anvil|sepolia] [--stub] [--metamask]
+ *   node packages/ui/src/server.ts [sepolia|anvil] [--stub] [--metamask]
+ *
+ * Sepolia is the default. `anvil` (the local test chain) needs `--conditions=acl-test-build` for its test signer.
  *
  * Wraps the real `Orchestrator` behind `startApiServer`, so the UI gets the same localhost checks as any other client:
  * 127.0.0.1 only, the per-launch token, an allowed Host and the UI's Origin. A request runs in the background and the
@@ -18,20 +20,27 @@
 import type http from 'node:http';
 import net from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { RpcBackendManager, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, Vault, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { createDocumentStage } from '@acl/orchestrator';
+import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import { Sanitizer } from '@acl/sanitizer';
+import { auditLogOptions, settingsPath, tokenChoices } from '@acl/settings';
 import { llmClientFromEnv, type HardenedLLMClient } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http as viemHttp, parseEther, parseUnits, type Hex } from 'viem';
+import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
+import { SettingsApi } from './settings-api.ts';
+import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
+import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -90,21 +99,24 @@ if (await isPortFree(EGRESS_PORT)) {
   console.log(`[ui-server] Port ${EGRESS_PORT} already in use; routing through existing endpoint.`);
 }
 
-const network: NetworkConfig = argv.includes('sepolia')
-  ? { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) }
-  : ANVIL_CONFIG;
+// Sepolia unless `anvil` is asked for.
+const network: NetworkConfig = argv.includes('anvil')
+  ? ANVIL_CONFIG
+  : { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) };
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
- * The user's address book. On Anvil it holds two saved contacts so "send 0.05 ETH to Alice" works out of the box
- * (Anvil test accounts 1 and 2); on Sepolia it is empty and every recipient is typed or pasted.
+ * The user's address book, from the contacts file (contacts.ts). On Anvil, a file with no Anvil list starts with two
+ * contacts so "send 0.05 ETH to Alice" works out of the box (Anvil test accounts 1 and 2). `BOOK` is the book's live
+ * array: the Contacts tab and /save change it in place, and every conversation reads it on each request.
  */
-const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = network.chainId === 31337
-  ? [
-      { contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK' },
-      { contact_id: 'bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK' },
-    ]
-  : [];
+const contactBook = new ContactBook({
+  path: contactsPath(),
+  chainId: network.chainId,
+  seed: network.chainId === 31337 ? [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice }, { contact_id: 'bob', label: 'Bob', address: ADDR.vendor }] : [],
+  ownAddresses: () => (account ? [account] : []),
+});
+const BOOK = contactBook.entries;
 
 /**
  * The model behind the planner and the reader, from ACL_LLM_* (see `llmClientFromEnv`). Built once and shared: it
@@ -116,25 +128,52 @@ if (model) {
   console.log(`[ui-server] model: ${p.kind} ${p.model ?? ''} at ${p.endpoint}`);
 }
 
-/**
- * Per-token limits: the network's native-ETH limits plus the registry tokens. A token with no entry halts at R4 on
- * every amount, so without these no USDC payment could ever be prepared.
- */
-function tokenLimits() {
-  const unit = (t: { decimals: number }, n: string) => parseUnits(n, t.decimals).toString();
-  const tokens = Object.values(network.registryTokens).map((t) => ({
-    token: t.address,
-    ...(t.symbol === 'USDC'
-      ? { per_tx: unit(t, '100'), daily_remaining: unit(t, '500'), hard_cap: unit(t, '1000'), approve_max: unit(t, '1000') }
-      : { per_tx: unit(t, '1'), daily_remaining: unit(t, '5'), hard_cap: unit(t, '10'), approve_max: unit(t, '10') }),
-  }));
-  return [...limitsFromNetwork(network), ...tokens];
-}
-
 const dir = join(process.cwd(), '.demo');
 mkdirSync(dir, { recursive: true });
 rmSync(join(dir, 'ui-audit.db'), { force: true });
-const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') });
+const logOptions = { path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') };
+
+/**
+ * The user's vault (vault.ts in @acl/orchestrator): stored documents and transaction history, encrypted, kept across
+ * restarts. Unlike the audit log above, it is never wiped on start. Its key lives in a file the operating system
+ * protects for this user (vault-key.ts).
+ */
+const VAULT = vaultPath();
+mkdirSync(dirname(VAULT), { recursive: true, mode: 0o700 });
+const vault = (() => {
+  try {
+    return new Vault({ path: VAULT, keyHex: loadOrCreateVaultKey(keyPathFor(VAULT)) });
+  } catch (e) {
+    console.error(`[ui-server] cannot open the vault: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
+
+/**
+ * The user's settings (settings-api.ts): signing preset, per-token limits and privacy, from $ACL_SETTINGS or
+ * ~/.acl/settings.json. Changed only from the Settings panel; each request runs with the values saved before it began.
+ */
+const userSettings = new SettingsApi({
+  path: settingsPath(),
+  tokens: tokenChoices(network),
+  isBusy: () => busy,
+  // From the vault's history, so the daily limit still counts earlier sends after a restart.
+  spentToday: () => (account ? vault.history.spentToday(network.chainId, account) : new Map()),
+  // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
+  // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
+  // rather than confirmed later. Saving is refused while a request runs.
+  onSaved: (next) => {
+    if (auditLogOptions(next.privacy).keepRawText === logKeepsText) return;
+    log.close();
+    logKeepsText = auditLogOptions(next.privacy).keepRawText;
+    log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
+    if (account) orchestrator = orchestratorFor(account);
+    jobs.clear();
+    turn = 0;
+  },
+});
+let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
+let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 
 const client = createPublicClient({ transport: viemHttp(network.rpcUrl, { timeout: 30_000 }) });
 const rpc = client as unknown as Eip1193;
@@ -179,12 +218,10 @@ const config: ComponentConfig = {
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
-  const settings: Settings = {
+  // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
+  const settings: Settings = userSettings.liveSettings({
     from,
     chain_id: network.chainId,
-    limits: tokenLimits(),
-    path: 'PER_ACTION',
-    act_mode: false,
     within_delegation_scope: null,
     assertion_contract: network.outcomeAssertionsAddress,
     // Plain EOAs in MetaMask cannot batch atomically, so requests run simulation-only and the screen says so.
@@ -192,7 +229,7 @@ function orchestratorFor(from: string): Orchestrator {
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
-  };
+  });
   const getTransaction = transactionFor(from);
   const stubs = createStubs({
     chain_id: network.chainId,
@@ -212,7 +249,12 @@ function orchestratorFor(from: string): Orchestrator {
     getTransaction,
     ...(model ? { plannerClient: model } : {}),
   });
-  return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
+  // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
+  const documents = createDocumentStage({
+    candidateOptions: { userAddresses: [from], addressBook: BOOK, registry: Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })), chainId: network.chainId },
+    secrets: { knownAddresses: [from] },
+  });
+  return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc, documents });
 }
 
 /**
@@ -247,7 +289,14 @@ interface Job {
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
   minBlock?: bigint;
+  /**
+   * [1a] could not tell whether a 32-byte value is a transaction hash or a private key, and asked. What is needed to run
+   * the message again once the user answers: the refs [1a] minted, and the message itself. Held in memory only, and
+   * dropped on the answer or on the next request, whichever comes first (the value may be a key).
+   */
+  hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
 }
+type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let busy = false;
@@ -283,7 +332,34 @@ function view(job: Job) {
     sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest } : null,
     tx_hash: s?.tx_hash ?? null,
     post_verified: s?.post_verified ?? null,
+    /** The question is [1a]'s "is this a transaction hash?", answered with /api/answer-hash, not with a new message. */
+    hash_question: job.hashQuestion !== undefined,
   };
+}
+
+/**
+ * Starts one request in the background. `confirmed` carries the refs of 32-byte values the user just said are
+ * transaction hashes; anything else is asked about again.
+ */
+function startRequest(o: Orchestrator, segments: Segment[], documents: string[], attachments: Attachment[], confirmed: string[] = []): string {
+  // A new request overtakes any open "is this a transaction hash?" question: forget the message it was holding.
+  for (const j of jobs.values()) delete j.hashQuestion;
+  const request_id = randomUUID();
+  const job: Job = { running: false };
+  jobs.set(request_id, job);
+  turn += 1;
+  const t = turn;
+  const text = segments.map((s) => s.text).join('');
+  runInBackground(job, async () => {
+    const s = await o.submit({
+      request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
+    });
+    const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
+    if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
+    return s;
+  });
+  return request_id;
 }
 
 /** Stored events for one request after `after`, one page at a time (indexed query in AuditLog). */
@@ -303,9 +379,12 @@ function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>)
 
 const Submit = z.strictObject({
   segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
+  /** Ids of stored documents attached to this request. */
+  documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
+const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -330,7 +409,30 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
   }
 }
 
+/** /api/contacts/*: refused with 409 while a request runs. */
+const contactRoute = contactRoutes(contactBook, () => busy);
+// `log` is reopened when the transcripts setting changes (same file and key), so the routes read the current one.
+const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+/** Receipt status from the node the app already uses: never an explorer or indexer, so no address leaves the machine. */
+const receipt: ReceiptCheck = async (hash) => {
+  try {
+    return (await client.getTransactionReceipt({ hash })).status;
+  } catch {
+    return null; // not mined yet, or unknown to this node
+  }
+};
+const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
+
 async function handler(path: string, body: string): Promise<Reply> {
+  const settingsReply = userSettings.handle(path, body);
+  if (settingsReply) return settingsReply;
+  const contactReply = contactRoute(path, body);
+  if (contactReply) return contactReply;
+  const docReply = await docRoutes(path, body);
+  if (docReply) return docReply;
+  const historyReply = await historyRoute(path);
+  if (historyReply) return historyReply;
+
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
     return {
@@ -380,15 +482,31 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
+    const attachments = attachmentsFor(vault.documents, input.documents ?? []);
+    if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
-    const request_id = randomUUID();
-    const job: Job = { running: false };
-    jobs.set(request_id, job);
-    turn += 1;
-    const t = turn;
-    runInBackground(job, () => o.submit({ request_id, turn: t, text, segments: input.segments, pasted_spans: pastedSpans(input.segments) }));
-    return { status: 200, body: { request_id } };
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };
+  }
+
+  if (path === '/api/answer-hash') {
+    const input = parse(AnswerHash, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const q = job.hashQuestion;
+    const o = orchestrator;
+    if (busy || !o || !q) return conflict;
+    delete job.hashQuestion;
+    // "No": the value is treated as a private key. Nothing runs, and the message holding it is already forgotten.
+    if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
+    const attachments = attachmentsFor(vault.documents, q.documents);
+    if (!attachments) return notFound;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs) } };
   }
 
   if (path === '/api/poll') {
@@ -414,13 +532,21 @@ async function handler(path: string, body: string): Promise<Reply> {
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
     const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
     runInBackground(job, async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
       if (job.wallet) job.minBlock = await client.getBlockNumber();
-      return o.confirm(s, signer);
+      const done = await o.confirm(s, signer);
+      const sender = account;
+      if (sender) {
+        const entry = await entryFor(s, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => null);
+        if (entry) vault.history.record(entry);
+      }
+      return done;
     });
     return { status: 200, body: { ok: true } };
   }
@@ -454,12 +580,24 @@ if (chainId !== network.chainId) {
   process.exit(1);
 }
 
+// Anvil forgets its chain when it restarts. If the newest recorded Anvil transaction is unknown to this node, the
+// recorded ones belong to an earlier chain: drop them, so the history and today's total match this chain.
+if (network.chainId === 31337 && account) {
+  const newest = vault.history.list(network.chainId, account, 1)[0];
+  if (newest && !(await client.getTransaction({ hash: newest.tx_hash as Hex }).catch(() => null))) {
+    console.log(`[ui-server] Anvil was restarted: cleared ${vault.history.clearChain(network.chainId)} old Anvil history entries`);
+  }
+}
+console.log(`[ui-server] vault: ${VAULT}`);
+
 const token = newLaunchToken();
-await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
+await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
+console.log(`[ui-server] settings: ${userSettings.describe()}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 
 const cleanup = async () => {
+  vault.close();
   if (backendManager) await backendManager.stop();
   if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
 };
