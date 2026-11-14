@@ -132,8 +132,10 @@ function Reply({ turn, session, onAct }: { turn: Turn; session: Session | null; 
     case 'CLARIFYING':
       return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
     case 'DENIED': {
-      const rejected = turn.events.some((e) => (e.data['detail'] as { reason?: string } | undefined)?.reason === 'USER_REJECTED');
-      return <Note tone={rejected ? 'neutral' : 'bad'}>{rejected ? 'Rejected. Nothing was signed.' : v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      const reason = lastReason(turn);
+      if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
+      // A stop after policy allowed it: the policy's own reason would read as if policy refused.
+      return <Note tone="bad">{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
     case 'EXPLAINED':
       return <Note tone="neutral">{v.verdict?.reason ?? 'Explained. Nothing will be signed.'}</Note>;
@@ -163,6 +165,11 @@ const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', n
 function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode }) {
   return <p className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>{children}</p>;
 }
+
+const DENIALS: Record<string, string> = {
+  BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
+  VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
+};
 
 const FAILURES: Record<string, string> = {
   REJECTED: 'You declined in MetaMask. Nothing was sent.',
