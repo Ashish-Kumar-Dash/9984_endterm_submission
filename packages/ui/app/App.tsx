@@ -380,15 +380,15 @@ export function App() {
   const doubleFor = (fields: ReadonlyArray<{ key: string; canonical: string }>) => {
     const token = fields.find((f) => f.key === 'token')?.canonical.toLowerCase();
     const amount = fields.find((f) => f.key === 'amount')?.canonical;
-    if (!rules.length || !token || !amount || !/^[0-9]+$/.test(amount)) return null;
+    if (!rules.length) return null;
+    if (!token || !amount || !/^[0-9]+$/.test(amount)) return rules[0]!;
     const known = token === 'eth' ? { symbol: 'ETH', decimals: 18 } : wallet?.today.find((l) => l.token.toLowerCase() === token);
     if (!known) return rules[0]!;
     return doubleCheckFor(rules, known.symbol, known.decimals, BigInt(amount));
   };
   // The network fee for the request waiting for approval: asked when it appears, when the gas speed changes, and every
   // 15 s while it waits (fees move with each block). A failed estimate shows as unavailable, never as a guess.
-  const awaitingTurn = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending);
-  const awaiting = awaitingTurn?.id ?? null;
+  const awaiting = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending)?.id ?? null;
   const [fee, setFee] = useState<{ request_id: string; quote: FeeQuote | null; gas: string } | null>(null);
   const [feeTick, setFeeTick] = useState(0);
   useEffect(() => {
@@ -444,13 +444,15 @@ export function App() {
     ));
   };
   const showPanel = wide ? leftOpen : panelOpen;
-  const approval: Approval | null = awaiting ? {
-    request_id: awaiting,
+  // Every waiting card gets the ask-twice check; only the newest gets a fee (the one fetched).
+  const approvalFor = (t: Turn): Approval | null => (t.view?.state === 'AWAITING_CONFIRM' && t.view.pending ? {
+    request_id: t.id,
     gas,
-    estimating: fee?.request_id !== awaiting,
-    quote: fee?.request_id === awaiting ? fee.quote : null,
-    double: doubleFor(awaitingTurn?.view?.pending?.render_model.fields ?? []),
-  } : null;
+    latest: t.id === awaiting,
+    estimating: fee?.request_id !== t.id,
+    quote: fee?.request_id === t.id ? fee.quote : null,
+    double: doubleFor(t.view.pending.render_model.fields),
+  } : null);
   /** From the Session list: select the request, show its trace, and scroll the chat to it. */
   const openTurn = (id: string) => {
     setSelected(id);
@@ -578,7 +580,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approval={approval} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer

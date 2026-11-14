@@ -703,6 +703,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const s = job.submission;
     const o = job.o;
     if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
+    // As for a new request: re-verification must run on the configured chain, with the current settings snapshot.
+    if (!(await onConfiguredChain())) return wrongChain;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
     runInBackground(job, () => o.resume(s));
     return { status: 200, body: { ok: true } };
   }

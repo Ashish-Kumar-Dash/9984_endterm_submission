@@ -80,6 +80,7 @@ async function prepare(): Promise<void> {
 }
 
 function startServer(fallback: Network | null): void {
+  const startedAt = Date.now();
   // Same flags as the package scripts: only Anvil's test signer needs the test-build condition.
   const flags = network === 'anvil' ? ['--conditions=acl-test-build'] : [];
   server = spawn(process.execPath, [...flags, resolve(here, '..', 'src', 'server.ts'), network, ...passThrough], {
@@ -89,6 +90,8 @@ function startServer(fallback: Network | null): void {
   server.on('exit', (code) => {
     server = null;
     const next = networkForExit(code);
+    // The previous network is a fallback for a failed start only; a crash after running a while exits as before.
+    if (fallback && Date.now() - startedAt > 60_000) fallback = null;
     if (stopping || (!next && !fallback)) return void stopAnvil().then(() => process.exit(code ?? 0));
     // A switch, or a failed start right after one (Sepolia RPC down, say): go back to the network that worked.
     const from = network;
