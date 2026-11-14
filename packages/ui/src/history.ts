@@ -1,0 +1,104 @@
+/**
+ * Transaction history for the local API (history-store.ts in @acl/orchestrator).
+ *
+ *   /api/history/list  {}  → this account's transactions on this network, newest first
+ *
+ * An entry is written when a confirmed request has been broadcast, from what the user approved: the render model the
+ * approval digest bound and the signed payload. Nothing comes from the model, and nothing is fetched from an indexer or
+ * explorer, so building the history never sends the user's address anywhere. Receipts for entries still PENDING are
+ * checked against the node the app already uses, when the list is opened.
+ */
+import type { HistoryEntry, HistoryStatus, HistoryStore, Submission } from '@acl/orchestrator';
+import { getAddress, type Hex } from 'viem';
+
+type Reply = { status: number; body: unknown };
+type Field = { key: string; canonical: string; display: string; source: { kind: string; contact_label?: string } };
+
+/** A receipt check: 'success', 'reverted', or null when the node has no receipt yet. */
+export type ReceiptCheck = (hash: Hex) => Promise<'success' | 'reverted' | null>;
+
+/** The token and amount a signed payload moves, or null when it moves none (approvals, unknown calls). */
+export function transferOf(payload: unknown): { token: string; amount: bigint } | null {
+  const calls = (payload as { calls?: unknown } | undefined)?.calls;
+  if (!Array.isArray(calls)) return null;
+  // An atomic bundle is [assertPre, action, assertPost]; otherwise the action is the only call.
+  const call = (calls.length === 3 ? calls[1] : calls[0]) as { to?: unknown; value?: unknown; data?: unknown } | undefined;
+  if (!call || typeof call.to !== 'string' || typeof call.data !== 'string') return null;
+  try {
+    if (call.data === '0x' || call.data === '') {
+      const value = BigInt(String(call.value ?? '0'));
+      return value > 0n ? { token: 'eth', amount: value } : null;
+    }
+    // transfer(address,uint256): selector, 32-byte recipient, 32-byte amount.
+    if (call.data.toLowerCase().startsWith('0xa9059cbb') && call.data.length >= 138) {
+      return { token: call.to.toLowerCase(), amount: BigInt(`0x${call.data.slice(74, 138)}`) };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** "25 USDC (25000000 base units)" → "25 USDC": the history shows what the user read on the confirmation screen. */
+const shortAmount = (display: string) => display.replace(/\s*\(\d+ base units\)$/, '');
+
+/**
+ * The history entry for a request that was broadcast, or null when nothing was sent (rejected in the wallet, a signer
+ * error, or no pending payload). `approved` is the submission as it was on the confirmation screen; `done` is the
+ * result of confirming it.
+ */
+export async function entryFor(approved: Submission, done: Submission, ctx: { chain_id: number; account: string; receipt: ReceiptCheck }): Promise<Parameters<HistoryStore['record']>[0] | null> {
+  const tx_hash = done.tx_hash;
+  const pending = approved.pending;
+  const action = approved.resolved?.action;
+  if (!tx_hash || !pending || !action) return null;
+  const fields = pending.render_model.fields as Field[];
+  const field = (k: string) => fields.find((f) => f.key === k);
+  const party = field('recipient') ?? field('spender');
+  if (!party) return null;
+  const moved = transferOf(pending.payload);
+  const amountField = field('amount') ?? field('allowance');
+  const token = moved?.token ?? (field('token')?.canonical.toLowerCase() ?? 'eth');
+  const amount = moved ? moved.amount.toString() : /^\d+$/.test(amountField?.canonical ?? '') ? amountField!.canonical : '0';
+  let status: HistoryStatus;
+  if (done.post_verified === true) status = 'CONFIRMED';
+  else {
+    const r = await ctx.receipt(tx_hash).catch(() => null);
+    status = r === 'reverted' ? 'FAILED' : r === 'success' ? 'UNVERIFIED' : 'PENDING';
+  }
+  const label = party.source.kind === 'ADDRESS_BOOK' || party.source.kind === 'ADDRESS_BOOK_FROM_EXTERNAL' ? party.source.contact_label ?? null : null;
+  return {
+    request_id: approved.request_id,
+    chain_id: ctx.chain_id,
+    account: ctx.account,
+    action,
+    token,
+    amount,
+    amount_display: amountField ? shortAmount(amountField.display) : action === 'REVOKE_APPROVAL' ? 'Revoke' : '',
+    counterparty: getAddress(party.canonical),
+    counterparty_label: label,
+    tx_hash,
+    status,
+  };
+}
+
+/** What the page sees of an entry. */
+const listed = (e: HistoryEntry) => ({
+  request_id: e.request_id, created_at: e.created_at, action: e.action, amount_display: e.amount_display,
+  counterparty: e.counterparty, counterparty_label: e.counterparty_label, tx_hash: e.tx_hash, status: e.status,
+});
+
+export function historyRoutes(storeOf: () => HistoryStore, ctx: { chain_id: number; account: () => string | null; receipt: ReceiptCheck }) {
+  return async (path: string): Promise<Reply | null> => {
+    if (path !== '/api/history/list') return null;
+    const account = ctx.account();
+    if (!account) return { status: 200, body: { entries: [] } };
+    const store = storeOf();
+    // A PENDING entry may have been mined since: ask the node once per open of the list.
+    for (const e of store.list(ctx.chain_id, account).filter((x) => x.status === 'PENDING')) {
+      const r = await ctx.receipt(e.tx_hash as Hex).catch(() => null);
+      if (r) store.setStatus(e.request_id, r === 'reverted' ? 'FAILED' : 'UNVERIFIED');
+    }
+    return { status: 200, body: { entries: store.list(ctx.chain_id, account).map(listed) } };
+  };
+}

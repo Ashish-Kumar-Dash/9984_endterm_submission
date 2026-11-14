@@ -22,7 +22,7 @@ import {
   type PendingQuestion,
 } from '@acl/interfaces';
 import { valueFlags } from './flags.ts';
-import { extractHandles, HandleAllocator, pastedValues, type ContactEntry } from './handles.ts';
+import { extractHandles, HandleAllocator, pastedValues, pastedValuesAcross, type ContactEntry } from './handles.ts';
 import { findLookalike } from '@acl/lookalike';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
@@ -106,7 +106,6 @@ const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
  */
 export class Sanitizer {
   readonly #ctx: SanitizerContext;
-  readonly #known: Set<string>;
   readonly #allocator = new HandleAllocator();
   #carry = new Map<string, string[]>();
   /** Trailing partial hex run of the previous turn (a key may be sent in pieces). */
@@ -114,15 +113,29 @@ export class Sanitizer {
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
-    this.#known = new Set(
-      [...(ctx.knownAddresses ?? []), ...(ctx.addressBook ?? []).map((c) => c.address)].map((a) => a.toLowerCase()),
-    );
+  }
+
+  /**
+   * Read on every message, not at construction: the UI's address book can change while a conversation runs, and a
+   * private key pasted after a contact is saved must still derive-and-match to that contact.
+   */
+  get #known(): Set<string> {
+    const ctx = this.#ctx;
+    return new Set([...(ctx.knownAddresses ?? []), ...(ctx.addressBook ?? []).map((c) => c.address)].map((a) => a.toLowerCase()));
   }
 
   /** Forget the cross-turn carry (e.g. when the conversation is closed). */
   reset(): void {
     this.#carry = new Map();
     this.#hexTail = '';
+  }
+
+  /**
+   * A fresh `$doc_n` for a document attached outside the message (an upload). Same allocator as the pasted blocks
+   * in step 4, so an upload and a paste in this conversation never share a handle.
+   */
+  docHandle(): string {
+    return this.#allocator.next('doc');
   }
 
   sanitize(input: SanitizeInput): SanitizeResult {
@@ -280,8 +293,9 @@ export class Sanitizer {
       allocator: this.#allocator,
       addressBook: this.#ctx.addressBook ?? [],
       txHashes,
-      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment.
-      pasted: new Set(pastedSpans.flatMap((span) => [...pastedValues(span)])),
+      // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment, or that
+      //     touch pasted text across segment boundaries (a pasted address edited in the composer stays pasted).
+      pasted: new Set([...pastedSpans.flatMap((span) => [...pastedValues(span)]), ...pastedValuesAcross(input.segments ?? [])]),
       ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
     });
     for (const f of ext.flags) flags.add(f);

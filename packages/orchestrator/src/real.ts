@@ -6,10 +6,13 @@
  * supplies settings the component cannot know. It never makes a policy decision and never relaxes one — anything that
  * looks like a decision belongs in [6], and anything derived from request content must come through [5].
  *
- * Two deliberate restrictions in this first wiring, both recorded in the README:
- *   - Documents are not attached yet. `understand` forwards whatever `SanitizeInput` carries, which the UI does not
- *     populate, so text-only (T1) is the path that runs end to end. The sanitiser's quarantined docs still need
- *     `@acl/docnorm` + `@acl/candidates` in front of [4]; that is the next step, not a missing contract.
+ * Documents: the sanitiser adapter returns the blocks [1a] quarantined as well as the intake, and gives each stored
+ * document attached to the turn a `$doc_n` handle (origin UPLOAD, UNTRUSTED_EXTERNAL) from the same allocator. The
+ * pipeline's document stage (documents.ts) runs both through `@acl/docnorm` and `@acl/candidates`, and `understand`
+ * hands the result to [4] through `ctx.docs` / `ctx.candidates`. A pipeline built without a document stage still
+ * drops them, as before.
+ *
+ * One deliberate restriction in this wiring, recorded in the README:
  *   - Simulation is not a fork. `simulateAndVerify` is given no `simulatedStateDiff`, so K2 sees an empty diff. That
  *     is honest (nothing was simulated) rather than a fabricated pass, and it is why `verified` currently rests on
  *     K1/K3/K5.
@@ -23,6 +26,7 @@ import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
 import { runAccessLayer, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
+import { withAttachmentHandles } from './documents.ts';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
@@ -105,11 +109,19 @@ export interface RealOptions {
  * the others keep their stub, and the audit log marks every event a stub produced.
  */
 export function createReal(opts: RealOptions): Components {
-  const sanitizer: Components['sanitizer'] = (input: SanitizeInput): SanitizedIntake => {
+  const sanitizer: Components['sanitizer'] = (input: SanitizeInput) => {
     // The real [1a] takes typed/pasted runs, not character offsets: offsets do not survive normalisation and
     // redaction (§5.2, v2.1 M3). A caller that has no paste events sends one typed segment.
     const segments = input.segments ?? [{ text: input.text, pasted: false }];
-    return opts.sanitizer.sanitize({ request_id: input.request_id, turn: input.turn, text: input.text, segments }).intake;
+    const res = opts.sanitizer.sanitize({
+      request_id: input.request_id,
+      turn: input.turn,
+      text: input.text,
+      segments,
+      ...(input.confirmed_tx_hash_refs?.length ? { confirmedTxHashRefs: new Set(input.confirmed_tx_hash_refs) } : {}),
+    });
+    const intake: SanitizedIntake = withAttachmentHandles(res.intake, input.attachments ?? [], () => opts.sanitizer.docHandle());
+    return { intake, quarantine: res.quarantine.map(({ handle_id, doc_id, sha256, text }) => ({ handle_id, doc_id, sha256, text })) };
   };
 
   const understand: Components['understand'] = async (intake, ctx) => {

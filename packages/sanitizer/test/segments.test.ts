@@ -40,6 +40,30 @@ describe('pasted marking (v2.1 M3)', () => {
     expect(r.intake.handles.filter((h) => h.kind === 'ADDRESS').every((h) => (h as { pasted: boolean }).pasted)).toBe(true);
   });
 
+  it('marks an address split across a typed and a pasted segment', () => {
+    expect(handle(sanitize([typed(`send 1 ETH to ${ADDR.slice(0, 12)}`), pasted(ADDR.slice(12))]), 'ADDRESS')).toMatchObject({ value: ADDR, pasted: true });
+    expect(handle(sanitize([pasted(ADDR.slice(0, 30)), typed(`${ADDR.slice(30)} gets 1 ETH`)]), 'ADDRESS')).toMatchObject({ value: ADDR, pasted: true });
+  });
+
+  it('editing never launders a paste: a pasted address with one character retyped in the middle stays pasted', () => {
+    const r = sanitize([typed('send 1 ETH to '), pasted(ADDR.slice(0, 20)), typed(ADDR.slice(20, 21)), pasted(ADDR.slice(21))]);
+    expect(handle(r, 'ADDRESS')).toMatchObject({ value: ADDR, pasted: true });
+  });
+
+  it('an ENS name with one pasted character is pasted', () => {
+    expect(handle(sanitize([typed('send 1 ETH to vitalik'), pasted('.'), typed('eth')]), 'ENS')).toMatchObject({ value: 'vitalik.eth', pasted: true });
+  });
+
+  it('a fully typed address next to pasted text stays typed', () => {
+    const r = sanitize([pasted('please pay the invoice'), typed(` to ${ADDR}`)]);
+    expect(handle(r, 'ADDRESS')).toMatchObject({ value: ADDR, pasted: false });
+  });
+
+  it('is conservative: an invisible character pasted inside a typed address marks it pasted', () => {
+    const r = sanitize([typed(`to ${ADDR.slice(0, 20)}`), pasted(String.fromCharCode(0x200b)), typed(ADDR.slice(20))]);
+    expect(handle(r, 'ADDRESS')).toMatchObject({ value: ADDR, pasted: true });
+  });
+
   it('marks nothing when the caller sends no segments', () => {
     const r = new Sanitizer().sanitize({ request_id: 'x', turn: 1, text: `send 1 ETH to ${ADDR} and vitalik.eth` });
     expect(r.intake.handles.filter((h) => h.kind === 'ADDRESS' || h.kind === 'ENS').map((h) => (h as { pasted: boolean }).pasted)).toEqual([false, false]);
@@ -78,6 +102,31 @@ describe('secrets still scan the whole message', () => {
 
   it('throws when the segments do not join to the text (caller bug)', () => {
     expect(() => new Sanitizer().sanitize({ request_id: 'x', turn: 1, text: 'send 1 ETH', segments: [typed('send 2 ETH')] })).toThrow(/do not join/);
+  });
+});
+
+describe('property: an address is pasted exactly when a pasted segment overlaps it', () => {
+  it('holds for any split points and any pasted flags', () => {
+    const text = `send 1 ETH to ${ADDR} now`;
+    const from = text.indexOf(ADDR);
+    const to = from + ADDR.length;
+    fc.assert(
+      fc.property(fc.array(fc.nat(), { maxLength: 8 }), fc.array(fc.boolean(), { minLength: 9, maxLength: 9 }), (cuts, flags) => {
+        const points = [...new Set(cuts.map((c) => c % (text.length + 1)))].sort((a, b) => a - b);
+        const bounds = [0, ...points, text.length];
+        const segments: InputSegment[] = [];
+        let expected = false;
+        for (let i = 0; i + 1 < bounds.length; i++) {
+          const [a, b] = [bounds[i]!, bounds[i + 1]!];
+          if (a === b) continue;
+          const p = flags[i % flags.length]!;
+          segments.push({ text: text.slice(a, b), pasted: p });
+          if (p && a < to && from < b) expected = true;
+        }
+        expect(handle(sanitize(segments), 'ADDRESS')).toMatchObject({ pasted: expected });
+      }),
+      { numRuns: 300 },
+    );
   });
 });
 

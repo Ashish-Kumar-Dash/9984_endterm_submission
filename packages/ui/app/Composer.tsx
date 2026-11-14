@@ -1,47 +1,148 @@
-import { ArrowUp, ClipboardText, X } from '@phosphor-icons/react';
-import { useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { ArrowUp } from '@phosphor-icons/react';
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  EMPTY,
+  NO_HISTORY,
+  applyEdit,
+  buildSegments,
+  describeEdit,
+  hasPasted,
+  record,
+  redo,
+  runs,
+  sourceOf,
+  undo,
+  type Draft,
+  type History,
+  type Segment,
+  type Snapshot,
+} from './provenance.ts';
 
-export interface Segment {
-  text: string;
-  pasted: boolean;
-}
+export type { Segment } from './provenance.ts';
 
-const MAX_TEXT = 4000;
+/** Shared by the textarea and the highlight layer behind it: any difference here breaks the alignment. */
+const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
 
 /**
- * Typed text and pasted text are kept apart (v2.1 M3): a paste never lands in the textarea, it becomes its own
- * block, and the server receives the message as typed/pasted segments so [1a] can quarantine what was pasted.
+ * Typed and pasted text share one real textarea (v2.1 M3), so editing, IME, selection and screen readers work as
+ * usual. Every character carries its provenance (provenance.ts); pasted runs are highlighted by a mirrored layer
+ * behind the transparent textarea, and the message is sent as typed/pasted segments so [1a] can treat pasted text as
+ * untrusted. Editing never launders a paste: typing inside a pasted run, or over a selection with pasted text, is
+ * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
+ * comes back with the text.
  */
-export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (segments: Segment[]) => Promise<boolean> }) {
-  const [typed, setTyped] = useState('');
-  const [pastes, setPastes] = useState<string[]>([]);
+export function Composer({ disabled, onSend, attachButton, attachments }: {
+  disabled: boolean;
+  onSend: (segments: Segment[]) => Promise<boolean>;
+  /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
+  attachButton?: ReactNode;
+  attachments?: ReactNode;
+}) {
+  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const area = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  const current = useRef(draft);
+  current.current = draft;
+  const history = useRef<History>(NO_HISTORY);
+  /** Selection and input type just before the browser applies an edit (from the native beforeinput event). */
+  const before = useRef<{ start: number; end: number; inputType: string } | null>(null);
+  /** Last known selection, for edits that arrive without a beforeinput event. */
+  const lastSel = useRef({ start: 0, end: 0 });
+  /** Selection to restore after an undo or redo has rendered. */
+  const restoreSel = useRef<{ start: number; end: number } | null>(null);
 
-  const segments: Segment[] = [
-    ...(typed.trim() ? [{ text: typed.trim(), pasted: false }] : []),
-    ...pastes.map((text) => ({ text, pasted: true })),
-  ];
-  // A typed space between parts, so they never run together and no pasted run is altered.
-  const parts = segments.flatMap((s, i) => (i === 0 ? [s] : [{ text: ' ', pasted: false }, s]));
-  const length = parts.reduce((n, s) => n + s.text.length, 0);
-  const canSend = !disabled && parts.length > 0 && length <= MAX_TEXT;
+  const built = buildSegments(draft);
+  const pasted = hasPasted(draft);
+  const canSend = !disabled && built.ok;
+
+  const snapshot = (): Snapshot => {
+    const el = area.current;
+    return { ...current.current, selStart: el?.selectionStart ?? 0, selEnd: el?.selectionEnd ?? 0 };
+  };
+
+  const travel = (direction: 'undo' | 'redo') => {
+    const r = (direction === 'undo' ? undo : redo)(history.current, snapshot());
+    if (!r) return;
+    history.current = r.history;
+    restoreSel.current = { start: r.snapshot.selStart, end: r.snapshot.selEnd };
+    setDraft({ text: r.snapshot.text, mask: r.snapshot.mask });
+  };
+  const travelRef = useRef(travel);
+  travelRef.current = travel;
+
+  // The native beforeinput event (React's onBeforeInput is a different, older event): it carries the selection before
+  // the edit, and it lets us replace the browser's undo, which would restore text without its provenance.
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const onBeforeInput = (e: InputEvent) => {
+      if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+        e.preventDefault();
+        travelRef.current(e.inputType === 'historyUndo' ? 'undo' : 'redo');
+        return;
+      }
+      before.current = { start: el.selectionStart, end: el.selectionEnd, inputType: e.inputType };
+    };
+    el.addEventListener('beforeinput', onBeforeInput);
+    return () => el.removeEventListener('beforeinput', onBeforeInput);
+  }, []);
+
+  // Keep the highlight layer the same width as the textarea's text box (a scrollbar narrows it), and scrolled with it.
+  const sync = () => {
+    const el = area.current;
+    const m = mirror.current;
+    if (!el || !m) return;
+    m.style.width = `${el.clientWidth}px`;
+    m.scrollTop = el.scrollTop;
+  };
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (el && restoreSel.current) {
+      el.setSelectionRange(restoreSel.current.start, restoreSel.current.end);
+      restoreSel.current = null;
+    }
+    sync();
+  });
+  useEffect(() => {
+    const el = area.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const onChange = (e: ChangeEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    const prev = current.current;
+    const inputType = (e.nativeEvent as InputEvent).inputType ?? before.current?.inputType;
+    const sel = before.current ?? lastSel.current;
+    before.current = null;
+    // A browser undo that got past beforeinput restores text with unknown provenance: sourceOf counts it as pasted.
+    const source = sourceOf(inputType);
+    const cap = Math.min(sel.start, el.selectionStart);
+    history.current = record(history.current, { ...prev, selStart: sel.start, selEnd: sel.end }, { source, ...describeEdit(prev.text, el.value, cap) });
+    const next = applyEdit(prev, el.value, source, cap);
+    // A drag-and-drop move fires two input events (deleteByDrag, insertFromDrop); the second must see the first.
+    current.current = next;
+    setDraft(next);
+  };
 
   const submit = async () => {
-    if (!canSend) return;
-    if (await onSend(parts)) {
-      setTyped('');
-      setPastes([]);
+    if (!canSend || !built.ok) return;
+    if (await onSend(built.segments)) {
+      setDraft(EMPTY);
+      history.current = NO_HISTORY;
     }
   };
 
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const text = e.clipboardData.getData('text/plain');
-    if (!text) return;
-    e.preventDefault();
-    // The server takes at most 40 segments; 10 pastes plus their separators stays well under it.
-    setPastes((p) => (p.length < 10 ? [...p, text] : p));
-  };
-
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    if (mod && !e.altKey && (key === 'z' || key === 'y')) {
+      e.preventDefault();
+      travel(key === 'y' || e.shiftKey ? 'redo' : 'undo');
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
@@ -51,39 +152,46 @@ export function Composer({ disabled, onSend }: { disabled: boolean; onSend: (seg
   return (
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 focus-within:border-ink-3">
       <div className="flex items-end gap-2">
+        {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
-        <textarea
-          id="composer"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          onPaste={onPaste}
-          onKeyDown={onKeyDown}
-          rows={1}
-          maxLength={MAX_TEXT}
-          placeholder="e.g. send 0.001 ETH to 0x…"
-          className="max-h-48 min-h-11 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]"
-        />
+        <div className="relative min-w-0 flex-1">
+          <div ref={mirror} aria-hidden className={`${BOX} pointer-events-none absolute inset-y-0 left-0 overflow-hidden text-transparent`}>
+            {runs(draft).map((r, i) =>
+              r.pasted ? (
+                <mark key={i} className="rounded-[3px] bg-paste text-transparent underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]">{r.text}</mark>
+              ) : (
+                <span key={i}>{r.text}</span>
+              ),
+            )}
+            {/* Keeps a trailing newline's empty line, so both boxes scroll the same distance. */}
+            {'​'}
+          </div>
+          <textarea
+            ref={area}
+            id="composer"
+            value={draft.text}
+            onChange={onChange}
+            onKeyDown={onKeyDown}
+            onScroll={sync}
+            onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
+            rows={1}
+            aria-describedby={pasted ? 'composer-paste-hint' : undefined}
+            placeholder="e.g. send 0.001 ETH to 0x…"
+            className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
+          />
+        </div>
         <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3" aria-label="Send">
           <ArrowUp size={18} weight="bold" />
         </button>
       </div>
-      {pastes.length > 0 && (
-        <ul className="flex flex-col gap-1.5 p-1">
-          {pastes.map((p, i) => (
-            <li key={i} className="flex items-start gap-2 rounded-lg border border-dashed border-line bg-raised px-3 py-2">
-              <ClipboardText size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium text-ink-3">Pasted, sent after your text and treated as untrusted</p>
-                <p className="truncate font-mono text-xs text-ink-2">{p}</p>
-              </div>
-              <button type="button" onClick={() => setPastes((ps) => ps.filter((_, j) => j !== i))} className="-m-1 grid size-8 shrink-0 place-items-center rounded-md text-ink-3 hover:bg-panel hover:text-ink" aria-label="Remove pasted text">
-                <X size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
+      {pasted && (
+        <p id="composer-paste-hint" className="flex items-start gap-2 px-2 pt-1 pb-1 text-xs text-ink-3">
+          <span aria-hidden className="mt-0.5 inline-block h-3 w-5 shrink-0 rounded-[3px] border-b-2 border-dotted border-paste-line bg-paste" />
+          Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation.
+        </p>
       )}
-      {length > MAX_TEXT && <p className="px-2 pb-1 text-xs text-bad">Message is too long ({length} of {MAX_TEXT} characters).</p>}
+      {attachments}
+      {!built.ok && built.reason !== 'empty' && <p role="alert" className="px-2 pb-1 text-xs text-bad">{built.message}</p>}
     </form>
   );
 }
