@@ -38,7 +38,10 @@ export const Tier2PublicRpcConfigSchema = z.object({
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
-  circuitBreaker: CircuitBreakerConfigSchema.prefault({}),
+  // `.default({})`, not `.prefault({})`: this package is on zod v3 (`^3.23.8`), where `.default()` already parses the
+  // default through the inner schema - which is what we want, and what v4 renamed to `.prefault()`. `.prefault` does
+  // not exist in v3, and using it degrades the inferred config type to `unknown`. Revisit only on a zod v4 upgrade.
+  circuitBreaker: CircuitBreakerConfigSchema.default({}),
 });
 export type Tier2PublicRpcConfig = z.infer<typeof Tier2PublicRpcConfigSchema>;
 
@@ -61,10 +64,11 @@ export const RpcBackendConfigSchema = z.object({
   exposedPort: z.number().int().positive().default(8545),
   uiOrigin: z.string().default('http://127.0.0.1:5173'),
   metamaskOrigin: z.string().default('chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn'),
-  tier1Helios: Tier1HeliosConfigSchema.prefault({}),
-  tier2PublicRpc: Tier2PublicRpcConfigSchema.prefault({}),
-  tier3LocalAnvil: Tier3LocalAnvilConfigSchema.prefault({}),
-  tor: TorConfigSchema.prefault({}),
+  // See the note on `circuitBreaker` above: `.default()` is the zod v3 spelling of "parse the default".
+  tier1Helios: Tier1HeliosConfigSchema.default({}),
+  tier2PublicRpc: Tier2PublicRpcConfigSchema.default({}),
+  tier3LocalAnvil: Tier3LocalAnvilConfigSchema.default({}),
+  tor: TorConfigSchema.default({}),
   secretsToBlock: z.array(z.string()).default([]),
 });
 export type RpcBackendConfig = z.infer<typeof RpcBackendConfigSchema>;
