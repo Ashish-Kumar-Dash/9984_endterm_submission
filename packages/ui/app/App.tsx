@@ -542,7 +542,13 @@ export function App() {
   );
 }
 
-const amount = (base: string, decimals: number) => Number(formatUnits(BigInt(base), decimals)).toLocaleString(undefined, { maximumFractionDigits: 4 });
+/** Four decimals at most; a balance too small to show is "<0.0001", never a misleading 0. The exact value is in the title. */
+const amount = (base: string, decimals: number) => {
+  const v = BigInt(base);
+  if (v === 0n) return '0';
+  const n = Number(formatUnits(v, decimals));
+  return n < 0.0001 ? '<0.0001' : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+};
 
 /** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
 function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
