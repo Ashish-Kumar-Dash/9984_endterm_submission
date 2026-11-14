@@ -14,7 +14,7 @@ import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
+import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -53,6 +53,8 @@ export interface Submission {
   verdict?: PolicyVerdict;
   /** Set once the request is waiting for the user: exactly what the confirmation screen shows and what will be signed. */
   pending?: { payload: UnsignedPayload; assertion_spec: AssertionSpec | null; render_model: RenderModel; digest: Hex };
+  /** Set for EXPLAIN requests when the [4b] explainer ran. */
+  explanation?: ExplanationOutput;
   tx_hash?: Hex;
   post_verified?: boolean;
 }
@@ -239,6 +241,38 @@ export class Orchestrator {
     const verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
     out.verdict = verdict;
     flow.policyChecked(verdict);
+    if ((flow.state as State) === 'EXPLAINED' && c.explain) {
+      const explanation = await c.explain({
+        request_id,
+        resolved,
+        chain_id: this.settings.chain_id,
+        docs,
+        lookupTransaction: async (hash: Hex) => {
+          if (!this.rpc) return null;
+          const tx = (await this.rpc.request({ method: 'eth_getTransactionByHash', params: [hash] }).catch(() => null)) as
+            | { chainId?: string; from?: string; to?: string | null; value?: string; input?: string }
+            | null;
+          if (!tx) return null;
+          return {
+            chainId: tx.chainId ? Number(BigInt(tx.chainId)) : this.settings.chain_id,
+            from: tx.from ? getAddress(tx.from) : null,
+            to: tx.to ? getAddress(tx.to) : null,
+            value: tx.value ? BigInt(tx.value) : 0n,
+            input: (tx.input ?? '0x') as Hex,
+          };
+        },
+      });
+      if (explanation) {
+        out.explanation = explanation;
+        if (explanation.summary_dropped) {
+          this.log.append({
+            request_id,
+            event: 'explain.summary_dropped',
+            data: { reasons: explanation.rejection_reasons ?? [] },
+          });
+        }
+      }
+    }
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
 
     const buildCtx = this.buildContext();
