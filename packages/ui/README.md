@@ -200,4 +200,4 @@ browser only).
   dropped from the server and the page. The server holds the message in memory only until the answer or the next
   request (`/api/answer-hash`).
 
-Not built yet: explaining a transaction or signature (an explain request stops at `EXPLAINED` and says so; nothing is looked up), answering a clarification with candidates, a production bundle served by the API.
+Not built yet: answering a clarification with candidates, a production bundle served by the API.
