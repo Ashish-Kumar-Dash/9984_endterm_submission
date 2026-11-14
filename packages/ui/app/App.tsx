@@ -14,6 +14,7 @@ import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
 import { Resizer, useWidth } from './Resizer.tsx';
 import { loadTurns, saveTurns } from './saved-turns.ts';
+import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
@@ -87,6 +88,12 @@ export function App() {
   const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // The session's name, shown in the tab title; remembered in this browser.
+  const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
+  useEffect(() => {
+    document.title = sessionName.trim() ? `${sessionName.trim()} · Access Layer` : 'Access Layer';
+    try { localStorage.setItem('acl.sessionName', sessionName); } catch { /* not critical */ }
+  }, [sessionName]);
   const [notice, setNotice] = useState<string | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
@@ -389,6 +396,13 @@ export function App() {
     ));
   };
   const showPanel = wide ? leftOpen : panelOpen;
+  /** From the Session list: select the request, show its trace, and scroll the chat to it. */
+  const openTurn = (id: string) => {
+    setSelected(id);
+    setPane('chat');
+    if (!wide) setPanelOpen(false);
+    requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
   const savedAddresses = new Set(contacts.contacts.map((c) => c.address.toLowerCase()));
   const saveContact = (paid: PaidAddress) => {
     setPrefill(paid);
@@ -489,6 +503,7 @@ export function App() {
       </header>
 
       <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
+        {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
         {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} />}
         {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'documents' && (
