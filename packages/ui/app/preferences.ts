@@ -5,6 +5,8 @@
  * Understood today: "ask twice for payments above 1 ETH" (twice / double / again / two times; above / over /
  * more than / greater than / >; a token in the user's limits). Anything else is listed back as ignored.
  */
+import { parseUnits } from 'viem';
+
 export interface DoubleCheck {
   /** The threshold as written, a decimal string ("1", "0.5"). */
   above: string;
@@ -31,19 +33,14 @@ export function parsePreferences(text: string): { rules: DoubleCheck[]; ignored:
   return { rules, ignored };
 }
 
-/** The base units of a decimal amount ("1.5" with 18 decimals). Null when it has more decimals than the token. */
-export function toBase(amount: string, decimals: number): bigint | null {
-  const [whole, frac = ''] = amount.split('.');
-  if (frac.length > decimals) return null;
-  return BigInt(whole! + frac.padEnd(decimals, '0'));
-}
+/** The base units of a decimal amount ("1.5" with 18 decimals); extra decimals are rounded. */
+export const toBase = (amount: string, decimals: number): bigint => parseUnits(amount, decimals);
 
 /** The first rule a payment of `amount` base units of `symbol` is above, if any. */
 export function doubleCheckFor(rules: readonly DoubleCheck[], symbol: string, decimals: number, amount: bigint): DoubleCheck | null {
   return rules.find((r) => {
     if (r.symbol !== symbol.toUpperCase()) return false;
-    const limit = toBase(r.above, decimals);
-    return limit !== null && amount > limit;
+    return amount > toBase(r.above, decimals);
   }) ?? null;
 }
 
