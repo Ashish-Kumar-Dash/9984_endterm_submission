@@ -77,6 +77,15 @@ export interface Poll {
   view: View | null;
 }
 
+export interface AgentProposalItem {
+  request_id: string;
+  to: string;
+  amount: string;
+  token: string;
+  chain_id: number;
+  created_at: number;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number) {
     super(`http ${status}`);
@@ -114,6 +123,7 @@ export function api(token: string) {
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. */
     submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => post<{ request_id: string }>('submit', documents.length ? { segments, documents } : { segments }),
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
+    proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */

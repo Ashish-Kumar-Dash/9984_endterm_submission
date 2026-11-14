@@ -13,6 +13,7 @@ export const SourceTag = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('DOCUMENT'), doc_id: z.string(), sha256: z.string(), block_id: z.string(), line: z.number().int().positive().optional() }),
   z.strictObject({ kind: z.literal('CHAIN'), method: z.string() }),
   z.strictObject({ kind: z.literal('COMPUTED'), from: z.array(z.string()) }),
+  z.strictObject({ kind: z.literal('AGENT_PROPOSED'), agent_id: z.string().optional() }),
 ]);
 export type SourceTag = z.infer<typeof SourceTag>;
 
