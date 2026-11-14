@@ -418,7 +418,6 @@ export function App() {
     const t = setInterval(() => setRecheck((n) => n + 1), 30_000);
     return () => clearInterval(t);
   }, [chainDown]);
-  const balanceWei = wallet?.wei ?? null;
 
   if (fatal) return <Fatal reason={fatal} />;
 
@@ -536,7 +535,7 @@ export function App() {
                   {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
                 </span>
               )}
-              {wallet && balanceWei !== null && <WalletMenu wallet={wallet} wei={balanceWei} />}
+              {wallet?.wei != null && <WalletMenu wallet={wallet} wei={wallet.wei} />}
               {isMetaMask && (
                 <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
                   <SignOut size={16} aria-hidden /> <span className="hidden xl:inline">Disconnect</span>
