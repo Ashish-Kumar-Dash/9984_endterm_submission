@@ -23,7 +23,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function rig() {
+function rig(transcripts: 'OFF' | 'ON' = 'OFF') {
   const dir = mkdtempSync(join(tmpdir(), 'hash-question-'));
   dirs.push(dir);
   const seen: string[] = [];
@@ -50,6 +50,7 @@ function rig() {
     act_mode: false,
     within_delegation_scope: null,
     registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    privacy: { transcripts, broadcast: 'DIRECT' },
   };
   const stubs = createStubs({ chain_id: 31337, addressBook: [], pastCounterparties: [] });
   const real = createReal({
@@ -61,12 +62,14 @@ function rig() {
     plannerClient: planner,
   });
   const config = { sanitizer: 'real', understand: 'real', assertions: 'stub', builder: 'real', verifier: 'stub', postVerify: 'stub' };
-  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32), keepRawText: transcripts === 'ON' });
   const orchestrator = new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings });
   let turn = 0;
   const ask = (text: string, confirmed: string[] = []) =>
     orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }], ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}) });
-  return { ask, seen, close: () => log.close() };
+  /** Everything the audit log stored for a request, as the page's trace receives it. */
+  const stored = (request_id: string) => JSON.stringify(log.eventsAfter(request_id, 0, 1000));
+  return { ask, seen, stored, close: () => log.close() };
 }
 
 describe('the transaction-hash question', () => {
@@ -92,6 +95,28 @@ describe('the transaction-hash question', () => {
       // Explaining is not built: the request stops here, with nothing built or signed.
       expect(answered.state).toBe('EXPLAINED');
       expect(answered.pending).toBeUndefined();
+    } finally {
+      close();
+    }
+  });
+
+  it('keeps the value it asked about out of the model, the result and the audit log, even with transcripts on', async () => {
+    // What "No" leaves: the server only drops its copy of the message (/api/answer-hash), so whatever this first,
+    // unanswered request stored is all that remains. A key unknown to the app takes this same path.
+    const { ask, seen, stored, close } = rig('ON');
+    try {
+      const hex = TX.slice(2);
+      const asked = await ask(`what is ${TX}`);
+      expect(asked.state).toBe('CLARIFYING');
+      expect(seen).toHaveLength(0);
+      const { flow: _flow, ...result } = asked;
+      expect(JSON.stringify(result).toLowerCase()).not.toContain(hex);
+      expect(stored(asked.request_id).toLowerCase()).not.toContain(hex);
+      expect(stored(asked.request_id)).toContain('text_hash');
+
+      // Control: with transcripts on, a message [1a] took nothing out of is kept, so the check above is not vacuous.
+      const clean = await ask('send 1 USDC please');
+      expect(stored(clean.request_id)).toContain('send 1 USDC please');
     } finally {
       close();
     }
