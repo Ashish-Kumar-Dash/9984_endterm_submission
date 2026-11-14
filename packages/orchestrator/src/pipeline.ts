@@ -135,6 +135,8 @@ export class Orchestrator {
   private readonly settings: Settings;
   private readonly rpc: Eip1193 | undefined;
   private readonly documents: DocumentStage | undefined;
+  /** The render model last shown per request, for the `approved` event. Set by every verification, so a resumed request logs what was shown then. */
+  private readonly shown = new Map<string, RenderModel>();
 
   /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
   constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193; documents?: DocumentStage }) {
@@ -182,9 +184,8 @@ export class Orchestrator {
   async submit(input: SanitizeInput): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = input;
-    let renderModel: RenderModel | undefined;
     const sink: AuditSink = (e) => {
-      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: renderModel as unknown as Record<string, unknown> } });
+      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: this.shown.get(request_id) as unknown as Record<string, unknown> } });
       else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
         const audit = flowEventToAudit(e);
         this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
@@ -251,15 +252,41 @@ export class Orchestrator {
     }
     this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     flow.prepared(payload, spec);
+    return this.verify(out, resolved, payload, spec);
+  }
 
-    const bundle = await c.verifier(payload, spec, resolved, buildCtx);
+  /**
+   * The user asks to sign a request that was only prepared (mode PREPARE stops at VERIFIED). It is rebuilt from the same
+   * resolved slots and verified again, because chain state may have changed (§4.2), then waits for confirmation.
+   */
+  async resume(s: Submission): Promise<Submission> {
+    if (s.flow.state !== 'VERIFIED' || !s.resolved || !s.flow.storedPayload()) throw new Error('nothing prepared to resume (or the TTL expired)');
+    const { components: c } = this.registry;
+    const buildCtx = this.buildContext();
+    const spec = c.assertions(s.resolved, buildCtx);
+    const payload = c.builder(s.resolved, buildCtx);
+    const { pending: _stale, ...out } = s;
+    if (!payload) {
+      s.flow.deny('BUILDER_UNSUPPORTED');
+      return { ...out, state: s.flow.state };
+    }
+    this.logFrom('builder', s.request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
+    s.flow.resume(payload, spec);
+    return this.verify(out, s.resolved, payload, spec);
+  }
+
+  /** [9] then the second policy check; on a pass, the render model and the digest the user will approve. */
+  private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null): Promise<Submission> {
+    const { flow, request_id } = out;
+    const bundle = await this.registry.components.verifier(payload, spec, resolved, this.buildContext());
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };
     }
     const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
     out.verdict = finalVerdict;
-    renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, intake);
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake);
+    this.shown.set(request_id, renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
     return { ...out, state: flow.state };

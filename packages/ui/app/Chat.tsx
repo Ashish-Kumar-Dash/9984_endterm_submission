@@ -1,10 +1,10 @@
-import { ArrowSquareOut, ClipboardText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowSquareOut, CaretDown, ClipboardText, FileText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { RenderField, Session, View } from './api.ts';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Action, RenderField, Session, View } from './api.ts';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
 
 const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
 
@@ -16,7 +16,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
@@ -70,7 +70,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
           </motion.li>
         ) : (
-          <li key={t.id} className="flex flex-col gap-3">
+          <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
             <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
@@ -125,17 +125,17 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
 function Reply({ turn, session, onAct, onAnswerHash, busy }: {
   turn: Turn;
   session: Session | null;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   busy: boolean;
 }) {
   const v = turn.view;
-  if (turn.error) return <Note tone="bad">{turn.error}</Note>;
+  if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
 
   switch (v.state) {
     case 'BLOCKED_SECRET':
-      return <Note tone="bad">I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
     case 'CLARIFYING':
       if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
       if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
@@ -146,8 +146,17 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
-      return <Note tone="bad">{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
+    case 'VERIFIED':
+      return (
+        <div className="space-y-3">
+          <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
+          <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+            Sign this request
+          </button>
+        </div>
+      );
     case 'EXPLAINED':
       // The pipeline stops here for an explain request, but nothing looks the transaction up or explains it yet.
       return <Note tone="neutral">I understood that you want an explanation, but explaining transactions and signatures is not built yet. Nothing was looked up or signed.</Note>;
@@ -159,7 +168,7 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
     case 'POST_VERIFIED':
       return <Done view={v} explorer={session?.explorer_url ?? null} />;
     case 'FAILED':
-      return <Note tone="bad">{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
     default:
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
   }
@@ -191,8 +200,72 @@ function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (ye
 }
 
 const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', neutral: 'border-line text-ink' };
-function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode }) {
-  return <p className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>{children}</p>;
+function Note({ tone, children, more }: { tone: keyof typeof TONE; children: ReactNode; more?: ReactNode }) {
+  return (
+    <div className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>
+      <p>{children}</p>
+      {more}
+    </div>
+  );
+}
+
+/** Longer explanations of the reason codes the orchestrator and wallet report, for "More info". */
+const REASON_HELP: Record<string, string> = {
+  REJECTED: 'MetaMask reported that you pressed Reject. No transaction was created.',
+  WRONG_CHAIN: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.',
+  WALLET_ERROR: 'MetaMask returned an error, or did not answer within 10 minutes. If its prompt is still open, reject it there.',
+  UNSUPPORTED_KIND: 'This payload kind (batch or typed data) cannot be signed from this page yet.',
+  SIGNATURE_MISMATCH: 'The signature did not recover to your account, so it was thrown away.',
+  RECEIPT_TIMEOUT: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.',
+  REVERTED: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.',
+  K6_MISMATCH: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.',
+};
+
+/** "Click for more info" under an error: every reason the server recorded, plus the last steps from the trace. */
+function MoreInfo({ turn }: { turn: Turn }) {
+  const v = turn.view;
+  const reason = lastReason(turn);
+  const rows: Array<[string, string]> = [];
+  if (turn.errorDetail) rows.push(['Error', turn.errorDetail]);
+  if (v?.state) rows.push(['Stopped at', v.state]);
+  if (reason) rows.push(['Reason code', reason]);
+  if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);
+  if (v?.blocked) rows.push(['Blocked', `${v.blocked.kind} (${v.blocked.count} found)`]);
+  if (v?.verdict) {
+    rows.push(['Policy', `${v.verdict.status}: ${v.verdict.reason}`]);
+    if (v.verdict.rule_ids.length) rows.push(['Rules', v.verdict.rule_ids.join(', ')]);
+    for (const w of v.verdict.warnings) rows.push(['Warning', w]);
+  }
+  if (v?.tx_hash) rows.push(['Transaction', v.tx_hash]);
+  return <Details rows={rows} steps={turn.events.slice(-5).map(describe)} />;
+}
+
+/** A native disclosure, so it works with keyboard and screen readers without extra state. */
+export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; steps?: string[] }) {
+  if (rows.length === 0 && steps.length === 0) return null;
+  return (
+    <details className="group mt-2">
+      <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-xs text-ink-2 underline decoration-line underline-offset-4 hover:text-ink [&::-webkit-details-marker]:hidden">
+        <span className="group-open:hidden">Click for more info</span>
+        <span className="hidden group-open:inline">Hide details</span>
+        <CaretDown size={12} className="transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <dl className="mt-2 grid grid-cols-[minmax(0,110px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-raised px-3 py-2 text-xs">
+        {rows.map(([k, val], i) => (
+          <Fragment key={i}>
+            <dt className="text-ink-3">{k}</dt>
+            <dd className={`text-ink-2 ${/^0x|^[A-Z0-9_]+$/.test(val) ? 'font-mono break-all' : 'break-words'}`}>{val}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {steps.length > 0 && (
+        <>
+          <p className="mt-2 text-[11px] text-ink-3">Last steps recorded</p>
+          <ol className="mt-1 list-decimal pl-5 text-xs text-ink-2">{steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
+        </>
+      )}
+    </details>
+  );
 }
 
 const DENIALS: Record<string, string> = {
@@ -252,7 +325,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
 }) {
   const rm = pending.render_model;
   const taint = rm.confirmation === 'TAINT_EXPLICIT';
