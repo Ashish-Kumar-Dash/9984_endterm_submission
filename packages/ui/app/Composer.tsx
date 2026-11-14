@@ -206,7 +206,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert }
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder={`e.g. ${SAMPLE}0x… (Tab to use)`}
+            placeholder={`e.g. ${SAMPLE}0x…`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
