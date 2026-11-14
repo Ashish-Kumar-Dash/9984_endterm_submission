@@ -7,6 +7,10 @@ import type { HandleTable, PlannerHistoryEntry } from './handleTable.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
+import { intentGrammarSchema } from '@acl/interfaces';
+
+/** The planner's output grammar (D-020), built once. */
+const INTENT_GRAMMAR = intentGrammarSchema();
 
 export const PLANNER_SYSTEM_PROMPT = loadPrompt('planner');
 
@@ -158,6 +162,9 @@ export class IntentCompiler {
       resp = await this.client.complete<IntentIR>({
         messages,
         schema: IntentIRSchema,
+        // Decoding is constrained by IntentIRGrammar (every slot a bounded pattern, every key present), not by a
+        // grammar generated from IntentIRSchema, whose slot rules are superRefine checks the grammar cannot carry.
+        grammar: INTENT_GRAMMAR,
         schemaName: 'IntentIR',
         channel: 'AI1_PLANNER',
         // Contact labels are the user's private data: a remote provider sees <NAME_n> instead.

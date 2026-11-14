@@ -4,6 +4,11 @@ export interface Session {
   network: string;
   chain_id: number;
   explorer_url: string | null;
+  /** Gateway RPC endpoint for MetaMask (http://127.0.0.1:8545). */
+  rpc_url?: string;
+  /** Active backend tier (1: Helios, 2: Public Sepolia, 3: Local Anvil). */
+  rpc_tier?: number | null;
+  rpc_trust?: string | null;
   /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
   wallet: 'metamask' | 'anvil-test';
   /** The sending account. Null until MetaMask is connected. */

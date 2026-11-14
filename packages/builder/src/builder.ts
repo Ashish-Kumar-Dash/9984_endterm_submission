@@ -41,6 +41,7 @@ export interface BuilderInput {
   registryTokens: Address[];
   knownSpenders: Address[];
   atomicSupported: boolean;
+  simulationMode?: boolean;
 }
 
 export function compileAndBuildAction(input: BuilderInput) {
@@ -105,6 +106,7 @@ export function compileAndBuildAction(input: BuilderInput) {
       calls: [actionCall],
       assertionSpec,
       atomicRequired: false,
+      simulationMode: true,
     };
   }
 

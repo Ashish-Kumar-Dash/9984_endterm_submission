@@ -3,10 +3,6 @@
  *
  *   node --conditions=acl-test-build packages/ui/src/server.ts [anvil|sepolia] [--stub] [--metamask] [--profile <id>]
  *
- * With a model: start `llama-server -m <gguf> --port 8080 --api-key <key> --no-slots`, export
- * `ACL_LLM_API_KEY=<key>`, and pass `--profile qwen3-4b-2507` (or your own id). Without `--stub` and without a key
- * the server refuses to start rather than answering every request with a clarification.
- *
  * Wraps the real `Orchestrator` behind `startApiServer`, so the UI gets the same localhost checks as any other client:
  * 127.0.0.1 only, the per-launch token, an allowed Host and the UI's Origin. A request runs in the background and the
  * UI polls its audit events, so every stage shows up as the orchestrator writes it. What the UI sees is read back out
@@ -18,21 +14,34 @@
  * the payload that was approved (§5.11: MetaMask cannot enforce our digest, so K6 is the check).
  *
  * `--stub` runs the registry's stubs for [1a] and [2]-[5], which needs no `llama-server`.
+ *
+ * With a model: start `llama-server -m <gguf> --port 8080 --api-key <key> --no-slots`, put the ACL_LLM_* settings in
+ * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
+ * each, never a shared one.
  */
+import type http from 'node:http';
+import net from 'node:net';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
+import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, Orchestrator, createModelClients, createReal, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, limitsFromNetwork, newLaunchToken, startApiServer, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
+import { createModelClients } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http, parseEther, type Hex } from 'viem';
+import { createPublicClient, getAddress, http as viemHttp, parseEther, parseUnits, type Hex } from 'viem';
 import { z } from 'zod';
+import { loadRepoEnv } from './env.ts';
+
+// ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
+loadRepoEnv();
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
+const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
 const MAX_TEXT = 4000;
 /**
@@ -47,6 +56,7 @@ const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
+
 /**
  * `--profile <id>` picks the model profile: which `prompts/<role>/<id>.md` the planner and reader use, and the
  * record/replay fingerprint. An id with no profile file and no builtin falls back to generic settings and
@@ -55,37 +65,122 @@ const useStubs = argv.includes('--stub');
 const profileId = ((i) => (i >= 0 ? argv[i + 1] : undefined))(argv.indexOf('--profile'));
 
 /**
- * The clients [3] and [4] call, built once because each holds its own record/replay state. `--stub` needs none.
- * The client refuses to start without an API key (§5.15: llama-server must not listen unauthenticated), so say what
- * to do here rather than letting every request fall back to CLARIFY and look like a model that cannot understand.
+ * [13]'s two secrets, fresh per launch. The gateway requires both: a request with no Origin counts as the orchestrator
+ * only if it carries GATEWAY_TOKEN, and the internal port refuses anyone who does not hold GATEWAY_INTERNAL_SECRET.
  */
-const llm = (() => {
-  if (useStubs) return undefined;
+const GATEWAY_TOKEN = newLaunchToken();
+const GATEWAY_INTERNAL_SECRET = newInternalSecret();
+
+/**
+ * Every request [13] lets out, for the Privacy Table (§5.13). Kept in memory and logged once each; a dropped record is
+ * an unaudited egress, which is why the gateway refuses to start without a sink.
+ */
+const egressRecords: EgressRecord[] = [];
+const recordEgress = (rec: EgressRecord): void => {
+  egressRecords.push(rec);
+  console.log(`[ui-server] [13] egress #${egressRecords.length} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})`);
+};
+
+// Helper to check if port 8545 is free for the Egress Gateway
+async function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => s.close(() => resolve(true)))
+      .listen(port, '127.0.0.1');
+  });
+}
+
+let backendManager: RpcBackendManager | null = null;
+let egressServer: http.Server | null = null;
+
+if (await isPortFree(EGRESS_PORT)) {
   try {
-    return createModelClients({
-      ...(process.env.ACL_LLM_API_KEY ? { apiKey: process.env.ACL_LLM_API_KEY } : {}),
-      ...(profileId ? { profileId } : {}),
+    backendManager = new RpcBackendManager({
+      tierOrder: [1, 2, 3],
+      exposedPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
     });
-  } catch (e) {
-    console.error(`[ui-server] cannot build the model client: ${e instanceof Error ? e.message : String(e)}`);
-    console.error('[ui-server] start llama-server with --api-key <key>, set ACL_LLM_API_KEY=<key>, or run with --stub.');
-    process.exit(2);
+    await backendManager.start();
+    egressServer = startCheckingRpcListener({
+      listenPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+      launchToken: GATEWAY_TOKEN,
+      internalSecret: GATEWAY_INTERNAL_SECRET,
+      // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+      secretsToBlock: [],
+      onEgressRecord: recordEgress,
+      backendManager,
+    });
+    const st = backendManager.getStatus();
+    console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
+  } catch (err: any) {
+    console.warn(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}:`, err.message);
   }
-})();
+} else {
+  console.log(`[ui-server] Port ${EGRESS_PORT} already in use; routing through existing endpoint.`);
+}
+
 const network: NetworkConfig = argv.includes('sepolia')
-  ? { ...SEPOLIA_CONFIG, rpcUrl: process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC }
+  ? { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) }
   : ANVIL_CONFIG;
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
-// The user's address book. Empty: every recipient is typed or pasted, and policy treats it as a first-time payee.
-const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = [];
+/**
+ * The user's address book. On Anvil it holds two saved contacts so "send 0.05 ETH to Alice" works out of the box
+ * (Anvil test accounts 1 and 2); on Sepolia it is empty and every recipient is typed or pasted.
+ */
+const BOOK: Array<{ contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' }> = network.chainId === 31337
+  ? [
+      { contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK' },
+      { contact_id: 'bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK' },
+    ]
+  : [];
+
+/**
+ * The clients [3] and [4] call, from ACL_LLM_* (see `createModelClients`). Two instances, not one: the planner and the
+ * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
+ * `--stub`, which runs no model.
+ */
+const llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
+if (llm) {
+  const p = llm.planner.getProvider();
+  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+} else {
+  console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
+}
+
+/**
+ * Per-token limits: the network's native-ETH limits plus the registry tokens. A token with no entry halts at R4 on
+ * every amount, so without these no USDC payment could ever be prepared.
+ */
+function tokenLimits() {
+  const unit = (t: { decimals: number }, n: string) => parseUnits(n, t.decimals).toString();
+  const tokens = Object.values(network.registryTokens).map((t) => ({
+    token: t.address,
+    ...(t.symbol === 'USDC'
+      ? { per_tx: unit(t, '100'), daily_remaining: unit(t, '500'), hard_cap: unit(t, '1000'), approve_max: unit(t, '1000') }
+      : { per_tx: unit(t, '1'), daily_remaining: unit(t, '5'), hard_cap: unit(t, '10'), approve_max: unit(t, '10') }),
+  }));
+  return [...limitsFromNetwork(network), ...tokens];
+}
 
 const dir = join(process.cwd(), '.demo');
 mkdirSync(dir, { recursive: true });
 rmSync(join(dir, 'ui-audit.db'), { force: true });
 const log = new AuditLog({ path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') });
 
-const client = createPublicClient({ transport: http(network.rpcUrl, { timeout: 30_000 }) });
+// With [13] in front, network.rpcUrl is the gateway, and the gateway treats a request with no Origin as the
+// orchestrator only if it carries the launch token - so the server's own reads must send it. A public RPC never sees
+// it: the header goes on only when the gateway is the destination.
+const client = createPublicClient({
+  transport: viemHttp(network.rpcUrl, {
+    timeout: 30_000,
+    ...(backendManager ? { fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } } } : {}),
+  }),
+});
 const rpc = client as unknown as Eip1193;
 
 /**
@@ -131,7 +226,7 @@ function orchestratorFor(from: string): Orchestrator {
   const settings: Settings = {
     from,
     chain_id: network.chainId,
-    limits: limitsFromNetwork(network),
+    limits: tokenLimits(),
     path: 'PER_ACTION',
     act_mode: false,
     within_delegation_scope: null,
@@ -155,11 +250,13 @@ function orchestratorFor(from: string): Orchestrator {
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
     sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [] },
+    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(network) },
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
-    ...(llm ? { llm } : {}),
+    // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
+    // a model that cannot understand the user rather than a pipeline that was never wired.
+    ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
     ...(profileId ? { profile: profileId } : {}),
   });
   return new Orchestrator({ registry: createRegistry(config, stubs, real), log, settings, rpc });
@@ -282,9 +379,36 @@ function parse<T>(schema: z.ZodType<T>, body: string): T | null {
 
 async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/session') {
+    const st = backendManager?.getStatus();
     return {
       status: 200,
-      body: { network: network.name, chain_id: network.chainId, explorer_url: network.explorerUrl ?? null, wallet, from: account, components: config },
+      body: {
+        network: network.name,
+        chain_id: network.chainId,
+        explorer_url: network.explorerUrl ?? null,
+        // The gateway when this server started it; otherwise the endpoint actually in use (on Sepolia with Anvil
+        // holding the port, 127.0.0.1:8545 would point MetaMask's "Sepolia" at the local Anvil chain).
+        rpc_url: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl,
+        rpc_tier: st?.tier ?? null,
+        rpc_trust: st?.trust ?? null,
+        wallet,
+        from: account,
+        components: config,
+      },
+    };
+  }
+
+  if (path === '/api/rpc/status') {
+    return {
+      status: 200,
+      body: backendManager?.getStatus() ?? {
+        tier: null,
+        mode: 'EXISTING_NODE',
+        trust: 'LOCAL',
+        urlRedacted: `http://127.0.0.1:${EGRESS_PORT}`,
+        healthy: true,
+        chainId: network.chainId,
+      },
     };
   }
 
@@ -379,12 +503,12 @@ if (chainId !== network.chainId) {
 
 const token = newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler });
-console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}`);
-// Which model the planner and reader will actually call, so a run is never ambiguous about what produced the intent.
-if (llm) {
-  const p = llm.planner.getProvider();
-  console.log(`[ui-server] model ${p.kind} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
-} else {
-  console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
-}
+console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
+
+const cleanup = async () => {
+  if (backendManager) await backendManager.stop();
+  if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
+};
+process.once('SIGINT', async () => { await cleanup(); process.exit(0); });
+process.once('SIGTERM', async () => { await cleanup(); process.exit(0); });

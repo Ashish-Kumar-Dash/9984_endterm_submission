@@ -1,0 +1,50 @@
+{
+  "name": "sepolia-layer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.0",
+  "engines": {
+    "node": ">=24.15 <27"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./chain": "./src/chain.ts",
+    "./capabilities": "./src/capabilities.ts",
+    "./registry": "./src/registry.ts",
+    "./config": "./src/config.ts",
+    "./deployments": "./src/deployments.ts",
+    "./frameworkAddresses": "./src/frameworkAddresses.ts",
+    "./delegation": "./src/delegation.ts",
+    "./helios": "./src/helios.ts",
+    "./listener": "./src/listener.ts",
+    "./smoke": "./src/smoke/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "check-isolation": "bash scripts/check-isolation.sh",
+    "detect:browser": "tsx src/serveDetection.ts",
+    "permissions:browser": "tsx src/servePermissionRequest.ts",
+    "sepolia:check-registry": "tsx src/checkRegistry.ts",
+    "check-registry": "tsx src/checkRegistry.ts",
+    "sepolia:check-deployments": "tsx src/checkDeployments.ts",
+    "check-deployments": "tsx src/checkDeployments.ts",
+    "sepolia:check-framework": "tsx src/checkFramework.ts",
+    "check-framework": "tsx src/checkFramework.ts",
+    "smoke:offline": "tsx src/smoke/offlineRunner.ts",
+    "smoke:live": "tsx src/smoke/liveRunner.ts"
+  },
+  "dependencies": {
+    "ethers": "^6.13.0",
+    "viem": "^2.21.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
