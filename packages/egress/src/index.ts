@@ -11,6 +11,7 @@ import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
 import { RpcBackendManager, redactUrl, fetchFinalizedBeaconCheckpoint } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
+import type { CreditProvider } from './zkapi/creditProvider.ts';
 
 export * from './internal-port.ts';
 export * from './types.ts';
@@ -23,6 +24,14 @@ export {
   SEPOLIA_CHAIN_ID,
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
+export * from './zkapi/note.ts';
+export * from './zkapi/noteStore.ts';
+export * from './zkapi/hygiene.ts';
+export * from './zkapi/creditProvider.ts';
+export * from './zkapi/creditPolicy.ts';
+export * from './zkapi/preSendFilter.ts';
+export * from './zkapi/redactingLogger.ts';
+export * from './zkapi/networkTransport.ts';
 
 export const PACKAGE = '@acl/egress' as const;
 
@@ -58,6 +67,8 @@ export interface EgressGatewayConfig {
   rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
   /** Dynamic multi-tier RPC manager (§5.14, §5.15, v2.1 M4) */
   backendManager?: RpcBackendManager;
+  /** Optional zkAPI credit provider for metered API calls and keyed RPC egress (§5.14) */
+  creditProvider?: CreditProvider;
 }
 
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
@@ -232,12 +243,32 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     });
 
     try {
+      const forwardHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        [INTERNAL_SECRET_HEADER]: config.internalSecret,
+      };
+
+      const zkSessionId = req.headers['x-zkapi-session'] as string | undefined;
+      let activeZkSession = zkSessionId && config.creditProvider
+        ? config.creditProvider.getActiveSession(zkSessionId)
+        : undefined;
+
+      if (activeZkSession) {
+        forwardHeaders[activeZkSession.authHeader.name] = activeZkSession.authHeader.value;
+      }
+
       const upstreamRes = await fetch(destUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', [INTERNAL_SECRET_HEADER]: config.internalSecret },
+        headers: forwardHeaders,
         body: bodyStr,
       });
       const upstreamText = await upstreamRes.text();
+
+      if (activeZkSession && config.creditProvider) {
+        const units = BigInt(Buffer.byteLength(bodyStr) + Buffer.byteLength(upstreamText));
+        await config.creditProvider.recordUsage(activeZkSession.sessionId, units).catch(() => {});
+      }
+
       res.writeHead(upstreamRes.status, { ...corsHeaders, 'Content-Type': 'application/json' });
       res.end(upstreamText);
     } catch (err: any) {

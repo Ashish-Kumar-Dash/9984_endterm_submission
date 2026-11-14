@@ -82,6 +82,12 @@ export interface LLMRuntimeConfig {
    * machine, including a local relay that forwards to a remote model.
    */
   localOnly?: boolean;
+  /** Optional zkAPI ephemeral credit session for metered inference (§5.14). */
+  creditSession?: {
+    sessionId: string;
+    authHeader: { name: string; value: string };
+  };
+  onCreditUsage?: (sessionId: string, units: bigint) => void | Promise<void>;
 }
 
 export interface LLMCompletionRequest<T> {
@@ -141,6 +147,11 @@ export class HardenedLLMClient {
     seed: number;
     timeoutMs: number;
     thinking?: boolean;
+    creditSession?: {
+      sessionId: string;
+      authHeader: { name: string; value: string };
+    };
+    onCreditUsage?: (sessionId: string, units: bigint) => void | Promise<void>;
   };
   private readonly provider: ResolvedProvider;
   private readonly strict: boolean;
@@ -177,6 +188,8 @@ export class HardenedLLMClient {
       seed: config.seed ?? config.profile?.seed ?? 42,
       timeoutMs: config.timeoutMs ?? 30000,
       ...(config.thinking !== undefined ? { thinking: config.thinking } : {}),
+      creditSession: config.creditSession,
+      onCreditUsage: config.onCreditUsage,
     };
   }
 
@@ -336,7 +349,11 @@ export class HardenedLLMClient {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(this.provider.apiKey ? { Authorization: `Bearer ${this.provider.apiKey}` } : {}),
+          ...(this.config.creditSession
+            ? { [this.config.creditSession.authHeader.name]: this.config.creditSession.authHeader.value }
+            : this.provider.apiKey
+              ? { Authorization: `Bearer ${this.provider.apiKey}` }
+              : {}),
         },
         // The body the user approved, unchanged.
         body: built.body,
@@ -350,6 +367,11 @@ export class HardenedLLMClient {
 
       const respJson: any = await resp.json();
       rawText = respJson.choices?.[0]?.message?.content ?? '';
+
+      if (this.config.creditSession && this.config.onCreditUsage) {
+        const units = BigInt(Buffer.byteLength(built.body) + Buffer.byteLength(rawText));
+        await this.config.onCreditUsage(this.config.creditSession.sessionId, units);
+      }
     } finally {
       clearTimeout(timeout);
     }
