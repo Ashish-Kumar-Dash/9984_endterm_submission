@@ -21,7 +21,7 @@ import { UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntak
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
-import { runAccessLayer, type Candidate, type ClarificationResolution, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
+import { runAccessLayer, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
@@ -87,6 +87,13 @@ export interface RealOptions {
   getTransaction: (hash: Hex) => Promise<{ chainId: number; to: Address | null; value: bigint; input: Hex } | null>;
   /** Model profile id, e.g. 'qwen3-4b-2507'. Absent means the access layer's own default. */
   profile?: string;
+  /**
+   * The model behind the planner [3] (`llmClientFromEnv()` in an app). Absent means no model: every request ends in a
+   * clarifying question, which is safe but does nothing.
+   */
+  plannerClient?: HardenedLLMClient;
+  /** The model behind the quarantined reader [4]. Defaults to the planner's client; absent means rules only. */
+  readerClient?: HardenedLLMClient;
 }
 
 /**
@@ -111,6 +118,8 @@ export function createReal(opts: RealOptions): Components {
       resolverEnv: opts.resolverEnv,
       configuredChain: opts.configuredChain,
       ...(opts.profile ? { profile: opts.profile } : {}),
+      ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
+      ...((opts.readerClient ?? opts.plannerClient) ? { readerClient: (opts.readerClient ?? opts.plannerClient)! } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
@@ -205,6 +214,17 @@ export function settingsFromNetwork(network: NetworkConfig, from: string, limits
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   };
+}
+
+/**
+ * The resolver's token registry for one network: native ETH plus the network's registry tokens. The resolver's own
+ * bundled list covers mainnet and Sepolia only, so on Anvil "USDC" would otherwise be a non-registry token.
+ */
+export function tokenRegistryFromNetwork(network: NetworkConfig) {
+  return [
+    { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: network.chainId },
+    ...Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })),
+  ];
 }
 
 /**
