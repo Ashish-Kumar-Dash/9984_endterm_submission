@@ -1,0 +1,48 @@
+{
+  "$schema": "./rpc.config.schema.json",
+  "tierOrder": [1, 2, 3],
+  "exposedPort": 8545,
+  "uiOrigin": "http://127.0.0.1:5173",
+  "metamaskOrigin": "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn",
+  "tier1Helios": {
+    "internalPort": 8546,
+    "executionRpcUrls": [
+      "https://ethereum-sepolia-rpc.publicnode.com",
+      "https://sepolia.gateway.tenderly.co",
+      "https://sepolia.drpc.org",
+      "https://public.1rpc.io/sepolia",
+      "https://ethereum-sepolia.blockpi.network/v1/rpc/public"
+    ],
+    "consensusRpcUrl": "https://ethereum-sepolia-beacon-api.publicnode.com",
+    "weakSubjectivityCheckpoint": "0x32132d744b8ee7ea4563a15dc45492dcfd466981881b5ffcfb7ce6ff037d4e3e",
+    "checkpointTimestamp": 1731369600000
+  },
+  "tier2PublicRpc": {
+    "endpoints": [
+      "https://ethereum-sepolia-rpc.publicnode.com",
+      "https://sepolia.gateway.tenderly.co",
+      "https://sepolia.drpc.org",
+      "https://public.1rpc.io/sepolia",
+      "https://ethereum-sepolia.blockpi.network/v1/rpc/public"
+    ],
+    "timeoutMs": 4000,
+    "maxStaleBlocks": 5,
+    "circuitBreaker": {
+      "failureThreshold": 3,
+      "cooldownMs": 30000,
+      "baseBackoffMs": 500,
+      "maxBackoffMs": 5000
+    }
+  },
+  "tier3LocalAnvil": {
+    "internalPort": 8547,
+    "chainId": 31337,
+    "snapshotPath": "packages/harness/fixtures/anvil-prague-state.json"
+  },
+  "tor": {
+    "enabled": false,
+    "socksPort": 9050,
+    "controlPort": 9051
+  },
+  "secretsToBlock": []
+}

@@ -1,0 +1,20 @@
+{
+  "chainId": 11155111,
+  "tokens": [
+    {
+      "symbol": "USDC",
+      "address": null,
+      "decimals": 6,
+      "chainId": 11155111,
+      "sourceNote": "Verify from official Circle testnet documentation: https://developers.circle.com/stablecoins/usdc-on-testnet"
+    },
+    {
+      "symbol": "WETH",
+      "address": null,
+      "decimals": 18,
+      "chainId": 11155111,
+      "sourceNote": "Canonical Sepolia WETH9 contract verified on Sepolia Etherscan"
+    }
+  ]
+}
+

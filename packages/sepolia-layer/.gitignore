@@ -1,0 +1,16 @@
+# Local package gitignore
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+*.log
+
+# Sensitive environment files (MUST BE GITIGNORED)
+.env
+.env.*
+.env.sepolia
+.env.local
+
+# Allow the example file (names only)
+!.env.sepolia.example
+
