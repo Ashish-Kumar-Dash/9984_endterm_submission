@@ -21,16 +21,7 @@ import { UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntak
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
-import {
-  HardenedLLMClient,
-  runAccessLayer,
-  type Candidate,
-  type ClarificationResolution,
-  type EgressApproval,
-  type NormalisedDoc,
-  type ProviderSettings,
-  type ResolverEnvironment,
-} from '@acl/wallet-access-layer';
+import { runAccessLayer, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
@@ -83,53 +74,9 @@ function builderInput(slots: NonNullable<ReturnType<typeof actionSlots>>, ctx: B
   };
 }
 
-/** How [3] and [4] reach the model server. Everything here is a setting, never request content. */
-export interface ModelClientOptions {
-  /**
-   * The model server's API key. llama-server requires one (§5.15), so leaving it out is refused by the client's own
-   * constructor rather than here: a request must never reach an unauthenticated local port.
-   */
-  apiKey?: string;
-  /** Model profile id, e.g. 'qwen3-4b-2507'. Picks the prompts and keys the record/replay fingerprint (D-026). */
-  profileId?: string;
-  /** Where requests go. Default: llama-server on 127.0.0.1:8080. `providerFromEnv()` reads the ACL_LLM_* variables. */
-  provider?: ProviderSettings;
-  /**
-   * The user's "local model only" privacy setting (`@acl/settings`). Default true: a provider whose prompts leave the
-   * machine is refused unless the caller has decided otherwise.
-   */
-  localOnly?: boolean;
-  /** Required when the provider does leave the device: shows the exact request and returns true to send it. */
-  approveEgress?: EgressApproval;
-}
-
-/**
- * The two clients the access layer needs. One per role, so the planner's and the reader's record/replay state stay
- * separate, and so a future change to one channel cannot silently move the other.
- *
- * Without these, `IntentCompiler` has no client, every `compileIntent` throws, and the planner returns its CLARIFY
- * fallback - which looks like a model that cannot understand the user rather than a pipeline that was never wired.
- */
-export function createModelClients(opts: ModelClientOptions = {}): { planner: HardenedLLMClient; reader: HardenedLLMClient } {
-  const config = {
-    ...(opts.provider ? { provider: opts.provider } : {}),
-    ...(opts.apiKey !== undefined ? { apiKey: opts.apiKey } : {}),
-    ...(opts.profileId ? { profileId: opts.profileId } : {}),
-    ...(opts.approveEgress ? { approveEgress: opts.approveEgress } : {}),
-    localOnly: opts.localOnly ?? true,
-  };
-  return { planner: new HardenedLLMClient(config), reader: new HardenedLLMClient(config) };
-}
-
 export interface RealOptions {
   /** One Sanitizer per conversation: it holds the handle allocator and the BIP-39 cross-turn carry. */
   sanitizer: Sanitizer;
-  /**
-   * The model clients [3] and [4] call, from `createModelClients`. Absent means no model is reachable: the planner
-   * cannot compile an intent and every request ends in CLARIFY. That is the honest outcome, not a crash - but it is
-   * also why a demo that forgets this looks like a broken model.
-   */
-  llm?: { planner: HardenedLLMClient; reader: HardenedLLMClient };
   /** [5]'s injected world: address book, ENS map, balances, token registry. No RPC of its own. */
   resolverEnv: ResolverEnvironment;
   /** Chain name the resolver and reader compare against, e.g. 'anvil' or 'sepolia'. */
@@ -140,6 +87,17 @@ export interface RealOptions {
   getTransaction: (hash: Hex) => Promise<{ chainId: number; to: Address | null; value: bigint; input: Hex } | null>;
   /** Model profile id, e.g. 'qwen3-4b-2507'. Absent means the access layer's own default. */
   profile?: string;
+  /**
+   * The model behind the planner [3] (`createModelClients()` in an app). Absent means no model: every request ends in
+   * a clarifying question, which is safe but does nothing.
+   */
+  plannerClient?: HardenedLLMClient;
+  /**
+   * The model behind the quarantined reader [4]. Absent means [4] runs on rules only - a real mode, so it is NOT
+   * defaulted to the planner's client: [4] reads attacker-controlled text and [3] does not, and one shared client
+   * would give the two roles a common record/replay stream and alias allocator across that trust boundary.
+   */
+  readerClient?: HardenedLLMClient;
 }
 
 /**
@@ -164,8 +122,9 @@ export function createReal(opts: RealOptions): Components {
       resolverEnv: opts.resolverEnv,
       configuredChain: opts.configuredChain,
       ...(opts.profile ? { profile: opts.profile } : {}),
-      // [3] and [4]. Without them the planner throws on every request and falls back to CLARIFY.
-      ...(opts.llm ? { plannerClient: opts.llm.planner, readerClient: opts.llm.reader } : {}),
+      // Passed through independently. A caller that wants a model in [4] says so; it never inherits [3]'s client.
+      ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
+      ...(opts.readerClient ? { readerClient: opts.readerClient } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
@@ -260,6 +219,17 @@ export function settingsFromNetwork(network: NetworkConfig, from: string, limits
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   };
+}
+
+/**
+ * The resolver's token registry for one network: native ETH plus the network's registry tokens. The resolver's own
+ * bundled list covers mainnet and Sepolia only, so on Anvil "USDC" would otherwise be a non-registry token.
+ */
+export function tokenRegistryFromNetwork(network: NetworkConfig) {
+  return [
+    { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: network.chainId },
+    ...Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })),
+  ];
 }
 
 /**
