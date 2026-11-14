@@ -192,5 +192,12 @@ browser only).
   could not open the existing vault.
 - The confirmation screen says where each counterparty address came from: a saved contact (by name), a contact saved
   from a paste, a document, or a paste in your message. Anything you did not type yourself says "check it".
+- **"Is this a transaction hash?"** A 64-character hex value looks the same whether it is a transaction hash or a
+  private key, so unless the message says "tx hash", "txid" or "transaction hash/id", the sanitiser redacts it and asks.
+  Code asks, not the model, and the page shows *Yes, a transaction hash* and *No* (a typed "yes" or "no" counts too).
+  *Yes* runs the same message again with that value's opaque ref in `confirmed_tx_hash_refs`, so it becomes a `$hash`
+  handle; the key of your own account is still blocked. *No* treats it as a private key: nothing runs and the message is
+  dropped from the server and the page. The server holds the message in memory only until the answer or the next
+  request (`/api/answer-hash`).
 
-Not built yet: answering a clarification with candidates, a production bundle served by the API.
+Not built yet: explaining a transaction or signature (an explain request stops at `EXPLAINED` and says so; nothing is looked up), answering a clarification with candidates, a production bundle served by the API.

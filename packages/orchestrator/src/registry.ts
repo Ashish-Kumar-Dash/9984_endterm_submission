@@ -33,6 +33,11 @@ export interface SanitizeInput {
    * (origin UPLOAD, UNTRUSTED_EXTERNAL), and the pipeline's document stage normalises them again on every use.
    */
   attachments?: ReadonlyArray<Attachment>;
+  /**
+   * Opaque refs ([1a]'s `pending_questions[].ref`, never the value) of 32-byte values the user said, in the UI, are
+   * transaction hashes. [1a] then keeps them as `$hash` handles instead of asking again.
+   */
+  confirmed_tx_hash_refs?: ReadonlyArray<string>;
 }
 
 /** A stored document attached to one turn. `sha256` is of `bytes`; the document stage checks it. */
