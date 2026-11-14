@@ -13,7 +13,7 @@ export interface WalletStatus {
   wei: string | null;
   tokens: Array<{ symbol: string; decimals: number; amount: string | null }>;
   /** Today's sends against each daily limit in the user's settings. */
-  today: Array<{ symbol: string; decimals: number; spent: string; daily: string }>;
+  today: Array<{ token: string; symbol: string; decimals: number; spent: string; daily: string }>;
 }
 
 export interface Session {

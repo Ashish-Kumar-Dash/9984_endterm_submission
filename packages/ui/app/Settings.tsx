@@ -1,5 +1,6 @@
 import { ArrowRight, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { parsePreferences } from './preferences.ts';
 
 /**
  * The Settings panel: how transactions are signed, limits per token, privacy (docs/user-settings.md). Reads and writes
@@ -67,7 +68,7 @@ function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
   return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void }) {
+export function Settings({ token, open, onClose, onNewConversation, preferences, onPreferences }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; preferences: string; onPreferences: (text: string) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -233,6 +234,8 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
                     </Group>
                   </div>
                 </Section>
+
+                <Preferences text={preferences} onChange={onPreferences} />
               </div>
             )
           )}
@@ -249,6 +252,36 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Plain-sentence preferences, read by a fixed parser (preferences.ts) and kept in this browser. Saved as you type, apart
+ * from the Save button above, which is for the settings file. What the parser understood is listed back, and what it
+ * did not is shown as ignored, so nothing is silently guessed.
+ */
+function Preferences({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+  const { rules, ignored } = parsePreferences(text);
+  return (
+    <Section title="Your preferences" text="Write extra checks in your own words, one per line. They only add steps: nothing here can raise a limit or skip a check.">
+      <textarea
+        value={text}
+        onChange={(e) => onChange(e.target.value)}
+        rows={3}
+        maxLength={1000}
+        spellCheck={false}
+        aria-label="Your preferences"
+        placeholder="e.g. ask twice for payments above 1 ETH…"
+        className="w-full resize-y rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-ink-3"
+      />
+      {(rules.length > 0 || ignored.length > 0) && (
+        <ul className="mt-2 flex flex-col gap-1 text-xs" aria-live="polite">
+          {rules.map((r) => <li key={r.text} className="text-ok">Understood: confirm twice for payments above {r.above} {r.symbol}.</li>)}
+          {ignored.map((l) => <li key={l} className="text-warn">Not understood, ignored: “{l}”.</li>)}
+        </ul>
+      )}
+      <p className="mt-2 text-xs text-ink-3">Understood today: “ask twice for payments above 1 ETH” (or USDC, WETH). Kept in this browser.</p>
+    </Section>
   );
 }
 
