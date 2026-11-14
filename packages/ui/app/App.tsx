@@ -10,6 +10,7 @@ import { Thread } from './Chat.tsx';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { Resizer, useWidth } from './Resizer.tsx';
+import { loadTurns, saveTurns } from './saved-turns.ts';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
@@ -73,7 +74,6 @@ export function App() {
   const [notice, setNotice] = useState<string | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
-  const localCount = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const following = useRef(new Set<string>());
@@ -98,6 +98,19 @@ export function App() {
   useEffect(() => {
     client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
   }, [client]);
+
+  // The saved conversation for this chain and account: loaded when they are known, saved on every change after that.
+  const turnsKey = session?.from ? `${session.chain_id}:${session.from}` : null;
+  const loadedKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session?.from) return;
+    setTurns(loadTurns(session.chain_id, session.from));
+    setSelected(null);
+    loadedKey.current = turnsKey;
+  }, [turnsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (session?.from && loadedKey.current === turnsKey) saveTurns(session.chain_id, session.from, turns);
+  }, [turns]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
 
@@ -143,7 +156,8 @@ export function App() {
   }, [client, patch]);
 
   const appendLocal = useCallback((local: LocalMessage) => {
-    const id = `local-${++localCount.current}`;
+    // Unique across reloads: saved turns come back with their ids.
+    const id = `local-${crypto.randomUUID()}`;
     setTurns((ts) => [...ts, { id, segments: [], events: [], view: null, running: false, error: null, local }]);
     return id;
   }, []);
