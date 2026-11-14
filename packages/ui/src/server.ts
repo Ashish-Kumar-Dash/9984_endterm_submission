@@ -49,6 +49,7 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
+import { GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
@@ -92,6 +93,28 @@ const recordEgress = (rec: EgressRecord): void => {
   egressRecords.push(rec);
   console.log(`[ui-server] [13] egress #${egressRecords.length} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})`);
 };
+
+/**
+ * Which model answers, for the header: the configured name, or for llama-server (which ignores names) whatever it
+ * reports loaded at /v1/models. Asked on each session load, so a swapped model shows after a page reload.
+ */
+async function modelInfo(): Promise<{ provider: string; name: string | null; remote: boolean } | null> {
+  const p = llm?.planner.getProvider();
+  if (!p) return null;
+  let name = p.model ?? null;
+  if (!name) {
+    try {
+      const res = await fetch(p.endpoint.replace(/\/chat\/completions$/, '/models'), {
+        headers: process.env.ACL_LLM_API_KEY ? { authorization: `Bearer ${process.env.ACL_LLM_API_KEY}` } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      const id = ((await res.json()) as { data?: Array<{ id?: unknown }> }).data?.[0]?.id;
+      // llama-server reports the file path; the file name is the readable part.
+      if (typeof id === 'string') name = id.split(/[\\/]/).pop() ?? id;
+    } catch { /* not answering: the header shows the provider only */ }
+  }
+  return { provider: p.kind, name, remote: p.leavesDevice };
+}
 
 // Helper to check if port 8545 is free for the Egress Gateway
 async function isPortFree(port: number): Promise<boolean> {
@@ -333,8 +356,12 @@ let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 
 interface Job {
+  /** The orchestrator the request started on, for resume. */
+  o: Orchestrator;
   submission?: Submission;
   error?: string;
+  /** The exception behind `error`, for the page's "More info". Local, token-gated API: the reader is the user. */
+  errorDetail?: string;
   running: boolean;
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
@@ -360,7 +387,8 @@ function runInBackground(job: Job, step: () => Promise<Submission>): void {
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
       console.error('[ui-server] step failed:', e);
-      job.error = 'This request stopped with an internal error. Details are in the server log.';
+      job.error = 'This request stopped with an internal error.';
+      job.errorDetail = (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 500);
     })
     .finally(() => { busy = false; job.running = false; });
 }
@@ -395,7 +423,7 @@ function startRequest(o: Orchestrator, segments: Segment[], documents: string[],
   // A new request overtakes any open "is this a transaction hash?" question: forget the message it was holding.
   for (const j of jobs.values()) delete j.hashQuestion;
   const request_id = randomUUID();
-  const job: Job = { running: false };
+  const job: Job = { o, running: false };
   jobs.set(request_id, job);
   turn += 1;
   const t = turn;
@@ -435,6 +463,7 @@ const Submit = z.strictObject({
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
+const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -452,7 +481,7 @@ const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
 const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
 
-function parse<T>(schema: z.ZodType<T>, body: string): T | null {
+function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
     const r = schema.safeParse(JSON.parse(body));
     return r.success ? r.data : null;
@@ -502,6 +531,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         from: account,
         components: config,
         can_switch: SUPERVISED,
+        model: await modelInfo(),
       },
     };
   }
@@ -531,6 +561,28 @@ async function handler(path: string, body: string): Promise<Reply> {
         chainId: network.chainId,
       },
     };
+  }
+
+  // The connected account's native balance, read from the chain (through the egress gateway on Sepolia).
+  if (path === '/api/balance') {
+    if (!account) return { status: 200, body: { wei: null } };
+    try {
+      return { status: 200, body: { wei: (await client.getBalance({ address: account as Hex })).toString() } };
+    } catch (e) {
+      console.error('[ui-server] balance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
+  if (path === '/api/disconnect') {
+    if (wallet !== 'metamask') return bad;
+    if (busy) return conflict;
+    account = null;
+    orchestrator = null;
+    jobs.clear();
+    turn = 0;
+    return { status: 200, body: { from: null } };
   }
 
   if (path === '/api/connect') {
@@ -582,17 +634,32 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
-  if (path === '/api/confirm' || path === '/api/reject') {
+  // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
+  if (path === '/api/resume') {
     const input = parse(ById, body);
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
     const s = job.submission;
-    const o = orchestrator;
-    if (busy || !s || !o || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
+    runInBackground(job, () => o.resume(s));
+    return { status: 200, body: { ok: true } };
+  }
+
+  if (path === '/api/confirm' || path === '/api/reject') {
+    const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
+    const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
+    if (!input) return bad;
+    const gas: GasMode = confirm?.gas ?? 'medium';
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const s = job.submission;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
@@ -601,7 +668,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     const refused = userSettings.beginRequest();
     if (refused) return refused;
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
-    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
+    // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
+    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
     runInBackground(job, async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
