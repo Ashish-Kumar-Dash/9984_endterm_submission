@@ -26,6 +26,8 @@ export interface Turn {
   local?: LocalMessage;
   /** How the user answered this turn's "is this a transaction hash?" question. */
   hashAnswer?: 'yes' | 'no';
+  /** How the user answered this turn's FX conversion confirmation prompt. */
+  fxAnswer?: 'yes' | 'no';
 }
 
 /** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
@@ -147,6 +149,24 @@ export function App() {
       return true;
     } catch (e) {
       setNotice(e instanceof ApiError && e.status === 409 ? 'That question is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
+  const answerFx = useCallback(async (turn: Turn, confirm: boolean) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.answerFx(turn.id, confirm);
+      patch(turn.id, (t) => ({ ...t, fxAnswer: confirm ? 'yes' : 'no' }));
+      setNotice(null);
+      if (request_id) {
+        setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Confirmed FX conversion rate.', pasted: false }], events: [], view: null, running: true, error: null }]);
+        setSelected(request_id);
+        void follow(request_id, 0);
+      }
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That FX quote is no longer open. Send the message again.' : 'Could not reach the local server.');
       return false;
     }
   }, [client, follow, patch]);
@@ -299,7 +319,7 @@ export function App() {
       </header>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer
