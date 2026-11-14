@@ -9,7 +9,7 @@ import { approvalDigest, type AssertionSpec, type IntentIR, type PolicyInput, ty
 import { evaluatePolicy } from '@acl/policy';
 import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
-import type { Hex } from 'viem';
+import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
@@ -62,6 +62,24 @@ const RECEIPT_POLL_MAX_MS = 2_000;
 /** Sepolia blocks are 12 s and a busy block can be skipped, so 30 s was too short to call a transaction lost. */
 const RECEIPT_TIMEOUT_MS = 180_000;
 
+/**
+ * How a decoded field reads on the screen. The canonical value is never touched; only `display` gets human units:
+ * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
+ * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
+ */
+function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved): string {
+  if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
+  if (key !== 'amount' && key !== 'allowance') return display;
+  if (!/^\d+$/.test(canonical)) return display;
+  const asset = resolved.slots.asset as { symbol: string; contractAddress?: string; decimals?: number } | null | undefined;
+  if (!asset || typeof asset.decimals !== 'number') return display;
+  const action = bundle.decoded.find((f) => f.key === 'action')?.canonical;
+  const token = bundle.decoded.find((f) => f.key === 'token')?.canonical;
+  const sameToken = action === 'transfer_native' ? !asset.contractAddress : !!token && !!asset.contractAddress && token.toLowerCase() === asset.contractAddress.toLowerCase();
+  if (!sameToken) return display;
+  return `${formatUnits(BigInt(canonical), asset.decimals)} ${asset.symbol} (${canonical} base units)`;
+}
+
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
 function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict): RenderModel {
   const provenance = resolved.slots.recipient?.provenance;
@@ -69,7 +87,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: f.display, source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), source: f.key === 'recipient' ? recipientSource : { kind: 'USER' as const }, untrusted: false })),
     warnings: verdict.warnings,
     assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
     public_disclosure: bundle.public_disclosure,
@@ -96,10 +114,12 @@ export class Orchestrator {
 
   private policyContext(verifier_passed: boolean): PolicyContext {
     const s = this.settings;
+    const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     return {
       path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       within_delegation_scope: s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
-      tokenHasDescriptor: () => true, spenderAllowlisted: () => false, spenderSeenBefore: () => false,
+      // R8/R12: a spender is allowlisted only when the settings name it (the network's bundled spender list).
+      tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
     };
   }
 
@@ -170,7 +190,11 @@ export class Orchestrator {
     const buildCtx = this.buildContext();
     const spec = c.assertions(resolved, buildCtx);
     const payload = c.builder(resolved, buildCtx);
-    if (!payload) throw new Error('builder cannot build this action yet');
+    // Policy can confirm an action [7] has no builder for yet (GRANT_PERMISSION, EXPLAIN_*). That is a refusal, not a crash.
+    if (!payload) {
+      flow.deny('BUILDER_UNSUPPORTED');
+      return { ...out, state: flow.state };
+    }
     this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     flow.prepared(payload, spec);
 
@@ -237,3 +261,12 @@ export class Orchestrator {
     return null;
   }
 }
+
+/** SmokeTarget adapter interface for sepolia-layer smoke integration (§11.5, §16) */
+export interface OrchestratorSmokeResult {
+  readonly status: 'SUCCESS' | 'BLOCKED';
+  readonly signedPayloads: readonly UnsignedPayload[];
+  readonly renderModel: RenderModel | null;
+  readonly txHash?: Hex;
+}
+

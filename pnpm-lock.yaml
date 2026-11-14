@@ -344,6 +344,28 @@ importers:
         specifier: ^2.57.16
         version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
 
+  packages/sepolia-layer:
+    dependencies:
+      ethers:
+        specifier: ^6.13.0
+        version: 6.17.0
+      viem:
+        specifier: ^2.21.0
+        version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
+      vitest:
+        specifier: ^5.1.0
+        version: 5.1.0(@types/node@24.19.2)(jsdom@31.0.0(@napi-rs/canvas@1.1.0)(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
+
   packages/settings:
     dependencies:
       '@acl/config':
@@ -383,6 +405,9 @@ importers:
       '@acl/config':
         specifier: workspace:*
         version: link:../config
+      '@acl/egress':
+        specifier: workspace:*
+        version: link:../egress
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -395,6 +420,9 @@ importers:
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
+      '@acl/wallet-access-layer':
+        specifier: workspace:*
+        version: link:../wallet-access-layer
       viem:
         specifier: 2.57.16
         version: 2.57.16(typescript@7.0.2)(zod@4.6.7)
