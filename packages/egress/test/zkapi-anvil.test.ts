@@ -49,9 +49,9 @@ describe.skipIf(!hasAnvil)('zkAPI Phase 1: On-Chain Anvil Integration', () => {
 
   async function onAnvil<T>(
     run: (ctx: {
-      publicClient: ReturnType<typeof createPublicClient>;
-      userWallet: ReturnType<typeof createWalletClient>;
-      operatorWallet: ReturnType<typeof createWalletClient>;
+      publicClient: any;
+      userWallet: any;
+      operatorWallet: any;
       vaultAddress: Address;
     }) => Promise<T>
   ): Promise<T> {
@@ -91,7 +91,7 @@ describe.skipIf(!hasAnvil)('zkAPI Phase 1: On-Chain Anvil Integration', () => {
       );
       const artifact = JSON.parse(readFileSync(artifactPath, 'utf-8'));
 
-      const deployHash = await operatorWallet.deployContract({
+      const deployHash = await (operatorWallet as any).deployContract({
         abi: artifact.abi,
         bytecode: artifact.bytecode.object as Hex,
         args: [operatorAccount.address, 5n],

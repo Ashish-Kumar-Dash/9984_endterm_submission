@@ -12,8 +12,7 @@ import {
   SessionExpiredError,
   ProviderUnavailableError,
 } from '../src/index.ts';
-import { HardenedLLMClient } from '../../wallet-access-layer/src/llm.ts';
-import { z } from '../../wallet-access-layer/node_modules/zod/index.js';
+import { HardenedLLMClient, z } from '../../wallet-access-layer/src/llm.ts';
 
 describe('zkAPI Phase 2: CreditProvider & Egress Wiring', () => {
   let noteStore: ZkApiNoteStore;
@@ -222,9 +221,9 @@ describe('zkAPI Phase 2: CreditProvider & Egress Wiring', () => {
         },
       });
 
-      const response = await llmClient.complete({
+      const response: any = await llmClient.complete({
         messages: [{ role: 'user', content: 'hello model' }],
-        schema: z.object({ result: z.string(), tokens: z.number() }),
+        schema: z.object({ result: z.string(), tokens: z.number() }) as any,
       });
 
       expect(response.data.result).toBe('ok');

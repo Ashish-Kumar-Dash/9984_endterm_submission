@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { z } from 'zod';
+export { z };
 import type { ModelProfile } from './profile.ts';
 import { resolveProvider, type ProviderKind, type ProviderSettings, type ResolvedProvider } from './provider.ts';
 import { aliasForRemote, EgressBlockedError, type AliasEntry } from './remote-filter.ts';
