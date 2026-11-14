@@ -17,10 +17,13 @@
   },
   "dependencies": {
     "@acl/config": "workspace:*",
+    "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
     "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
     "@acl/orchestrator": "workspace:*",
     "@acl/sanitizer": "workspace:*",
+    "@acl/settings": "workspace:*",
     "@acl/signer": "workspace:*",
     "@acl/wallet-access-layer": "workspace:*",
     "viem": "2.57.16",
