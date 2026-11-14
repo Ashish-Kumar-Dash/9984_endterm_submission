@@ -17,8 +17,8 @@ describe('parsePreferences', () => {
 describe('doubleCheckFor', () => {
   const rules = parsePreferences('ask twice above 1 eth').rules;
   it('applies strictly above the threshold, in the token of the rule', () => {
-    expect(doubleCheckFor(rules, 'ETH', 18, toBase('1.5', 18)!)).not.toBeNull();
-    expect(doubleCheckFor(rules, 'ETH', 18, toBase('1', 18)!)).toBeNull();
-    expect(doubleCheckFor(rules, 'USDC', 6, toBase('5000', 6)!)).toBeNull();
+    expect(doubleCheckFor(rules, 'ETH', 18, toBase('1.5', 18))).not.toBeNull();
+    expect(doubleCheckFor(rules, 'ETH', 18, toBase('1', 18))).toBeNull();
+    expect(doubleCheckFor(rules, 'USDC', 6, toBase('5000', 6))).toBeNull();
   });
 });
