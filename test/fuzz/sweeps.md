@@ -29,3 +29,15 @@ Seeds that timed out at 90 s while the full test suite ran alongside reran clean
 | document 10–14 (`attack fuzz doc 300 <seed>`) | none |
 
 `attack survey` (874 chat + 2,436 document cases): 0 violations on main and on every fix branch.
+
+## Seeds 30–100 (chat) and 15–50 (documents), main with #58–#64 merged (2026-11-15)
+
+| Seeds | Findings |
+|---|---|
+| chat 30–57, 59–64, 66–79, 81–85, 87–100 | none |
+| chat 58 | key in base64, a damaged byte decoding to U+FFFD inside a hex group, 56 digits leaked (bug 14) |
+| chat 65, 80 | French phrase, first word wrapped in chatter, 8 words leaked (bug 13) |
+| chat 86 | Spanish phrase, same shape, 8 words leaked (bug 13) |
+| document 15–50 (`attack fuzz doc 300 <seed>`) | none |
+
+With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
