@@ -273,6 +273,22 @@ describe('T1 up to the confirmation screen', () => {
     expect((await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), signer)).state).toBe('FAILED');
   });
 
+  it('a request shown before another one used up the daily limit is stopped at confirm, not signed', async () => {
+    // Two 0.6 ETH requests both reach the screen with 1 ETH left today; the first is sent, leaving 0.4 ETH.
+    let remaining = parseEther('1');
+    const settings = { ...SETTINGS, get limits() { return [{ ...SETTINGS.limits[0]!, daily_remaining: remaining.toString() }]; } } as Settings;
+    const { orchestrator } = setup(settings);
+    const first = await orchestrator.submit({ request_id: 'req-1', turn: 1, text: 'Send 0.6 ETH to Alice' });
+    const second = await orchestrator.submit({ request_id: 'req-2', turn: 2, text: 'Send 0.6 ETH to Alice' });
+    expect([first.state, second.state]).toEqual(['AWAITING_CONFIRM', 'AWAITING_CONFIRM']);
+    remaining -= parseEther('0.6');
+    let signed = 0;
+    const done = await orchestrator.confirm(second, { kind: 'MetaMask', sign: async () => (signed++, { status: 'REJECTED' }) });
+    expect(signed).toBe(0);
+    expect(done.state).toBe('DENIED');
+    expect(done.verdict?.rule_ids).toContain('R4');
+  });
+
   it('asks instead of guessing when the planner cannot read the request', async () => {
     const s = await go(setup().orchestrator, 'do something nice');
     expect(s.state).toBe('CLARIFYING');
