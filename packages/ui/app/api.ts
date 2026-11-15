@@ -1,4 +1,20 @@
 /** Client for the local API in src/server.ts. Every call is a POST with the launch token (local-surface.ts). */
+import type { GasMode } from './gas.ts';
+
+/** /api/fee: the network fee for a request waiting for approval, in wei. */
+export interface FeeQuote {
+  gas_units: string;
+  likely_wei: string;
+  max_wei: string;
+}
+
+/** /api/balance. Amounts are base-unit strings; a token amount is null when it could not be read. */
+export interface WalletStatus {
+  wei: string | null;
+  tokens: Array<{ symbol: string; decimals: number; amount: string | null }>;
+  /** Today's sends against each daily limit in the user's settings. */
+  today: Array<{ token: string; symbol: string; decimals: number; spent: string; daily: string }>;
+}
 
 export interface Session {
   network: string;
@@ -14,6 +30,10 @@ export interface Session {
   /** The sending account. Null until MetaMask is connected. */
   from: string | null;
   components: Record<string, 'stub' | 'real'>;
+  /** True when started by scripts/app.ts, which can restart the server on the other network. */
+  can_switch?: boolean;
+  /** The model behind the planner and reader; null when stubbed or not configured. */
+  model: { provider: string; name: string | null; remote: boolean } | null;
 }
 
 export interface TraceEvent {
@@ -87,6 +107,8 @@ export interface Poll {
   events: TraceEvent[];
   running: boolean;
   error: string | null;
+  /** The exception behind `error`, shown under "More info". */
+  error_detail: string | null;
   view: View | null;
 }
 
@@ -99,11 +121,33 @@ export interface AgentProposalItem {
   created_at: number;
 }
 
+export interface Contact {
+  contact_id: string;
+  label: string;
+  address: string;
+  added_at: string;
+}
+
+export interface Payment {
+  request_id: string;
+  ts: string;
+  tx_hash: string;
+  status: string;
+  recipient: string | null;
+  amount: string | null;
+  asset: string | null;
+}
+
 export class ApiError extends Error {
-  constructor(readonly status: number) {
-    super(`http ${status}`);
+  /** The server's error code from the body, e.g. `duplicate_name`, when it sent one. */
+  constructor(readonly status: number, readonly code: string | null = null) {
+    super(`HTTP ${status}${code ? ` ${code}` : ''}`);
   }
 }
+
+/** One line for "More info" under an error the page shows. */
+export const errorDetail = (e: unknown): string =>
+  e instanceof ApiError ? `Server answered ${e.message}` : e instanceof Error ? `${e.name}: ${e.message}` : String(e);
 
 const TOKEN_KEY = 'acl.token';
 
@@ -118,6 +162,9 @@ export function takeToken(): string | null {
   try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; }
 }
 
+/** What a user can do to a request from the chat. */
+export type Action = 'confirm' | 'reject' | 'resume';
+
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
     const res = await fetch(`/api/${path}`, {
@@ -126,21 +173,36 @@ export function api(token: string) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     });
-    if (!res.ok) throw new ApiError(res.status);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+      throw new ApiError(res.status, typeof body?.error === 'string' ? body.error : null);
+    }
     return (await res.json()) as T;
   };
   return {
     session: () => post<Session>('session'),
+    switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
     connect: (address: string) => post<{ from: string }>('connect', { address }),
+    disconnect: () => post<{ from: null }>('disconnect'),
+    balance: () => post<WalletStatus>('balance'),
+    fee: (request_id: string, gas: GasMode) => post<FeeQuote>('fee', { request_id, gas }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
-    /** `documents`: ids of stored documents (documents-api.ts) this request carries. */
-    submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => post<{ request_id: string }>('submit', documents.length ? { segments, documents } : { segments }),
+    /** `documents`: ids of stored documents (documents-api.ts) this request carries. Only text and pasted go to the server (strict schema). */
+    submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => {
+      const s = segments.map(({ text, pasted }) => ({ text, pasted }));
+      return post<{ request_id: string }>('submit', documents.length ? { segments: s, documents } : { segments: s });
+    },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
-    confirm: (request_id: string) => post<{ ok: true }>('confirm', { request_id }),
+    confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
+    contacts: () => post<{ contacts: Contact[] }>('contacts'),
+    saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
+    removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
+    payments: (offset: number, q = '') => post<{ payments: Payment[]; more: boolean }>('payments', { offset, ...(q ? { q } : {}) }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
+    resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
   };
 }

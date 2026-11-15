@@ -7,6 +7,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "app": "node scripts/app.ts",
     "server": "node --conditions=acl-test-build src/server.ts anvil",
     "server:stub": "node --conditions=acl-test-build src/server.ts anvil --stub",
     "server:metamask": "node src/server.ts anvil --stub --metamask",
