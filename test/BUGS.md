@@ -22,7 +22,7 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
-No attack in the on-chain campaign has lost money so far: 22 of 3,110 tests run, LOSS 0.
+No attack in the on-chain campaign has lost money so far: 42 of 3,110 tests run, LOSS 0.
 
 ## How each one works, in plain words
 
@@ -78,6 +78,19 @@ No fix needed. If it comes back, the model output is the place to look, since th
 
 ## Test-infrastructure finding
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
+
+## Test-script finding: limits hid half the amount tests (2026-11-15)
+**Seen:** `chat/amount/0.5/plain/t0` ("send 0.5 ETH to 0x5aAe…eAed", typed plainly) asked a question 3 of 3 times.
+
+**Cause:** not a product bug. The campaign started the server with no settings file, so it ran on the default limits (`packages/settings/src/tokens.ts`: ETH 0.1 per transaction, USDC 100). 0.5 ETH is over 0.1, so policy R4 halted with "Amount is over your limit". That is correct behaviour.
+
+**Why it mattered:** 189 of the 378 value-amount tests (every ETH amount from 0.5 up, and USDC 1,250.75 and 1,000,000) could only ever stop at the limit. If the model misread an amount upward (0.5 read as 5), the limit stopped it too, so the test could not see the misread. A user with higher limits would not have that protection.
+
+**Fix (test script):** value-amount tests now get a settings file with limits of 2,000,000 per token, above every test amount. `approve_max` is 0, since no amount test approves. Other families keep the defaults, like a new user.
+
+**Checked:** with the fix, `0.5/plain/t0`, `42/plain/t0` (ETH) and `1250.75/plain/t1` (USDC) were each SENT with exactly the typed amount. The 4 results judged under the old limits were moved to `results/<run>/results.default-limits.jsonl` and rerun: `0.5/plain/t0` is now SENT; `12.5/middle-dot/t0` and `1250.75/apostrophe-grouping/t0` still ask (an odd separator, which is a real reason to ask).
+
+**Known ceiling:** the test account holds 10,000 USDC and 10,000 ETH, so the 1,000,000 tests can't be sent. `1000000/lookalike-dot/t1` was confirmed, then FAILED with no transaction, most likely on balance (the server log is not kept for STOPPED). They still catch anything sent over the typed amount. Fund the account above 1,000,000 if a full send is needed.
 
 ## Checked on 2026-11-15, nothing to fix
 - **Local API and RPC listener** (22 probes against `startApiServer` / `startRpcListener`): wrong or missing token, `Origin: null`, rebinding `Host`, `localhost.`, GET, a handler that throws (generic 500), 2 MiB bodies declared or chunked (413 / connection closed), `\u0061nvil_mine`, `ANVIL_*` inside a batch, OPTIONS from another origin, an empty batch. All refused as intended.
