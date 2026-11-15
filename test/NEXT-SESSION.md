@@ -1,6 +1,6 @@
 # Instructions for the next test session
 
-Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest, on-chain campaign), [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
 
 **Open fix PRs at the end of the last session** (check which have merged: `gh pr list --search "head:h2/fix-"`):
 
@@ -11,6 +11,19 @@ Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-1
 | #69–#72 | ready for review, base `main` | 16, 17, 18, 19 |
 
 All of them merge together with no conflicts.
+
+**Not yet a PR:** bugs 15 and 20 are fixed on the local branch `h2/fix-unused-lookalike` (on top of #55, not pushed). Before raising them, run the full `corepack pnpm test`, then cherry-pick each `fix(wallet-access-layer)` commit onto its own branch from `main` (one bug, one PR).
+
+## Start here next time: continue the campaign
+1. Start the model server if it is down (§1). With a portable Ollama, set `OLLAMA_MODELS` to the models folder and run `ollama serve`.
+2. Work on the branch that has the bug 15 and 20 fixes, or results will show those LOSSes again.
+3. Continue the same run. The 6 pre-fix bidi tests rerun first, then the 449 chat tests that remain:
+   ```
+   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --only "chat/" --limit 1000
+   ```
+   About 29 s per test, roughly 3.5 hours. After the chat tests come `--only suffix/` (32, ask+injection), then the document families (about 55 s each).
+4. On a LOSS, follow §3. Fix it (§5), write it up in `BUGS.md`, then move the pre-fix result to `results.pre-fix.jsonl` so the resume reruns it. Edit `results.jsonl` only while no run is writing to it.
+5. Every 150 tests or so, add a report like [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md).
 
 ## 0. Ground rules
 - **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
@@ -36,7 +49,7 @@ All of them merge together with no conflicts.
 `pnpm check` calls plain `pnpm`. Where only `corepack pnpm` works, run `typecheck` and `test` separately.
 
 ## 2. Run the rest of the on-chain campaign
-About 50 s per test on a laptop CPU: the 3,088 remaining take about 47 hours. Keep the machine awake and plugged in.
+About 29 s per chat test and 55 s per document test on a laptop CPU: the 2,903 remaining take about 40 hours. Keep the machine awake and plugged in.
 
 ```
 node test/onchain-campaign/onchain-campaign.ts --limit 5000                                    # new run
@@ -107,7 +120,7 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ## 6. Not tested yet (pick from here)
 | Area | Why it matters | How |
 |---|---|---|
-| Remaining 3,088 campaign tests | Only 22 run | §2 |
+| Remaining 2,903 campaign tests | 207 of 3,110 run | "Start here next time" above |
 | MetaMask on Sepolia | Every run so far used Anvil and the test signer | Run the UI on Sepolia with a test wallet; repeat the `suffix/` family by hand |
 | User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
 | `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
