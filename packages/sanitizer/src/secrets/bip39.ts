@@ -284,7 +284,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         continue;
       }
       let blocked = false;
-      for (const items of [run.items, ...withoutBoundaryChatter(run.items)]) {
+      for (const items of [run.items, ...withoutBoundaryChatter(run.items), ...behindJoinChatter(run, carried, toks, list)]) {
         for (const len of BIP39_THRESHOLDS.lengths) {
           if (blocked) break;
           for (let s = 0; s + len <= items.length; s++) {
@@ -343,4 +343,18 @@ export function isJoinedPhrase(token: string): boolean {
     if (walk(0, [])) return true;
   }
   return false;
+}
+
+/**
+ * The carried words followed by `run`, when `run` starts in this turn's join zone without reaching the carried words:
+ * chatter there can hold a list word ("quick q: so so <words>": "quick" joins the carried words, and "q: so so" then
+ * ends that run), so the next piece stood alone (attackgen: 5 + 7 words of a valid phrase, all 12 to the planner).
+ * Searched for a valid checksum only, as withoutBoundaryChatter is; a partial run still needs a known phrase (findRuns).
+ */
+function behindJoinChatter(run: Run, carried: readonly Tok[], toks: readonly Tok[], list: WordList): Run['items'][] {
+  const first = run.items[0]!.tok;
+  if (carried.length === 0 || first.start < 0) return [];
+  if (toks.filter((t) => t.start >= 0 && t.start < first.start).length > BIP39_THRESHOLDS.boundaryNoise) return [];
+  const before = carried.map((tok) => ({ word: list.index.get(keyFor(tok.text, list.latin))!, tok })).filter((i) => i.word !== undefined);
+  return [[...before, ...run.items]];
 }
