@@ -141,16 +141,27 @@ interface Run {
  * Prose uses varied filler ("the budget, check the balance and confirm"), so it breaks into short runs.
  * (attackgen: labelled and separator-joined phrases used to hide whole seeds.)
  */
-function findRuns(toks: readonly Tok[], list: WordList): Run[] {
+function findRuns(toks: readonly Tok[], list: WordList, knownPhrase = false): Run[] {
   const runs: Run[] = [];
   let cur: Run | null = null;
   let pending: string[] = [];
+  /** Position of `tok` among this turn's tokens (carried tokens are not counted). */
+  let turnIdx = 0;
   for (const tok of toks) {
     const word = list.index.get(keyFor(tok.text, list.latin));
+    const atBoundary = cur !== null && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
+    // Once the carried words are known to be a phrase (already redacted or blocked), the first boundaryNoise tokens
+    // of the next turn are all join zone, list words included: chatter can hold list words by chance ("quick" is on
+    // the English list). Without that, "quick q: so hey, <words>" took "quick" as the join, "q so hey" then broke
+    // the run, and 3 more words reached the planner (attackgen: 9 of 12). Only for a known phrase: ordinary
+    // messages drift a few list words from turn to turn ("what balance approve spend"), and a wide zone would chain
+    // them into a false partial seed (attackgen benign-conversation test).
+    const inJoinZone = knownPhrase && cur !== null && cur.items[0]!.tok.start < 0 && tok.start >= 0 && turnIdx <= BIP39_THRESHOLDS.boundaryNoise;
+    if (tok.start >= 0) turnIdx++;
     if (word !== undefined) {
       const gap = pending.join(' ');
       let ok = false;
-      if (cur && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0 && pending.length <= BIP39_THRESHOLDS.boundaryNoise) {
+      if (cur && (inJoinZone || (atBoundary && pending.length <= BIP39_THRESHOLDS.boundaryNoise))) {
         // The gap where the previous turn ends and this one begins ("hey, <words>", "<words> thx") is chatter
         // around a piece of the phrase: it does not count toward the run's filler (attackgen: wrapped shards).
         cur.items.push({ word, tok });
@@ -174,8 +185,7 @@ function findRuns(toks: readonly Tok[], list: WordList): Run[] {
       pending = [];
     } else if (cur) {
       pending.push(keyFor(tok.text, list.latin));
-      const atBoundary = cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
-      if (pending.length > (atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
+      if (pending.length > (inJoinZone || atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
         runs.push(cur);
         cur = null;
         pending = [];
@@ -238,6 +248,8 @@ function withoutBoundaryChatter(items: Run['items']): Run['items'][] {
 
 /** Carry key marking that the carried words belong to a phrase that was already blocked. */
 export const BLOCKED_TAIL = '#blocked';
+/** Carry key marking that the carried words belong to a phrase that was already redacted as a partial seed. */
+const PARTIAL_TAIL = '#partial';
 /** Carry key prefix holding how many turns in a row a list's carry was kept without new words. */
 const AGE_PREFIX = '#age:';
 
@@ -258,6 +270,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   const findings: Finding[] = [];
   const nextCarry = new Map<string, string[]>();
   const tailWasBlocked = carry.has(BLOCKED_TAIL);
+  const tailWasPartial = carry.has(PARTIAL_TAIL);
 
   for (const list of WORDLISTS) {
     const prev = carry.get(list.name) ?? [];
@@ -274,7 +287,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
     }
     const carried = prev.map((w): Tok => ({ text: w, start: -1, end: -1 }));
     const all = [...carried, ...toks];
-    const runs = findRuns(all, list);
+    const runs = findRuns(all, list, tailWasBlocked || tailWasPartial);
     for (const run of runs) {
       const span = currentSpan(run.items);
       if (!span) continue;
@@ -313,6 +326,8 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   const anyBlock = findings.some((f) => f.action === 'BLOCK');
   // A blocked tail stays marked while the phrase continues (the run reaches into this turn's words).
   if (anyBlock || (tailWasBlocked && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(BLOCKED_TAIL, []);
+  // Same for a partial seed, so the next piece is joined across chatter (findRuns' join zone).
+  else if (findings.some((f) => f.kind === 'BIP39_PARTIAL') || (tailWasPartial && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(PARTIAL_TAIL, []);
   return { findings, carry: nextCarry };
 }
 
