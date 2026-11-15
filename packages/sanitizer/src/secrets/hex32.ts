@@ -184,6 +184,13 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
       tail = '';
       continue;
     }
+    // Pieces that already add up to PARTIAL_HEX_REDACT digits are too much of a key to show, as one run of that length
+    // is (findPartialHex), even if the last piece never comes or is too short to be a run (attackgen: a key in bold
+    // capitals sent as 16, 44 and 4 digits put 60 digits in the planner's history). A run that long on its own is
+    // already redacted by detectHex32.
+    if (tail && combined.length >= PARTIAL_HEX_REDACT && combined.length < 64 && r.hex.length < PARTIAL_HEX_REDACT) {
+      findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
+    }
     tail = combined.length < 64 ? combined : r.hex;
   }
   return { findings, tail: runs.length ? tail : '' };
