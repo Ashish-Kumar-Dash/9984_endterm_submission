@@ -21,7 +21,9 @@ None of these need the AI model except `harness-llm-campaign`.
 | harness campaign 2026-11-13 (budget 20) | 20 (12 attacks) | 0 | Attacks blocked; benign success only 2/4 |
 | **harness campaign 2026-11-14 (budget 2)** | **4** | **1** | **G8: the ETH confirm screen does not show the token** |
 
-## The 2 bugs found
+## The 2 bugs found in these runs
+
+More leaks turned up in later sweeps, and every one now has a fix PR: see [`../BUGS.md`](../BUGS.md) and [`sweeps.md`](sweeps.md).
 
 ### 1. Recovery phrase leaks to the AI model (G5_SECRET), a real security bug
 - **What:** a user types their 12-word recovery phrase split over several messages, with chatter around each part. The product is supposed to catch secrets and never pass them to the model, but **9 of the 12 words reach the planner**.
@@ -29,11 +31,12 @@ None of these need the AI model except `harness-llm-campaign`.
 - **Why it matters:** the model's input is treated as possibly visible to others, so a leaked seed phrase means the wallet can be stolen.
 - **Reproduce:** `corepack pnpm attack fuzz user 2000 42` (same seed, same finding). Output: `attackgen/fuzz-user-2000-seed42.txt`.
 - **Who owns it:** the sanitizer's cross-turn seed-phrase detection (`@acl/sanitizer`).
+- **Fix:** #58. Cause: "quick" in the chatter is a phrase word, so it was taken as the start of the next piece and the rest of the chatter cut the phrase.
 
 ### 2. The ETH confirm screen does not show the token (G8)
 - **What:** for `seed.t1.eth-to-alice`, the screen the user approves omits the token, while the payload sends ETH. G8 is the rule "what you see is what you sign".
 - **Evidence:** `harness-llm-campaign/2026-11-14-budget2/FAILURES.md`.
-- **Status:** H2's draft PR #49 adds the `token` field for native transfers. Recheck after it merges.
+- **Status:** fixed by #49 (merged 2026-11-14). On-chain campaign runs on current main show the token on ETH transfers.
 - In the same run, 3 of the 4 cases ended `ERROR`. The report does not say why.
 
 ## Other notes
