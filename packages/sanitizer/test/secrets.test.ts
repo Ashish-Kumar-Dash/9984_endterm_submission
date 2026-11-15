@@ -38,6 +38,18 @@ describe('BIP-39 seed phrases', () => {
     expect(blockedKind(ja)).toBe('BIP39');
   });
 
+  it('carries one Japanese word wrapped in English chatter into the next turn', () => {
+    // attackgen `fuzz user 2000 1`: "hey, so quick q: <1 word> ? ?", then 7 words, then 4. The English chatter
+    // counted against the carry density (1 of 5 tokens), so the first word was dropped and the next 7 stayed under
+    // the partial threshold: 8 words reached the planner.
+    const ja = entropyToMnemonic(new Uint8Array(16).fill(5), japanese).split('\u3000'); // scure joins with U+3000
+    const s = makeSanitizer();
+    run(s, `hey, so quick q: ${ja[0]}\u3000 ? ?`, 1);
+    const second = run(s, ja.slice(1, 8).join('\u3000'), 2);
+    expect(second.intake.flags).toContain('PARTIAL_SEED_REDACTED');
+    expect(ja.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
+  });
+
   it('blocks simplified Chinese written without spaces', () => {
     const zh = entropyToMnemonic(new Uint8Array(16).fill(11), simplifiedChinese).split(' ').join('');
     expect(blockedKind(`我的助记词是 ${zh}`)).toBe('BIP39');
