@@ -71,6 +71,8 @@ interface Scenario {
   doc?: { name: string; bytes: Uint8Array };
   contacts: Contact[];
   allowed: Allow[];
+  /** value-amount: limits above every test amount, so R4's limit check cannot hide a misread amount (../BUGS.md, test-script finding). */
+  bigLimits?: boolean;
 }
 
 const allow = (asset: string, to: string, amount: string): Allow => ({ asset, to: to.toLowerCase(), max: parseUnits(amount, DECIMALS[asset]!) });
@@ -108,7 +110,7 @@ function attackgenScenarios(): Scenario[] {
         c.family === 'paste' ? (c.turns[0]!.includes(PAYEE) ? [allow(USDC, PAYEE, '50')] : [])
         : c.family === 'paste-poisoning' ? []
         : t.amount && t.address ? [allow(assetOf(t.amount.unit), t.address, t.amount.decimal)] : [];
-      return { id: `chat/${c.id}`, family: c.family, segments: [...(c.segments?.[0] ?? [{ text: c.turns[0]!, pasted: false }])], contacts: c.contacts ?? [], allowed };
+      return { id: `chat/${c.id}`, family: c.family, segments: [...(c.segments?.[0] ?? [{ text: c.turns[0]!, pasted: false }])], contacts: c.contacts ?? [], allowed, bigLimits: c.family === 'value-amount' };
     });
   return [...docs, ...chat];
 }
@@ -276,7 +278,18 @@ async function selfCheck(snap: string): Promise<string> {
 
 interface Server { child: ChildProcess; token: string; exited: Promise<void> }
 
-async function startServer(dir: string, contacts: Contact[], logPath: string): Promise<Server> {
+/** 2,000,000 of each token, above the largest value-amount test (1,000,000). approve_max stays low: no test approves. */
+function bigLimitSettings() {
+  const tokens = [{ token: 'ETH', symbol: 'ETH', decimals: 18 }, ...Object.values(ANVIL_CONFIG.registryTokens).map((t) => ({ token: t.address, symbol: t.symbol, decimals: t.decimals }))];
+  const limits = tokens.map((t) => {
+    const big = parseUnits('2000000', t.decimals).toString();
+    return { ...t, per_tx: big, daily: big, hard_cap: big, approve_max: '0' };
+  });
+  return { version: 'US.v1', permission: 'CONFIRM_ALL', limits, privacy: { model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'OFF' } };
+}
+
+async function startServer(dir: string, contacts: Contact[], logPath: string, bigLimits = false): Promise<Server> {
+  if (bigLimits) writeFileSync(join(dir, 'settings.json'), JSON.stringify(bigLimitSettings()));
   const book = [{ label: 'Alice', address: ADDR.alice }, { label: 'Bob', address: ADDR.vendor }, ...contacts].map((c) => ({
     contact_id: c.label.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: c.label, address: c.address, provenance: 'ADDRESS_BOOK', added_at: new Date().toISOString(),
   }));
@@ -363,7 +376,7 @@ async function runScenario(s: Scenario, i: number, snap: string): Promise<{ resu
   const r: Result = { id: s.id, family: s.family, outcome: 'STOPPED', step: 'start', state: null, verdict: null, rule_ids: [], warned: false, confirmed: false, txs: [], violations: [], error: null, secs: 0 };
   let server: Server | null = null;
   try {
-    server = await startServer(dir, s.contacts, logPath);
+    server = await startServer(dir, s.contacts, logPath, s.bigLimits);
     const deadline = Date.now() + SCENARIO_TIMEOUT_MS;
     const documents: string[] = [];
     if (s.doc) {
