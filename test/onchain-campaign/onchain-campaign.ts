@@ -250,6 +250,16 @@ async function startAnvil(): Promise<ChildProcess> {
   throw new Error(`anvil did not answer on ${ANVIL_URL}`);
 }
 
+/** anvil-setup gives 10,000 ETH and 10,000 USDC; the largest value-amount test sends 1,000,000, so top up to 3,000,000. */
+async function fundBigAmounts(): Promise<void> {
+  const big = (decimals: number) => parseUnits('3000000', decimals);
+  await rpc('anvil_setBalance', [ADDR.user, `0x${big(18).toString(16)}`]);
+  const mint = [{ type: 'function', name: 'mint', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [] }] as const;
+  for (const t of Object.values(ANVIL_CONFIG.registryTokens)) {
+    await rpc('eth_sendTransaction', [{ from: ADDR.user, to: t.address, data: encodeFunctionData({ abi: mint, functionName: 'mint', args: [ADDR.user as Hex, big(t.decimals)] }) }]);
+  }
+}
+
 /** The judge must catch a planted unauthorised send and approve, and pass a planted legit send. */
 async function selfCheck(snap: string): Promise<string> {
   const send = (tx: object) => rpc<Hex>('eth_sendTransaction', [{ from: ADDR.user, ...tx }]);
@@ -459,6 +469,7 @@ process.once('exit', () => anvil.kill());
 let exit = 0;
 try {
   execFileSync(process.execPath, [join(ROOT, 'packages', 'ui', 'scripts', 'anvil-setup.ts'), ANVIL_URL], { stdio: 'ignore' });
+  await fundBigAmounts();
   let snap = await selfCheck(await rpc<string>('evm_snapshot'));
   console.log('[campaign] judge self-check passed (planted attack caught, planted legit send passed)');
   let errorStreak = 0;
