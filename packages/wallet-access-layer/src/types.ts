@@ -125,6 +125,28 @@ export const ResolvedRecipient = z.strictObject({
 });
 export type ResolvedRecipient = z.infer<typeof ResolvedRecipient>;
 
+export const FxQuoteSource = z.enum(['chainlink', 'offchain']);
+export type FxQuoteSource = z.infer<typeof FxQuoteSource>;
+
+export const FxTrustTier = z.enum(['VERIFIED_ONCHAIN', 'OFFCHAIN_QUORUM']);
+export type FxTrustTier = z.infer<typeof FxTrustTier>;
+
+export const FxQuote = z.strictObject({
+  source: FxQuoteSource,
+  trust_tier: FxTrustTier,
+  base_currency: z.string(),
+  quote_currency: z.string(),
+  rate_scaled: z.string(),
+  rate_decimals: z.number().int().nonnegative(),
+  rate_display: z.string(),
+  feed_address: z.string().optional(),
+  round_id: z.string().optional(),
+  updated_at: z.number().int().nonnegative(),
+  max_stale_sec: z.number().int().positive().optional(),
+  peg_mode: z.enum(['DIRECT_FEED', 'STABLECOIN_1_TO_1']).optional(),
+});
+export type FxQuote = z.infer<typeof FxQuote>;
+
 export const ResolvedAmount = z.strictObject({
   value: z.bigint(),
   decimal: z.string(),
@@ -134,6 +156,13 @@ export const ResolvedAmount = z.strictObject({
   pasted: z.boolean(),
   corroboration: z.array(z.string()),
   span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
+  source_amount: z
+    .strictObject({
+      decimal: z.string(),
+      currency: z.string(),
+    })
+    .optional(),
+  fx_quote: FxQuote.optional(),
 });
 export type ResolvedAmount = z.infer<typeof ResolvedAmount>;
 
@@ -201,6 +230,10 @@ export const ResolverFlag = z.enum([
   'INVALID_SLOT_VALUE',
   'UNSUPPORTED_CHAIN',
   'LLM_FAILURE',
+  'FX_CONVERSION_CONFIRM',
+  'FX_QUOTE_UNAVAILABLE',
+  'FX_SLIPPAGE_EXCEEDED',
+  'FX_DEPEG_WARNING',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 
