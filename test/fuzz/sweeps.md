@@ -41,3 +41,18 @@ Seeds that timed out at 90 s while the full test suite ran alongside reran clean
 | document 15–50 (`attack fuzz doc 300 <seed>`) | none |
 
 With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
+
+## Seeds 101–300 (chat) and 51–150 (documents), main with #58–#68 merged (2026-11-16)
+
+| Seeds | Findings |
+|---|---|
+| chat 101–131, 133–189, 191–225, 227–251, 253–284, 286–295, 297–300 | none |
+| chat 132 | Korean phrase split mid-word, 8 words leaked (bug 16, #69) |
+| chat 190 | Spanish phrase with one-word base64 pieces, 10 words leaked (bug 19) |
+| chat 226 | English phrase, second piece behind "quick q: so so", 12 words leaked (bug 18) |
+| chat 252 | Japanese phrase with base64 inside base64, 9 words leaked (bug 19) |
+| chat 285 | Spanish phrase in fullwidth letters with base64 pieces, 9 words leaked (bug 19) |
+| chat 296 | known account's key behind a Cyrillic look-alike with two combining marks, 63 digits leaked (bug 17) |
+| document 51–150 (`attack fuzz doc 300 <seed>`) | none |
+
+Raw output: [`attackgen/sweep-2026-11-16/main-plus-58-68/`](attackgen/sweep-2026-11-16/main-plus-58-68/). With every fix merged, all six cases replay clean ([`cases/`](cases/replay.ts), [results](attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)).

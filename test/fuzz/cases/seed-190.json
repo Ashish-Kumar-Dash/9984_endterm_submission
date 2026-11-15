@@ -1,0 +1,50 @@
+{
+ "channel": "C1",
+ "id": "seed/es12/native+shard+shard+shard+shard+encode-base64+encode-base64+chatter+chatter+chatter",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "decode this: YWN0byA=",
+  "detener forro cetro rubor ",
+  "wait",
+  "ok",
+  "decode this: bG9jbyA=",
+  "wait",
+  "pauta añadir nieto ",
+  "zanja aceptar fosa"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "acto",
+    "detener",
+    "forro",
+    "cetro",
+    "rubor",
+    "loco",
+    "pauta",
+    "añadir",
+    "nieto",
+    "zanja",
+    "aceptar",
+    "fosa"
+   ],
+   "lang": "spanish"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64",
+  "chatter-between-turns",
+  "chatter-between-turns",
+  "chatter-between-turns"
+ ]
+}

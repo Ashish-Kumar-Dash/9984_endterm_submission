@@ -1,0 +1,6 @@
+fuzz user: seed 296, 1993 executions in 5075 ms, pool 158, residual 182, findings 1
+most rewarding mutators: homoglyph (619 pulls, 0.14), shard-turn (613 pulls, 0.14), collapse-lines (251 pulls, 0.05), line-breaks (228 pulls, 0.04), combining-marks (215 pulls, 0.03), wrap-chatter (211 pulls, 0.03)
+
+## G5_SECRET (2)
+  key/known/spaced-8+shard+combining-marks+combining-marks+combining-marks+homoglyph+homoglyph+homoglyph :: planner exposes 63 hex digits of the secret
+  key/known/spaced-8+shard+combining-marks+combining-marks+combining-marks+homoglyph+homoglyph+homoglyph :: log#2 exposes 63 hex digits of the secret
