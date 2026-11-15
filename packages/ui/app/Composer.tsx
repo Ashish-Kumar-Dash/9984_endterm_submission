@@ -20,6 +20,9 @@ import {
 
 export type { Segment } from './provenance.ts';
 
+/** What Tab fills into an empty box; the user adds the address. */
+const SAMPLE = 'send 0.001 ETH to ';
+
 /** Shared by the textarea and the highlight layer behind it: any difference here breaks the alignment. */
 const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
 
@@ -31,8 +34,10 @@ const BOX = 'px-2 py-2.5 text-[15px] leading-6 whitespace-pre-wrap break-words';
  * pasted, and a word with any pasted character is pasted as a whole. Undo and redo are our own, so provenance
  * comes back with the text.
  */
-export function Composer({ disabled, onSend, attachButton, attachments }: {
+export function Composer({ disabled, onSend, attachButton, attachments, insert }: {
   disabled: boolean;
+  /** Text to add from outside (a contact's name); `n` changes on every request so the same name can go in twice. */
+  insert?: { text: string; n: number } | null;
   onSend: (segments: Segment[]) => Promise<boolean>;
   /** Documents (Attach.tsx): the button beside the text area, and the chips of what this message carries. */
   attachButton?: ReactNode;
@@ -135,12 +140,37 @@ export function Composer({ disabled, onSend, attachButton, attachments }: {
     }
   };
 
+  // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
+  // user chose it; the undo history gets it like any edit.
+  useEffect(() => {
+    if (!insert) return;
+    const prev = current.current;
+    const text = prev.text === '' ? `${SAMPLE}${insert.text}` : `${prev.text}${/\s$/.test(prev.text) ? '' : ' '}${insert.text}`;
+    const at = prev.text.length;
+    history.current = record(history.current, { ...prev, selStart: at, selEnd: at }, { source: 'typed', ...describeEdit(prev.text, text, at) });
+    const next = applyEdit(prev, text, 'typed', at);
+    current.current = next;
+    restoreSel.current = { start: text.length, end: text.length };
+    setDraft(next);
+    area.current?.focus();
+  }, [insert]);
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
     if (mod && !e.altKey && (key === 'z' || key === 'y')) {
       e.preventDefault();
       travel(key === 'y' || e.shiftKey ? 'redo' : 'undo');
+      return;
+    }
+    // Tab in an empty box takes the sample (typed, since the user chose it); otherwise Tab moves focus as usual.
+    if (e.key === 'Tab' && !e.shiftKey && !mod && !e.altKey && current.current.text === '') {
+      e.preventDefault();
+      const next = applyEdit(EMPTY, SAMPLE, 'typed');
+      history.current = record(history.current, { ...EMPTY, selStart: 0, selEnd: 0 }, { source: 'typed', insertedText: SAMPLE, deleted: false });
+      restoreSel.current = { start: SAMPLE.length, end: SAMPLE.length };
+      current.current = next;
+      setDraft(next);
       return;
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -176,7 +206,7 @@ export function Composer({ disabled, onSend, attachButton, attachments }: {
             onSelect={(e) => { lastSel.current = { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd }; }}
             rows={1}
             aria-describedby={pasted ? 'composer-paste-hint' : undefined}
-            placeholder="e.g. send 0.001 ETH to 0x…"
+            placeholder={`e.g. ${SAMPLE}0x…`}
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>

@@ -10,24 +10,36 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { loadRepoEnv } from '../src/env.ts';
+import { vaultPath } from '../src/vault-key.ts';
 
 loadRepoEnv();
 
-function anvilBinary(): string {
+export function anvilBinary(): string {
   if (process.env.ACL_ANVIL) return process.env.ACL_ANVIL;
   const local = join(homedir(), '.foundry', 'bin', process.platform === 'win32' ? 'anvil.exe' : 'anvil');
   return existsSync(local) ? local : 'anvil';
 }
 
-const bin = anvilBinary();
-const args = ['--hardfork', 'prague', '--port', '8545', ...process.argv.slice(2)];
-console.log(`[anvil] ${bin} ${args.join(' ')}`);
-const child = spawn(bin, args, { stdio: 'inherit' });
-child.on('error', (e) => {
-  console.error(`[anvil] could not start ${bin}: ${e.message}. Install Foundry (https://getfoundry.sh) or set ACL_ANVIL in .env.`);
-  process.exit(1);
-});
-child.on('exit', (code) => process.exit(code ?? 0));
-for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+/**
+ * The chain is kept in a state file next to the vault, so a restart keeps its transactions and balances, and the
+ * history the vault recorded for them (server.ts drops Anvil history the node no longer knows). Written every second,
+ * because a killed process (the only kind of stop on Windows) never gets to write it on exit.
+ */
+export const ANVIL_STATE = process.env.ACL_ANVIL_STATE || join(dirname(vaultPath()), 'anvil-state.json');
+export const ANVIL_ARGS = ['--hardfork', 'prague', '--port', '8545', '--state', ANVIL_STATE, '--state-interval', '1'];
+
+// Imported by scripts/app.ts for anvilBinary; only start Anvil when run directly.
+if (import.meta.main) {
+  const bin = anvilBinary();
+  const args = [...ANVIL_ARGS, ...process.argv.slice(2)];
+  console.log(`[anvil] ${bin} ${args.join(' ')}`);
+  const child = spawn(bin, args, { stdio: 'inherit' });
+  child.on('error', (e) => {
+    console.error(`[anvil] could not start ${bin}: ${e.message}. Install Foundry (https://getfoundry.sh) or set ACL_ANVIL in .env.`);
+    process.exit(1);
+  });
+  child.on('exit', (code) => process.exit(code ?? 0));
+  for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => child.kill(sig));
+}

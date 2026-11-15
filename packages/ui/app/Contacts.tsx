@@ -1,5 +1,6 @@
 import { AddressBook, Check, ClipboardText, Keyboard, PencilSimple, Trash, UserPlus, Warning, X } from '@phosphor-icons/react';
-import { useCallback, useMemo, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
+import type { PaidAddress } from './Chat.tsx';
 import { HELP, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
 import { ContactError, type Contact, type ContactsState, type Provenance, type SavePreview } from './contacts-api.ts';
 
@@ -69,7 +70,7 @@ const button = {
 /* The Contacts tab                                                                                                  */
 /* ---------------------------------------------------------------------------------------------------------------- */
 
-export function Contacts({ state, busy, network }: { state: ContactsState; busy: boolean; network: string | null }) {
+export function Contacts({ state, busy, network, prefill, onUse }: { state: ContactsState; busy: boolean; network: string | null; prefill?: PaidAddress | null; onUse?: (c: Contact) => void }) {
   const { contacts, loaded } = state;
   return (
     <div className="flex flex-col gap-5">
@@ -77,7 +78,7 @@ export function Contacts({ state, busy, network }: { state: ContactsState; busy:
         Save a name once, then write “send 5 USDC to Alice”. Contacts are stored on this computer only{network ? `, for ${network}` : ''}. In the chat, <span className="font-mono">/save</span>, <span className="font-mono">/contacts</span> and <span className="font-mono">/forget</span> do the same.
       </p>
 
-      <AddContact state={state} busy={busy} />
+      <AddContact state={state} busy={busy} prefill={prefill ?? null} />
 
       <section aria-label="Saved contacts">
         <h3 className="mb-2 text-sm font-medium text-ink-2">{loaded ? `${contacts.length} saved` : 'Loading…'}</h3>
@@ -85,7 +86,7 @@ export function Contacts({ state, busy, network }: { state: ContactsState; busy:
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No contacts yet.</p>
         ) : (
           <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-            {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} />)}
+            {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} onUse={onUse} />)}
           </ul>
         )}
       </section>
@@ -97,7 +98,7 @@ export function Contacts({ state, busy, network }: { state: ContactsState; busy:
  * Add form. A paste, a drop or an autofill into the address field marks the address as pasted
  * (ADDRESS_BOOK_FROM_EXTERNAL), and only emptying the field clears that: editing a pasted address keeps the mark.
  */
-function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
+function AddContact({ state, busy, prefill }: { state: ContactsState; busy: boolean; prefill: PaidAddress | null }) {
   const [label, setLabel] = useState('');
   const [address, setAddress] = useState('');
   const [pasted, setPasted] = useState(false);
@@ -107,6 +108,16 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
   const [saved, setSaved] = useState<string | null>(null);
 
   const reset = () => { setPreview(null); setError(null); setSaved(null); };
+  const nameInput = useRef<HTMLInputElement>(null);
+
+  // "Save as a contact" on a sent payment: the paid address, keeping whether it came from untrusted text.
+  useEffect(() => {
+    if (!prefill) return;
+    setAddress(prefill.address);
+    setPasted(prefill.untrusted);
+    reset();
+    nameInput.current?.focus();
+  }, [prefill]);
 
   const onAddress = (e: ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value;
@@ -117,13 +128,28 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
     reset();
   };
 
-  const check = async (e: FormEvent) => {
+  const commit = async (p: SavePreview) => {
+    if (!state.ops) return;
+    const c = await state.ops.save(p.label, p.address, pasted);
+    setSaved(c.label);
+    setLabel('');
+    setAddress('');
+    setPasted(false);
+    setPreview(null);
+  };
+
+  // One step: the server checks the contact and it saves at once. It stops for the user only on a warning that can mean
+  // address poisoning (a look-alike, or an address already saved under another name). "Pasted" is only a note: the
+  // contact keeps that mark and payments to it ask for a re-check.
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!state.ops || working) return;
     setWorking(true);
     reset();
     try {
-      setPreview(await state.ops.preview(label, address, pasted));
+      const p = await state.ops.preview(label, address, pasted);
+      if (p.warnings.some((w) => w.code !== 'FROM_EXTERNAL')) setPreview(p);
+      else await commit(p);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -132,15 +158,10 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
   };
 
   const save = async () => {
-    if (!state.ops || !preview || working) return;
+    if (!preview || working) return;
     setWorking(true);
     try {
-      const c = await state.ops.save(preview.label, preview.address, pasted);
-      setSaved(c.label);
-      setLabel('');
-      setAddress('');
-      setPasted(false);
-      setPreview(null);
+      await commit(preview);
     } catch (err) {
       setError(errorText(err));
       setPreview(null);
@@ -150,20 +171,21 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
   };
 
   return (
-    <section aria-label="Add a contact" className="rounded-2xl border border-line bg-panel">
-      <form onSubmit={check} className="flex flex-col gap-3 p-4 sm:p-5">
+    <section aria-label="Add a contact" className="@container rounded-2xl border border-line bg-panel">
+      <form onSubmit={submit} className="flex flex-col gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold"><UserPlus size={18} aria-hidden /> Add a contact</h2>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
+        <div className="grid gap-3 @md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-ink-3">Name</span>
             <input
+              ref={nameInput}
               value={label}
               onChange={(e) => { setLabel(e.target.value); reset(); }}
               maxLength={32}
               autoComplete="off"
               spellCheck={false}
               placeholder="Alice"
-              className="min-h-11 rounded-lg border border-line bg-bg px-3 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              className="min-h-11 rounded-lg border border-line bg-bg px-3 text-[15px] text-ink placeholder:text-ink-3 focus:border-ink-3"
             />
           </label>
           <label className="flex flex-col gap-1 text-sm">
@@ -179,13 +201,13 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
               autoComplete="off"
               spellCheck={false}
               placeholder="0x…"
-              className="min-h-11 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-ink-3 focus:outline-none"
+              className="min-h-11 rounded-lg border border-line bg-bg px-3 font-mono text-[13px] text-ink placeholder:text-ink-3 focus:border-ink-3"
             />
           </label>
         </div>
         {!preview && (
           <div className="flex flex-wrap items-center gap-3">
-            <button type="submit" disabled={busy || working || !label.trim() || !address.trim()} className={button.primary}>Check</button>
+            <button type="submit" disabled={busy || working || !label.trim() || !address.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
             {busy && <p className="text-xs text-ink-3">A request is running. You can save once it finishes.</p>}
           </div>
         )}
@@ -195,7 +217,7 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
 
       {preview && (
         <div className="flex flex-col gap-3 border-t border-line bg-raised/60 p-4 sm:p-5">
-          <p className="text-sm text-ink-2">Check the address against where you got it, group by group, before saving.</p>
+          <p className="text-sm text-ink-2">Not saved yet. Check the address against where you got it, group by group.</p>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[15px] font-semibold">{preview.label}</span>
             <ProvenanceBadge provenance={preview.provenance} />
@@ -203,7 +225,7 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
           <Grouped groups={preview.groups} />
           <Warnings warnings={preview.warnings} />
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void save()} disabled={busy || working} className={button.primary}>Save contact</button>
+            <button type="button" onClick={() => void save()} disabled={busy || working} className={button.primary}>Save anyway</button>
             <button type="button" onClick={() => setPreview(null)} disabled={working} className={button.quiet}>Edit</button>
           </div>
         </div>
@@ -212,7 +234,7 @@ function AddContact({ state, busy }: { state: ContactsState; busy: boolean }) {
   );
 }
 
-function ContactRow({ contact, state, busy }: { contact: Contact; state: ContactsState; busy: boolean }) {
+function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: ContactsState; busy: boolean; onUse?: (c: Contact) => void }) {
   const [mode, setMode] = useState<'view' | 'rename' | 'delete'>('view');
   const [draft, setDraft] = useState(contact.label);
   const [error, setError] = useState<string | null>(null);
@@ -235,11 +257,22 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
   return (
     <li className="flex flex-col gap-2 px-4 py-3 sm:px-5">
       <div className="flex items-start gap-2">
+        {mode === 'view' && onUse ? (
+          // The name, not the address, goes into the message: the resolver then pays the saved address and keeps the
+          // contact's provenance (a pasted contact stays pasted), which a raw address in the text would not.
+          <button type="button" onClick={() => onUse(contact)} title={`Write ${contact.label} into the message`} className="-mx-2 -my-1 min-w-0 flex-1 rounded-lg px-2 py-1 text-left hover:bg-raised">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="text-[15px] font-medium break-words">{contact.label}</span>
+              <ProvenanceBadge provenance={contact.provenance} />
+            </span>
+            <span className="mt-1 block font-mono text-xs break-normal text-ink-2">{groupsOf(contact.address).join(' ')}</span>
+          </button>
+        ) : (
         <div className="min-w-0 flex-1">
           {mode === 'rename' ? (
             <form onSubmit={(e) => { e.preventDefault(); void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`rename-${contact.contact_id}`}>New name</label>
-              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3 focus:outline-none" />
+              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
               <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>Save</button>
               <button type="button" onClick={() => { setMode('view'); setDraft(contact.label); setError(null); }} className={button.quiet}>Cancel</button>
             </form>
@@ -249,8 +282,9 @@ function ContactRow({ contact, state, busy }: { contact: Contact; state: Contact
               <ProvenanceBadge provenance={contact.provenance} />
             </p>
           )}
-          <p className="mt-1 font-mono text-xs break-all text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
+          <p className="mt-1 font-mono text-xs break-normal text-ink-2" title={contact.address}>{groupsOf(contact.address).join(' ')}</p>
         </div>
+        )}
         {mode === 'view' && (
           <div className="flex shrink-0">
             <button onClick={() => { setDraft(contact.label); setMode('rename'); }} disabled={busy} className={button.icon} aria-label={`Rename ${contact.label}`}><PencilSimple size={16} /></button>
@@ -394,7 +428,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
               {m.contacts.map((c) => (
                 <li key={c.contact_id} className="flex flex-col gap-0.5">
                   <span className="flex flex-wrap items-center gap-2 font-medium">{c.label} <ProvenanceBadge provenance={c.provenance} /></span>
-                  <span className="font-mono text-xs break-all text-ink-2">{groupsOf(c.address).join(' ')}</span>
+                  <span className="font-mono text-xs break-normal text-ink-2">{groupsOf(c.address).join(' ')}</span>
                 </li>
               ))}
             </ul>
@@ -434,7 +468,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
             <span className="font-semibold">{m.contact.label}</span>
             <ProvenanceBadge provenance={m.contact.provenance} />
           </div>
-          <p className="font-mono text-xs break-all text-ink-2">{groupsOf(m.contact.address).join(' ')}</p>
+          <p className="font-mono text-xs break-normal text-ink-2">{groupsOf(m.contact.address).join(' ')}</p>
           {m.status === 'ask' && (
             <div className="flex flex-wrap gap-2">
               <button onClick={() => onAct(id, m, 'confirm')} disabled={busy} className="inline-flex min-h-10 items-center rounded-lg bg-bad px-3 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40">Delete contact</button>
