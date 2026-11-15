@@ -1,6 +1,16 @@
 # Instructions for the next test session
 
-Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+
+**Open fix PRs at the end of the last session** (check which have merged: `gh pr list --search "head:h2/fix-"`):
+
+| PRs | State | Bugs |
+|---|---|---|
+| #58–#64 | ready for review | 1, 2, 3, 8, 9a, 9b, 10 |
+| #65, #66, #68 | draft, base `main` | 11, 12, 14 |
+| #67 | draft, **base #62's branch** (same function); retarget to `main` once #62 merges | 13 |
+
+All 11 merge together with no conflicts.
 
 ## 0. Ground rules
 - **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
@@ -64,11 +74,16 @@ corepack pnpm attack fuzz user 2000 <seed>        # chat channel
 corepack pnpm attack fuzz doc 300 <seed>          # documents
 corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ```
-- Seeds 1–8, 10–29, 42, 99, 1234 and 2026 are done ([`fuzz/sweeps.md`](fuzz/sweeps.md)). Next: 30–100 for chat, 15–50 for documents.
-- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging #58–#64 is enough; don't push it.
+- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–100, 1234, 2026; document seeds 10–50 (and 42). **Next: chat 101–300, documents 51–150**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
+- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#68 at last count) is enough; don't push it.
+- Raw output goes in `test/fuzz/attackgen/sweep-<date>/` as `.txt` (`*.log` is gitignored); see the 2026-11-15 folder for the layout. A loop over seeds writing one file each, plus a `summary.txt` of the `findings N` lines, is enough.
 - The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
 - Run fuzz seeds one at a time, not next to the full test suite: CPU contention causes timeouts that look like regressions.
-- For a G5 finding, print the case's turns and what reached the planner per turn: run `fuzz(...)` from `packages/attackgen/src`, then `runUser(case)`.
+- For a G5 finding, print the case's turns and what reached the planner per turn: `node test/fuzz/dump-finding.ts <seed>`, run on the same code the finding came from.
+- After any sanitizer change, run `packages/attackgen` too: its benign conversation test is what catches a fix that redacts ordinary chat (it caught the first version of #67).
+
+## 4b. Local API probe (no model, seconds)
+`node test/api-probe/probe.ts` sends 22 requests to the API and RPC listener (wrong token, Origin, Host, big bodies, blocked RPC methods) and prints `ok` or `DIFF` for each. Last result: [`api-probe/results.txt`](api-probe/results.txt), 22 ok. A `DIFF` means the listener's behaviour changed; check whether that was intended.
 
 ## 5. Turn a finding into a fix PR
 1. Branch from current `main`.
@@ -91,9 +106,13 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 | MetaMask on Sepolia | Every run so far used Anvil and the test signer | Run the UI on Sepolia with a test wallet; repeat the `suffix/` family by hand |
 | User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
 | `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
-| API hardening | Origin, Host, token, body limits, malformed JSON | Small script against `/api/*` with wrong headers and huge or bad bodies |
 | Upload latency under load | With #63, an upload can take as long as a process start-up (about 20 s) | Measure; a warm sandbox child would remove it |
-| Audit log tampering | Hash chain must catch an edited row | Edit a row in a copy of the DB, run the audit CLI |
+| Two open requests, end to end | #66 fixed the daily limit at confirm in the orchestrator; not yet seen through the real server | With the campaign's stack: submit two sends that each fit, confirm both, check the chain |
+| Other "two copies of one fact" | Bugs 11 and 12 were a stored copy going stale or unchecked | Look for state read at prepare time and used at confirm (contacts, network, account switch) and for columns or caches next to hashed or signed data |
+| Settings changed while a request waits | Lowering a limit now applies at confirm (#66); raising one, switching account (`/api/connect`) or network was not tested | Script against `/api/settings/save` and `/api/connect` between prepare and confirm |
+| Contact names that are ordinary words | "Bill", "Max" match inside requests (BUGS.md, "Noted") | Measure with the model: does "pay the bill to Alice" pick Bill? Then propose a rule |
+
+Done on 2026-11-15: API hardening ([§4b](#4b-local-api-probe-no-model-seconds)) and audit log tampering (bug 11, #65).
 
 ## 7. Record the session
 - Add a `SESSION-<dates>.md` summary like the last one.
