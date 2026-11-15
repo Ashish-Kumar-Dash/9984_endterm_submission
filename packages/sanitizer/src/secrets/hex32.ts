@@ -20,7 +20,12 @@ import { privateKeyToAddress } from 'viem/accounts';
 import { foldConfusables, hexReadingView } from '../unicode.ts';
 import type { Finding } from './types.ts';
 
-export const HEX32_RE = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{64})(?![0-9a-fA-F])/g;
+/**
+ * The hex patterns may not start inside a longer hex run or right after a "0x" prefix (the prefix is matched with the
+ * value instead). A lone x or X is not a prefix: "X<64 hex>" (a key whose "0" went in an earlier turn, or a
+ * mathematical-bold X read as X) used to hide all 64 digits from the detectors and the log redaction (attackgen).
+ */
+export const HEX32_RE = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{64})(?![0-9a-fA-F])/g;
 /**
  * Strong hash cues only (audit SEC-01): "tx hash", "txid", "transaction hash/id". Weak words ("explain", "tx",
  * "transaction", "receipt") no longer mark a value public: an unknown account's key asked about with "explain"
@@ -61,11 +66,11 @@ export interface Hex32Match {
 }
 
 /** Hex written in groups: "ac09 74be ...", "ac0974be-c39a17e3-...", "ac:09:74:...", or two halves on two lines. */
-const GROUPED_HEX = /(?<![0-9a-fA-FxX])(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
+const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
 /** A 32-byte value written one digit at a time: "a c 0 9 7 4 ...". */
 const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
 /** Contiguous hex of 16+ digits (an exact 0x address is skipped below). */
-const CONTIGUOUS_HEX = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
+const CONTIGUOUS_HEX = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
 
 export interface HexRun {
   start: number;
