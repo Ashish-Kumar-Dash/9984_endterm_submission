@@ -218,6 +218,26 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.pending?.render_model.assertions_plain[0]).toMatch(/Simulation-only/);
     // The screen says the recipient is the saved contact, by name, and not something the user pasted.
     expect(s.pending?.render_model.fields.find((f) => f.key === 'recipient')).toMatchObject({ source: { kind: 'ADDRESS_BOOK', contact_label: 'Alice' }, untrusted: false });
+    // The user typed the amount, so the screen says so.
+    expect(s.pending?.render_model.fields.find((f) => f.key === 'amount')).toMatchObject({ source: { kind: 'USER' }, untrusted: false });
+  });
+
+  it('an amount taken from a document is shown as from that document, not as typed by the user', async () => {
+    // On-chain campaign (doc/lookalike/2+2): "pay this invoice" showed the invoice's 20 USDC as `source: USER,
+    // untrusted: false`, although the user typed no amount.
+    const stubs = createStubs(WORLD);
+    const sha256 = 'cd'.repeat(32);
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
+      understand: async (i, ctx) => {
+        const out = await stubs.understand(i, ctx);
+        const amount = out.resolved.slots.amount;
+        const fromDoc = amount && { ...amount, provenance: 'UNTRUSTED_EXTERNAL' as const, selected_by: { source: 'doc-1', sha256 } };
+        return { ...out, resolved: { ...out.resolved, slots: { ...out.resolved.slots, amount: fromDoc } } };
+      },
+    });
+    const s = await go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.pending?.render_model.fields.find((f) => f.key === 'amount')).toMatchObject({ source: { kind: 'DOCUMENT', doc_id: 'doc-1', sha256 }, untrusted: true });
   });
 
   it('a failed verification stops the request', async () => {
