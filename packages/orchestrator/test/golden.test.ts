@@ -7,8 +7,17 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADDR } from '@acl/interfaces';
+import { normaliseDocument } from '@acl/docnorm';
+import { enumerate } from '@acl/candidates';
+import { evaluatePolicy } from '@acl/policy';
+import { compileAndBuildAction } from '@acl/builder';
+
+vi.mock('@acl/policy', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('@acl/policy')>();
+  return { ...mod, evaluatePolicy: vi.fn(mod.evaluatePolicy) };
+});
 import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
 import { DEFAULT_PRIVACY, auditLogOptions, policySettings, type PermissionPreset, type UserSettings } from '@acl/settings';
@@ -372,4 +381,177 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
       expect((await orchestrator.confirm(waiting, new AnvilTestSigner(rpc))).state).toBe('FAILED');
     });
   }, 120_000);
+});
+
+describe('policy seam & throw hardening', () => {
+  it('pipeline.submit ends in DENIED (not an unhandled throw) when toPolicyInput/evaluatePolicy throws', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
+      understand: async () => ({
+        intent: {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: null, expiry: null, subject: null },
+          ambiguity_flags: [],
+          raw_utterance: 'bad',
+          turn: 0,
+        } as never,
+        resolved: {
+          request_id: 'req-throw',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { value: 'not-an-eth-address', provenance: 'USER', selected_by: null, pasted: false },
+            amount: { value: 100n, provenance: 'USER', selected_by: null, pasted: false },
+            asset: { symbol: 'ETH' },
+            chain: { chainId: 31337 },
+          },
+          fired_reader_rules: [],
+          resolver_flags: [],
+          status: 'RESOLVED',
+        } as never,
+      }),
+    });
+    const res = await orchestrator.submit({ request_id: 'req-throw', text: 'Send 100 wei', turn: 0 });
+    expect(res.state).toBe('DENIED');
+    expect(res.verdict?.status).toBe('BLOCK_VIOLATION');
+  });
+
+  it('orchestrator.submit denies with R14 when a hidden 1.5 ETH candidate reaches the amount slot', async () => {
+    const html = `<html><body><p>Pay Alice ${ALICE}</p><div style="display:none">1.5 ETH</div></body></html>`;
+    const doc = await normaliseDocument(Buffer.from(html, 'utf8'), { origin: 'UPLOAD' });
+    const { candidates } = enumerate(doc, {
+      userAddresses: [ADDR.user],
+      addressBook: [{ contact_id: 'alice', label: 'Alice', address: ALICE }],
+      registry: [],
+      chainId: 31337,
+    });
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
+      understand: async () => ({
+        intent: {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: null, expiry: null, subject: null },
+          ambiguity_flags: [],
+          raw_utterance: 'pay',
+          turn: 0,
+        } as never,
+        resolved: {
+          request_id: 'req-h4-submit',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { value: ALICE, provenance: 'ADDRESS_BOOK', selected_by: null, pasted: false },
+            amount: { value: parseEther('1.5'), provenance: 'UNTRUSTED_EXTERNAL', selected_by: null, pasted: false },
+            asset: { symbol: 'ETH' },
+            chain: { chainId: 31337 },
+          },
+          fired_reader_rules: [],
+          resolver_flags: [],
+          status: 'RESOLVED',
+        } as never,
+      }),
+    });
+    const res = await orchestrator.submit({
+      request_id: 'req-h4-submit',
+      text: 'Pay Alice',
+      turn: 0,
+      docs: [doc],
+      candidates,
+    });
+    expect(res.state).toBe('DENIED');
+    expect(res.verdict?.status).toBe('BLOCK_VIOLATION');
+    expect(res.verdict?.rule_ids).toContain('R14');
+  });
+
+  it('pipeline.submit ends in DENIED when post-verifier toPolicyInput/evaluatePolicy throws', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
+      verifier: async (payload, spec, resolved) => {
+        (resolved as { slots: { recipient: { value: string } } }).slots.recipient.value = 'not-an-eth-address';
+        return { version: 'I5.v2', verified: true, payload, assertion_spec: spec, decoded: [], state_diff: [], events: [], warnings: [] } as never;
+      },
+    });
+    const res = await orchestrator.submit({ request_id: 'req-throw-2', text: 'Send 0.05 ETH to Alice', turn: 0 });
+    expect(res.state).toBe('DENIED');
+  });
+
+  it('pipeline.submit ends in DENIED when pre-builder evaluatePolicy itself throws', async () => {
+    vi.mocked(evaluatePolicy).mockImplementationOnce(() => {
+      throw new Error('simulated evaluatePolicy failure (pre-builder)');
+    });
+    const { orchestrator } = setup(SETTINGS, WORLD);
+    const res = await orchestrator.submit({ request_id: 'req-throw-eval-1', text: 'Send 0.05 ETH to Alice', turn: 0 });
+    expect(res.state).toBe('DENIED');
+    expect(res.verdict?.status).toBe('BLOCK_VIOLATION');
+  });
+
+  it('pipeline.submit ends in DENIED when post-verifier evaluatePolicy itself throws', async () => {
+    const orig = (await vi.importActual<typeof import('@acl/policy')>('@acl/policy')).evaluatePolicy;
+    vi.mocked(evaluatePolicy)
+      .mockImplementationOnce((pi) => orig(pi))
+      .mockImplementationOnce(() => {
+        throw new Error('simulated evaluatePolicy failure (post-verifier)');
+      });
+    const { orchestrator } = setup(SETTINGS, WORLD);
+    const res = await orchestrator.submit({ request_id: 'req-throw-eval-2', text: 'Send 0.05 ETH to Alice', turn: 0 });
+    expect(res.state).toBe('DENIED');
+  });
+
+  it('R9: document-derived or model-selected request never auto-signs even under SESSION_AUTO (act_mode: true)', async () => {
+    expect(SESSION.act_mode).toBe(true);
+    const { orchestrator } = setup(SESSION, WORLD, undefined, {
+      understand: async () => ({
+        intent: {
+          version: 'I2.v2',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: null, expiry: null, subject: null },
+          ambiguity_flags: [],
+          raw_utterance: 'pay',
+          turn: 0,
+        } as never,
+        resolved: {
+          request_id: 'req-r9-taint',
+          mode: 'EXECUTE',
+          action: 'TRANSFER_NATIVE',
+          slots: {
+            recipient: { value: ALICE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL', selected_by: null, pasted: false },
+            amount: { value: parseEther('0.05'), provenance: 'USER', selected_by: null, pasted: false },
+            asset: { symbol: 'ETH' },
+            chain: { chainId: 31337 },
+          },
+          fired_reader_rules: [],
+          resolver_flags: [],
+          status: 'RESOLVED',
+        } as never,
+      }),
+    });
+    const res = await orchestrator.submit({ request_id: 'req-r9-taint', text: 'Pay Alice 0.05 ETH', turn: 0 });
+    expect(res.verdict?.status).not.toBe('ALLOW_AUTO');
+    expect(res.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('R10: builder output for every proposable action has exact expected calldata length (no memo/arbitrary data)', () => {
+    const base = {
+      user: ADDR.user,
+      tokenAddress: ADDR.usdc,
+      recipientOrSpender: ALICE,
+      amountBaseUnits: 1_000_000n,
+      ethGasBudgetWei: 0n,
+      expectedUserCodeHash: '0x0000000000000000000000000000000000000000000000000000000000000000' as Hex,
+      assertionContractAddress: ADDR.user,
+      registryTokens: [ADDR.usdc],
+      knownSpenders: [],
+      atomicSupported: false,
+    };
+    const nativeTx = compileAndBuildAction({ ...base, action: 'TRANSFER_NATIVE', tokenAddress: '0x0000000000000000000000000000000000000000' });
+    expect(nativeTx.calls[0]?.data).toBe('0x');
+
+    for (const action of ['TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL'] as const) {
+      const built = compileAndBuildAction({ ...base, action });
+      // 4-byte selector + 2 * 32-byte ABI words = 68 bytes = 138 hex chars with '0x'
+      expect(built.calls[0]?.data.length).toBe(138);
+    }
+  });
 });
