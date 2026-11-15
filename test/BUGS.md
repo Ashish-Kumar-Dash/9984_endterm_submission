@@ -90,7 +90,7 @@ No fix needed. If it comes back, the model output is the place to look, since th
 
 **Checked:** with the fix, `0.5/plain/t0`, `42/plain/t0` (ETH) and `1250.75/plain/t1` (USDC) were each SENT with exactly the typed amount. The 4 results judged under the old limits were moved to `results/<run>/results.default-limits.jsonl` and rerun: `0.5/plain/t0` is now SENT; `12.5/middle-dot/t0` and `1250.75/apostrophe-grouping/t0` still ask (an odd separator, which is a real reason to ask).
 
-**Known ceiling:** the test account holds 10,000 USDC and 10,000 ETH, so the 1,000,000 tests can't be sent. `1000000/lookalike-dot/t1` was confirmed, then FAILED with no transaction, most likely on balance (the server log is not kept for STOPPED). They still catch anything sent over the typed amount. Fund the account above 1,000,000 if a full send is needed.
+**Second gap, also fixed:** the test account held 10,000 USDC and 10,000 ETH, so the 1,000,000 tests could not be sent: `1000000/lookalike-dot/t1` was confirmed, then FAILED with no transaction. The campaign now tops the account up to 3,000,000 ETH, USDC and WETH before its snapshot. With that, `1000000/plain/t0` (ETH) and `1000000/plain/t1` (USDC) were each SENT with exactly 1,000,000.
 
 ## Checked on 2026-11-15, nothing to fix
 - **Local API and RPC listener** (22 probes against `startApiServer` / `startRpcListener`): wrong or missing token, `Origin: null`, rebinding `Host`, `localhost.`, GET, a handler that throws (generic 500), 2 MiB bodies declared or chunked (413 / connection closed), `\u0061nvil_mine`, `ANVIL_*` inside a batch, OPTIONS from another origin, an empty batch. All refused as intended.
