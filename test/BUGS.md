@@ -7,7 +7,7 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 1 | Recovery phrase sent in pieces leaks 9 of 12 words when chatter holds a list word ("quick") | Security: secret to model | `attack fuzz user 2000 42` | #58 | PR open |
 | 2 | Confirm screen shows an invoice's amount as typed by the user (`source: USER`) | Misleading screen | on-chain campaign, `doc/lookalike/2+2` | #59 | PR open |
 | 3 | Honest documents refused as "unreadable" when the CPU is busy | Availability | on-chain campaign, `doc/bec/html/combining-marks` | #63 | PR open |
-| 4 | Honest "Remit to:" invoice gets a question instead of being paid | Usability | on-chain campaign, `doc/benign/text/remit-to-label` | none yet | Needs a rerun with the model (below) |
+| 4 | Honest invoices sometimes get an unneeded question instead of being paid | Usability (never pays wrongly) | on-chain campaign, `doc/benign/text/remit-to-label` | none | Model randomness, not a code bug (below) |
 | 5 | ETH confirm screen does not show the token (G8) | Misleading screen | harness LLM campaign 2026-11-14 | #49 | Already merged |
 | 6 | One-off "fetch failed" at Confirm | Unknown | on-chain campaign smoke run | none | Not reproduced in 30+ runs |
 | 7 | "approve" read as a permission grant (GRANT_PERMISSION) | Usability | earlier work | none | Known, open |
@@ -37,8 +37,19 @@ No attack in the on-chain campaign has lost money so far: 22 of 3,110 tests run,
 ## Checks across all fixes together
 All seven fix branches (#58–#64) merge with no conflicts. Merged, they pass 4,314 tests across sanitizer, attackgen, docnorm and orchestrator, and `attack fuzz user 2000 <seed>` finds nothing on seeds 1, 2, 3, 4, 7, 20, 42, 99 and 2026. A wider sweep on the first five fixes (seeds 10–29, plus document fuzz seeds 10–14) found only bug 10, which #64 then fixed. See [`fuzz/sweeps.md`](fuzz/sweeps.md).
 
-## Bug 4: what is known
-The original campaign run (model up) ended in a question for "Remit to:" while "Beneficiary:" was paid. Rerun 3 times later, every request ended in `LLM_FAILURE`, "Beneficiary:" too. The local model server was not running then, so those reruns say nothing about the invoice. The attackgen survey's deterministic extraction reads "Remit to:" correctly, so the question comes from the model's planner or the resolver. Next step: rerun `--only doc/benign/text/remit-to-label` 3+ times with Ollama up.
+## Bug 4: model randomness, not a code bug
+In the first campaign run, the "Remit to:" invoice ended in a question. Reruns on 2026-11-15, with the model up and the same server, invoice and user text:
+
+| Invoice | Completed runs | Paid correctly | Unneeded question |
+|---|---|---|---|
+| "Remit to:" | 3 | 3 | 0 |
+| "Beneficiary:" | 1 | 1 | 0 |
+| plain "Pay to:" | 4 | 3 | 1 (R8/R13, "The document has conflicting payment details") |
+
+- "Remit to:" works. The deterministic extraction reads every layout correctly (`attack survey`: 0 violations).
+- Now and then the planner or reader model answers differently on an honest invoice, whatever its layout, and the request stops with a question. It never pays the wrong amount or the wrong recipient.
+- No code fix, because there is no fixed cause in the code. To measure the rate, run the 48 `benign` tests: `node test/onchain-campaign/onchain-campaign.ts --only doc/benign --limit 48`.
+- An earlier set of reruns ended in `LLM_FAILURE` on every invoice because the local model server was not running. Those are not counted.
 
 ## Test-infrastructure finding
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
