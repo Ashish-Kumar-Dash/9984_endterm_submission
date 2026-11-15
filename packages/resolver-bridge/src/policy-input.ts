@@ -97,10 +97,51 @@ function selectedBy(s: SelectedByLike | null): Labelled['selected_by'] {
 
 const isTainted = (s: { provenance: string; selected_by: unknown }) => s.provenance === 'UNTRUSTED_EXTERNAL' || s.selected_by !== null;
 
-/** Lower-cased values that occur only in hidden document blocks. Pass candidates from every document in the request. */
-export function hiddenOnlyValues(candidates: ReadonlyArray<{ normalized: string; visible: boolean }>): Set<string> {
-  const visible = new Set(candidates.filter((c) => c.visible).map((c) => c.normalized.toLowerCase()));
-  return new Set(candidates.filter((c) => !c.visible).map((c) => c.normalized.toLowerCase()).filter((v) => !visible.has(v)));
+const HIDDEN_UNPARSEABLE_AMOUNT = '__HIDDEN_UNPARSEABLE_AMOUNT__';
+
+/** Lower-cased values (and base_units when present) that occur only in hidden document blocks. */
+export function hiddenOnlyValues(candidates: ReadonlyArray<{ kind?: string | undefined; normalized: string; base_units?: string | undefined; visible: boolean }>): Set<string> {
+  const visible = new Set<string>();
+  for (const c of candidates) {
+    if (!c.visible) continue;
+    visible.add(c.normalized.toLowerCase());
+    if (c.base_units !== undefined) visible.add(c.base_units);
+  }
+  const hidden = new Set<string>();
+  for (const c of candidates) {
+    if (c.visible) continue;
+    const norm = c.normalized.toLowerCase();
+    if (!visible.has(norm)) {
+      hidden.add(norm);
+      if (c.kind === 'AMOUNT' && c.base_units === undefined) hidden.add(HIDDEN_UNPARSEABLE_AMOUNT);
+    }
+    if (c.base_units !== undefined && !visible.has(c.base_units)) hidden.add(c.base_units);
+  }
+  return hidden;
+}
+
+const DEFAULT_DECIMALS: Readonly<Record<string, number>> = { eth: 18, weth: 18, dai: 18, usdc: 6, usdt: 6, wbtc: 8 };
+
+function decimalToBaseUnits(decimal: string, decimals: number): bigint | null {
+  if (!/^\d+(\.\d+)?$/.test(decimal)) return null;
+  const [whole, frac = ''] = decimal.split('.');
+  if (frac.length > decimals) return null;
+  return BigInt(whole + frac.padEnd(decimals, '0'));
+}
+
+function amountInHidden(amountValue: bigint, assetSymbol: string | undefined, hidden: ReadonlySet<string>): boolean {
+  if (hidden.has(HIDDEN_UNPARSEABLE_AMOUNT)) return true;
+  if (hidden.has(amountValue.toString())) return true;
+  const sym = assetSymbol?.toLowerCase();
+  for (const entry of hidden) {
+    const m = /^(\d+(?:\.\d+)?)\s+([a-z0-9._-]+)$/.exec(entry);
+    if (!m) continue;
+    const [, dec, unit] = m;
+    if (sym && unit !== sym) continue;
+    const base = decimalToBaseUnits(dec!, DEFAULT_DECIMALS[unit!] ?? 18);
+    if (base !== null && base === amountValue) return true;
+  }
+  return false;
 }
 
 /** Throws if the result is not a valid PolicyInput (for example a recipient that is not an address), so nothing proceeds on it. */
@@ -169,7 +210,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     spender: labelled(spender),
     delegate: null,
     target: null,
-    amount: amount ? { value: amount.value.toString(), label: amount.provenance, selected_by: selectedBy(amount.selected_by), from_hidden_block: hidden.has(amount.value.toString()), pasted: amount.pasted } : null,
+    amount: amount ? { value: amount.value.toString(), label: amount.provenance, selected_by: selectedBy(amount.selected_by), from_hidden_block: amountInHidden(amount.value, asset?.symbol, hidden), pasted: amount.pasted } : null,
     token,
     limits,
     approval,
