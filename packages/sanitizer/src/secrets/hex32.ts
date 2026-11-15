@@ -157,7 +157,12 @@ export interface SplitHexResult {
   findings: Finding[];
   /** Digits of the partial runs seen so far (< 64), carried into the next turn only. */
   tail: string;
+  /** Turns in a row without any hex run that `tail` has been kept through. */
+  idle: number;
 }
+
+/** Turns without hex ("wait", "ok") between two pieces that keep the tail alive, as the BIP-39 carry does. */
+export const SPLIT_HEX_IDLE_TURNS = 3;
 
 /**
  * A 32-byte value sent in pieces, across turns or far apart in one message ("first half 0xac09...", then
@@ -166,10 +171,13 @@ export interface SplitHexResult {
  * value (key of a known account or called a key -> BLOCK, else redacted and asked about).
  * (attackgen: key/split-2-turns, and grouped keys sharded into three or more turns.)
  */
-export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options): SplitHexResult {
+export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
   const keyCue = KEY_CUE.test(foldConfusables(text));
   const findings: Finding[] = [];
   const runs = findHexRuns(text).filter((r) => r.hex.length < 64);
+  // A turn with no hex between two pieces keeps the tail for a few turns instead of clearing it (attackgen: "key",
+  // 30 digits, "wait", 34 digits sent the whole key to the planner).
+  if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   let tail = prevTail;
   for (const r of runs) {
     const combined = tail + r.hex;
@@ -186,5 +194,5 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
     }
     tail = combined.length < 64 ? combined : r.hex;
   }
-  return { findings, tail: runs.length ? tail : '' };
+  return { findings, tail, idle: 0 };
 }
