@@ -120,6 +120,19 @@ describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
     expect(JSON.stringify(r)).not.toContain(TX_HASH);
   });
 
+  it('redacts a piece once the pieces of a key add up to 48 digits, before it is complete', () => {
+    // attackgen `fuzz user 2000 20`: a key in mathematical-bold capitals sent as 16, 44 and 4 digits. The last piece
+    // is below the 16-digit run minimum, so the pieces never reached 64; the ASCII-only [UNPARSED_HEX] fallback does
+    // not see bold letters, so the first two pieces (60 digits) reached the planner. One run of 48+ digits is already
+    // redacted (PARTIAL_HEX_REDACT); the same must hold for pieces carried across turns.
+    const bold = (hex: string) => [...hex.toUpperCase()].map((c) => (/[A-F]/.test(c) ? String.fromCodePoint(0x1d400 + c.charCodeAt(0) - 65) : c)).join('');
+    const s = makeSanitizer();
+    run(s, 'key', 1);
+    run(s, `0x${bold(TEST_KEY.slice(0, 16))}`, 2);
+    const piece = bold(TEST_KEY.slice(16, 60));
+    expect(run(s, piece, 3).intake.text).not.toContain(piece);
+  });
+
   it('becomes a $hash once the user confirms the ref in the UI', () => {
     const r = run(makeSanitizer(), `what is 0x${TX_HASH}?`, 1, new Set([hex32Ref(TX_HASH)]));
     expect(r.intake.text).toBe('what is $hash_1?');
