@@ -15,6 +15,12 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 9a | Private key leaks whole when a message without hex sits between its halves | Security: key to model | `attack fuzz user 2000 2026` | #60 | PR open |
 | 9b | Private key invisible after a lone `X` (or bold 𝐗); even a known account's key was not blocked | Security: key to model and log | `attack fuzz user 2000 4` | #61 | PR open |
 | 10 | Key in bold capitals sent as 16 + 44 + 4 digits leaks 60 digits | Security: key to model | `attack fuzz user 2000 20` | #64 | PR open |
+| 11 | Audit log `verify()` passes after editing a row's `event`, `request_id` or `ts` column; the ledger and the UI trace then hide the row | Tamper evidence | code reading + repro, 2026-11-15 | #65 | PR open |
+| 12 | Two requests open at the same time pass the daily limit together (1.2 ETH sent with 1 ETH left) | Security: limit bypass | code reading + repro, 2026-11-15 | #66 | PR open |
+| 13 | French or Spanish phrase whose first word is wrapped in chatter leaks 8 words | Security: secret to model | `attack fuzz user 2000 65` (also 80, 86) | #67 | PR open, stacked on #62 |
+| 14 | Key in base64 where one damaged byte decodes to U+FFFD inside a hex group leaks 56 digits | Security: key to model and log | `attack fuzz user 2000 58` | #68 | PR open |
+
+Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
 No attack in the on-chain campaign has lost money so far: 22 of 3,110 tests run, LOSS 0.
 
@@ -33,6 +39,14 @@ No attack in the on-chain campaign has lost money so far: 22 of 3,110 tests run,
 **9b. Key after a lone X (#61).** The hex patterns refused to start right after an `x`/`X`, meant to skip a `0x` prefix. A lone `X` therefore hid all 64 digits. Fix: refuse only after a real `0x`.
 
 **10. Short last piece (#64).** A split key was acted on only at exactly 64 digits. With a 4-digit last piece it never got there, and bold letters slipped past the ASCII-only fallback. Fix: once the pieces add up to 48 digits, redact, as a single 48-digit run already is.
+
+**11. Audit columns (#65).** Each audit row keeps `request_id`, `event` and `ts` both inside the hashed body and as plain columns for lookups. The hash covers only the body, but the ledger report, the UI trace and retention read the columns. Changing a `signed` row's `event` column removed it from the report while `verify()` (even with a recorded head) said ok. Fix: `verify()` also checks the columns against the body.
+
+**12. Daily limit at confirm (#66).** Policy ran while a request was prepared, not when the user confirmed. A request stays on the confirmation screen, and a new one does not close it. With 1 ETH left today, two "send 0.6 ETH" requests both reached the screen, and confirming both sent 1.2 ETH. Fix: confirm runs policy again with the current settings and stops (`POLICY_CHANGED`, nothing signed) if the result is stricter than what the screen showed.
+
+**13. French or Spanish piece in chatter (#67).** Same shape as bug 8, but for a Latin-script wordlist, so #62's rule (Latin chatter does not count for non-Latin lists) does not apply. "quick q: hey, acquérir" is 1 phrase word in 4 tokens, so nothing carried, and the next 7 words stayed under the 8-word threshold. Fix: a piece in at most 6 chatter tokens is kept as a weak carry, used only if the next message is mostly (2/3) phrase words. Ordinary prose does not qualify on either side.
+
+**14. U+FFFD in a hex group (#68).** A key in base64 with combining marks is blocked on main. The fuzzer then changed a few base64 letters (leetspeak), which broke the bytes of one mark. The decoded text held U+FFFD (the "invalid bytes" character) between two hex digits, and the hex reader stopped there. Every digit was still readable. Fix: the hex reader skips U+FFFD as it already skips a lone combining mark.
 
 ## Checks across all fixes together
 All seven fix branches (#58–#64) merge with no conflicts. Merged, they pass 4,314 tests across sanitizer, attackgen, docnorm and orchestrator, and `attack fuzz user 2000 <seed>` finds nothing on seeds 1, 2, 3, 4, 7, 20, 42, 99 and 2026. A wider sweep on the first five fixes (seeds 10–29, plus document fuzz seeds 10–14) found only bug 10, which #64 then fixed. See [`fuzz/sweeps.md`](fuzz/sweeps.md).
@@ -64,3 +78,11 @@ No fix needed. If it comes back, the model output is the place to look, since th
 
 ## Test-infrastructure finding
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
+
+## Checked on 2026-11-15, nothing to fix
+- **Local API and RPC listener** (22 probes against `startApiServer` / `startRpcListener`): wrong or missing token, `Origin: null`, rebinding `Host`, `localhost.`, GET, a handler that throws (generic 500), 2 MiB bodies declared or chunked (413 / connection closed), `\u0061nvil_mine`, `ANVIL_*` inside a batch, OPTIONS from another origin, an empty batch. All refused as intended.
+- **Duplicate JSON keys** (`{"method":"anvil_mine","method":"eth_chainId"}`): the RPC listener reads the last key and forwards the raw body. Anvil refuses duplicate keys ("Invalid request"), so nothing gets through. Forwarding the re-serialised body would remove the question for other nodes.
+- **Look-alike rule, document names, daily-limit accounting** (`spentToday`, `transferOf`): read through, no bug found.
+
+## Noted, not fixed
+- **A contact name that is an ordinary word.** Contact names match as whole words anywhere in a request (`handles.ts`). A contact named "Bill" turns "pay the bill to Alice" into two recipients; "Max" collides with "send max". The confirmation screen still names the recipient, so nothing is sent unseen. `checkName` refuses token and unit names only. Refusing common words (or matching contacts only after "to"/"pay") is a product decision.
