@@ -1,6 +1,7 @@
 import { ArrowClockwise, ArrowSquareOut, ClockCounterClockwise } from '@phosphor-icons/react';
 import { useCallback, useEffect, useState } from 'react';
 import type { HistoryEntry, HistoryStatus } from './api.ts';
+import { Search } from './Session.tsx';
 
 const STATUS: Record<HistoryStatus, { label: string; title: string; tone: string }> = {
   CONFIRMED: { label: 'Confirmed', title: 'Mined, and the mined transaction matched what you approved (K6).', tone: 'border-ok/50 text-ok' },
@@ -36,6 +37,10 @@ export function History({ state, explorer, network, active }: {
   active: boolean;
 }) {
   const { entries, error, refresh } = state;
+  // Filters what is loaded: amount, token, name or address of the other side, status, hash.
+  const [q, setQ] = useState('');
+  const needle = q.trim().toLowerCase();
+  const shown = entries?.filter((e) => !needle || [e.amount_display, e.counterparty, e.counterparty_label ?? '', VERB[e.action] ?? e.action, STATUS[e.status].label, e.tx_hash].join(' ').toLowerCase().includes(needle)) ?? null;
   useEffect(() => { if (active) void refresh(); }, [active, refresh]);
 
   return (
@@ -57,8 +62,11 @@ export function History({ state, explorer, network, active }: {
           No transactions yet. Payments you sign appear here.
         </p>
       ) : (
+        <>
+        <Search value={q} onChange={setQ} label="Search payments" />
+        {shown?.length === 0 && <p className="p-1 text-sm text-ink-3">Nothing matches “{q.trim()}”.</p>}
         <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
-          {entries.map((e) => {
+          {(shown ?? []).map((e) => {
             const s = STATUS[e.status];
             return (
               <li key={e.request_id} className="flex flex-col gap-1 px-4 py-3">
@@ -85,6 +93,7 @@ export function History({ state, explorer, network, active }: {
             );
           })}
         </ul>
+        </>
       )}
     </div>
   );
