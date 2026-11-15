@@ -41,22 +41,26 @@ import { createModelClients } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
+import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
+import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
 const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
 const MCP_BRIDGE_PORT = Number(process.env.ACL_GATEWAY_PORT ?? 43123);
 const MCP_BRIDGE_TOKEN = process.env.ACL_GATEWAY_TOKEN?.trim() || undefined;
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
+/** Started by scripts/app.ts, which restarts this server on the other network when it exits with a SWITCH_EXIT code. */
+const SUPERVISED = process.env.ACL_SUPERVISED === '1';
 const MAX_TEXT = 4000;
 /**
  * How long the server waits for the user to answer in MetaMask. MetaMask has no way to withdraw an open prompt, so the
@@ -94,6 +98,28 @@ const recordEgress = (rec: EgressRecord): void => {
   egressRecords.push(rec);
   console.log(`[ui-server] [13] egress #${egressRecords.length} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})`);
 };
+
+/**
+ * Which model answers, for the header: the configured name, or for llama-server (which ignores names) whatever it
+ * reports loaded at /v1/models. Asked on each session load, so a swapped model shows after a page reload.
+ */
+async function modelInfo(): Promise<{ provider: string; name: string | null; remote: boolean } | null> {
+  const p = llm?.planner.getProvider();
+  if (!p) return null;
+  let name = p.model ?? null;
+  if (!name) {
+    try {
+      const res = await fetch(p.endpoint.replace(/\/chat\/completions$/, '/models'), {
+        headers: process.env.ACL_LLM_API_KEY ? { authorization: `Bearer ${process.env.ACL_LLM_API_KEY}` } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      const id = ((await res.json()) as { data?: Array<{ id?: unknown }> }).data?.[0]?.id;
+      // llama-server reports the file path; the file name is the readable part.
+      if (typeof id === 'string') name = id.split(/[\\/]/).pop() ?? id;
+    } catch { /* not answering: the header shows the provider only */ }
+  }
+  return { provider: p.kind, name, remote: p.leavesDevice };
+}
 
 // Helper to check if port 8545 is free for the Egress Gateway
 async function isPortFree(port: number): Promise<boolean> {
@@ -336,8 +362,12 @@ let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : nul
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator }) : null;
 
 interface Job {
+  /** The orchestrator the request started on, for resume. */
+  o: Orchestrator;
   submission?: Submission;
   error?: string;
+  /** The exception behind `error`, for the page's "More info". Local, token-gated API: the reader is the user. */
+  errorDetail?: string;
   running: boolean;
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
@@ -363,7 +393,8 @@ function runInBackground(job: Job, step: () => Promise<Submission>): void {
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
       console.error('[ui-server] step failed:', e);
-      job.error = 'This request stopped with an internal error. Details are in the server log.';
+      job.error = 'This request stopped with an internal error.';
+      job.errorDetail = (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 500);
     })
     .finally(() => { busy = false; job.running = false; });
 }
@@ -399,7 +430,7 @@ function startRequest(o: Orchestrator, segments: Segment[], documents: string[],
   // A new request overtakes any open "is this a transaction hash?" question: forget the message it was holding.
   for (const j of jobs.values()) delete j.hashQuestion;
   const request_id = randomUUID();
-  const job: Job = { running: false };
+  const job: Job = { o, running: false };
   jobs.set(request_id, job);
   turn += 1;
   const t = turn;
@@ -438,7 +469,9 @@ const Submit = z.strictObject({
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
+const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
+const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -454,7 +487,9 @@ const bad: Reply = { status: 400, body: { error: 'bad_request' } };
 const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
-function parse<T>(schema: z.ZodType<T>, body: string): T | null {
+const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
+
+function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
     const r = schema.safeParse(JSON.parse(body));
     return r.success ? r.data : null;
@@ -476,6 +511,23 @@ const receipt: ReceiptCheck = async (hash) => {
   }
 };
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
+
+/**
+ * True when the node behind [13] serves this server's chain. When every public Sepolia node fails its check, the
+ * gateway falls back to a fresh local chain (Tier 3); reading balances, estimating fees or simulating a request there
+ * would answer about the wrong chain. So retry the public nodes (at most every 30 s, the checks take seconds), and say
+ * no rather than answer from the fallback.
+ */
+let lastChainRetry = 0;
+async function onConfiguredChain(): Promise<boolean> {
+  if (!backendManager || backendManager.getStatus().chainId === network.chainId) return true;
+  if (Date.now() - lastChainRetry < 30_000) return false;
+  lastChainRetry = Date.now();
+  backendManager.resetCircuitBreakers();
+  await backendManager.tryActivateTier(2, `not serving chain ${network.chainId}; retrying the public nodes`).catch(() => false);
+  return backendManager.getStatus().chainId === network.chainId;
+}
+const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
@@ -503,8 +555,23 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet,
         from: account,
         components: config,
+        can_switch: SUPERVISED,
+        model: await modelInfo(),
       },
     };
+  }
+
+  if (path === '/api/network/switch') {
+    const input = parse(NetworkSwitch, body);
+    if (!input) return bad;
+    if (!SUPERVISED) return { status: 409, body: { error: 'not_supervised' } };
+    if (busy) return conflict;
+    if ((input.network === 'anvil') === (network.chainId === 31337)) return { status: 200, body: { ok: true } };
+    // Reply first, then free the ports and exit; the supervisor starts this server again on the other network.
+    // Marked busy so no request or settings save starts in the gap.
+    busy = true;
+    setTimeout(() => void cleanup().finally(() => process.exit(SWITCH_EXIT[input.network])), 100);
+    return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/rpc/status') {
@@ -519,6 +586,66 @@ async function handler(path: string, body: string): Promise<Reply> {
         chainId: network.chainId,
       },
     };
+  }
+
+  // The connected account's balances (ETH and the registry tokens), read from the chain (through the egress gateway on
+  // Sepolia), and today's sends against the daily limits, from the vault's history. Amounts in base units.
+  if (path === '/api/balance') {
+    if (!account) return { status: 200, body: { wei: null, tokens: [], today: [] } };
+    if (!(await onConfiguredChain())) return wrongChain;
+    const owner = account as Hex;
+    const registry = Object.values(network.registryTokens);
+    try {
+      const [wei, ...held] = await Promise.all([
+        client.getBalance({ address: owner }),
+        // One token failing to read (no contract on this chain) must not hide the others.
+        ...registry.map((t) => client.readContract({ address: t.address as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }).catch(() => null)),
+      ]);
+      const spent = vault.history.spentToday(network.chainId, account);
+      const today = (userSettings.current()?.limits ?? []).map((l) => ({ token: l.token, symbol: l.symbol, decimals: l.decimals, spent: (spent.get(l.token.toLowerCase()) ?? 0n).toString(), daily: l.daily }));
+      const tokens = registry.map((t, i) => ({ symbol: t.symbol, decimals: t.decimals, amount: held[i]?.toString() ?? null }));
+      return { status: 200, body: { wei: wei.toString(), tokens, today } };
+    } catch (e) {
+      console.error('[ui-server] balance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // The network fee for a request waiting for approval, at a gas speed: gas units estimated per call against the node in
+  // use, priced from the last blocks' fees (gas.ts). Shown before signing; fees are not part of what the user approves.
+  // `likely` is the next base fee plus the tip; `max` is the most the transaction can cost. The Anvil test signer sends
+  // legacy transactions at the max fee, so there the two are the same.
+  if (path === '/api/fee') {
+    const input = parse(FeeQuery, body);
+    if (!input) return bad;
+    const pending = jobs.get(input.request_id)?.submission?.pending;
+    if (!pending) return notFound;
+    if (!(await onConfiguredChain())) return wrongChain;
+    const { payload } = pending;
+    // A typed-data signature is not a transaction: no gas.
+    if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0' } };
+    try {
+      const [units, fees] = await Promise.all([
+        Promise.all(payload.calls.map((c) => client.estimateGas({ account: payload.from as Hex, to: c.to as Hex, value: BigInt(c.value), data: c.data as Hex }))).then((g) => g.reduce((a, b) => a + b, 0n)),
+        feesFor((a) => rpc.request(a), input.gas),
+      ]);
+      const likelyPrice = wallet === 'anvil-test' ? fees.maxFeePerGas : fees.baseFeePerGas + fees.maxPriorityFeePerGas;
+      return { status: 200, body: { gas_units: units.toString(), likely_wei: (units * likelyPrice).toString(), max_wei: (units * fees.maxFeePerGas).toString() } };
+    } catch (e) {
+      console.error('[ui-server] fee estimate failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
+  if (path === '/api/disconnect') {
+    if (wallet !== 'metamask') return bad;
+    if (busy) return conflict;
+    account = null;
+    orchestrator = null;
+    jobs.clear();
+    turn = 0;
+    return { status: 200, body: { from: null } };
   }
 
   if (path === '/api/connect') {
@@ -553,6 +680,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
+    if (!(await onConfiguredChain())) return wrongChain;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };
@@ -583,17 +711,36 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
-  if (path === '/api/confirm' || path === '/api/reject') {
+  // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
+  if (path === '/api/resume') {
     const input = parse(ById, body);
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
     const s = job.submission;
-    const o = orchestrator;
-    if (busy || !s || !o || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
+    // As for a new request: re-verification must run on the configured chain, with the current settings snapshot.
+    if (!(await onConfiguredChain())) return wrongChain;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    runInBackground(job, () => o.resume(s));
+    return { status: 200, body: { ok: true } };
+  }
+
+  if (path === '/api/confirm' || path === '/api/reject') {
+    const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
+    const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
+    if (!input) return bad;
+    const gas: GasMode = confirm?.gas ?? 'medium';
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const s = job.submission;
+    const o = job.o;
+    if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
@@ -603,7 +750,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     const refused = userSettings.beginRequest();
     if (refused) return refused;
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
-    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(rpc);
+    // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
+    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
     const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
     runInBackground(job, async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
@@ -661,7 +809,9 @@ if (network.chainId === 31337 && account) {
 }
 console.log(`[ui-server] vault: ${VAULT}`);
 
-const token = newLaunchToken();
+// Under the supervisor the token survives a network switch, so the open page keeps working.
+const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
+const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
 await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 
 const bridgeSink: ProposalSink = {

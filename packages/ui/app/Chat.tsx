@@ -1,27 +1,34 @@
-import { ArrowSquareOut, ClipboardText, ShieldCheck, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { RenderField, Session, View } from './api.ts';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import type { Action, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { DoubleCheck } from './preferences.ts';
+import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
 
 const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
 
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
   onLocal: (id: string, m: LocalMessage, a: LocalAction) => void;
+  /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
+  /** Extras for a request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
+  approvalFor?: (turn: Turn) => Approval | null;
 }) {
   const end = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -70,7 +77,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
           </motion.li>
         ) : (
-          <li key={t.id} className="flex flex-col gap-3">
+          <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
             <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
@@ -94,7 +101,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
             </motion.div>
           </li>
         ))}
@@ -122,20 +129,23 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, busy }: {
+function Reply({ turn, session, onAct, onAnswerHash, busy, savedAddresses, onSaveContact, approval }: {
   turn: Turn;
   session: Session | null;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   busy: boolean;
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
+  approval?: Approval | null;
 }) {
   const v = turn.view;
-  if (turn.error) return <Note tone="bad">{turn.error}</Note>;
+  if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
 
   switch (v.state) {
     case 'BLOCKED_SECRET':
-      return <Note tone="bad">I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
     case 'CLARIFYING':
       if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
       if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
@@ -146,8 +156,17 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
-      return <Note tone="bad">{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
+    case 'VERIFIED':
+      return (
+        <div className="space-y-3">
+          <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
+          <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+            Sign this request
+          </button>
+        </div>
+      );
     case 'EXPLAINED': {
       const exp = v.explanation;
       if (!exp) {
@@ -180,14 +199,14 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       );
     }
     case 'AWAITING_CONFIRM':
-      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} /> : null;
+      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
-      return <Done view={v} explorer={session?.explorer_url ?? null} />;
+      return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
     case 'FAILED':
-      return <Note tone="bad">{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
+      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
     default:
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
   }
@@ -219,8 +238,72 @@ function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (ye
 }
 
 const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', neutral: 'border-line text-ink' };
-function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode }) {
-  return <p className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>{children}</p>;
+function Note({ tone, children, more }: { tone: keyof typeof TONE; children: ReactNode; more?: ReactNode }) {
+  return (
+    <div className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>
+      <p>{children}</p>
+      {more}
+    </div>
+  );
+}
+
+/** Longer explanations of the reason codes the orchestrator and wallet report, for "More info". */
+const REASON_HELP: Record<string, string> = {
+  REJECTED: 'MetaMask reported that you pressed Reject. No transaction was created.',
+  WRONG_CHAIN: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.',
+  WALLET_ERROR: 'MetaMask returned an error, or did not answer within 10 minutes. If its prompt is still open, reject it there.',
+  UNSUPPORTED_KIND: 'This payload kind (batch or typed data) cannot be signed from this page yet.',
+  SIGNATURE_MISMATCH: 'The signature did not recover to your account, so it was thrown away.',
+  RECEIPT_TIMEOUT: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.',
+  REVERTED: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.',
+  K6_MISMATCH: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.',
+};
+
+/** "Click for more info" under an error: every reason the server recorded, plus the last steps from the trace. */
+function MoreInfo({ turn }: { turn: Turn }) {
+  const v = turn.view;
+  const reason = lastReason(turn);
+  const rows: Array<[string, string]> = [];
+  if (turn.errorDetail) rows.push(['Error', turn.errorDetail]);
+  if (v?.state) rows.push(['Stopped at', v.state]);
+  if (reason) rows.push(['Reason code', reason]);
+  if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);
+  if (v?.blocked) rows.push(['Blocked', `${v.blocked.kind} (${v.blocked.count} found)`]);
+  if (v?.verdict) {
+    rows.push(['Policy', `${v.verdict.status}: ${v.verdict.reason}`]);
+    if (v.verdict.rule_ids.length) rows.push(['Rules', v.verdict.rule_ids.join(', ')]);
+    for (const w of v.verdict.warnings) rows.push(['Warning', w]);
+  }
+  if (v?.tx_hash) rows.push(['Transaction', v.tx_hash]);
+  return <Details rows={rows} steps={turn.events.slice(-5).map(describe)} />;
+}
+
+/** A native disclosure, so it works with keyboard and screen readers without extra state. */
+export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; steps?: string[] }) {
+  if (rows.length === 0 && steps.length === 0) return null;
+  return (
+    <details className="group mt-2">
+      <summary className="inline-flex min-h-8 cursor-pointer list-none items-center gap-1 text-xs text-ink-2 underline decoration-line underline-offset-4 hover:text-ink [&::-webkit-details-marker]:hidden">
+        <span className="group-open:hidden">Click for more info</span>
+        <span className="hidden group-open:inline">Hide details</span>
+        <CaretDown size={12} className="transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <dl className="mt-2 grid grid-cols-[minmax(0,110px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 rounded-lg bg-raised px-3 py-2 text-xs">
+        {rows.map(([k, val], i) => (
+          <Fragment key={i}>
+            <dt className="text-ink-3">{k}</dt>
+            <dd className={`text-ink-2 ${/^0x|^[A-Z0-9_]+$/.test(val) ? 'font-mono break-all' : 'break-words'}`}>{val}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {steps.length > 0 && (
+        <>
+          <p className="mt-2 text-[11px] text-ink-3">Last steps recorded</p>
+          <ol className="mt-1 list-decimal pl-5 text-xs text-ink-2">{steps.map((st, i) => <li key={i}>{st}</li>)}</ol>
+        </>
+      )}
+    </details>
+  );
 }
 
 const DENIALS: Record<string, string> = {
@@ -248,13 +331,80 @@ function TxLink({ hash, explorer }: { hash: string; explorer: string | null }) {
   );
 }
 
-function Done({ view, explorer }: { view: View; explorer: string | null }) {
+/** A paid address; `untrusted` when it came from pasted text or a document, so a saved contact is marked pasted. */
+export interface PaidAddress { address: string; untrusted: boolean }
+
+/** The recipient address the user approved, from the `approved` event's render model (the view drops it once sent). */
+function approvedRecipient(turn: Turn): PaidAddress | null {
+  const rm = turn.events.find((e) => e.event === 'approved')?.data['render_model'] as { fields?: RenderField[] } | undefined;
+  const f = rm?.fields?.find((x) => x.key === 'recipient');
+  return f && /^0x[0-9a-fA-F]{40}$/.test(f.canonical) ? { address: f.canonical, untrusted: f.untrusted } : null;
+}
+
+function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
+  view: View;
+  explorer: string | null;
+  recipient: PaidAddress | null;
+  savedAddresses?: ReadonlySet<string>;
+  onSaveContact?: (paid: PaidAddress) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = (hash: string) => {
+    void navigator.clipboard.writeText(hash).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }).catch(() => undefined);
+  };
+  const offerSave = recipient && onSaveContact && savedAddresses && !savedAddresses.has(recipient.address.toLowerCase());
   return (
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
       <p className="mt-1 text-sm text-ink-2">The mined transaction matches the payload you approved (K6).</p>
-      {view.tx_hash && <p className="mt-2"><TxLink hash={view.tx_hash} explorer={explorer} /></p>}
+      {view.tx_hash && (
+        <p className="mt-2 flex flex-wrap items-center gap-2">
+          <TxLink hash={view.tx_hash} explorer={explorer} />
+          <button onClick={() => copy(view.tx_hash!)} className="inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs text-ink-2 hover:bg-raised hover:text-ink" aria-label="Copy transaction hash">
+            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+          </button>
+        </p>
+      )}
+      {offerSave && (
+        <button onClick={() => onSaveContact(recipient)} className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">
+          <UserPlus size={16} aria-hidden /> Save {recipient.address.slice(0, 6)}…{recipient.address.slice(-4)} as a contact
+        </button>
+      )}
     </div>
+  );
+}
+
+/** What the page adds to the approval card: the fee, and the user's own ask-twice rule when it applies. */
+export interface Approval {
+  request_id: string;
+  gas: string;
+  estimating: boolean;
+  quote: FeeQuote | null;
+  double: DoubleCheck | null;
+  /** The newest waiting request, the one whose fee is fetched. */
+  latest: boolean;
+}
+
+/** The fee is not part of what is approved (the digest binds recipient, amount and calldata), so it can change with the gas speed. */
+function NetworkFee({ approval: fee }: { approval: Approval | null }) {
+  // Fees are fetched for the newest waiting request only; an older card shows none rather than a stale one.
+  if (fee && !fee.latest) return null;
+  const eth = (wei: string) => {
+    const n = Number(formatEther(BigInt(wei)));
+    return n > 0 && n < 0.000001 ? '<0.000001' : n.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  };
+  const q = fee?.quote;
+  return (
+    <p className="flex gap-2 text-ink-2" aria-live="polite">
+      <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
+      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+        <span>
+          Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
+          {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}
+          <span className="text-ink-3"> ({BigInt(q.gas_units).toLocaleString()} gas). Not part of what you approve.</span>
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -274,15 +424,19 @@ function source(f: RenderField): string {
  * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
  * these fields, so the screen never reformats a value it did not receive.
  */
-function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
+function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }: {
   turn: Turn;
   pending: NonNullable<View['pending']>;
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
-  onAct: (turn: Turn, action: 'confirm' | 'reject') => void;
+  onAct: (turn: Turn, action: Action) => void;
+  approval: Approval | null;
 }) {
   const rm = pending.render_model;
+  // The user's own "ask twice" preference: the first Sign press asks again instead of signing.
+  const [again, setAgain] = useState(false);
+  const double = approval?.double ?? null;
   const taint = rm.confirmation === 'TAINT_EXPLICIT';
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
@@ -309,6 +463,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
         {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
         {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
         <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
+        <NetworkFee approval={approval} />
       </div>
 
       <div className="border-t border-line bg-raised/60 px-5 py-4">
@@ -326,9 +481,21 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct }: {
       )}
 
       <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
-        <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
-          {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
-        </button>
+        {double && again ? (
+          <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
+            <p className="text-sm">You asked to confirm twice for payments above {double.above} {double.symbol}. Sign this one?</p>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+                Yes, sign <span className="font-mono">{groups[0]}</span>
+              </button>
+              <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
+            </div>
+          </div>
+        ) : (
+          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm'))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+            {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
+          </button>
+        )}
         <button onClick={() => onAct(turn, 'reject')} disabled={turn.running} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
           Reject
         </button>
