@@ -2,7 +2,7 @@
 
 **Goal:** find more bugs, model-free, since the local model server was down (the on-chain campaign needs it).
 
-**Outcome:** 4 new bugs (11–14), each fixed in its own **draft** PR (#65–#68). No money moved; the on-chain campaign was not resumed. Causes and fixes are in [`BUGS.md`](BUGS.md).
+**Outcome:** 4 new bugs (11–14), each fixed in its own PR (#65–#68, ready for review). No money moved; the on-chain campaign was not resumed. Causes and fixes are in [`BUGS.md`](BUGS.md).
 
 ## 1. What was run
 
