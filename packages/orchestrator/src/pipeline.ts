@@ -160,14 +160,29 @@ export class Orchestrator {
   private readonly documents: DocumentStage | undefined;
   /** The render model last shown per request, for the `approved` event. Set by every verification, so a resumed request logs what was shown then. */
   private readonly shown = new Map<string, RenderModel>();
+  /** Values that appear only in hidden document text, per request (R16). Kept so a resumed request is checked the same way. */
+  private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
+  private readonly verifyFxQuoteBeforeSign:
+    | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
+    | undefined;
 
   /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
-  constructor(opts: { registry: Registry; log: AuditLog; settings: Settings; rpc?: Eip1193; documents?: DocumentStage }) {
+  constructor(opts: {
+    registry: Registry;
+    log: AuditLog;
+    settings: Settings;
+    rpc?: Eip1193;
+    documents?: DocumentStage;
+    verifyFxQuoteBeforeSign?: (
+      quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>,
+    ) => Promise<{ ok: boolean; reason?: string }>;
+  }) {
     this.registry = opts.registry;
     this.log = opts.log;
     this.settings = opts.settings;
     this.rpc = opts.rpc;
     this.documents = opts.documents;
+    this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -243,6 +258,7 @@ export class Orchestrator {
       docs,
       candidates,
       clarifications: input.clarifications ?? [],
+      ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
     });
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
@@ -252,7 +268,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved);
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates);
   }
 
   /**
@@ -289,7 +305,7 @@ export class Orchestrator {
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
     flow.interpreted('EXECUTE');
     out.resolved = resolved;
-    return this.prepareAndVerify(out, flow, resolved);
+    return this.prepareAndVerify(out, flow, resolved, [], []);
   }
 
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
@@ -306,12 +322,13 @@ export class Orchestrator {
 
 
   /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
-  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved): Promise<Submission> {
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[]): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = out;
     out.resolved = resolved;
     flow.resolved();
     const hidden = hiddenOnlyValues(candidates as Array<{ kind?: string; normalized: string; base_units?: string; visible: boolean }>);
+    this.hiddenOnly.set(request_id, hidden);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
     let verdict: PolicyVerdict;
@@ -404,6 +421,7 @@ export class Orchestrator {
   /** [9] then the second policy check; on a pass, the render model and the digest the user will approve. */
   private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null): Promise<Submission> {
     const { flow, request_id } = out;
+    const hidden = this.hiddenOnly.get(request_id);
     const bundle = await this.registry.components.verifier(payload, spec, resolved, this.buildContext());
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');
@@ -427,6 +445,14 @@ export class Orchestrator {
   /** The user approved what `pending` showed. Binds the approval, hands the payload to the signer, and checks what was mined. */
   async confirm(s: Submission, signer: SignerAdapter): Promise<Submission> {
     if (!s.pending) throw new Error('nothing is waiting for confirmation');
+    const fxQuote = s.resolved?.slots?.amount?.fx_quote;
+    if (fxQuote && this.verifyFxQuoteBeforeSign) {
+      const check = await this.verifyFxQuoteBeforeSign(fxQuote);
+      if (!check.ok) {
+        s.flow.deny(check.reason ?? 'FX_SLIPPAGE_EXCEEDED');
+        return { ...s, state: s.flow.state };
+      }
+    }
     const { payload, assertion_spec, render_model, digest } = s.pending;
     s.flow.approve({ request_id: s.request_id, digest });
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);

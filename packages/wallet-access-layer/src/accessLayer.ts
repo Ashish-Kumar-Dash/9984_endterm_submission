@@ -28,6 +28,7 @@ import { HardenedLLMClient } from './llm.ts';
 import { IntentCompiler } from './planner.ts';
 import { QuarantinedReader, type QuarantinedReaderOptions } from './reader.ts';
 import { BUNDLED_CHAINS, DeterministicResolver, type ResolverEnvironment } from './resolver.ts';
+import { makeFxQuoteKey } from './fx.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
 
 export interface ClarificationResolution {
@@ -82,6 +83,11 @@ export interface AccessLayerOptions {
    */
   onIntentCompiled?: (intent: I2) => void;
   clarifications?: ClarificationResolution[];
+  /**
+   * @security Must only be set by the trusted host/UI layer in response to an explicit user confirmation
+   * click—never parsed from chat text, LLM output (`IntentIR`), or document content.
+   */
+  confirmFxConversion?: boolean;
   configuredChain?: string;
   profile?: ModelProfile | string;
 }
@@ -513,9 +519,20 @@ export async function runAccessLayer(
     configuredChain,
     ...(profileId ? { profileId } : {}),
     ...options?.resolverEnv,
+    ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
   };
   const resolver = new DeterministicResolver(resolverEnv);
   let resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  if (resolved.status === 'HALT_CLARIFY' && resolved.slots.amount?.fx_quote && resolved.slots.amount.source_amount) {
+    const src = resolved.slots.amount.source_amount;
+    const target = resolved.slots.asset?.symbol ?? resolved.slots.amount.unit;
+    const party = (resolved.slots.recipient ?? resolved.slots.spender)?.value;
+    const chainId = resolved.slots.chain?.chainId ?? BUNDLED_CHAINS[configuredChain.toLowerCase()]?.chainId ?? 11155111;
+    table.setPendingFxQuote(
+      makeFxQuoteKey({ chainId, party, assetSymbol: target, usdDecimal: `${src.decimal} ${src.currency.toUpperCase()}` }),
+      resolved.slots.amount.fx_quote,
+    );
+  }
   if (isPayment && resolved.status === 'RESOLVED') {
     const party = (resolved.slots.recipient ?? resolved.slots.spender)?.value.toLowerCase();
     const handleVsDoc = [...payeeCrossCheck].some((h) => {

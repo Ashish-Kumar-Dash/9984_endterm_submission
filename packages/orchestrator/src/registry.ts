@@ -9,6 +9,25 @@ import type { Hex } from 'viem';
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
 export type Resolved = ResolvedIntentLike & {
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
+  clarification_question?: string | null | undefined;
+  slots: ResolvedIntentLike['slots'] & {
+    amount?: (NonNullable<ResolvedIntentLike['slots']['amount']> & {
+      fx_quote?: {
+        source: 'chainlink' | 'offchain';
+        trust_tier: 'VERIFIED_ONCHAIN' | 'OFFCHAIN_QUORUM';
+        base_currency: string;
+        quote_currency: string;
+        rate_scaled: string;
+        rate_decimals: number;
+        rate_display: string;
+        feed_address?: string | undefined;
+        round_id?: string | undefined;
+        updated_at: number;
+        max_stale_sec?: number | undefined;
+        peg_mode?: 'DIRECT_FEED' | 'STABLECOIN_1_TO_1' | undefined;
+      } | undefined;
+    }) | null | undefined;
+  };
 };
 
 export interface SanitizeInput {
@@ -38,6 +57,11 @@ export interface SanitizeInput {
    * transaction hashes. [1a] then keeps them as `$hash` handles instead of asking again.
    */
   confirmed_tx_hash_refs?: ReadonlyArray<string>;
+  /**
+   * @security Trusted host/UI confirmation for an FX conversion quote (`FX_CONVERSION_CONFIRM`).
+   * Must only be set by the trusted UI button handler, never from chat text or LLM output.
+   */
+  confirm_fx_conversion?: boolean;
 }
 
 /** A stored document attached to one turn. `sha256` is of `bytes`; the document stage checks it. */
@@ -70,6 +94,7 @@ export interface UnderstandContext {
   docs: ReadonlyArray<unknown>;
   candidates: ReadonlyArray<unknown>;
   clarifications: ReadonlyArray<{ slot: string; candidate_id: string }>;
+  confirm_fx_conversion?: boolean;
 }
 
 /**
