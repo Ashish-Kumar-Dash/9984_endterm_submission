@@ -209,7 +209,7 @@ function currentSpan(items: Run['items']): { start: number; end: number } | null
  * itself means the carry follows the same scaffold and boundary rules as detection (attackgen: a carry
  * rebuilt with a stricter rule dropped earlier pieces after "quick q: quick q: ...").
  */
-function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
+function trailingCarry(runs: readonly Run[], toks: readonly Tok[], list: WordList): string[] {
   const last = runs.at(-1);
   if (!last) return [];
   const lastTok = last.items.at(-1)!.tok;
@@ -222,7 +222,11 @@ function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
   // earlier dense turn ("quick q: nieto thx" continuing a phrase).
   const own = last.items.filter((i) => i.tok.start >= 0).length;
   const extendsCarry = last.items.some((i) => i.tok.start < 0);
-  if (!extendsCarry && toks.length > 0 && own / toks.length < BIP39_THRESHOLDS.carryDensity) return [];
+  // For a non-Latin list, Latin-script tokens cannot be prose in the phrase's language: they are chatter around a
+  // piece ("hey, so quick q: <word> ? ?"), so they do not count against the density (attackgen: a Japanese word
+  // wrapped that way was dropped, and the next 7 words stayed under partialMin, 8 words in all).
+  const counted = list.latin ? toks.length : toks.filter((t) => !/\p{Script=Latin}/u.test(t.text)).length;
+  if (!extendsCarry && counted > 0 && own / counted < BIP39_THRESHOLDS.carryDensity) return [];
   return last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
 }
 
@@ -319,7 +323,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }
-    const tail = trailingCarry(runs, toks);
+    const tail = trailingCarry(runs, toks, list);
     if (tail.length > 0) nextCarry.set(list.name, tail);
   }
 
