@@ -8,8 +8,7 @@ Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-1
 |---|---|---|
 | #58–#66, #68 | ready for review, base `main` | 1, 2, 3, 8, 9a, 9b, 10, 11, 12, 14 |
 | #67 | ready for review, **base #62's branch** (same function); retarget to `main` once #62 merges | 13 |
-| #69 | ready for review, base `main` (its description says bug 15; it is bug 16) | 16 |
-| not opened yet | branches `h2/fix-precomposed-confusable`, `h2/fix-seed-join-chatter`, `h2/fix-seed-short-base64`, base `main` | 17, 18, 19 |
+| #69–#72 | ready for review, base `main` | 16, 17, 18, 19 |
 
 All of them merge together with no conflicts.
 
@@ -76,7 +75,7 @@ corepack pnpm attack fuzz doc 300 <seed>          # documents
 corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ```
 - Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–300, 1234, 2026; document seeds 10–150 (and 42). **Next: chat 301–600, documents 151–300**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
-- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#69 and the three in the table above, at last count) is enough; don't push it.
+- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#72 at last count) is enough; don't push it.
 - Raw output goes in `test/fuzz/attackgen/sweep-<date>/` as `.txt` (`*.log` is gitignored); see the 2026-11-15 folder for the layout. A loop over seeds writing one file each, plus a `summary.txt` of the `findings N` lines, is enough.
 - The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
 - Run fuzz seeds one at a time, not next to the full test suite: CPU contention causes timeouts that look like regressions.

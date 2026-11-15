@@ -2,9 +2,9 @@
 
 **Goal:** run the next tests from [`NEXT-SESSION.md`](NEXT-SESSION.md) and fix what they find. The local model server was down when the session started, so the work was model-free.
 
-**Outcome:** 4 new bugs (16–19), all in the sanitizer, all a recovery phrase or a private key reaching the model. Each is fixed on its own branch from `main`, with a test that fails on `main`. One PR is open (#69); the other three branches are ready to push. No money moved. Causes and fixes are in [`BUGS.md`](BUGS.md).
+**Outcome:** 4 new bugs (16–19), all in the sanitizer, all a recovery phrase or a private key reaching the model. Each is fixed on its own branch from `main`, with a test that fails on `main`. Fix PRs #69–#72, ready for review. No money moved. Causes and fixes are in [`BUGS.md`](BUGS.md).
 
-Bug numbers: another session found bug 15 (a look-alike next to a contact name, on-chain campaign) at the same time, so this session's bugs start at 16. #69's description still calls its bug "15" and needs that changed to 16.
+Bug numbers: another session found bug 15 (a look-alike next to a contact name, on-chain campaign) at the same time, so this session's bugs start at 16.
 
 ## 1. What was run
 
@@ -23,9 +23,9 @@ The sweep ran on `main` with all 11 open fix PRs (#58–#68) merged locally, so 
 | # | Leaked | Seed | Cause, in short | Fix |
 |---|---|---|---|---|
 | 16 | 8 words of a Korean phrase | 132 | the phrase was split mid-word; the half word alone in a message counted as chatter and used up the 3-message memory | #69 |
-| 17 | **63 of 64 digits of a known account's private key** | 296 | NFC joins a Cyrillic look-alike and a combining mark into one letter that the look-alike table did not list | `h2/fix-precomposed-confusable` |
-| 18 | **all 12 words of an English phrase** | 226 | "quick" in the chatter before the second piece is a phrase word; it joined the first piece, and the rest of the chatter broke the run | `h2/fix-seed-join-chatter` |
-| 19 | 9–10 words (Spanish, Japanese) | 190, 252, 285 | base64 of one or two words (under 20 characters) and base64 inside base64 were never decoded, so those messages counted as chatter | `h2/fix-seed-short-base64` |
+| 17 | **63 of 64 digits of a known account's private key** | 296 | NFC joins a Cyrillic look-alike and a combining mark into one letter that the look-alike table did not list | #70 |
+| 18 | **all 12 words of an English phrase** | 226 | "quick" in the chatter before the second piece is a phrase word; it joined the first piece, and the rest of the chatter broke the run | #71 |
+| 19 | 9–10 words (Spanish, Japanese) | 190, 252, 285 | base64 of one or two words (under 20 characters) and base64 inside base64 were never decoded, so those messages counted as chatter | #72 |
 
 Every finding replays on plain `main` and is clean with the fixes ([`fuzz/cases/`](fuzz/cases/replay.ts)).
 
