@@ -84,6 +84,9 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ## 4b. Local API probe (no model, seconds)
 `node test/api-probe/probe.ts` sends 22 requests to the API and RPC listener (wrong token, Origin, Host, big bodies, blocked RPC methods) and prints `ok` or `DIFF` for each. Last result: [`api-probe/results.txt`](api-probe/results.txt), 22 ok. A `DIFF` means the listener's behaviour changed; check whether that was intended.
 
+## 4c. Two open requests, end to end (no model, about 30 s)
+`node test/two-open/two-open.ts [server.ts]` starts the real server with `--stub` on its own Anvil (ports 18645–18647, move with `TWO_OPEN_PORT`), sets a 1 ETH daily limit, prepares two "send 0.6 ETH to Alice", confirms both and reads the chain. Exit 1 if more than 1 ETH was sent. Last result: [`two-open/results.txt`](two-open/results.txt): 1.2 ETH without #66, 0.6 ETH with it.
+
 ## 5. Turn a finding into a fix PR
 1. Branch from current `main`.
 2. Write the failing test next to the code (`packages/<pkg>/test`). Use the exact shape the fuzzer or campaign found, and check it **fails on `main`**.
@@ -106,12 +109,11 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 | User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
 | `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
 | Upload latency under load | With #63, an upload can take as long as a process start-up (about 20 s) | Measure; a warm sandbox child would remove it |
-| Two open requests, end to end | #66 fixed the daily limit at confirm in the orchestrator; not yet seen through the real server | With the campaign's stack: submit two sends that each fit, confirm both, check the chain |
 | Other "two copies of one fact" | Bugs 11 and 12 were a stored copy going stale or unchecked | Look for state read at prepare time and used at confirm (contacts, network, account switch) and for columns or caches next to hashed or signed data |
 | Settings changed while a request waits | Lowering a limit now applies at confirm (#66); raising one, switching account (`/api/connect`) or network was not tested | Script against `/api/settings/save` and `/api/connect` between prepare and confirm |
 | Contact names that are ordinary words | "Bill", "Max" match inside requests (BUGS.md, "Noted") | Measure with the model: does "pay the bill to Alice" pick Bill? Then propose a rule |
 
-Done on 2026-11-15: API hardening ([§4b](#4b-local-api-probe-no-model-seconds)) and audit log tampering (bug 11, #65).
+Done on 2026-11-15: API hardening ([§4b](#4b-local-api-probe-no-model-seconds)), audit log tampering (bug 11, #65) and two open requests end to end ([§4c](#4c-two-open-requests-end-to-end-no-model-about-30-s)).
 
 ## 7. Record the session
 - Add a `SESSION-<dates>.md` summary like the last one.
