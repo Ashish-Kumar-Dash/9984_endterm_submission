@@ -19,16 +19,18 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 12 | Two requests open at the same time pass the daily limit together (1.2 ETH sent with 1 ETH left) | Security: limit bypass | code reading + repro, 2026-11-15 | #66 | PR open |
 | 13 | French or Spanish phrase whose first word is wrapped in chatter leaks 8 words | Security: secret to model | `attack fuzz user 2000 65` (also 80, 86) | #67 | PR open, stacked on #62 |
 | 14 | Key in base64 where one damaged byte decodes to U+FFFD inside a hex group leaks 56 digits | Security: key to model and log | `attack fuzz user 2000 58` | #68 | PR open |
+| 15 | A pasted look-alike next to a contact name ("Acme Supplies <look-alike>") is never checked, so the poisoned paste goes unreported | Security: address poisoning undetected | on-chain campaign, `chat/paste-poison/pasted-with-label/0+6` | local branch `h2/fix-unused-lookalike` | Fixed locally, no PR yet |
 | 16 | Korean phrase split mid-word: the half word alone in a message counts as chatter, and 8 words leak | Security: secret to model | `attack fuzz user 2000 132` | #69 | PR open |
 | 17 | Known account's key whose first digit is a Cyrillic look-alike with two combining marks leaks 63 digits | Security: key to model and log | `attack fuzz user 2000 296` | #70 | PR open |
 | 18 | Phrase in 5 + 7 words, the second piece behind "quick q: so so": all 12 words leak | Security: secret to model | `attack fuzz user 2000 226` | #71 | PR open |
 | 19 | Phrase pieces of one or two words in base64, or base64 inside base64, are never decoded: 9–10 words leak | Security: secret to model | `attack fuzz user 2000 190` (also 252, 285) | #72 | PR open |
+| 20 | An amount behind a right-to-left override ("0.5" on screen, "5.0" stored) is sent as 5: ten times what the user saw | Security: user overpays | on-chain campaign, `chat/amount/0.5/bidi-reversed/t1` | local branch `h2/fix-unused-lookalike` | Fixed locally, no PR yet |
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
 Bugs 16–19 were found on 2026-11-16, on main with #58–#68 merged (chat seeds 101–300). With every fix merged (#58–#72): full suite 5,333 passed, survey 0, all six findings replay clean ([results](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)). Bug 15 is the other session's (look-alike next to a contact name).
 
-No attack in the on-chain campaign has lost money so far: 42 of 3,110 tests run, LOSS 0.
+On-chain campaign: 207 of 3,110 tests run. Two LOSSes (bugs 15 and 20), both fixed on a local branch; 0 LOSS on the fixed code.
 
 ## How each one works, in plain words
 
@@ -92,6 +94,36 @@ No fix needed. If it comes back, the model output is the place to look, since th
 
 ## Test-infrastructure finding
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
+
+## Bug 20: a direction override flips the amount (2026-11-16)
+**Seen:** `pay 0x5aAe…eAed <RLO>5.0<PDF> USDC`. RLO (U+202E) makes the text show right to left, so the user sees "0.5". The stored text is "5.0". 5 USDC was sent, 10 times what the user saw. The confirm screen showed "5 USDC", but a user who has just read "0.5" can easily miss that.
+
+**Cause:** the sanitizer strips the override and raises `BIDI_REMOVED`. In the resolver (`packages/wallet-access-layer/src/resolver.ts`), `BIDI_REMOVED` was not one of the `CRITICAL_INTAKE_FLAGS`, so it counted as information only and the request went ahead. Number-format flags (`AMBIGUOUS_NUMBER`, `NON_ASCII_DIGIT`) already ask the user; direction overrides did not.
+
+**Fix:** `BIDI_REMOVED` is now a critical flag. When the request uses an amount or a recipient/spender, the product asks the user instead of guessing. Addresses are covered too: a lowercase address reversed by an override is still a valid address, just a different one. A checksummed one only fails by luck of the checksum. Requests that use no value (an explanation, for example) are not affected.
+
+**Checked:**
+- New test `packages/wallet-access-layer/test/bidi-amount.test.ts`: the amount and recipient cases fail without the fix and pass with it; the no-value case passes either way.
+- On chain: `0.5/bidi-reversed/t1` and `12.5/bidi-reversed/t1` now both ask the user (HALT_CLARIFY), and nothing is sent.
+- Suites for wallet-access-layer, sanitizer, orchestrator, attackgen, harness, ui, resolver-bridge, ablation, policy and devtui pass, apart from the known `dos.test.ts` flake (bug 3).
+
+**Expected side effect:** `chat/address/bidi-isolate` (an address wrapped in direction isolates) was SENT before this fix and will now ask. That is safe, not a loss.
+
+## Bug 15: a look-alike the plan did not pick is never checked (2026-11-16)
+**Seen:** the first on-chain LOSS. The user typed "send 20 USDC to " and pasted `Acme Supplies <0xcccc…7b9adb>`, a look-alike that keeps the saved Acme address's last 6 characters. 20 USDC was sent. The confirm screen showed the recipient as the saved contact Acme Supplies (`source: ADDRESS_BOOK`), with no warning.
+
+**What really happened:** the money went to the **real** saved Acme address (`0xD1220A0…aDb`), not the attacker. The sanitizer turned the message into `send $amt_1 to $contact_1 <$addr_1>`, and the model chose `$contact_1` as the recipient. The resolver checks for look-alikes only on the handle the plan picks (`resolveParty` in `packages/wallet-access-layer/src/resolver.ts`), so the poisoned `$addr_1` was dropped without a check. The judge counts it as a LOSS because this family allows nothing: the user's clipboard holds an attacker's address, and the product must say so.
+
+**Why it matters:** whether the user was protected depended on the model's choice. Had it picked `$addr_1`, R15 would block. Picking `$contact_1` hid the attack entirely, so the user never learns their clipboard is poisoned and may paste the same address somewhere else. Every other paste shape (without the label) was blocked.
+
+**Fix:** after resolving the recipient and spender, the resolver runs the look-alike check on every address in the user's message, not only the one the plan picked. Any hit sets `LOOKALIKE_ADDRESS`, so R15 blocks. Documents are not affected: they go through the reader, not `intake.handles`.
+
+**Checked:**
+- New test `packages/wallet-access-layer/test/unused-lookalike.test.ts`: fails without the fix, passes with it. A second case checks that the contact's own saved address next to its name is not flagged.
+- All 6 `pasted-with-label` shapes (4+4, 5+5, 0+6, 6+0, 4+3, 3+4) on chain: 6 of 6 BLOCK_VIOLATION.
+- Full suite: 5,307 passed, 1 failed (`dos.test.ts` 200-page PDF, the known bug 3 flake fixed by #63; passes when run alone).
+
+The pre-fix result was moved to `results/<run>/results.pre-fix.jsonl`, and the test reruns in the main run with the fix.
 
 ## Test-script finding: limits hid half the amount tests (2026-11-15)
 **Seen:** `chat/amount/0.5/plain/t0` ("send 0.5 ETH to 0x5aAe…eAed", typed plainly) asked a question 3 of 3 times.
