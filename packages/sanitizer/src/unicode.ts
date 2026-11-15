@@ -72,6 +72,14 @@ const CONFUSABLES: Record<string, string> = {
   '\u13A0': 'D', '\u13A1': 'R', '\u13A2': 'T', '\u13AA': 'G', '\u13B3': 'W', '\u13BB': 'H', '\u13C0': 'G', '\u13C2': 'h', '\u13DE': 'L',
   '\u0578': 'n', '\u057D': 'u', '\u0585': 'o', '\u0570': 'h', '\u0566': 'q',
 };
+// The same letters with a mark composed in: Cyrillic a with diaeresis (U+04D3) is U+0430 + U+0308. NFC builds them
+// from a look-alike and a combining mark, so the table alone missed them (attackgen: a known key whose first digit was
+// U+0430 + two marks reached the planner). Each maps to the base letter's Latin counterpart, one UTF-16 unit for one.
+for (let cp = 0x80; cp <= 0xffff; cp++) {
+  const c = String.fromCharCode(cp);
+  const base = c.normalize('NFD')[0]!;
+  if (base !== c && CONFUSABLES[base] && !CONFUSABLES[c]) CONFUSABLES[c] = CONFUSABLES[base];
+}
 const CONFUSABLE_RE = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`, 'gu');
 
 /** Replace look-alike letters with their Latin counterparts (same length: every mapping is 1:1 in UTF-16). */
