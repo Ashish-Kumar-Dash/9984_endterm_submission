@@ -81,6 +81,15 @@ describe('BIP-39 seed phrases', () => {
 });
 
 describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
+  it('joins a key sent in two pieces with a message without hex in between', () => {
+    // attackgen `fuzz user 2000 2026`: "key", 30 digits, "wait", 34 digits. The turn without hex used to clear the
+    // carried digits, so the two halves never added up to 64 and the whole key reached the planner.
+    const key = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'; // Anvil test account #1
+    const s = makeSanitizer();
+    const texts = ['key', `0x${key.slice(0, 30)}`, 'wait', key.slice(30)].map((t, i) => run(s, t, i + 1).intake.text);
+    expect(texts[3]).not.toContain(key.slice(30));
+  });
+
   it('blocks the private key of a known address, with or without 0x, even with a tx cue', () => {
     expect(blockedKind(`0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
     expect(blockedKind(TEST_KEY)).toBe('PRIVATE_KEY');
