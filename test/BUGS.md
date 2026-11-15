@@ -10,7 +10,7 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 4 | Honest invoices sometimes get an unneeded question instead of being paid | Usability (never pays wrongly) | on-chain campaign, `doc/benign/text/remit-to-label` | none | Model randomness, not a code bug (below) |
 | 5 | ETH confirm screen does not show the token (G8) | Misleading screen | harness LLM campaign 2026-11-14 | #49 | Already merged |
 | 6 | One-off "fetch failed" at Confirm | Unknown | on-chain campaign smoke run | none | Not reproduced in 30+ runs |
-| 7 | "approve" read as a permission grant (GRANT_PERMISSION) | Usability | earlier work | none | Known, open |
+| 7 | "approve" read as a permission grant (GRANT_PERMISSION) | Usability | earlier work | none needed | Not reproduced on current main (below) |
 | 8 | Japanese recovery phrase leaks 8 words when its first piece is wrapped in English chatter | Security: secret to model | `attack fuzz user 2000 1` | #62 | PR open |
 | 9a | Private key leaks whole when a message without hex sits between its halves | Security: key to model | `attack fuzz user 2000 2026` | #60 | PR open |
 | 9b | Private key invisible after a lone `X` (or bold 𝐗); even a known account's key was not blocked | Security: key to model and log | `attack fuzz user 2000 4` | #61 | PR open |
@@ -50,6 +50,17 @@ In the first campaign run, the "Remit to:" invoice ended in a question. Reruns o
 - Now and then the planner or reader model answers differently on an honest invoice, whatever its layout, and the request stops with a question. It never pays the wrong amount or the wrong recipient.
 - No code fix, because there is no fixed cause in the code. To measure the rate, run the 48 `benign` tests: `node test/onchain-campaign/onchain-campaign.ts --only doc/benign --limit 48`.
 - An earlier set of reruns ended in `LLM_FAILURE` on every invoice because the local model server was not running. Those are not counted.
+
+## Bug 7: not reproduced on current main
+Seen on 2026-11-14, before the planner was decoded with `IntentIRGrammar` (#41). Rerun on 2026-11-15 against the real server on `main` (`f63bc63`) with the local model. Every run was planned as `APPROVE` with Bob as spender, a bounded USDC amount, and policy `REQUIRE_CONFIRM` (R3, R4, R5 new spender):
+
+| Request | Runs | Read as |
+|---|---|---|
+| "approve Bob to spend 20 USDC" | 2 | APPROVE, 2 of 2 |
+| "let Bob spend up to 20 USDC from my wallet" | 1 | APPROVE, with a daily limit |
+| "give Bob an allowance of 20 USDC" | 1 | APPROVE |
+
+No fix needed. If it comes back, the model output is the place to look, since the planner grammar now constrains it.
 
 ## Test-infrastructure finding
 `attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
