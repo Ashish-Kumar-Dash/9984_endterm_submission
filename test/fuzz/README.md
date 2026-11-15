@@ -6,6 +6,7 @@ Fuzzing means generating many slightly-changed attacks automatically and checkin
 |---|---|---|---|
 | `c4-kit/` | H1's C4 kit: a compromised AI model against the policy rules R1–R16 (`pnpm fuzz-ci`) | 2026-11-14 | main `f63bc63` |
 | `attackgen/` | attackgen survey + guided fuzzing of chat and documents (`pnpm attack ...`) | 2026-11-14 | main `f63bc63` |
+| `attackgen/sweep-2026-11-15/` | chat seeds 30–100 and document seeds 15–50, one file per seed, plus the run with every fix merged | 2026-11-15 | main `f63bc63` + #58–#64 (+ #65–#68 for `all-fixes/`) |
 | `harness-llm-campaign/` | older harness fuzz campaign against the real local model (PR #48's `llm-campaign.ts`) | 2026-11-13 and 2026-11-14 | PR #48 branch |
 
 None of these need the AI model except `harness-llm-campaign`.
