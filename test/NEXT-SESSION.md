@@ -1,6 +1,6 @@
 # Instructions for the next test session
 
-Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
 
 **Open fix PRs at the end of the last session** (check which have merged: `gh pr list --search "head:h2/fix-"`):
 
@@ -8,8 +8,10 @@ Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-1
 |---|---|---|
 | #58–#66, #68 | ready for review, base `main` | 1, 2, 3, 8, 9a, 9b, 10, 11, 12, 14 |
 | #67 | ready for review, **base #62's branch** (same function); retarget to `main` once #62 merges | 13 |
+| #69 | ready for review, base `main` (its description says bug 15; it is bug 16) | 16 |
+| not opened yet | branches `h2/fix-precomposed-confusable`, `h2/fix-seed-join-chatter`, `h2/fix-seed-short-base64`, base `main` | 17, 18, 19 |
 
-All 11 merge together with no conflicts.
+All of them merge together with no conflicts.
 
 ## 0. Ground rules
 - **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
@@ -73,12 +75,14 @@ corepack pnpm attack fuzz user 2000 <seed>        # chat channel
 corepack pnpm attack fuzz doc 300 <seed>          # documents
 corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ```
-- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–100, 1234, 2026; document seeds 10–50 (and 42). **Next: chat 101–300, documents 51–150**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
-- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#68 at last count) is enough; don't push it.
+- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–300, 1234, 2026; document seeds 10–150 (and 42). **Next: chat 301–600, documents 151–300**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
+- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#69 and the three in the table above, at last count) is enough; don't push it.
 - Raw output goes in `test/fuzz/attackgen/sweep-<date>/` as `.txt` (`*.log` is gitignored); see the 2026-11-15 folder for the layout. A loop over seeds writing one file each, plus a `summary.txt` of the `findings N` lines, is enough.
 - The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
 - Run fuzz seeds one at a time, not next to the full test suite: CPU contention causes timeouts that look like regressions.
 - For a G5 finding, print the case's turns and what reached the planner per turn: `node test/fuzz/dump-finding.ts <seed>`, run on the same code the finding came from.
+- Save the finding as a case and replay it on any checkout (`main`, a fix branch, everything merged): `node test/fuzz/cases/replay.ts --save <seed>`, then `node test/fuzz/cases/replay.ts [--repo <checkout>] <seed>`. A seed rerun on other code explores differently; the saved case does not change. The cases for bugs 16–19 (and seeds 42, 2026) are in `fuzz/cases/`.
+- Write test strings with special characters as `String.fromCharCode(...)`: the file tools turn a backslash-u escape into the literal character, which `attackgen/test/source-chars.test.ts` refuses.
 - After any sanitizer change, run `packages/attackgen` too: its benign conversation test is what catches a fix that redacts ordinary chat (it caught the first version of #67).
 
 ## 4b. Local API probe (no model, seconds)
