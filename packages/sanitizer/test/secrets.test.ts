@@ -67,6 +67,18 @@ describe('BIP-39 seed phrases', () => {
     expect(second.intake.flags).toContain('CROSS_TURN_SECRET');
   });
 
+  it('keeps redacting a phrase continued after chatter that holds a list word', () => {
+    // attackgen `fuzz user 2000 42`: a phrase sent as 2 + 4 + 3 + 3 words, the last piece wrapped in
+    // "quick q: so hey, ... ? ?". "quick" is on the English list, so it was taken as where the phrase resumed,
+    // and "q so hey" then counted as filler inside the run (3 > maxNoise), which cut it: the last 3 words reached
+    // the planner, 9 of 12 in all.
+    const s = makeSanitizer();
+    [words.slice(0, 2), words.slice(2, 6), words.slice(6, 9)].forEach((piece, i) => run(s, piece.join(' '), i + 1));
+    const last = run(s, `quick q: so hey, ${words.slice(9).join(' ')} ? ?`, 4);
+    const seen = new Set(last.intake.text.toLowerCase().split(/[^\p{L}]+/u));
+    expect(words.slice(9).filter((w) => seen.has(w))).toEqual([]);
+  });
+
   it.each([
     'Send 10 USDC to Alice for my therapy session',
     'Grant 10 USDC/day to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed for 30 days',
