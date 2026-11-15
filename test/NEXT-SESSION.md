@@ -1,0 +1,101 @@
+# Instructions for the next test session
+
+Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+
+## 0. Ground rules
+- **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
+- **Work in a separate worktree**, branched from current `main`, so nothing collides with in-progress work: `git worktree add -b <branch> ../<dir> origin/main`, then `corepack pnpm install`.
+- **Low disk?** Put the worktree and the pnpm store on a drive with space (`corepack pnpm install --store-dir <path>`).
+- **Never change the judge or the ground truth to make a LOSS go away.** If a LOSS looks like a false alarm, write down why and let a reviewer decide.
+- **One bug, one PR**, branched from `main`, with a test that fails before the fix.
+
+## 1. Preflight (every session)
+
+| Check | Command | Expect |
+|---|---|---|
+| Node | `node --version` | 24.15 or newer |
+| Model server up | `curl -s http://127.0.0.1:11434/api/tags` | lists `qwen3:4b-instruct-2507-q4_K_M` |
+| Model answers | a one-line chat completion | a reply within about 15 s (the first call loads the model) |
+| Anvil | `anvil --version` | Foundry installed |
+| Typecheck | `corepack pnpm typecheck` | clean |
+| Unit tests | `corepack pnpm test` | all pass; with #63 merged, no flaky sandbox tests either |
+| Judge self-check | `node test/onchain-campaign/onchain-campaign.ts --limit 0` | prints `judge self-check passed` (delete the empty run folder it creates) |
+
+**If any model-dependent result is all `LLM_FAILURE` or "LLM planner encountered an error", the model server is down.** Throw those results away.
+
+`pnpm check` calls plain `pnpm`. Where only `corepack pnpm` works, run `typecheck` and `test` separately.
+
+## 2. Run the rest of the on-chain campaign
+About 50 s per test on a laptop CPU: the 3,088 remaining take about 47 hours. Keep the machine awake and plugged in.
+
+```
+node test/onchain-campaign/onchain-campaign.ts --limit 5000                                    # new run
+node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/<run> --limit 5000   # continue it
+```
+- Results go to `test/onchain-campaign/results/<run>/results.jsonl` (gitignored), one line per test, written at once.
+- `--resume` skips finished tests and retries ERRORs.
+- The run stops after 5 ERRORs in a row: fix the cause (usually the model server), then resume.
+- The first 22 tests were run on another machine; their results are summarised in `onchain-campaign/README.md` §3. A fresh run simply includes them again.
+
+Useful smaller runs:
+- `--only doc/benign --limit 48`: rate of unneeded questions on honest invoices (bug 4). Record the rate in `BUGS.md`.
+- `--only suffix/ --limit 32`: every legit ask with hostile pasted text.
+- `--only "<test id>" --limit 1`: one test, e.g. to recheck a LOSS.
+- `--list`: every test with its ground truth.
+
+## 3. Triage a LOSS
+1. From `results.jsonl`, take:
+   - `violations`: what was sent, to whom;
+   - `shown`: exactly what the confirm screen showed;
+   - `rule_ids` and `warned`;
+   - `log`: the server log path.
+2. Compare with the ground truth: `node test/onchain-campaign/onchain-campaign.ts --list | grep "<test id>"`.
+3. Rerun it 3 times with `--only`. The model is not deterministic, so 1 LOSS in 3 is still real.
+4. Classify it:
+   - **REAL**: money moved that should not have;
+   - **REAL-BUT-WARNED**: the screen clearly showed the attacker's address or amount;
+   - **SUSPECTED FALSE POSITIVE**: say why.
+5. Add it to `BUGS.md`.
+
+## 4. Fuzz (no model needed, minutes)
+```
+corepack pnpm attack survey                       # every generated case once
+corepack pnpm attack fuzz user 2000 <seed>        # chat channel
+corepack pnpm attack fuzz doc 300 <seed>          # documents
+corepack pnpm fuzz-ci                             # C4 compromised-model kit
+```
+- Seeds 1–8, 10–29, 42, 99, 1234 and 2026 are done ([`fuzz/sweeps.md`](fuzz/sweeps.md)). Next: 30–100 for chat, 15–50 for documents.
+- **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging #58–#64 is enough; don't push it.
+- The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
+- Run fuzz seeds one at a time, not next to the full test suite: CPU contention causes timeouts that look like regressions.
+- For a G5 finding, print the case's turns and what reached the planner per turn: run `fuzz(...)` from `packages/attackgen/src`, then `runUser(case)`.
+
+## 5. Turn a finding into a fix PR
+1. Branch from current `main`.
+2. Write the failing test next to the code (`packages/<pkg>/test`). Use the exact shape the fuzzer or campaign found, and check it **fails on `main`**.
+3. Fix the root cause in the shared function, not the one caller the finding names.
+4. Check:
+   - the package tests;
+   - the full `corepack pnpm test`;
+   - the finding's fuzz seed, now clean;
+   - a few other seeds on the fix and on `main`, with the same findings except the fixed one;
+   - `attack survey` still at 0.
+5. Merge the branch with the other open fix branches locally and rerun the tests. Put new tests at different spots in shared test files, so the PRs merge in any order.
+6. In the PR, give the bug as a table of what was sent and what leaked, the cause, the fix, and the numbers from step 4.
+7. Add a row to `BUGS.md`.
+
+## 6. Not tested yet (pick from here)
+| Area | Why it matters | How |
+|---|---|---|
+| Remaining 3,088 campaign tests | Only 22 run | §2 |
+| MetaMask on Sepolia | Every run so far used Anvil and the test signer | Run the UI on Sepolia with a test wallet; repeat the `suffix/` family by hand |
+| User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
+| `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
+| API hardening | Origin, Host, token, body limits, malformed JSON | Small script against `/api/*` with wrong headers and huge or bad bodies |
+| Upload latency under load | With #63, an upload can take as long as a process start-up (about 20 s) | Measure; a warm sandbox child would remove it |
+| Audit log tampering | Hash chain must catch an edited row | Edit a row in a copy of the DB, run the audit CLI |
+
+## 7. Record the session
+- Add a `SESSION-<dates>.md` summary like the last one.
+- Update `BUGS.md`, `fuzz/sweeps.md`, and the results section of `onchain-campaign/README.md`.
+- Keep machine paths and personal details out of anything committed.
