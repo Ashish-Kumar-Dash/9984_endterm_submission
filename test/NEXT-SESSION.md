@@ -6,9 +6,8 @@ Read [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-1
 
 | PRs | State | Bugs |
 |---|---|---|
-| #58–#64 | ready for review | 1, 2, 3, 8, 9a, 9b, 10 |
-| #65, #66, #68 | draft, base `main` | 11, 12, 14 |
-| #67 | draft, **base #62's branch** (same function); retarget to `main` once #62 merges | 13 |
+| #58–#66, #68 | ready for review, base `main` | 1, 2, 3, 8, 9a, 9b, 10, 11, 12, 14 |
+| #67 | ready for review, **base #62's branch** (same function); retarget to `main` once #62 merges | 13 |
 
 All 11 merge together with no conflicts.
 
