@@ -662,7 +662,10 @@ export class RpcBackendManager {
               return {
                 status: 403,
                 body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: req?.id ?? null,
                   error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
+                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
                 }),
                 headers: { 'Content-Type': 'application/json' },
               };
@@ -670,7 +673,12 @@ export class RpcBackendManager {
           } catch (err: any) {
             return {
               status: 400,
-              body: JSON.stringify({ error: `RAW_TX_DECODE_FAILED: ${err.message}` }),
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: req?.id ?? null,
+                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
+                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
+              }),
               headers: { 'Content-Type': 'application/json' },
             };
           }
