@@ -107,8 +107,9 @@ export function hexReadingView(text: string): MappedView {
       map.push(i++);
       continue;
     }
-    // Accents are dropped ("é" reads as "e"); a lone combining mark is skipped entirely.
-    const folded = foldConfusables(ch).normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC');
+    // Accents are dropped ("é" reads as "e"); a lone combining mark is skipped entirely. So is U+FFFD, which stands for
+    // bytes that were not valid UTF-8 (damaged base64, a broken mark): the digits around it are still readable.
+    const folded = ch === '�' ? '' : foldConfusables(ch).normalize('NFKD').replace(/\p{M}/gu, '').normalize('NFKC');
     if (folded === '') {
       i += ch.length;
       continue;
