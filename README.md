@@ -292,7 +292,7 @@ label or point:
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
 | [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
-| [8] assertions | `assertions` | Built; compiled only when an assertion contract and an atomic-batch wallet exist, which the default app has neither of |
+| [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
