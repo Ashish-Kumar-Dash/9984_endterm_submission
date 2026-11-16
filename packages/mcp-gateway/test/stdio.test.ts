@@ -7,7 +7,7 @@ import * as readline from 'node:readline';
 describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
   it('Speaks framed JSON-RPC 2.0 over stdio with clean stdout (zero non-JSON bytes)', async () => {
     const entryPath = path.resolve('packages/mcp-gateway/src/index.ts');
-    const child = spawn('npx', ['tsx', entryPath], {
+    const child = spawn('npx', ['tsx', `"${entryPath}"`], {
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: true,
       env: process.env,
@@ -27,6 +27,37 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
       if (line.trim()) stderrLines.push(line.trim());
     });
 
+    const waitForLines = (count: number, timeoutMs = 25000): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (stdoutLines.length >= count) return resolve();
+        const timer = setTimeout(
+          () => reject(new Error(`Timed out waiting for ${count} lines; got ${stdoutLines.length}. stderr: ${stderrLines.join('\n')}`)),
+          timeoutMs
+        );
+        const check = () => {
+          if (stdoutLines.length >= count) {
+            clearTimeout(timer);
+            rlStdout.off('line', check);
+            resolve();
+          }
+        };
+        rlStdout.on('line', check);
+      });
+
+    // Wait until gateway is ready on stdio (allow 30s under full CPU test load on Windows)
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Timeout waiting for gateway handshake readiness: ' + stderrLines.join('\n'))), 30000);
+      const check = () => {
+        if (stderrLines.some((l) => l.includes('Ready for client handshake'))) {
+          clearTimeout(timer);
+          rlStderr.off('line', check);
+          resolve();
+        }
+      };
+      rlStderr.on('line', check);
+      check();
+    });
+
     // Helper to send JSON-RPC message
     const send = (msg: Record<string, unknown>) => {
       child.stdin.write(JSON.stringify(msg) + '\n');
@@ -44,8 +75,8 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
       },
     });
 
-    // Wait for response
-    await new Promise((r) => setTimeout(r, 600));
+    // Wait for initialize response
+    await waitForLines(1);
 
     // 2. Send initialized notification
     send({
@@ -61,6 +92,9 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
       params: {},
     });
 
+    // Wait for tools/list response
+    await waitForLines(2);
+
     // 4. Request tools/call for list_capabilities
     send({
       jsonrpc: '2.0',
@@ -72,12 +106,19 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
       },
     });
 
-    await new Promise((r) => setTimeout(r, 800));
+    // Wait for list_capabilities response
+    await waitForLines(3);
 
     // Close child process
     child.stdin.end();
-    child.kill();
-    await new Promise((resolve) => child.on('close', resolve));
+    if (process.platform === 'win32') {
+      try {
+        spawn('taskkill', ['/pid', String(child.pid), '/f', '/t']);
+      } catch {}
+    } else {
+      child.kill();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
     // Assertions:
     assert.ok(stdoutLines.length >= 3, `Expected at least 3 stdout responses, got ${stdoutLines.length}`);
