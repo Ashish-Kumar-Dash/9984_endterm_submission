@@ -345,6 +345,10 @@ export async function runAccessLayer(
     ...newAnswers,
   ];
 
+  // Every role the user has answered in this request, this turn's answers and the replayed ones together. A rule that
+  // names its fields is cleared against this set, not against the one answer being applied.
+  const answeredRoleSet = new Set<Role>(allAnswers.map((a) => answeredRoles.get(a.slot) ?? SLOT_TO_ROLE[a.slot] ?? 'PAYEE'));
+
   if (allAnswers.length > 0) {
     for (const clarif of allAnswers) {
       const cand = candidates.find((c) => c.id === clarif.candidate_id)!;
@@ -429,9 +433,24 @@ export async function runAccessLayer(
           CHAIN: ['P6_CHAIN'],
         };
         const rulesToRemove = roleToRule[expectedRole] ?? [];
+        // A rule that named the fields it is about (P4, `rule_fields`) clears once every one of them has been
+        // answered — and only then. Picking a payee never clears a link mismatch that was about the amount; the
+        // amount question is still asked below, and answering it clears the rule.
+        const fields = extractions[key].rule_fields ?? {};
+        const settled = (r: RuleFired): boolean => {
+          const roles = fields[r];
+          return roles !== undefined && roles.length > 0 && roles.every((role) => answeredRoleSet.has(role));
+        };
         extractions[key].rules_fired = extractions[key].rules_fired.filter(
-          (r) => !rulesToRemove.includes(r),
+          (r) => !rulesToRemove.includes(r) && !settled(r),
         );
+        // I3: a field list belongs to a rule that is still fired.
+        const stillFired = extractions[key].rules_fired;
+        const keptFields = Object.fromEntries(
+          Object.entries(fields).filter(([r]) => stillFired.includes(r as RuleFired)),
+        ) as typeof fields;
+        if (Object.keys(keptFields).length > 0) extractions[key].rule_fields = keptFields;
+        else delete extractions[key].rule_fields;
 
         const NOT_OK_RULES: readonly RuleFired[] = [
           'P2_MULTI_PAYEE',
@@ -454,9 +473,12 @@ export async function runAccessLayer(
         } else if (hasNotOk) {
           extractions[key].status = 'CLARIFY';
           if (extractions[key].clarify?.role === expectedRole) {
+            // A field named by a rule that is still fired is a question in its own right: without this, a link
+            // mismatch about the amount would leave CLARIFY with nothing to ask, which is a dead end for the user.
+            const openFields = Object.values(extractions[key].rule_fields ?? {}).flat();
             const nextRole = (['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN'] as Role[]).find((r) => {
               const rRules = roleToRule[r] ?? [];
-              return rRules.some((rule) => remainingRules.includes(rule));
+              return rRules.some((rule) => remainingRules.includes(rule)) || (openFields.includes(r) && !answeredRoleSet.has(r));
             });
             if (nextRole) {
               const docBlockIds = new Set(doc ? doc.blocks.map((b: DocBlock) => b.block_id) : []);
@@ -484,7 +506,10 @@ export async function runAccessLayer(
                 extractions[key].status = 'NONE_FOUND';
               }
             } else {
+              // Nothing left to ask, but a rule that forbids OK is still fired: the document resolves nothing. I3
+              // requires a CLARIFY to carry a question, and claiming one that cannot be answered used to throw here.
               delete extractions[key].clarify;
+              extractions[key].status = 'NONE_FOUND';
             }
           }
         } else {
