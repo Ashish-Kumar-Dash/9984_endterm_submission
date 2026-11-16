@@ -7,10 +7,10 @@
 import { ens_normalize } from '@adraffy/ens-normalize';
 import type { Candidate, CandidateFlag, DocBlock, NormalisedDoc } from '@acl/interfaces';
 import { isLookalike } from '@acl/lookalike';
-import { getAddress } from 'viem';
+import { getAddress, parseUnits } from 'viem';
 import { parseEip681Number, parseNumber, type Locale } from './numbers.ts';
 import { stripVendorCue } from './similarity.ts';
-import { CHAIN_NAMES, FIAT, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
+import { CHAIN_NAMES, FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions } from './options.ts';
 
 export type AmountRole = 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX' | 'OTHER';
 
@@ -310,6 +310,16 @@ export function enumerate(doc: NormalisedDoc, opts: CandidateOptions): Enumerate
       } else {
         c.normalized = `${decimal} ${unit}`;
         amounts.set(id, { decimal, unit });
+        const u = unit.toUpperCase();
+        const decimals =
+          u === NATIVE_SYMBOL ? NATIVE_DECIMALS :
+          u === 'GWEI' ? 9 :
+          u === 'WEI' ? 0 :
+          registryOnChain.find((t) => t.symbol.toUpperCase() === u)?.decimals;
+        const fracLen = decimal.includes('.') ? decimal.split('.')[1]!.length : 0;
+        if (decimals !== undefined && fracLen <= decimals) {
+          try { c.base_units = parseUnits(decimal, decimals).toString(); } catch { /* out-of-range decimal */ }
+        }
       }
     }
     const vi = visibleIdx.get(c.block_id);
