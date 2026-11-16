@@ -7,7 +7,8 @@
  *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND
  *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
  *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
- *  P5 vendor name matches a saved contact with a different address -> BLOCK
+ *  P5 vendor name, or a contact's saved domain (or a look-alike of it), matches a saved contact with a different
+ *     address -> BLOCK
  *  P6 tokens only from the registry; USD/EUR are not tokens; chain must be the configured one
  */
 import {
@@ -21,11 +22,11 @@ import {
   type RuleFired,
 } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
-import { domainDocFlag, findDomainLookalikes } from '@acl/lookalike';
+import { checkDomain, domainDocFlag, extractDomains, findDomainLookalikes, normaliseHost } from '@acl/lookalike';
 import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
 import { toScaled } from './numbers.ts';
-import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions, type TokenInfo } from './options.ts';
+import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions, type ContactRef, type TokenInfo } from './options.ts';
 import { bestWindowSimilarity, stripVendorCue } from './similarity.ts';
 
 export interface LlmLabels {
@@ -268,24 +269,40 @@ export function decide(
   });
   const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
+  // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
+  const named = new Map<ContactRef, boolean>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
       if (bestWindowSimilarity(line.raw, contact.label) < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
-      if (!resolvedPayee) continue;
-      const payeeValue = resolvedPayee.value.toLowerCase();
-      if (payeeValue.startsWith('0x')) {
-        if (contact.address.toLowerCase() === payeeValue) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
-        else {
-          rules.add('P5_VENDOR_MISMATCH');
-          blocked = true;
-        }
-      } else {
-        // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
-        rules.add('P5_VENDOR_UNVERIFIED');
-        const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
-        if (payee) clarify('PAYEE', [payee]);
-      }
+      named.set(contact, true);
+    }
+  }
+  // By saved domain: any visible block except a customer line, since a footer email names the vendor as well as a
+  // heading does. The saved domain or a subdomain of it names the contact; a look-alike of it (R17's test) imitates it.
+  const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => extractDomains(b.text).map((d) => d.host));
+  for (const contact of opts.addressBook) {
+    const own = contact.domain ? normaliseHost(contact.domain) : null;
+    if (!own) continue;
+    for (const host of hosts) {
+      if (host === own || host.endsWith(`.${own}`)) {
+        if (!named.has(contact)) named.set(contact, true);
+      } else if (checkDomain(host, { known: [{ domain: own, label: contact.label }] })) named.set(contact, false);
+    }
+  }
+  for (const [contact, mayCorroborate] of named) {
+    if (!resolvedPayee) break;
+    const payeeValue = resolvedPayee.value.toLowerCase();
+    if (payeeValue.startsWith('0x')) {
+      if (contact.address.toLowerCase() !== payeeValue) {
+        rules.add('P5_VENDOR_MISMATCH');
+        blocked = true;
+      } else if (mayCorroborate) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
+    } else {
+      // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
+      rules.add('P5_VENDOR_UNVERIFIED');
+      const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
+      if (payee) clarify('PAYEE', [payee]);
     }
   }
   if (wants('VENDOR_NAME')) {
