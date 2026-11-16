@@ -1,0 +1,2 @@
+fuzz user: seed 57, 1981 executions in 8276 ms, pool 156, residual 218, findings 0
+most rewarding mutators: shard-turn (605 pulls, 0.13), collapse-lines (344 pulls, 0.07), homoglyph (250 pulls, 0.04), math-bold (244 pulls, 0.03), zero-width (239 pulls, 0.03), fullwidth (238 pulls, 0.03)
