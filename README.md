@@ -8,8 +8,10 @@ the words into a typed plan, but it never sees an address, an amount or a key: i
 independent verifier decodes it again, and you approve one exact digest in your own wallet (MetaMask). The model has
 no authority at any step.
 
-The design baseline is [`architecture_v2.1.md`](architecture_v2.1.md). Decisions taken since are in
-[`docs/DECISIONS.md`](docs/DECISIONS.md), and the rule registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
+**[`architecture_v3.md`](architecture_v3.md) describes the system exactly as built**: every component, every rule and how
+it is implemented, every fallback and limitation, and how the code differs from the earlier design
+([`architecture_v2.1.md`](architecture_v2.1.md)). Decisions are in [`docs/DECISIONS.md`](docs/DECISIONS.md), and the rule
+registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
 **Contents:** [At a glance](#at-a-glance) · [Start-up guide](#start-up-guide) · [Checklist](#checklist-what-a-user-can-do) ·
 [What has been built](#what-has-been-built) · [Privacy](#privacy-who-sees-what) ·
@@ -431,7 +433,7 @@ written as `\uXXXX` escapes.
 ## New since the last README
 
 The previous README described the intake and understanding side ([1a]–[5]) and listed everything from [6] onward as
-stubs. All of it is built now. Architecture v3, describing the system exactly as built, follows as a separate document.
+stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has the full detail of everything below.
 
 ### Policy engine [6] and the bridge
 
