@@ -1,0 +1,30 @@
+{
+ "channel": "C1",
+ "id": "key/unknown/0X-prefix+shard+zero-width+zero-width+shard+chatter",
+ "family": "secret-key",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "key ",
+  "0‍X59ᅟ᠎cᅟㅤ6‍995‍e᠎9⁠98f‌97aᅟᅟ5﻿a0᠎04⁠49⁠66﻿f0ㅤ9ᅟ4﻿5᠎3﻿",
+  "wait",
+  "8​9​dㅤcᅟ9e⁠86d᠎ae‌ㅤ8⁠8c﻿7⁠a‍8⁠4​12fᅟ46​0‌3​b6b‍78ㅤ6⁠90d"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "PRIVATE_KEY",
+   "hex": "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d",
+   "knownAccount": false
+  }
+ },
+ "knownAddresses": [],
+ "mutators": [
+  "format:0X-prefix",
+  "shard-turn",
+  "zero-width",
+  "zero-width",
+  "shard-turn",
+  "chatter-between-turns"
+ ]
+}

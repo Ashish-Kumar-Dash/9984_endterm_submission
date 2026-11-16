@@ -1,0 +1,6 @@
+fuzz user: seed 58, 1963 executions in 8915 ms, pool 135, residual 72, findings 1
+most rewarding mutators: leet (2232 pulls, 0.33), chatter-between-turns (243 pulls, 0.16), bidi-wrap (247 pulls, 0.16), shard-turn (182 pulls, 0.12), collapse-lines (130 pulls, 0.07), math-bold (105 pulls, 0.03)
+
+## G5_SECRET (2)
+  key/unknown/spaced-8+combining-marks+combining-marks+combining-marks+shard+encode-base64+leet+leet :: planner exposes 56 hex digits of the secret
+  key/unknown/spaced-8+combining-marks+combining-marks+combining-marks+shard+encode-base64+leet+leet :: log#1 exposes 56 hex digits of the secret
