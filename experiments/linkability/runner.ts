@@ -292,18 +292,17 @@ function generateMarkdownReport(report: ExperimentReport): string {
 
   md += `\n---\n\n`;
   md += `## 2. Failure Analysis: Why the Strong Adversary Still Links\n\n`;
-  md += `Even in hardened conditions, the Strong Adversary achieves non-zero linkability due to fundamental protocol characteristics:\n\n`;
-  md += `1. **The Broadcast Anomaly (Sender EOA Exposure):**\n`;
-  md += `   In Condition C and D, while read requests and gas estimates are routed through Tor or separate endpoints, executing \`eth_sendRawTransaction\` publishes an ECDSA signature $(v, r, s)$. Any observer recovering the public key immediately identifies the real sender address. When an adversary links the broadcast to a prior nonce read from the same IP/time cluster, the session is unmasked.\n\n`;
-  md += `2. **Address Set Intersection Across Sessions:**\n`;
-  md += `   In Condition E (Decoys $k=8$), each individual query presents 8 plausible addresses ($12.5\\%$ random guess baseline). However, if an active user performs 5 sessions, the real address appears in $100\\%$ of their query sets, whereas random decoys appear intermittently ($<15\\%$ of sessions). The strong adversary's intersection heuristic isolates the true address over multiple sessions with higher confidence than single-shot guessing.\n\n`;
-  md += `3. **Collusion Across Role Endpoints:**\n`;
-  md += `   When Read and Broadcast endpoints collude (Condition D/E Collusion), the temporal correlation between a gas estimation call on Provider A and an immediate transaction broadcast on Provider B provides a strong linkage signal ($F_1 > 0.40$).\n\n`;
+  md += `The weak adversary groups by API key or exact IP only, so Tor's fresh exit per session defeats it. The strong adversary also reads what the provider sees inside each request:\n\n`;
+  md += `1. **The request names the account:** \`eth_getBalance\` and \`eth_getTransactionCount\` carry the user's address. Tor (C) and role-split endpoints (D) change which IP or which provider sees a request, not what it says, so every read of one address is linked across sessions.\n\n`;
+  md += `2. **The broadcast names the sender:** a provider recovers the sender of every raw transaction it relays (ecrecover), and \`eth_estimateGas\` names \`from\`. A request naming several addresses is attributed to the one of them this observer has seen send.\n\n`;
+  md += `3. **Decoys hold only against an observer that never sees the sender:** in E the read provider alone links nothing. Once it colludes with the broadcast provider, each padded read holds exactly one address that has sent a transaction, so the decoys fall away.\n\n`;
 
   md += `---\n\n`;
   md += `## 3. Limitations & Real-World Caveats\n\n`;
   md += `* **Simulation Scale:** The experiment runs $N=20$ synthetic users over $5$ sessions each ($1,000$ actions per seed). In real Ethereum networks with millions of accounts, the decoy candidate pool is much larger, which improves decoy resistance.\n`;
   md += `* **Tor Model:** Tor is modelled as per-session IP rotation sampled from a 16-node exit pool. In live Tor deployments, timing characteristics and guard relay pinning introduce additional statistical correlation risks.\n`;
+  md += `* **Decoy Pool:** decoys come from 100 synthetic addresses that never send a transaction. Anyone reading the public chain can tell them from real users; the isolated E observer here does not use the chain, so E's isolated row is a best case. Useful decoys must be active accounts.\n`;
+  md += `* **Top-1 Guess Rate** counts every request naming more than one address (gas estimates as well as decoy batches). The weak adversary makes no guesses, hence 0%.\n`;
   md += `* **Traffic Flow Lower Bound:** Because our synthetic user actions follow clean procedural rhythms without human mouse pauses, the measured linkability numbers represent a lower bound on leakage; human behavioral patterns (e.g. typing speed and diurnal activity) provide further correlation vectors in practice.\n`;
 
   return md;
