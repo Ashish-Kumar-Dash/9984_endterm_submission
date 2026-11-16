@@ -8,6 +8,7 @@
 import { approvalDigest, precedence, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
+import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
@@ -231,6 +232,7 @@ export class Orchestrator {
 
     const sanitized = c.sanitizer(input);
     let intake = sanitized.intake;
+    devStep('sanitiser', () => ({ intake: sanitized.intake, quarantine: sanitized.quarantine, attachments: (input.attachments ?? []).length, component: this.registry.isStub('sanitizer') ? 'stub' : 'real' }));
     // The request text is kept only if the user turned transcripts on (and the log was opened with keepRawText, see
     // auditLogOptions in @acl/settings), and never for a request the sanitiser blocked.
     // Nor for one where [1a] redacted something: a 32-byte value it asked about (it may be a private key), part of a
@@ -242,6 +244,7 @@ export class Orchestrator {
     const attachments = attachmentHandles(intake, input.attachments ?? []);
     if (!intake.blocked && this.documents && (sanitized.quarantine.length > 0 || attachments.length > 0)) {
       const prepared = await this.documents({ quarantine: sanitized.quarantine, attachments });
+      devStep('documents', () => ({ blocked: prepared.blocked ?? null, docs: prepared.docs.map((d) => ({ handle_id: d.handle_id, doc: d.doc, candidates: d.candidates })) }));
       for (const d of prepared.docs) {
         if (d.doc.origin === 'PASTED') this.log.append({ request_id, event: 'paste.quarantined', data: { handle_id: d.handle_id, doc_id: d.doc.doc_id, sha256: d.doc.sha256 } });
         this.log.append({ request_id, event: 'doc.normalised', data: docAuditData(d) });
@@ -313,6 +316,7 @@ export class Orchestrator {
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
   private makeFlow(request_id: string): RequestFlow {
     const sink: AuditSink = (e) => {
+      devStep('state', () => e);
       if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: this.shown.get(request_id) as unknown as Record<string, unknown> } });
       else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
         const audit = flowEventToAudit(e);
@@ -335,8 +339,12 @@ export class Orchestrator {
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
     let verdict: PolicyVerdict;
     try {
-      verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true, hidden)));
+      const pi = toPolicyInput(resolved, this.policyContext(true, hidden));
+      devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pi, hidden_only_values: [...hidden] }));
+      verdict = evaluatePolicy(pi);
+      devStep('policy.verdict', () => ({ at: 'before build', verdict }));
     } catch (e) {
+      devStep('error', () => ({ at: 'policy (before build)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e), resolved }));
       const detail = e instanceof Error ? e.message.slice(0, 200) : 'Policy evaluation failed.';
       const blocked: PolicyVerdict = {
         version: 'I4.v2',
@@ -390,6 +398,7 @@ export class Orchestrator {
     const buildCtx = this.buildContext();
     const spec = c.assertions(resolved, buildCtx);
     const payload = c.builder(resolved, buildCtx);
+    devStep('builder', () => ({ build_context: buildCtx, assertion_spec: spec, payload, note: payload ? null : 'The builder has no builder for this action.' }));
     // Policy can confirm an action [7] has no builder for yet (GRANT_PERMISSION, EXPLAIN_*). That is a refusal, not a crash.
     if (!payload) {
       flow.deny('BUILDER_UNSUPPORTED');
@@ -425,20 +434,26 @@ export class Orchestrator {
     const { flow, request_id } = out;
     const hidden = this.hiddenOnly.get(request_id);
     const bundle = await this.registry.components.verifier(payload, spec, resolved, this.buildContext());
+    devStep('verifier', () => bundle);
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };
     }
     let finalVerdict: PolicyVerdict;
     try {
-      finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified, hidden)));
-    } catch {
+      const pi = toPolicyInput(resolved, this.policyContext(bundle.verified, hidden));
+      devStep('policy.input', () => ({ at: 'after verify', policy_input: pi }));
+      finalVerdict = evaluatePolicy(pi);
+      devStep('policy.verdict', () => ({ at: 'after verify', verdict: finalVerdict }));
+    } catch (e) {
+      devStep('error', () => ({ at: 'policy (after verify)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e) }));
       flow.deny('POLICY_ERROR');
       return { ...out, state: flow.state };
     }
     out.verdict = finalVerdict;
     const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake);
     this.shown.set(request_id, renderModel);
+    devStep('render_model', () => renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
     return { ...out, state: flow.state };
@@ -460,6 +475,7 @@ export class Orchestrator {
     // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
     if (s.resolved && s.verdict) {
       const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true)));
+      devStep('policy.verdict', () => ({ at: 'confirm (re-checked with current settings)', verdict: now, shown_status: s.verdict?.status }));
       if (precedence(now.status) > precedence(s.verdict.status)) {
         this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
         s.flow.deny('POLICY_CHANGED');
@@ -472,9 +488,11 @@ export class Orchestrator {
     try {
       outcome = await signer.sign({ request_id: s.request_id, payload: toSign, approval_digest: digest });
     } catch (e) {
+      devStep('error', () => ({ at: 'signer', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack, code: (e as { code?: string }).code } : String(e) }));
       s.flow.fail(e instanceof SignerError ? e.code : 'SIGNER_ERROR');
       return { ...s, state: s.flow.state };
     }
+    devStep('signer', () => outcome);
     if (outcome.status === 'REJECTED' || outcome.status === 'ATOMIC_UNSUPPORTED') {
       s.flow.fail(outcome.status);
       return { ...s, state: s.flow.state };
@@ -485,6 +503,7 @@ export class Orchestrator {
     this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash: outcome.tx_hash } });
 
     const receipt = await this.waitForReceipt(outcome.tx_hash);
+    devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
     if (receipt?.status !== '0x1') {
       // No receipt is not a revert: the transaction may still be pending, so say which one it was.
       s.flow.fail(receipt ? 'REVERTED' : 'RECEIPT_TIMEOUT');
