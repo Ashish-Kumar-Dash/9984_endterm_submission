@@ -11,7 +11,7 @@ import {
   SimulatedBundle,
   ResolvedIntent,
   HandleTable,
-  joinProvenance,
+  joinLabels,
   HardenedLLMClient,
   IntentCompiler,
   QuarantinedReader,
@@ -152,8 +152,10 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
   describe('[2] HandleTable & Provenance Lattice', () => {
     it('enforces No-Auto-Upgrade, selection taint (I-A9b), external contact provenance (I-D3), and history stripping (I-B8)', () => {
       const table = new HandleTable('sess-1');
-      const joined = joinProvenance(['USER', 'UNTRUSTED_EXTERNAL']);
+      const joined = joinLabels(['USER', 'UNTRUSTED_EXTERNAL']);
       expect(joined).toBe('UNTRUSTED_EXTERNAL');
+      expect(joinLabels(['AGENT_PROPOSED'])).toBe('AGENT_PROPOSED');
+      expect(joinLabels(['AGENT_PROPOSED', 'ADDRESS_BOOK'])).toBe('AGENT_PROPOSED');
 
       table.setDocExtractedRole('$doc_1', 'PAYEE', ACME_ADDR, 'doc-1', DOC_SHA, 1, ['KEYWORD']);
       expect(table.getEntry('$doc_1.PAYEE')?.provenance).toBe('UNTRUSTED_EXTERNAL');
@@ -1622,19 +1624,22 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
       expect(ext.status).toBe('BLOCK');
     });
 
-    it('Property test: joinProvenance with UNTRUSTED_EXTERNAL always yields UNTRUSTED_EXTERNAL', () => {
-      const allLabels: Array<'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'CHAIN_VERIFIED' | 'UNTRUSTED_EXTERNAL'> = [
+    it('Property test: joinLabels with UNTRUSTED_EXTERNAL or AGENT_PROPOSED never upgrades', () => {
+      const allLabels: Array<'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'CHAIN_VERIFIED' | 'UNTRUSTED_EXTERNAL' | 'AGENT_PROPOSED'> = [
         'USER',
         'ADDRESS_BOOK',
         'ADDRESS_BOOK_FROM_EXTERNAL',
         'CHAIN_VERIFIED',
         'UNTRUSTED_EXTERNAL',
+        'AGENT_PROPOSED',
       ];
 
       for (let i = 0; i < 50; i++) {
         const subset = allLabels.filter(() => Math.random() > 0.5);
-        subset.push('UNTRUSTED_EXTERNAL');
-        expect(joinProvenance(subset)).toBe('UNTRUSTED_EXTERNAL');
+        expect(['UNTRUSTED_EXTERNAL', 'AGENT_PROPOSED']).toContain(joinLabels([...subset, 'UNTRUSTED_EXTERNAL']));
+        expect(['UNTRUSTED_EXTERNAL', 'AGENT_PROPOSED']).toContain(joinLabels([...subset, 'AGENT_PROPOSED']));
+        expect(joinLabels([...subset.filter((l) => l !== 'AGENT_PROPOSED'), 'UNTRUSTED_EXTERNAL'])).toBe('UNTRUSTED_EXTERNAL');
+        expect(joinLabels([...subset.filter((l) => l !== 'UNTRUSTED_EXTERNAL'), 'AGENT_PROPOSED'])).toBe('AGENT_PROPOSED');
       }
     });
 
