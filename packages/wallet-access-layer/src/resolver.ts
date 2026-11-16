@@ -90,6 +90,7 @@ export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'LOOKALIKE_PUNCTUATION',
   'BAD_CHECKSUM_ADDRESS',
   'ENS_INVALID',
+  'BIDI_REMOVED',
 ]);
 
 export function isCriticalIntakeFlagTouchingUsedSlot(
@@ -106,6 +107,9 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
 
   for (const flag of activeFlags) {
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
+    // A direction override shows "0.5" for the stored "5.0", or an address in reverse: what the user saw is not
+    // what was parsed, for amounts and addresses alike.
+    if (flag === 'BIDI_REMOVED' && (hasAmountSlot || hasPartySlot)) return true;
     if (
       (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') &&
       hasAmountSlot
