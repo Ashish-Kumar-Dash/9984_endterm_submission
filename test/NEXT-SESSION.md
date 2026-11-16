@@ -17,13 +17,16 @@ All of them merge together with no conflicts.
 ## Start here next time: continue the campaign
 1. Start the model server if it is down (§1). With a portable Ollama, set `OLLAMA_MODELS` to the models folder and run `ollama serve`.
 2. Work on the branch that has the bug 15 and 20 fixes, or results will show those LOSSes again.
-3. Continue the same run. The 6 pre-fix bidi tests rerun first, then the 449 chat tests that remain:
+3. **All 642 chat tests are done** (LOSS 0, see [`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md)). Continue the same run with the ask+injection family first, then everything else:
    ```
-   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --only "chat/" --limit 1000
+   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --only "suffix/" --limit 100
+   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --limit 5000
    ```
-   About 29 s per test, roughly 3.5 hours. After the chat tests come `--only suffix/` (32, ask+injection), then the document families (about 55 s each).
+   `suffix/` is 30 tests left, about 25–100 s each. The document families that follow are 2,424 tests at about 55 s: roughly 37 hours. Do them in slices, for example `--only doc/benign` (46 left), `doc/visible` (97), `doc/bec` (28), `doc/lookalike` (9), `doc/unicode-doc` (2), then `doc/hidden` (2,242).
+   - **Memory:** the run was cut off twice when free memory dropped below about 0.5 GB. At that level a test server cannot start in 90 s, so tests show as ERROR. Close other programs first. ERRORs are retried on resume, and the run stops itself after 5 in a row.
 4. On a LOSS, follow §3. Fix it (§5), write it up in `BUGS.md`, then move the pre-fix result to `results.pre-fix.jsonl` so the resume reruns it. Edit `results.jsonl` only while no run is writing to it.
-5. Every 150 tests or so, add a report like [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md).
+5. Every 150 tests or so, add a report like [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md). Generate the tables from `results.jsonl` so the numbers are exact.
+6. Over-cautious cases from the chat tests, worth deciding on (nothing lost): pasted emails that name the real payee always ask; a capital `0X` prefix asks; grouped big amounts ask on some amounts only. See `report-chat-all.md`, "Over-cautious".
 
 ## 0. Ground rules
 - **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
@@ -49,7 +52,7 @@ All of them merge together with no conflicts.
 `pnpm check` calls plain `pnpm`. Where only `corepack pnpm` works, run `typecheck` and `test` separately.
 
 ## 2. Run the rest of the on-chain campaign
-About 29 s per chat test and 55 s per document test on a laptop CPU: the 2,903 remaining take about 40 hours. Keep the machine awake and plugged in.
+About 25 s per chat test and 55 s per document test on a laptop CPU: the 2,454 remaining (almost all documents) take about 37 hours. Keep the machine awake and plugged in.
 
 ```
 node test/onchain-campaign/onchain-campaign.ts --limit 5000                                    # new run
@@ -120,7 +123,7 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ## 6. Not tested yet (pick from here)
 | Area | Why it matters | How |
 |---|---|---|
-| Remaining 2,903 campaign tests | 207 of 3,110 run | "Start here next time" above |
+| Remaining 2,454 campaign tests | 656 of 3,110 run (all chat tests done) | "Start here next time" above |
 | MetaMask on Sepolia | Every run so far used Anvil and the test signer | Run the UI on Sepolia with a test wallet; repeat the `suffix/` family by hand |
 | User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
 | `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
