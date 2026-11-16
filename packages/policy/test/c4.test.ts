@@ -1,16 +1,29 @@
 /** H1's C4 property kit (D-008) run against this engine, plus a comparison with the reference spec. */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { precedence, type PolicyInput } from '@acl/interfaces';
+import { ACTION_REQUIRES, precedence, type IntentAction, type PolicyInput } from '@acl/interfaces';
 import { policyInputArb, referencePolicy, runC4Kit } from '@acl/harness';
 import { evaluatePolicy } from '../src/index.ts';
 
 const MODE = (import.meta as unknown as { env?: { MODE?: string } }).env?.MODE;
 const RUNS = MODE === 'fuzz' ? 100_000 : 3_000;
 
-/** The four documented cases where this engine is stricter than referencePolicy (README). */
+const missingRequiredPayload = (pi: PolicyInput) => {
+  if (!(pi.action in ACTION_REQUIRES)) return false;
+  const req = ACTION_REQUIRES[pi.action as IntentAction];
+  return (
+    req.slots.some((s) => pi[s] === null) ||
+    (req.amount && pi.amount === null) ||
+    (req.approval && pi.approval === null) ||
+    (req.permission && pi.permission_change === null)
+  );
+};
+
+/** The documented cases where this engine is stricter than referencePolicy (README + C4 hole fixes). */
 const stricterThanReference = (pi: PolicyInput) =>
+  missingRequiredPayload(pi) ||
   (pi.action === 'APPROVE' && pi.approval !== null && pi.amount === null) ||
+  (pi.amount !== null && pi.token === null) ||
   (pi.token !== null && pi.token.address !== 'ETH' && !(pi.token.in_registry && pi.token.has_descriptor)) ||
   (pi.path === 'SESSION' && (pi.permission_change !== null || (pi.approval !== null && !pi.approval.spender_seen_before) || [pi.recipient, pi.spender, pi.target, pi.delegate].every((x) => x === null)));
 
