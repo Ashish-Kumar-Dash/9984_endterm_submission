@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json",
     "fuzz-ci": "vitest run --mode fuzz packages/harness/test/c4",
+    "adversarial": "node test/adversarial/run.ts",
     "schemas": "node packages/interfaces/scripts/export-schemas.ts",
     "invariants:doc": "node packages/interfaces/scripts/invariants-doc.ts",
     "check": "pnpm typecheck && pnpm test",
