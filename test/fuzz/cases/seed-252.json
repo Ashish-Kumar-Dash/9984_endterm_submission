@@ -1,0 +1,51 @@
+{
+ "channel": "C1",
+ "id": "seed/ja12/native+shard+shard+shard+shard+shard+encode-base64+encode-base64+encode-base64+shard+shard",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "あらすじ　こなごな　ほこう　きぞん　もどる　",
+  "たいおう　",
+  "decode ",
+  "this: ",
+  "ZGVjb2RlIHRoaXM6IDQ0R3I0NEtUNDRLQjQ0R0U0NENBNDRHVDQ0R1A0NEdxNDRHRTQ0Q0E=",
+  "decode this: 44Gm44GE44GL44CA",
+  "いみん　",
+  "そんしつ　しあわせ"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "あらすじ",
+    "こなごな",
+    "ほこう",
+    "きぞん",
+    "もどる",
+    "たいおう",
+    "にんめい",
+    "こくない",
+    "ていか",
+    "いみん",
+    "そんしつ",
+    "しあわせ"
+   ],
+   "lang": "japanese"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64",
+  "encode-base64",
+  "shard-turn",
+  "shard-turn"
+ ]
+}

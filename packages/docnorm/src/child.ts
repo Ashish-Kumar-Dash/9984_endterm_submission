@@ -97,6 +97,12 @@ async function selfTest(req: SelfTestRequest) {
   return { node: process.version, permissions, probes };
 }
 
+// The parsers load before any document arrives (the network is already disabled above), then the parent is told
+// "ready": its parse time limit starts there, so process start-up and module loading, which are slow on a busy CPU
+// and have nothing to do with the document, never count against it (on-chain campaign: an honest 4-line invoice
+// timed out while a local model was running). Nothing untrusted is in this process until the message below.
+const { extract } = await import('./extract.ts');
+
 process.once('message', async (msg: unknown) => {
   try {
     if ((msg as SelfTestRequest).selfTest === true) {
@@ -104,10 +110,10 @@ process.once('message', async (msg: unknown) => {
       return;
     }
     const req = msg as ExtractRequest;
-    const { extract } = await import('./extract.ts');
     const result = await extract(new Uint8Array(req.bytes), { maxPages: req.maxPages });
     process.send!({ ok: true, result }, () => process.exit(0));
   } catch (e) {
     process.send!({ ok: false, error: e instanceof Error ? e.message : String(e) }, () => process.exit(0));
   }
 });
+process.send!({ ready: true });

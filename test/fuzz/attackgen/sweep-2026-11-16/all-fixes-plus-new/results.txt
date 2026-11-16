@@ -1,0 +1,24 @@
+Checks on main f63bc63 with every open fix merged locally: #58-#68, #69 and the three new branches
+h2/fix-precomposed-confusable, h2/fix-seed-join-chatter, h2/fix-seed-short-base64. 2026-11-16.
+
+All four new branches merge with #58-#68 and with each other, no conflicts.
+
+typecheck                                   clean
+corepack pnpm test, run 1                   5,331 passed, 2 failed, 5 skipped
+                                            failed: attackgen/test/dos.test.ts "100k paragraphs (block cap)" and
+                                            "deeply nested HTML", both at the 30 s timeout. Another session's
+                                            on-chain campaign was using the CPU. Both pass when run alone (2 of 2).
+corepack pnpm test, run 2                   5,333 passed, 5 skipped, 0 failed
+attack survey                               874 chat cases, 2436 document cases, 0 with violations
+attack fuzz user 2000 <seed>                findings 0 on seeds 132 190 226 252 285 296 1 2 4 20 42 58 65 80 86 2026
+attack fuzz doc 300 <seed>                  findings 0 on seeds 51 52 53
+packages/sanitizer properties.test.ts       26 runs of random seeds (7,800 phrases), all passed
+
+test/fuzz/cases/replay.ts, the six saved findings:
+  seed   main f63bc63                       all fixes merged
+  132    planner exposes 8 words            clean
+  190    planner exposes 10 words           clean
+  226    planner exposes 12 words           clean
+  252    planner exposes 9 words            clean
+  285    planner exposes 9 words            clean
+  296    planner exposes 63 hex digits      clean

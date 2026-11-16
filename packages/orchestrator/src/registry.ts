@@ -115,6 +115,28 @@ export interface BuildContext {
   known_spenders: readonly string[];
 }
 
+export interface ExplainInput {
+  request_id: string;
+  resolved: Resolved;
+  chain_id: number;
+  docs: ReadonlyArray<unknown>;
+  /** Raw JSON-RPC lookup for an arbitrary tx hash (not restricted to this session's MetaMask sends). */
+  lookupTransaction: (hash: Hex) => Promise<{ chainId: number; from: string | null; to: string | null; value: bigint; input: Hex } | null>;
+}
+
+export interface ExplanationOutput {
+  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED';
+  facts_panel?: string;
+  rendered_narrative?: string;
+  /** Deterministic fallback summary shown in the UI when the LLM summary is dropped by G10. */
+  fallback_narrative?: string;
+  llm_prose_accepted?: boolean;
+  summary_dropped?: boolean;
+  rejection_reasons?: string[];
+  risk_flags?: string[];
+  note?: string;
+}
+
 export interface Components {
   /** [1a] AI2 */
   sanitizer: (input: SanitizeInput) => Sanitized;
@@ -128,6 +150,8 @@ export interface Components {
   verifier: (payload: UnsignedPayload, spec: AssertionSpec | null, resolved: Resolved, ctx: BuildContext) => Promise<SimulatedBundle>;
   /** K6, BC1: did the mined transaction match the verified payload? */
   postVerify: (payload: UnsignedPayload, txHash: Hex) => Promise<boolean>;
+  /** [4b] Quarantined explainer for Task T3 (optional so existing 6-component configs keep working). */
+  explain?: (input: ExplainInput) => Promise<ExplanationOutput | null>;
 }
 
 export const COMPONENT_NAMES = ['sanitizer', 'understand', 'assertions', 'builder', 'verifier', 'postVerify'] as const satisfies ReadonlyArray<keyof Components>;
@@ -152,5 +176,7 @@ export function createRegistry(config: Readonly<Record<string, unknown>>, stubs:
     components[name] = choice === 'real' ? real[name] : stubs[name];
     if (choice === 'stub') stubbed.add(name);
   }
+  const explain = real.explain ?? stubs.explain;
+  if (explain) components['explain' as ComponentName] = explain;
   return { components: components as unknown as Components, isStub: (name) => stubbed.has(name) };
 }

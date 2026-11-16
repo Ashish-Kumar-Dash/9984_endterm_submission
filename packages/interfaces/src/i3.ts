@@ -55,6 +55,7 @@ export const Candidate = z
     kind: CandidateKind,
     raw: z.string().min(1),
     normalized: z.string().min(1),
+    base_units: z.string().regex(/^\d+$/).optional(),
     block_id: z.string().min(1),
     span: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]),
     visible: z.boolean(),
