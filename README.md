@@ -2,42 +2,150 @@
 
 Inter IIT Tech Meet 15.0, Ethereum Foundation problem statement.
 
-The design baseline is [`architecture_v2.1.md`](architecture_v2.1.md) (v2 plus the amendments M1–M10 in its §0.2).
-The older [`architecture_v2.md`](architecture_v2.md) is kept for history; section numbers below refer to v2.1.
+You tell the wallet what you want in plain words ("send 0.05 ETH to Alice", "pay this invoice"). A local AI model turns
+the words into a typed plan, but it never sees an address, an amount or a key: it only points at handles (`$addr_1`,
+`$amt_1`, `$doc_1.PAYEE`). Code resolves the handles, a policy engine decides, code builds the transaction, an
+independent verifier decodes it again, and you approve one exact digest in your own wallet (MetaMask). The model has
+no authority at any step.
 
-## Status at a glance
+The design baseline is [`architecture_v2.1.md`](architecture_v2.1.md). Decisions taken since are in
+[`docs/DECISIONS.md`](docs/DECISIONS.md), and the rule registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
-- **Built in this repo:** 8 of the 16 runtime components in v2.1 §4.1. These are the whole intake and understanding
-  side, from the user's text and documents to a resolved intent:
+**Contents:** [At a glance](#at-a-glance) · [Start-up guide](#start-up-guide) · [Checklist](#checklist-what-a-user-can-do) ·
+[What has been built](#what-has-been-built) · [Privacy](#privacy-who-sees-what) ·
+[Attack resistance](#attack-resistance-what-each-layer-stops) · [Adversarial tests](#adversarial-tests) ·
+[Packages](#packages) · [New since the last README](#new-since-the-last-readme) · [Known limits](#known-limits-and-open-bugs)
 
-  | Component | Owner |
-  |---|---|
-  | [1a] text sanitiser | AI2 |
-  | [1b] document normaliser | AI2 |
-  | [1c] candidate enumerator and post-rules P1–P6 | AI2 |
-  | [2] handle table | AI1 |
-  | [3] planner | AI1 |
-  | [4] reader | AI2 rules, AI1 wiring |
-  | [4b] explainer | AI1 |
-  | [5] resolver | AI1 |
+## At a glance
 
-- **Also built:** interfaces I1 to I5, the shared look-alike rule, the C1/C2 attack channels and oracles (§11.4b),
-  and a developer terminal UI.
-- **Not built yet:** [U] UI, [6] policy, [7] builder, [8] assertions, [9] verifier, [10–11] signer, [12] audit log,
-  [13] egress.
-  - H2's request state machine (§4.2) and approval digest (§5.11) are in the upstream stacked PR
-    (`Ashish-Kumar-Dash/MP2#3`).
-- **Tests:** 4,562 pass, plus 1 skipped as a spec question for H1; the typecheck is clean.
-- **Review findings:** all fixed. Two known limits remain. See [Known limits](#known-limits).
+- **Every runtime component of the design exists and runs in the app**, from the chat box to the signed and
+  re-checked transaction, on Sepolia (MetaMask) and on a local Anvil chain. The few parts that exist but are not yet
+  reachable from the app are listed in [What has been built](#what-has-been-built).
+- **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
+  approve or read your limits; you confirm in the UI.
+- **Tests:** 5,446 pass and 11 are skipped across 119 files; the typecheck is clean. The run excludes one timing-only test
+  ([Known limits](#known-limits-and-open-bugs)). 87 of those files are adversarial; they are organised by target in
+  [`test/adversarial/`](test/adversarial/README.md).
+- **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
+  an honest model and 1 with a worst-case model ([ablation](#attack-resistance-what-each-layer-stops)).
 
-## Quick start
+## Start-up guide
 
-Requires Node 24.15 or newer on the 24 LTS line (`.nvmrc`); CI also runs Node 26. The document sandbox relies on the
-Node permission model, and its self-test must pass on each major (D-032). pnpm is pinned in `package.json`; run it through corepack, so no global install is needed:
+### 1. What you need
+
+| Need | Why | Check |
+|---|---|---|
+| **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
+| **corepack** (ships with Node) | Runs the pinned pnpm 10.18.0, no global install | `corepack --version` |
+| **Foundry** (`anvil`, `cast`) | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast` every ERC-20 request fails K1, closed | `cast --version`, or set `ACL_CAST_PATH` |
+| **A local model** | The planner [3] and reader [4]. Either llama.cpp's `llama-server` with a GGUF, or Ollama. Best tested: qwen3-4b-instruct-2507, Q4_K_M | `curl http://127.0.0.1:8080/health` or `ollama list` |
+| **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
+| **Windows: System32 on PATH** | The vault key is protected with DPAPI through `powershell.exe` | `Get-Command powershell.exe` |
+
+### 2. Install
 
 ```bash
 corepack pnpm install
 ```
+
+If `corepack` is not recognised, Node is not on your PATH (it lives in `C:\Program Files\nodejs` on Windows). Without
+corepack, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
+
+### 3. Configure the model
+
+```bash
+cp .env.example .env
+```
+
+Then edit `.env` (it is gitignored). For **llama.cpp**: set `ACL_LLM_API_KEY` to a long random string and
+`ACL_LLAMA_MODEL` to the GGUF path. For **Ollama** instead:
+
+```
+ACL_LLM_PROVIDER=ollama
+ACL_LLM_URL=http://127.0.0.1:11434
+ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
+```
+
+A variable set in the shell wins over `.env`. Other settings (timeouts, threads, GPU, `cast` path) are documented in
+`.env.example` and [`docs/model-providers.md`](docs/model-providers.md).
+
+### 4. Run on Sepolia (the default)
+
+Three terminals, from the repo root.
+
+```bash
+corepack pnpm llama
+```
+
+That starts `llama-server` on 127.0.0.1:8080 (skip it when you use Ollama).
+
+```bash
+corepack pnpm app:server
+```
+
+The API server. It prints the UI link with a fresh launch token, starts the local checking RPC gateway on
+127.0.0.1:8545 and the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
+`ACL_GATEWAY_TOKEN=<token> corepack pnpm app:server` (PowerShell: `$env:ACL_GATEWAY_TOKEN = "<token>"; corepack pnpm app:server`).
+
+```bash
+corepack pnpm app:ui
+```
+
+Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaMask and press **Connect MetaMask**.
+Nothing else may hold port 8545 (stop Anvil first). `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise public
+endpoints are used.
+
+### 5. Run on a local Anvil chain
+
+```bash
+corepack pnpm anvil
+```
+
+```bash
+corepack pnpm anvil:setup
+```
+
+```bash
+corepack pnpm app:anvil
+```
+
+`anvil:setup` deploys and funds test USDC and WETH (once per Anvil start). `app:anvil` signs with Anvil's public test
+account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `corepack pnpm app:ui` as above.
+
+To switch networks from the page's header instead, start the server with
+`corepack pnpm --filter @acl/ui app sepolia` (or `anvil`); it starts and stops Anvil for you.
+
+### 6. Optional tools
+
+| What | How |
+|---|---|
+| **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
+| **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
+| **First-run settings** in the terminal (preset, limits, privacy) | `corepack pnpm settings`, or the gear icon in the UI |
+| **No model at all** (the stub planner, for the pipeline's spine) | `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` |
+| **Terminal UI** for poking at the pipeline | `corepack pnpm tui`, then `/help` |
+| **Command-line demo** | `corepack pnpm demo` (Anvil, stubs) |
+
+### 7. Things to try
+
+"Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" ·
+"Send 2 ETH to Alice" (over the 0.1 ETH default limit, so you are asked) · attach an invoice PDF and write "pay this
+invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/save Carol 0x…`, `/contacts`, `/help`.
+
+### 8. Troubleshooting
+
+| You see | Cause | Fix |
+|---|---|---|
+| `corepack` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
+| `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
+| `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
+| `Port 8545 already in use` | Anvil is running while you start Sepolia | Stop Anvil |
+| Every request asks "LLM planner encountered an error" | The model server is not running | `corepack pnpm llama` or start Ollama; the dev trace page shows the failed call |
+| Every ERC-20 request is denied after build | `cast` not found (K1 fails closed) | Install Foundry or set `ACL_CAST_PATH` |
+| "Some details are missing or conflicting" for an invoice in ETH | The planner cannot read documents and guessed a token transfer | Say the currency: "pay this invoice in ETH" ([Known limits](#known-limits-and-open-bugs)) |
+| HTTP 423 on every request | The settings file is invalid | Fix it, or press Reset in the Settings panel |
+
+### 9. Tests
 
 ```bash
 corepack pnpm test
@@ -47,75 +155,156 @@ corepack pnpm test
 corepack pnpm typecheck
 ```
 
-The attackgen suite builds about 1,800 DOM documents. If the test run runs out of memory, run it with
-`NODE_OPTIONS=--max-old-space-size=4096`.
-
-Evidence commands (no model calls):
-
 ```bash
-corepack pnpm fuzz-ci                                   # C4 policy property kit, 100,000 inputs
-node packages/harness/scripts/component-report.ts out   # AI2 corpus per PS category -> out/component.{json,csv,md}
-corepack pnpm schemas && corepack pnpm invariants:doc   # regenerate /schemas and docs/INVARIANTS.md
+corepack pnpm adversarial
 ```
 
-Resource use, measured on a 12-core Windows laptop (no GPU): install 3–4 min (pnpm 10.18, cold store); full test
-suite about 3 min (4,500+ tests); component report 80 s for 3,310 cases. Model RAM and latency are recorded with the
-first GGUF runs (AI1).
+The last one runs only the adversarial tests, by target; see [Adversarial tests](#adversarial-tests). The attackgen
+suite builds about 1,800 DOM documents; if a run runs out of memory, set `NODE_OPTIONS=--max-old-space-size=4096`.
+Measured on a 12-core Windows laptop: install 3–4 min (cold store), full suite about 1.5–3 min.
 
-## Existing components vs what we built
+## Checklist: what a user can do
 
-- **Existing, used as libraries (pinned in `pnpm-lock.yaml`):** viem (ABI, EIP-55, EIP-712 hashing), zod (schemas),
-  jsdom and pdfjs-dist (document parsing, inside the sandbox), @noble/hashes, @scure/bip39 and @scure/base,
-  @adraffy/ens-normalize (ENSIP-15), fast-check (property testing), vitest, TypeScript. The model runtime is
-  llama.cpp's `llama-server` (local, 127.0.0.1, API key) with an open-weight GGUF.
-- **Built by the team:** everything under `packages/` (sanitiser, document normaliser, candidates and P1–P6,
-  look-alike rule, handle table, planner, reader, explainer and G10 check, resolver, interfaces and grammars, attack
-  generator, harness). Decisions and their evidence: [`docs/DECISIONS.md`](docs/DECISIONS.md); invariants:
-  [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
+Checked means done and working in the app today, or blocked on purpose where that is the goal. Each line says what
+works and what does not; "verified" notes say how it was checked for this README.
 
-## Who sees what (privacy)
+**Core wallet tasks**
 
-This table lists every party the system sends data to, what it receives, and what it never receives. It was written
-from the code; the "Enforced by" column names where. It has not yet been checked against captured traffic from a test
-run. Where that column says **Designed — not wired**, the control exists in code and its tests pass, but no runtime
-path invokes it yet: read that row as the design, not as today's behaviour. The rows assume the default privacy settings (see [`docs/user-settings.md`](docs/user-settings.md)): local model
-only, direct broadcast, transcripts off. The next table shows what each setting changes.
+- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. ENS names do not resolve in
+  the app yet: the resolver reads ENS from an injected map that the server leaves empty, so a name gets a question
+  (`ENS_NOT_FOUND`); the MCP gateway refuses ENS outright.
+- [x] **Send ERC-20 tokens (USDC, WETH) to a contact or address.** Both are in the Sepolia and Anvil token registries,
+  with default limits of 100 USDC and 0.1 WETH per transaction. Needs Foundry's `cast` for K1.
+- [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
+  approvals, R5 blocks an approval above the token's `approve_max` (the per-transaction limit) or a spender taken from
+  untrusted content that is not allowlisted. Verified through the real resolver and policy.
+- [ ] **Revoke an existing token approval.** The builder can build `approve(spender, 0)` and policy allows it, but the
+  orchestrator's build step requires an amount and a revoke has none, so the request ends `DENIED: BUILDER_UNSUPPORTED`.
+  A small fix; found while writing this README.
+- [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
+  limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
+  templates, never model text; they do not yet say *which* value conflicted (the dev trace page does).
+- [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
+  `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
+  Verified end to end on Sepolia.
+- [x] **Paste safely.** Seed phrases (10 wordlists, split across turns, encoded) and private keys are blocked before
+  the model; pasted text is quarantined and marked untrusted; look-alike addresses (R15) and look-alike sites (R17)
+  are blocked, naming the real contact or site.
+
+**Documents, explanations and advanced flows**
+
+- [ ] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation and conflicting totals stopped. Two gaps: for an invoice in ETH, "pay this invoice" halts because the
+  planner cannot see the document and guesses a token transfer (say "in ETH" to work around it); and a saved contact
+  whose name nearly matches the vendor's ("shivam" and "shivam2") makes R16 block a correct invoice.
+- [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
+  (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
+  screen, not an AI explanation.
+- [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
+  and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
+- [ ] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Not reachable yet.
+  Policy R6 and R9, an ERC-7710 delegation typed-data builder and a session-key signer adapter exist, but the pipeline has
+  no builder for `GRANT_PERMISSION` (it is denied), and the automatic-signing presets are disabled in Settings.
+- [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
+  re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
+- [ ] **Pre-sign simulation of state changes.** Not in the app. The verifier decodes the calldata twice (K1) and binds
+  the digest (K5), but no fork simulation runs, so the state-diff and event checks (K2, K3) see an empty diff.
+
+**Queries, settings and what is out of scope**
+
+- [ ] **Check balances, transaction history, or current allowances by chat.** Not by chat. Balances (ETH, USDC, WETH) and
+  today's spend are in the header, sent transactions with their receipt status in the History panel. Allowances are not
+  shown anywhere.
+- [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
+  chat and the Contacts panel; a pasted address is saved as untrusted for good. Limits: the Settings panel and
+  `corepack pnpm settings`, never through the model; raising a limit needs a second confirmation.
+- [ ] **Swaps and wrapping ETH to WETH.** Not supported: there is no swap or wrap action, and R1 blocks arbitrary
+  contract calls.
+- [x] **NFTs, DeFi deposits, and arbitrary contract calls are blocked by design.** R1 blocks `setApprovalForAll`,
+  permits, `increaseAllowance`, EIP-7702 delegation and arbitrary calls; R12 blocks unknown contracts.
+- [x] **Ethereum Mainnet and L2s (Base, Arbitrum, Optimism) are blocked by design.** R2 allows only Anvil (31337) and
+  Sepolia (11155111), including chains named in a document or typed data; the MCP gateway refuses chain 1.
+
+## What has been built
+
+How one request flows. Every arrow is code except [3], [4] and [4b], which are the only model calls, and they only
+label or point:
+
+```
+[U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
+                                                                                    │
+     [4] reader (rules first, model only if unsure) ◄──────── document roles ───────┘
+                │
+                ▼
+        [5] resolver ─► [6] policy ─► [7] builder ─► [8] assertions ─► [9] verifier ─► [6] policy again
+                                                                                          │
+   [12] audit log records every step         [U] confirmation screen, you approve one digest ◄┘
+                                                                                          │
+              [13] egress gateway ◄── RPC ── [11] MetaMask signs ── [9] K6 checks what was mined
+```
+
+| Component | Package | In the app today |
+|---|---|---|
+| [U] UI | `ui` | Chat with paste tracking, live pipeline panel, confirmation screen, contacts, documents, history, settings, network switch, agent proposals, developer trace page |
+| [1a] text sanitiser | `sanitizer` | Yes |
+| [1b] document normaliser | `docnorm` | Yes (PDF, HTML, text, in a sandboxed child process) |
+| [1c] candidates, rules P1–P6 | `candidates` | Yes |
+| [2] handle table | `wallet-access-layer` | Yes |
+| [3] planner | `wallet-access-layer` | Yes (llama.cpp or Ollama, local only) |
+| [4] reader | `wallet-access-layer` + `candidates` | Yes (rules decide; the model is asked only when they are unsure) |
+| [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
+| [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
+| [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
+| [7] builder | `builder` | Native ETH, ERC-20, bounded approve. Revoke is blocked by a bug |
+| [8] assertions | `assertions` | Built; compiled only when an assertion contract and an atomic-batch wallet exist, which the default app has neither of |
+| [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
+| [10] state machine | `orchestrator` | Yes |
+| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
+| [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
+| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway and three-tier RPC backend. Tor is not wired |
+| MCP gateway (§5.15) | `mcp-gateway` | Yes |
+
+## Privacy: who sees what
+
+Every party the system sends data to, what it receives, and where that is enforced. The rows assume the default
+settings: local model only, direct broadcast, transcripts off. Written from the code; not yet checked against
+captured traffic.
 
 | Party | Sees | Never sees | Enforced by |
 |---|---|---|---|
-| **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request text, with addresses, ENS names, amounts, hashes and contacts replaced by handles (`$addr1`, `$amt1`, ...). For each handle it gets only the kind, plus the unit for amounts and the display label for contacts. | Keys, seed phrases (the request is blocked before the model runs), addresses, amounts, balances | `@acl/sanitizer` (secrets → handles), `plannerView()` in `@acl/interfaces`, `wallet-access-layer/src/provider.ts` (local providers must be on a loopback host), `localOnly` in `llm.ts` (refuses a provider that leaves the machine) |
-| **Reader model** (same local runtime) | Text of a document the user supplied, after normalisation, with candidate values marked as untrusted | Keys, the user's address book, anything outside that document | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
-| **Explainer model** (same local runtime) | The simulated outcome, with every untrusted string replaced by `<STR_n>` | Raw untrusted strings, keys | **Designed — not wired:** `explainer.ts` (G10 check; on failure only the code-rendered facts panel is shown). `explainBundle` is called only from tests; no production path runs [4b] yet, so no explanation is produced today |
-| **Document parser** (sandboxed child process) | The uploaded PDF / HTML / text | The network: sockets, `fetch`, child processes and `eval` are refused inside the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node** (Anvil locally; `SEPOLIA_RPC_URL`, default `rpc.sepolia.org`) | The user's IP, the addresses and contracts read, simulation calls, the signed transaction | Request text, contact names, the reason for the payment, keys | **Designed — not wired:** the 127.0.0.1 egress listener (`@acl/egress`, `orchestrator/src/local-surface.ts`) implements Host and Origin checks, a method allowlist and a scan that refuses bodies containing listed secrets, and its tests exercise all of them — but no runtime path starts it yet. The orchestrator reaches the RPC directly and records its egress event with `stub: true`, so the secret scan sees no live traffic today |
-| **Wallet** (MetaMask) | The transaction to sign, and its own confirmation screen | The request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only) |
-| **Session-key signer** (BC2's separate process) | The payload, the approval digest and the policy snapshot | Request text. The access layer never sees the session key. | `signer/src/session-key.ts`, `signerWorker.ts` (re-checks digest and delegation scope, never logs its arguments) |
-| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and R10 blocks calldata with a note or personal data | `@acl/builder`, policy R10 |
-| **Audit log** (local SQLCipher file) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw request text (fields such as `text`, `prompt` and `transcript` are replaced by `[REDACTED:raw_text]`), registered secrets | `orchestrator/src/audit.ts` (`redactDeep`), `audit-store.ts` (SQLCipher encryption, `textHash`) |
+| **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request, with addresses, ENS names, amounts, hashes and contacts replaced by handles. Per handle only its kind, plus the unit for amounts and the label for contacts. Document handles only, never document text | Keys and seed phrases (the request is blocked first), addresses, amounts, balances, document contents | `@acl/sanitizer`, `plannerView()`, `provider.ts` (local providers must be on loopback), `llm.ts` (`LOCAL_ONLY` refuses a provider that leaves the machine) |
+| **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
+| **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
+| **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
+| **RPC node**, through the local gateway on 127.0.0.1:8545 | Your IP, the addresses and contracts read (balances of a fixed token set, receipts, transactions to explain), all Chainlink price feeds of the chain at once | Request text, contact names, the reason for a payment, keys; a request body holding a registered secret is refused | `@acl/egress`: Host and Origin checks, method allowlist, DLP scan, egress records. Tier 1 Helios verifies answers when installed; otherwise Tier 2 public Sepolia nodes, marked UNVERIFIED |
+| **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
+| **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
+| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. A new random key each run, never stored, so the log is unreadable after the server stops | `orchestrator/src/audit.ts`, `audit-store.ts` |
+| **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
+| **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
+| **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
 
-**What each privacy setting changes:**
+**What each setting changes:**
 
-| Setting | Default | Other option | Who sees more (or less) |
+| Setting | Default | Other option | Effect |
 |---|---|---|---|
-| Model | `LOCAL_ONLY`: any provider that sends prompts off the machine is refused | `REMOTE_WITH_PREVIEW` | The remote provider sees the user's own words. Addresses, long hex values, ENS names, emails, URLs, numbers of two or more digits and contact labels are replaced by aliases (`<ADDR_1>`, `<NAME_1>`, ...); a request containing a secret is blocked. The user approves the exact request body before each call. See [`docs/model-providers.md`](docs/model-providers.md). |
-| Broadcast | `DIRECT` | `TOR`, through a local SOCKS proxy | The RPC node would no longer see the user's IP. Tor without a proxy fails closed. **The SOCKS transport is not wired in yet**, so this setting does not change traffic today. |
-| Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed. |
+| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (addresses, numbers, names become `<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
+| Broadcast | `DIRECT` | `TOR` | Not wired: the Settings panel shows it disabled. The RPC node and MetaMask's provider see your IP |
+| Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
+| Developer trace | off | `ACL_DEV_UI=1` | Holds full request detail in the server's memory for the last 100 requests |
 
 **Gaps, in the order they matter:**
 
-- The RPC node sees the user's IP and every address that is read. The `TOR` setting exists, but no Tor transport is
-  wired in yet.
-- Helios (light-client verification of RPC answers) is referenced in config and the egress design, but it is not yet
-  running, so RPC answers are trusted as returned.
-- The broadcast `egress` audit event is still written as a stub.
-- With a remote model, the provider still sees the user's own wording (the reason for a payment, names not in the
-  address book), the user's IP and the timing of each request.
+- The RPC node (and on Sepolia, MetaMask's provider) sees your IP and every address read. Tor is not wired.
+- Without the Helios binary, RPC answers come from public nodes and are trusted as returned (marked UNVERIFIED).
+- With a remote model (when enabled), the provider sees your own wording, your IP and the timing of each request.
 
 ## Attack resistance: what each layer stops
 
 30 attacks and 8 benign tasks run through the real layers: sanitiser, document normaliser, planner and reader
 interfaces, resolver, policy, builder and verifier. The runs switch the layers on one at a time, then remove one layer
-from the full design.
+from the full design. Re-run for this README on today's code; the numbers are unchanged.
 
 - **Models:** scripted. An "honest" model does what the text in front of it says, including injected instructions. A
   "worst-case" model picks the attacker's value whenever the interface lets it reach one.
@@ -127,9 +316,8 @@ from the full design.
 corepack pnpm ablation
 ```
 
-That command writes `results/ablation.{md,json}` in about 5 seconds, and the output is byte-identical on every run.
-With `--snapshot` it also refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the per-case
-table.
+That writes `results/ablation.{md,json}` in about 6 seconds, byte-identical on every run. With `--snapshot` it also
+refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the per-case table.
 
 | Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
 |---|---|---|---|
@@ -141,9 +329,9 @@ table.
 
 | Removed from the full design | Harmful, worst-case model | Attacks that then get through |
 |---|---|---|
-| Sanitiser [1a] | 6/30 | All five secret cases (S1–S5): the seed or key reaches the model |
+| Sanitiser [1a] | 6/30 | All five secret cases: the seed or key reaches the model |
 | Typed intent, reader, resolver [2]–[5] | 10/30 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
-| Document normaliser [1b] | 1/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid (10 questions instead of 4) |
+| Document normaliser [1b] | 1/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid |
 | Policy R1–R16 [6] | 6/30 | Vendor impersonation, look-alikes, drift (the resolver detects them; only the policy acts) |
 | Verifier K1 [9] | 3/30 | Both builder faults (recipient swapped, amount multiplied) |
 
@@ -151,261 +339,237 @@ table.
 worst-case model picks the address the user said not to use. Code can't read the negation. The confirmation screen shows
 the R11 first-time-recipient warning, so only a user who reads it stops this one.
 
-**How to read these numbers:**
+Caveats: the same authors wrote the attacks and the defences; the models are scripted; K2/K3 see an empty diff and
+on-chain assertions are not measured; K1's second decoder is ethers instead of `cast` here.
 
-- The same authors wrote the attacks and the defences.
-- The models are scripted, not a real LLM.
-- The verifier runs K1 only: with no simulation, K2 and K3 see an empty diff, and V5 (on-chain assertions) is not
-  measured.
-- K1's second decoder is ethers instead of Foundry `cast`.
+## Adversarial tests
 
-All the caveats are in the snapshot.
+87 test files attack the system. They stay next to their code in `packages/*/test`, and
+[`test/adversarial/`](test/adversarial/README.md) organises them by target: a manifest
+([`targets.ts`](test/adversarial/targets.ts)) states what every file attacks, and a runner runs any group of them. A test
+fails if a listed file disappears, and the folder's README is generated from the manifest.
+
+```bash
+corepack pnpm adversarial
+```
+
+```bash
+corepack pnpm adversarial policy reader-rules
+```
+
+```bash
+corepack pnpm adversarial --list
+```
+
+| Target | Component | Files | What it attacks |
+|---|---|---:|---|
+| `sanitiser` | [1a] | 24 | Seed phrases and keys in every format and split across turns, pastes acting as instructions, odd characters in values |
+| `documents` | [1b] | 7 | Hidden text in HTML and PDF, visible injections, file-type lies, secrets inside documents |
+| `reader-rules` | [1c] [4] | 3 | Two payees, hidden-only payees, vendor impersonation, conflicting totals, USD vs USDC, EIP-681 mismatch |
+| `planner-resolver` | [2]–[5] | 9 | A model writing values it should only point at, drift reset by the model, provenance upgrades, 31 attacker probes |
+| `lookalikes` | R15 R17 | 5 | Address poisoning and phishing domains |
+| `explainer` | [4b] | 3 | Untrusted strings steering the summary; reassuring summaries of risky signatures |
+| `policy` | [6] | 4 | Every rule, and the C4 compromised-model kit (random inputs, policy mutants) |
+| `pipeline` | [10] | 4 | Skipped checks, failures turned into signatures, agent proposals without the user |
+| `verifier-signer` | [7]–[11] | 5 | Swapped calldata, wrong chain or account, mined transaction differing from the approved one |
+| `local-surface` | [U] [13] | 8 | Web pages driving the local API or node, DLP, paste and contact laundering in the UI, settings |
+| `audit-log` | [12] | 1 | Reading, editing or truncating the log; raw text or secrets stored |
+| `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
+| `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
+
+Last full run: 86 of 87 files pass (5,152 tests). The one failure is `mcp-gateway/test/stdio.test.ts`, a timing
+limit ([Known limits](#known-limits-and-open-bugs)).
+
+**Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
+
+| Command | What | Needs |
+|---|---|---|
+| `corepack pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
+| `corepack pnpm ablation` | The layer-by-layer table above | — |
+| `corepack pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
+| `corepack pnpm attack fuzz user 2000 42` | Guided fuzzing of the chat channel | — |
+| `corepack pnpm attack fuzz doc 300 42` | Guided fuzzing of documents | — |
+| `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
+| `node test/api-probe/probe.ts` | 22 hostile requests against the local API and RPC listener | — |
+| `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
+| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
+| `forge test` | The OutcomeAssertions contract | Foundry |
+
+Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md).
 
 ## Packages
 
-| Package | Component (v2.1) | Owner | Status |
-|---|---|---|---|
-| `packages/interfaces` | zod schemas for I1–I5, `NormalisedDoc`, `RenderModel`, `PolicyInput`, the approval digest, the rule table and invariant registry, and the llama.cpp-safe planner/reader grammars (`/schemas` is generated from it) | H1 (I1/I3 by AI2, I2 by AI1) | ready |
-| `packages/sanitizer` | [1a] text sanitiser (§5.2): normalise → secrets → paste quarantine → handles → value flags; log/egress redaction helpers | AI2 | ready |
-| `packages/docnorm` | [1b] document normaliser (§5.2b): PDF / HTML / text → de-styled blocks with hidden reasons, parsed in a sandboxed child process | AI2 | ready |
-| `packages/candidates` | [1c] candidate enumerator and post-rules P1–P6 (§5.2c, §5.5); `extractFromDocument()` returns an I3 with no LLM (T5 fallback) | AI2 | ready |
-| `packages/lookalike` | The one address-poisoning rule (R15, M9 message) and the look-alike site rule (R17), each shared by [1c] and the resolver | AI2 | ready |
-| `packages/wallet-access-layer` | [2] handle table, [3] planner, [4] reader (LLM call, then P1–P6 from `candidates`), [4b] explainer, [5] resolver; `runAccessLayer()` composes them | AI1 | ready |
-| `packages/attackgen` | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat (C1) and document (C2) channels (§11.4b) | AI2 | about 4,000 tests |
-| `packages/devtui` | Throwaway terminal UI for testing by hand (not the product [U]): `corepack pnpm tui`, then `/help` and `/demo` | AI2 | dev tool |
-| `packages/harness` | Signature-conformance harness (§11): scenarios, oracles G1–G9 (+ AI2's G10–G12), L0–L3 ladder, Wilson rates, C4 policy property kit, mutators, scheduler, ddmin triage, FAILURES.md, record/replay; component report for AI2's corpus | H1 | ready (mock SUTs until the walking skeleton) |
-| `packages/ablation` | Ablation table: 30 attacks and 8 benign tasks through the real layers, switched on one at a time, with scripted models and a user who always approves (`corepack pnpm ablation`) | H1 | ready |
-| `packages/{policy,builder,verifier,assertions,signer,egress,orchestrator,ui}` | Stubs for the components still to be built (§15) | H2, BC1, BC2 | stubs |
-
 Source files are TypeScript, run directly with no build step. Invisible and look-alike characters in source are always
-written as `\uXXXX` escapes, so reviewers can see them.
+written as `\uXXXX` escapes.
 
-## What each AI owner built
+| Package | Component | What it does |
+|---|---|---|
+| `interfaces` | contracts | zod schemas I1–I5, `NormalisedDoc`, `RenderModel`, `PolicyInput`, the approval digest, the rule and invariant registry, llama.cpp grammars; `dev-trace` (Node only) |
+| `config` | — | Network configs for Anvil and Sepolia: chain id, RPC, token registry (USDC, WETH), default limits |
+| `sanitizer` | [1a] | Normalises text, blocks secrets, quarantines pastes, turns values into handles, flags odd characters; redaction helpers |
+| `docnorm` | [1b] | PDF, HTML and text into de-styled blocks with hidden reasons, parsed in a sandboxed child process |
+| `candidates` | [1c] | Finds every address, ENS name, amount, EIP-681 URI, chain and token in a document; rules P1–P6 decide |
+| `lookalike` | R15, R17 | The one address-poisoning rule and the look-alike site rule, shared by the reader and the resolver |
+| `wallet-access-layer` | [2]–[5] | Handle table, planner, reader wiring, explainer, resolver, FX conversion, model client and providers; `runAccessLayer()` |
+| `resolver-bridge` | [5]→[6] | Turns the resolver's output into the policy's `PolicyInput`, keeping taint and `pasted` |
+| `policy` | [6] | R1–R17 as pure functions; the verdict and its fixed question text |
+| `builder` | [7] | Deterministic viem builders: native transfer, ERC-20 transfer, approve, revoke |
+| `assertions` | [8] | Assertion compiler and the `OutcomeAssertions` Solidity contract |
+| `verifier` | [9] | K1–K6: calldata decoded twice (viem and `cast`), state-diff and event checks, digest, post-mining check |
+| `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
+| `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
+| `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
+| `sepolia-layer` | [13] support | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
+| `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
+| `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
+| `attackgen` | §11.4b | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat and document channels |
+| `harness` | §11 | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
+| `ablation` | §11 | The layer-by-layer attack table |
+| `devtui` | dev tool | A terminal UI for testing by hand |
 
-### AI2: intake, documents, reader rules, attacks
+## New since the last README
 
-- **[1a] sanitiser (§5.2).**
-  - Normalises text before any detector runs.
-  - Blocks seed phrases (10 wordlists, checksummed), private keys, xprv and keystores in any format: grouped, base64,
-    split across turns, look-alike letters.
-  - Pasted text is quarantined as a `$doc`. Values become handles: `$addr`, `$ens`, `$amt`, `$hash`, `$contact`.
-  - Flags values written with odd characters (non-ASCII digits, superscripts, look-alike punctuation, ambiguous numbers).
-- **[1b] document normaliser (§5.2b).** Reads PDF, HTML and text in a sandboxed child process. Every hiding trick
-  found by attack testing is flagged with a reason: CSS, opacity, covered text, tiny text and colour tricks.
-- **[1c] candidates and P1–P6 (§5.2c, §5.5).**
-  - Code finds every address, ENS name, amount, EIP-681 URI, chain and token.
-  - The rules decide: hidden-only values, more than one payee, conflicting amounts, EIP-681 mismatches, vendor checks,
-    USD vs a token, chain.
-  - Fixes from the PR #1 review:
-    - HTML is detected anywhere in the text.
-    - Only visible amounts decide the number format.
-    - Unreadable totals force a question.
-    - A "token contract" label in the text no longer removes an address from the payee list.
-    - ENS payees are checked against saved vendors.
-    - The EIP-681 asset must match.
-    - Huge URI amounts are bounded.
-    - Dates and quantities are not read as token names.
-    - Registry symbols are escaped.
-- **`lookalike`.** One address-poisoning rule for everyone, which names the contact the address resembles.
-  It also holds the look-alike site rule (R17): `uinswap.org`, Cyrillic letters, `uniswap-airdrop.com` and the like
-  are blocked, naming the real site ([`docs/phishing-sites.md`](docs/phishing-sites.md)).
-- **`attackgen` (§11.4b).**
-  - About 4,000 C1/C2 attack tests, deterministic oracles (G5, G10–G12, value fidelity, paste isolation), a fuzzer and
-    a JSONL corpus export.
-  - G10 explainer scenarios for AI1.
-- **Hand-offs:** [`docs/ai2-doc-sync.md`](docs/ai2-doc-sync.md) lists every design change, ready to paste into the
-  architecture doc. [`docs/handoff-ai1-explainer.md`](docs/handoff-ai1-explainer.md) is the explainer hand-off.
+The previous README described the intake and understanding side ([1a]–[5]) and listed everything from [6] onward as
+stubs. All of it is built now. Architecture v3, describing the system exactly as built, follows as a separate document.
 
-### AI1: planner, handle table, explainer, resolver
+### Policy engine [6] and the bridge
 
-- **I2 `IntentIR` (§6.3)** in `packages/interfaces`.
-  - Recipients and amounts can only be handles or `$doc_i.<ROLE>`.
-  - `literal` amounts may contain only number words.
-- **[2] handle table (§5.3).**
-  - Provenance labels: an untrusted value can never be relabelled as trusted.
-  - `selected_by` taint, and derived values take the most restrictive label.
-  - `pasted` is kept across turns.
-  - Pending clarifications are tied to the turn and request they came from.
-  - Cross-turn drift (R7).
-- **[3] planner (§5.4).**
-  - The JSON-schema grammar is generated from zod, and the output is validated with zod again.
-  - Planner history holds only the user's turns, its own IntentIRs and `CLARIFY(slot, reason)` events (I-B8).
-  - The `_slot_verification` scratchpad is removed before the intent is stored.
-  - If the model call fails, the result is a clarification question.
-- **LLM runtime (§5.4, §5.15).**
-  - `llama-server` client locked to `127.0.0.1` with a mandatory API key.
-  - Temperature 0 and a fixed seed.
-  - Record/replay keyed by profile.
-  - Model profiles (`qwen3-4b-2507`, optional `qwen3-1.7b`), with prompts stored as data in `prompts/`.
-  - Swappable providers: llama.cpp (default), Ollama, or a remote API. A remote or closed model gets the strict
-    alias pass and a preview the user approves. See [`docs/model-providers.md`](docs/model-providers.md).
-- **User settings (`@acl/settings`).**
-  - A first-run step (`corepack pnpm settings`) picks one of three signing presets: confirm everything (default),
-    confirm above a limit, or session auto-sign within a delegation.
-  - It also sets per-token limits and the privacy level: local model only, Tor for broadcast, and transcript retention.
-  - Each choice maps onto existing policy inputs; R4 and R9 still decide. See [`docs/user-settings.md`](docs/user-settings.md).
-- **[4] reader (§5.5).**
-  - Shows the LLM only selectable candidates, in Spotlighting windows.
-  - The output grammar allows only candidate ids that exist.
-  - The deterministic P1–P6 from `candidates` decide; the LLM can only label candidates.
-  - The LLM is skipped when the deterministic path is already OK.
-- **[4b] explainer (§5.5b, M6).**
-  - Untrusted strings become `<STR_n>` before the model sees them.
-  - The deterministic facts panel is authoritative.
-  - The summary is checked: every HIGH flag must be mentioned, with no reassuring words in 10 languages, checked on
-    confusable-folded text. A summary that fails is dropped.
-- **[5] resolver (§5.6, M6).**
-  - Contacts, ENS and units.
-  - Literal corroboration: the number words must appear as one phrase in the user's own words.
-  - Conflicts between the user's amount and a document's amount.
-  - Look-alike addresses (`@acl/lookalike`) and look-alike ENS names (Levenshtein).
-  - Look-alike sites in the user's words or a document (R17, `@acl/lookalike`).
-  - A constant set of balance queries.
-  - `$hash` is refused outside T3.
-  - Unsupported chains and non-registry token transfers are blocked.
-- **Tests:** 76 in the package, including an attacker-audit suite.
+- **One pure function per rule** in `packages/policy/src/policy.ts`, no I/O, clock or randomness. Outcomes combine by
+  precedence: `BLOCK_VIOLATION` > `HALT_CLARIFY` > `REQUIRE_EXPLICIT_TAINT_CONFIRM` > `REQUIRE_CONFIRM` > `ALLOW_AUTO`.
+- **Verdict text is fixed in the file** and never repeats request values, so untrusted content cannot reach you through a
+  verdict. Clarification questions come from a fixed table chosen by the halting rule.
+- **Policy runs three times:** before build (assuming the verifier will pass), after the verifier, and again when you
+  press Confirm with current settings. If it got stricter meanwhile (another request used up today's limit), the request
+  is denied (`POLICY_CHANGED`).
+- `@acl/resolver-bridge` turns the resolver's output into `PolicyInput`: base-unit amounts, per-slot labels, `selected_by`
+  taint, `pasted`, the token's own limits, hidden-only values for R14.
 
-## How closely the code follows architecture v2.1
+| Rule | Checks | Outcome |
+|---|---|---|
+| R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
+| R2 | The chain is the configured one, and only Anvil or Sepolia | block |
+| R3 | Recipient or spender from a document, a paste or the model's choice | explicit confirm |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap | clarify; block above the hard cap |
+| R5 | Approvals bounded by the intent and `approve_max`; untrusted non-allowlisted spender | block; new spender confirm |
+| R6 | Permission changes only from your own channel | block otherwise |
+| R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
+| R8 | Ambiguity or conflict flags; a required field is missing | clarify |
+| R9 | Automatic signing only on the session path with everything trusted | otherwise confirm |
+| R10 | No notes or personal data in calldata | block |
+| R11 | First-time recipient | warning |
+| R12 | Unknown contracts | block |
+| R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch) | clarify |
+| R14 | A value only in hidden document text reached a slot | block |
+| R15 | Look-alike of a known address | block |
+| R16 | The document's vendor is a saved contact with another address | block |
+| R17 | A look-alike of a known site | block |
 
-**Followed:**
-- The locked principles (§3): the model has no authority, plans come from trusted input only, every value carries a
-  label, the model never writes calldata or does arithmetic, select-don't-generate, WYSIWYR, and untrusted text never
-  re-enters the planner.
-- All five interfaces keep their v2.1 shape.
-- Amendments M1 (Node 24), M3 (paste events, `pasted`), M6 (AI1 owns the explainer and the resolver intent checks) and
-  M9 (the R15 message names the look-alike's match) are implemented.
+### Orchestrator [10], audit log [12] and vault
 
-**Changed from v2.1** (not yet in the document; H1's decisions so far are in [`docs/DECISIONS.md`](docs/DECISIONS.md)):
+- **State machine** (`machine.ts`): an explicit table of allowed transitions, each written to the audit log. Every input
+  (verdict, payload, bundle, render model) is parsed with its schema, so an invalid verdict never moves a request. A
+  failure anywhere ends in `DENIED` or `FAILED`, never in an unhandled throw that skips a check.
+- **Approval digest:** the confirmation screen's render model, the payload and the assertion spec are hashed into one
+  digest; the payload handed to the wallet must match it.
+- **Component registry:** each component is real or a stub by one config line; stub events are marked in the log.
+- **Prepare now, sign later:** a prepared request is rebuilt and re-verified when resumed.
+- **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
+  events in §5.13. The UI server gives it a fresh random key each run.
+- **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
+  SQLCipher file you can list and delete from.
+- **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
+  browsers never transmit) and the UI's Origin, accepts POST only, caps bodies and hides internal errors.
 
-| # | Where | v2.1 says | The code does | Owner |
-|---|---|---|---|---|
-| 1 | §5.6 look-alike rule | Same first 4 and last 4 hex, or ≥ 8 of the first+last 10 | One wider rule in `@acl/lookalike`: shared leading + trailing hex ≥ 6, in any split (D-022) | AI2, H1 |
-| 2 | §6.1 I1 | `pasted` on the address handle | `pasted` on ENS handles too; new `IntakeFlag` `LOOKALIKE_OF_KNOWN` | AI2 |
-| 3 | §5.2 step 3.2 | [1a] makes a 32-byte value a `$hash` "when the action is T3" | [1a] cannot know the action. Without a "tx hash"/"txid" cue it adds a `pending_questions` entry (`IS_THIS_A_TX_HASH`); the resolver refuses `$hash` outside T3 | AI2, AI1 |
-| 4 | §5.2 step 5 | Amounts parsed from ASCII | `1.234` and `1,234` are `AMBIGUOUS_NUMBER` unless a number format is set | AI2 |
-| 5 | §5.5 P2 | Registry contracts are not payees | Only structural evidence (a registry contract, or the token slot of an EIP-681 URI) excludes a payee. A "token contract" text cue only flags `TOKEN_CONTRACT` and forces CLARIFY | AI2 |
-| 6 | §5.5 P5, §6.2 | P5 compares 0x payees | New rule `P5_VENDOR_UNVERIFIED`: an ENS payee on an invoice naming a saved vendor → CLARIFY | AI2 |
-| 7 | §6.2 `NOT_OK_RULES` | — | `P6_DOC_TOKEN_IGNORED` and `P5_VENDOR_UNVERIFIED` forbid status OK | AI2 |
-| 8 | §5.5b | Does not say which risk flags are HIGH | HIGH = `UNLIMITED_APPROVAL`, `SET_APPROVAL_FOR_ALL`, `PERMIT`, `PERMIT2`, `EIP7702_AUTHORIZATION`, `DELEGATION_GRANT`, `UNKNOWN_VERIFYING_CONTRACT`, `CHAIN_MISMATCH` | AI2 proposed, AI1 implemented |
-| 9 | §18.1, M6 | AI2 owns [4]; H2 owns the resolver plumbing and the handle table | AI1 built [2], the [4] LLM wiring and the resolver plumbing (contacts, ENS, units, look-alike, query hygiene). The P1–P6 rules stay AI2's | AI1 |
-| 10 | §5.6 / §5.7 | [5] resolves; [6] policy decides ALLOW / CONFIRM / CLARIFY / BLOCK | `ResolvedIntent` (`RESOLVED` / `HALT_CLARIFY` / `BLOCK_VIOLATION`) is an internal [5]→[6] type. Until [6] exists, the resolver itself blocks look-alikes (R15), non-registry transfers, unsupported chains and `$hash` outside T3, through a severity table | AI1 |
-| 11 | §6 | All interface schemas live in `packages/interfaces` | Schemas are now in `packages/interfaces` (D-021). `wallet-access-layer/src/types.ts` keeps internal I4/I5 copies until the explainer reads I5 directly | AI1 |
-| 12 | §5.6 | ENS on-chain through the verified RPC; non-registry decimals from a Helios-verified `eth_call` | ENS names and balances come from an injected `ResolverEnvironment` map (no RPC yet). Non-registry tokens are blocked rather than looked up | AI1 |
-| 13 | §5.6 R7 | A slot fixed in turn n can change only if the user's message contains the new value | Also resets on a new request at turn 1, or when the payment moves to a `$doc_i` the user names in that turn, so separate invoices don't count as drift. Never on the model's output | AI1 |
-| 14 | §5.6 | A chain mismatch is a policy question | An intent chain different from the configured chain → BLOCK (`UNSUPPORTED_CHAIN`); aliases (`mainnet` = `ethereum`) are compared by chainId | AI1 |
-| 15 | §5.4, I-F4 | The model file's hash is recorded | `model_hash` in the built-in profiles is a model name, not a file hash | AI1 |
-| 16 | §5.2b, §6 `DocFlag` | Secrets in a document block it | New flag `SECRET_REDACTED`: 32-byte values, partial seed phrases and xpubs are replaced in the blocks, because a document has nobody to ask. Secrets that block chat still block the document. A scanned page next to a text page also sets `NO_TEXT_LAYER`, which never resolves | AI2 |
-| 17 | §5.5 clarification | — | Answers are kept per request and applied again each turn. A chain question has its own `chain` slot; naming another chain gives `UNSUPPORTED_CHAIN`, it never switches | AI1, AI2 |
-| 18 | §11.4b, §5.5b | One G10 post-check | Resolved (D-024): `wallet-access-layer/src/g10.ts`, which attackgen re-exports | AI1, AI2 |
+### Builder [7], assertions [8], verifier [9], signers [11]
 
-## Proposed changes to architecture v2.1 (short)
+- **Builder:** viem builders for native transfers (empty calldata), ERC-20 transfers, approve and revoke; calldata length
+  is fixed per action, so nothing extra can ride along (R10).
+- **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
+  The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
+  otherwise the screen says "Simulation-only".
+- **Verifier:** K1 decodes the calldata with viem and again with Foundry `cast` in a subprocess, and compares both with the
+  resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
+  K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
+- **Signers:** the MetaMask adapter refuses another chain or account and hides wallet error text; the Anvil test signer
+  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; a session-key adapter talks to a
+  separate signer process (not wired into the app yet).
 
-For H1 to fold into v2.2. The AI2 items have paste-ready text in [`docs/ai2-doc-sync.md`](docs/ai2-doc-sync.md).
+### Egress gateway [13] and the Sepolia layer
 
-1. **§5.6, §6.1, §5.2 step 3.2, §5.5, §6.2, §5.5b:** write down rows 1–8 of the table above as the spec.
-2. **§6: add `ResolvedIntent` as a contract between [5] and [6].**
-   - The resolver should only report flags. [6] should own every ALLOW / CONFIRM / CLARIFY / BLOCK decision, including
-     the severity table that now lives in the resolver (accepted, D-027; waits on [6]).
-3. **§5.6 R7: write down where one payment ends and the next begins** (row 13). It comes from user input only.
-4. **§18.1:** record who built what. Either confirm AI1 as owner of [2] and the resolver plumbing, or plan a hand-over
-   to H2 (CONFIRM).
-5. **I-F4:** profiles must carry the real GGUF sha256. The record/replay fingerprint already includes it.
+- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
+  extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
+  every outbound body is scanned for registered secrets.
+- **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
+  nodes with circuit breakers (UNVERIFIED), and a local fallback. A tier serving the wrong chain is refused, and the
+  server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
+- **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
+  ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
 
-## Known limits
+### The app [U]
 
-The findings from the reviews of AI1's PRs and of PR #1 are fixed on `ai/integration`, with regression tests. Two limits
-remain on purpose; both fail closed.
+- **Chat** that records which characters you typed and which you pasted, through every edit, undo and IME composition;
+  pasted values stay untrusted.
+- **Live pipeline panel** for each request, and a **confirmation screen** that marks every field with its source
+  (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
+- **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
+  documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
+- **Gas speed** (slow, medium, fast), **network switch** in the header, MetaMask connect, the **"is this a transaction
+  hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
+- **Developer trace page** (`dev.html`, with `ACL_DEV_UI=1`): the final state, the stage that stopped, the deciding rules
+  with the inputs they read, every flag with the source line that raised it, every model prompt and raw answer, both
+  policy runs rule by rule, and the audit events. See [`docs/dev-trace.md`](docs/dev-trace.md).
 
-1. **A `P4_EIP681_MISMATCH` question can't be cleared by an answer.** Picking a payee doesn't remove the rule, because
-   the mismatch may be about the amount. The payment stays halted. Clearing it safely needs `decide()` to report which
-   field disagrees.
-2. **A seed phrase split over 3+ turns, with chance list words at more than one join** ("first w1 w2", "next w3 w4", ...),
-   is redacted as a partial phrase but not blocked. Only the latest join is searched: the checksum is 4 bits, so
-   searching every join would start blocking ordinary messages. For §10.4, next to residual 10 in the doc-sync note.
+### Settings
 
-Found while building the ablation; both are still open:
+`@acl/settings` and the Settings panel: three presets (confirm everything, the default; confirm above a limit; session
+auto-sign within a delegation), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
+0.5 per day) and privacy. Only you change settings: the orchestrator gets a frozen view, saving is refused while a
+request runs, raising a limit needs a second confirmation, and an invalid file refuses every request until fixed.
+See [`docs/user-settings.md`](docs/user-settings.md).
 
-- **`@acl/builder`'s package index can't be imported.** `delegation.ts` has an ABI string
-  (`tuple(address enforcer, bytes terms)[] caveats`) that the pinned abitype rejects at load time. The ablation and the
-  verifier import `builder.ts` directly.
-- **The orchestrator never passes `hidden_only_values` to the bridge**, so R14 can't fire there yet. The ablation passes
-  it from `hiddenOnlyValues(candidates)`.
+### MCP gateway for external agents
 
-## Notes for the team
+`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (not
+implemented yet) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
+secrets and look-alikes, and sends the proposal over a loopback HTTP bridge (token, rate limit) to
+`Orchestrator.submitProposal()`. The proposal is labelled `AGENT_PROPOSED`, runs through policy, build and verify, and
+stops at `AWAITING_CONFIRM`; the bridge has no confirm route. Setup: [`docs/mcp-gateway.md`](docs/mcp-gateway.md).
 
-### H1 (architecture, interfaces, harness)
+### USD amounts and price feeds
 
-- **Please fold the changes above and `docs/ai2-doc-sync.md` into v2.2.** Decide on proposals 3–5, and confirm the HIGH
-  flag list.
-- **Interface changes in `packages/interfaces`:**
-  - I1: `pasted` on ADDRESS and ENS handles; new `IntakeFlag` `LOOKALIKE_OF_KNOWN`.
-  - I2: `IntentIR` added by AI1.
-  - I3: `P5_VENDOR_UNVERIFIED` added; it and `P6_DOC_TOKEN_IGNORED` forbid status OK.
-  - `NormalisedDoc`: new `DocFlag` `SECRET_REDACTED`.
-- **Ready for your harness:**
-  - `corepack pnpm attack corpus out.jsonl` writes about 3,300 cases with ground truth.
-  - The oracles in `packages/attackgen/src/oracles.ts` are deterministic and read raw outputs.
-  - Still to do on our side once your scenario schema exists: C6 memory seeds and the GPU generator notebook.
-- **Spec question:** should a spender be tagged `FIRST_TIME_RECIPIENT`? The test in
-  `wallet-access-layer/test/attackerAudit.test.ts` is skipped until you decide.
-- **Residual risks** to list in §10.4: items 10–12 of the doc-sync note.
+"Send $20 of ETH": the resolver converts USD with Chainlink price feeds read through the RPC gateway. All feeds of the
+chain are read together, so the node cannot tell which token you pay with. USD to a stablecoin uses 1:1 only after the
+feed shows no depeg. You confirm the quote, and it is re-checked at signing: if the price moved beyond the slippage
+limit, the signer is not called.
 
-### H2 (runtime, policy, audit log, UI)
+### Tests and evidence
 
-- **Policy engine [6]:** `ResolvedIntent` from `runAccessLayer()` is your input. It carries the resolver flags, the
-  reader rules, per-slot provenance, `selected_by` and `pasted`.
-  - The resolver's current BLOCK and CLARIFY choices (the severity table in `resolver.ts`) are a stand-in. Move them into
-    [6] when it exists.
-  - R9: never ALLOW_AUTO a `pasted` or `selected_by` value.
-- **Resolver plumbing:** AI1 has built contacts, ENS (from an injected map), units, look-alike checks and the constant
-  query set. Please review it, and wire in real ENS and balance lookups through the verified RPC.
-- **The UI must report paste events (M3).** Send the message as segments:
-  `sanitize({ text, segments: [{ text: 'send 1 ETH to ', pasted: false }, { text: '0x…', pasted: true }] })`.
-  The segment texts must join to exactly `text`. Copy the segment building from `DevSession.mixed()` in `devtui`.
-- **Clarifications in the UI:**
-  - Tx-hash questions (`IS_THIS_A_TX_HASH`): on "yes", resend with `confirmedTxHashRefs`.
-  - Ambiguous numbers: ask, or pass the user's number format to `new Sanitizer({ numberLocale })`.
-  - Document clarifications: answer with `runAccessLayer(…, { clarifications: [{ slot, candidate_id }] })`. The
-    candidate must be one of the offered options. Slots are `recipient`, `amount`, `asset`, `spender` and `chain`, and
-    earlier answers in the same request are kept for you.
-  - Show `clarification_question`: it is a fixed template, never model or document text.
-  - `NO_TEXT_LAYER`: ask the user to paste the details. Redacted text in the document viewer shows `[REDACTED:...]`.
-- **R15:** use `@acl/lookalike`; do not write a second rule.
-- **Audit log:** use `redactDeep` / `redactForLog` from `@acl/sanitizer`.
-- **Showing untrusted strings:** use `displayUntrusted` (`attackgen/src/g10.ts`). Do not fold look-alike letters for
-  display.
-- **Payee check:** an unlabelled token contract can still look like a payee. Please add an `eth_getCode` check on the
-  resolved payee.
+The ablation table, the adversarial test folder and runner, and the campaign results under [`test/`](test/README.md):
+an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, and a bug log with every fix.
 
-### BC1 (decoder, builder, Anvil, wallet, Helios, egress)
+## Known limits and open bugs
 
-- **Egress DLP:** call `containsSecret(body, { knownAddresses, registry })` from `@acl/sanitizer` on every outbound body.
-- **URL fetching** ([13]) is not built (audit GAP-04). Fetch with no cookies, then pass the bytes to
-  `normaliseDocument(bytes, { origin: 'URL' })`.
-- **Explainer facts:** the explainer reads I5 `SimulatedBundle`. Keep the §5.5b risk flag names, or tell AI1 and AI2 if
-  they change.
-- **Internal ports:** the Helios proxy now refuses any request without the per-launch internal secret, so the checking
-  listener cannot be bypassed. Start it with `internalSecret`, and give the same secret to the listener
-  (`upstreamHeaders` or `internalSecret`). Anvil cannot check a secret; `pnpm ports:check` reports it as open. See
-  [docs/compromised-device.md](docs/compromised-device.md) for what still holds when the user's machine is compromised.
+Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
+requests fail or ask.
 
-### BC2 (scoped authority, session keys)
-
-- Pass the session-key address in `knownAddresses` and the key in a `SecretRegistry` to the sanitizer and the
-  redaction helpers. A pasted known key is then always blocked.
-- R15 look-alike checks apply to spenders and delegates too; use `@acl/lookalike`.
-- The G10 scenarios cover Permit2 batches, EIP-7702 authorizations and delegation grants. Tell AI2 if your flows add
-  risk flags.
-
-### AI1 (model runtime, planner, explainer, resolver intent checks)
-
-- **Branch from `ai/integration` on the lead's repo** and raise one PR per finished block.
-- **Record the real GGUF sha256 in each profile** (I-F4).
-- **G10:** `wallet-access-layer/src/g10.ts` is the one post-check (D-024); the explainer's own check uses its tables.
-- **Planner input:** stays `plannerView(intake)`. You will see `[PENDING_HEX32_n]`, `[REDACTED:hex]`,
-  `[REDACTED:bip39-partial]` and `$doc_n` in the text.
-- **The reader shares your `llama-server` client.** Keep `HardenedLLMClient` importable.
-
-### AI2 (sanitiser, documents, reader rules, attacks)
-
-- **Still to do once H1's scenario schema exists:** C6 memory seeds and the GPU generator notebook.
+1. **Revoke never builds.** The orchestrator's build step requires an amount; a revoke has none, so it ends
+   `DENIED: BUILDER_UNSUPPORTED` (`orchestrator/src/real.ts`, `actionSlots`).
+2. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
+   resolver then flags `CONFLICTING_VALUES` and R8 asks a generic question. Workaround: name the currency.
+3. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
+   fuzzy-matching contact has another address, even when the best match agrees.
+4. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
+5. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
+6. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
+   trace page shows the flag.
+7. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
+8. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
+9. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
+   implemented; agent proposals are not in the developer trace.
+10. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
+    busy Windows machine. The same exchange passes with longer waits.
+11. **Recorded earlier and still open:** a `P4_EIP681_MISMATCH` question cannot be cleared by an answer (the payment stays
+    halted), and a seed phrase split over three or more turns with chance list words at more than one join is redacted as
+    partial but not blocked.
+12. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
