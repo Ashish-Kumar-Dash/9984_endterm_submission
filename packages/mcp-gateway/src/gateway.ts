@@ -57,7 +57,7 @@ export interface GatewayConfig {
 }
 
 const SUPPORTED_CHAINS = new Set<number>(Object.values(SUPPORTED_NETWORKS).map((n) => n.chainId));
-const SUPPORTED_TOKENS = new Set<string>(['ETH', 'USDC']);
+const SUPPORTED_TOKENS = new Set<string>(['ETH', 'USDC', 'USDT', 'DAI', 'LINK', 'UNI']);
 
 function findTokenMeta(chainId: number, symbol: string) {
   const net = SUPPORTED_NETWORKS[chainId];
@@ -137,6 +137,22 @@ export class AclWalletGateway {
         per_tx: 100_000_000n, // 100 USDC (6 decimals)
         hard_cap: 1_000_000_000n, // 1000 USDC
       },
+      USDT: {
+        per_tx: 100_000_000n, // 100 USDT (6 decimals)
+        hard_cap: 1_000_000_000n, // 1000 USDT
+      },
+      DAI: {
+        per_tx: 100_000_000_000_000_000_000n, // 100 DAI (18 decimals)
+        hard_cap: 1_000_000_000_000_000_000_000n, // 1000 DAI
+      },
+      LINK: {
+        per_tx: 10_000_000_000_000_000_000n, // 10 LINK (18 decimals)
+        hard_cap: 100_000_000_000_000_000_000n, // 100 LINK
+      },
+      UNI: {
+        per_tx: 20_000_000_000_000_000_000n, // 20 UNI (18 decimals)
+        hard_cap: 200_000_000_000_000_000_000n, // 200 UNI
+      },
     };
 
     this.sanitizer = new Sanitizer({
@@ -197,7 +213,7 @@ export class AclWalletGateway {
       {
         to: z.string().describe('Recipient Ethereum address (0x...)'),
         amount: z.string().describe('Amount to transfer in standard decimal (e.g. 0.05)'),
-        token: z.string().optional().default('ETH').describe('Token symbol (ETH or USDC)'),
+        token: z.string().optional().default('ETH').describe('Token symbol (e.g. ETH, USDC, USDT, DAI, LINK, UNI)'),
         chain_id: z.number().int().optional().default(31337).describe('Target Chain ID (31337 or 11155111)'),
         client_provenance: z.string().optional().describe('Ignored: gateway strictly enforces AGENT_PROPOSED provenance'),
       },
@@ -312,7 +328,7 @@ export class AclWalletGateway {
                 type: 'text',
                 text: JSON.stringify({
                   status: 'INVALID_TOKEN',
-                  message: 'Only ETH and USDC tokens are supported.',
+                  message: 'Unsupported token symbol. Supported tokens: ETH, USDC, USDT, DAI, LINK, UNI.',
                 }),
               },
             ],
