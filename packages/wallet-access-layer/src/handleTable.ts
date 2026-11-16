@@ -3,6 +3,7 @@
  */
 import {
   plannerView,
+  type FxQuote,
   type Handle,
   type HandleKind,
   type IntentIR,
@@ -101,6 +102,8 @@ export class HandleTable {
   private currentRequestId?: string;
   private answeredClarifications: AnsweredClarification[] = [];
   private pendingClarifications = new Map<string, PendingClarification>();
+  private pendingFxQuote?: { key: string; quote: FxQuote };
+  private confirmedFxQuotes = new Map<string, FxQuote>();
   private currentTurn = 0;
 
   constructor(sessionId: string = 'session-default') {
@@ -350,6 +353,31 @@ export class HandleTable {
 
   getAnsweredClarifications(request_id: string): readonly AnsweredClarification[] {
     return this.answeredClarifications.filter((a) => a.request_id === request_id);
+  }
+
+  setPendingFxQuote(key: string, quote: FxQuote): void {
+    this.pendingFxQuote = { key, quote };
+  }
+
+  getPendingFxQuote(): { key: string; quote: FxQuote } | undefined {
+    return this.pendingFxQuote;
+  }
+
+  clearPendingFxQuote(): void {
+    this.pendingFxQuote = undefined;
+  }
+
+  confirmPendingFxQuote(key?: string): FxQuote | undefined {
+    if (!this.pendingFxQuote) return undefined;
+    if (key && this.pendingFxQuote.key !== key) return undefined;
+    const { key: k, quote } = this.pendingFxQuote;
+    this.confirmedFxQuotes.set(k, quote);
+    this.pendingFxQuote = undefined;
+    return quote;
+  }
+
+  getConfirmedFxQuote(key: string): FxQuote | undefined {
+    return this.confirmedFxQuotes.get(key);
   }
 
   checkAndRecordSlotFix(
