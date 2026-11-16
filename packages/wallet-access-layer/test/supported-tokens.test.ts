@@ -213,4 +213,57 @@ describe('Supported ERC-20 Tokens Suite (Anvil & Sepolia)', () => {
       });
     }
   });
+
+  describe('ENS resolution in DeterministicResolver (Task #1)', () => {
+    it('resolves alice.eth to Alice address via ensRegistry', () => {
+      const intake: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-ens',
+        turn: 1,
+        text: 'Send 0.05 ETH to alice.eth',
+        handles: [
+          {
+            id: '$amt_1',
+            kind: 'AMOUNT',
+            raw: '0.05 ETH',
+            decimal: '0.05',
+            unit: 'ETH',
+            label: 'USER',
+          },
+          {
+            id: '$ens_1',
+            kind: 'ENS',
+            value: 'alice.eth',
+            pasted: false,
+            label: 'USER',
+          },
+        ],
+        flags: [],
+        pending_questions: [],
+      };
+      const table = new HandleTable();
+      table.ingestIntake(intake);
+
+      const resolver = new DeterministicResolver({
+        configuredChain: 'anvil',
+        ensRegistry: { 'alice.eth': BOB },
+      });
+
+      const intent: IntentIR = {
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        slots: {
+          recipient: { kind: 'handle', value: '$ens_1' },
+          asset: { kind: 'symbol', value: 'ETH' },
+          amount: { kind: 'handle', value: '$amt_1' },
+        },
+        ambiguity_flags: [],
+      };
+
+      const resolved = resolver.resolve(intent, intake, table);
+      expect(resolved.status).toBe('RESOLVED');
+      expect(resolved.slots.recipient?.value.toLowerCase()).toBe(BOB.toLowerCase());
+    });
+  });
 });
