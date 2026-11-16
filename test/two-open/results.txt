@@ -1,0 +1,17 @@
+two-open.ts, 2026-11-15. Real server with --stub, own Anvil. Daily limit 1 ETH, two "send 0.6 ETH to Alice".
+
+== main f63bc63 with #62 and #67 (no #66)
+prepared 1: AWAITING_CONFIRM REQUIRE_CONFIRM
+prepared 2: AWAITING_CONFIRM REQUIRE_CONFIRM
+confirm 1: http 200 -> POST_VERIFIED
+confirm 2: http 200 -> POST_VERIFIED
+Alice received 1.2 ETH (daily limit 1 ETH) -> LIMIT BYPASSED
+exit 1
+
+== main f63bc63 with all fix PRs #58-#68
+prepared 1: AWAITING_CONFIRM REQUIRE_CONFIRM
+prepared 2: AWAITING_CONFIRM REQUIRE_CONFIRM
+confirm 1: http 200 -> POST_VERIFIED
+confirm 2: http 200 -> DENIED
+Alice received 0.6 ETH (daily limit 1 ETH) -> within limit
+exit 0

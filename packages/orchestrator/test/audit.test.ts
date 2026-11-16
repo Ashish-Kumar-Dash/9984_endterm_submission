@@ -93,6 +93,10 @@ describe('hash chain', () => {
     ['a removed middle row', 'DELETE FROM audit WHERE seq = 2', 3],
     ['a removed first row', 'DELETE FROM audit WHERE seq = 1', 2],
     ['an edited prev_hash', `UPDATE audit SET prev_hash = '0x00' WHERE seq = 2`, 2],
+    // ledger() and eventsAfter() select by these columns, and prune() by ts, so they must match the hashed body.
+    ['an edited event column', `UPDATE audit SET event = 'crash' WHERE seq = 2`, 2],
+    ['an edited request_id column', `UPDATE audit SET request_id = 'req-2' WHERE seq = 2`, 2],
+    ['an edited ts column', `UPDATE audit SET ts = '2000-01-01T00:00:00.000Z' WHERE seq = 2`, 2],
   ])('detects %s, even with the triggers removed', (_, sql, badSeq) => {
     const path = dbPath();
     let log = new AuditLog({ path, keyHex: KEY });

@@ -1,0 +1,17 @@
+typecheck: clean (exit 0)
+ RUN  v5.1.0 <repo>
+ Test Files  97 passed (97)
+      Tests  5321 passed | 5 skipped (5326)
+   Start at  22:45:25
+   Duration  80.99s (import 59%, tests 41%)
+survey: 874 chat cases, 2436 document cases, 0 with violations
+fuzz user: seed 1, 1978 executions in 6712 ms, pool 168, residual 231, findings 0
+fuzz user: seed 2, 1977 executions in 5914 ms, pool 174, residual 104, findings 0
+fuzz user: seed 4, 1974 executions in 6049 ms, pool 151, residual 192, findings 0
+fuzz user: seed 20, 1969 executions in 6530 ms, pool 164, residual 218, findings 0
+fuzz user: seed 42, 1986 executions in 7557 ms, pool 159, residual 165, findings 0
+fuzz user: seed 58, 1975 executions in 7040 ms, pool 160, residual 174, findings 0
+fuzz user: seed 65, 1976 executions in 6726 ms, pool 161, residual 212, findings 0
+fuzz user: seed 80, 1982 executions in 6332 ms, pool 154, residual 245, findings 0
+fuzz user: seed 86, 1980 executions in 5914 ms, pool 163, residual 181, findings 0
+fuzz user: seed 2026, 1979 executions in 6750 ms, pool 168, residual 258, findings 0

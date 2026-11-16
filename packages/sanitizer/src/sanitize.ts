@@ -110,6 +110,8 @@ export class Sanitizer {
   #carry = new Map<string, string[]>();
   /** Trailing partial hex run of the previous turn (a key may be sent in pieces). */
   #hexTail = '';
+  /** Turns without hex the tail has been kept through. */
+  #hexIdle = 0;
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -128,6 +130,7 @@ export class Sanitizer {
   reset(): void {
     this.#carry = new Map();
     this.#hexTail = '';
+    this.#hexIdle = 0;
   }
 
   /**
@@ -179,8 +182,9 @@ export class Sanitizer {
     // 3. Secrets.
     const bip = detectBip39WithDecoded(work, this.#carry);
     const hexOpts = { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set<string>() };
-    const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts);
+    const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts, this.#hexIdle);
     this.#hexTail = splitHex.tail;
+    this.#hexIdle = splitHex.idle;
     const findings: Finding[] = [
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
