@@ -5,7 +5,7 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, precedence, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
@@ -456,6 +456,16 @@ export class Orchestrator {
       }
     }
     const { payload, assertion_spec, render_model, digest } = s.pending;
+    // The screen may have been open for a while: another request can have used up today's limit since, or a setting
+    // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
+    if (s.resolved && s.verdict) {
+      const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true)));
+      if (precedence(now.status) > precedence(s.verdict.status)) {
+        this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
+        s.flow.deny('POLICY_CHANGED');
+        return { ...s, state: s.flow.state, verdict: now };
+      }
+    }
     s.flow.approve({ request_id: s.request_id, digest });
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
     let outcome: SignOutcome;
