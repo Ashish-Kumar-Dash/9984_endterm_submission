@@ -121,7 +121,7 @@ export function computeRiskFlags(
       }
 
       // Check approve(address,uint256) selector: 0x095ea7b3
-      if (selector === '0x095ea7b3' && data.length >= 74) {
+      if (selector === '0x095ea7b3' && data.length >= 138) {
         try {
           const amountHex = `0x${data.slice(74, 138)}`;
           const amount = BigInt(amountHex);
