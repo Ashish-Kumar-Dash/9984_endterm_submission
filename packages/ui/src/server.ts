@@ -380,7 +380,15 @@ class BrowserWallet implements SignerAdapter {
 let batchAccount: { code_hash: Hex } | null = null;
 async function batchAccountFor(address: Hex, atomic: string | undefined): Promise<{ code_hash: Hex } | null> {
   if (atomic !== 'supported') return null;
-  const code = await client.getCode({ address }).catch(() => undefined);
+  // A call to an address with no code succeeds, so without the contract every assertion would pass unchecked.
+  const [code, assertions] = await Promise.all([
+    client.getCode({ address }).catch(() => undefined),
+    client.getCode({ address: network.outcomeAssertionsAddress }).catch(() => undefined),
+  ]);
+  if (!assertions || assertions === '0x') {
+    console.warn(`[ui-server] no OutcomeAssertions contract at ${network.outcomeAssertionsAddress}: requests run simulation-only`);
+    return null;
+  }
   return code && code !== '0x' ? { code_hash: keccak256(code) } : null;
 }
 
