@@ -36,6 +36,7 @@ export type I3 = QuarantinedExtraction;
 // Re-export all schemas and types from @acl/interfaces
 export {
   Label,
+  joinLabels,
   DocOrigin,
   Sha256Hex,
   AddressHex,
