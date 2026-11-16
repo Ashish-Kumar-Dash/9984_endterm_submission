@@ -24,7 +24,7 @@ const contact = { id: '$contact_1', kind: 'CONTACT', contact_id: 'c-acme', displ
 
 describe('a look-alike address the plan did not pick', () => {
   it('still flags LOOKALIKE_ADDRESS when the recipient is the contact named next to it', () => {
-    const r = resolve([amt, contact, { id: '$addr_1', kind: 'ADDRESS', value: POISON, eip55: 'LOWERCASE', pasted: true, label: 'USER' }], '$contact_1');
+    const r = resolve([amt, contact, { id: '$addr_1', kind: 'ADDRESS', value: POISON, eip55: 'UNCHECKSUMMED', pasted: true, label: 'USER' }], '$contact_1');
     expect(r.resolver_flags).toContain('LOOKALIKE_ADDRESS');
   });
 
