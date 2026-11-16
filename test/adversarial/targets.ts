@@ -147,6 +147,7 @@ export const TARGETS: AdversarialTarget[] = [
       f('packages/orchestrator/test/machine.test.ts', 'Transition table: illegal transitions throw; a schema-invalid verdict never moves a request.'),
       f('packages/orchestrator/test/golden.test.ts', 'Golden scenarios: seed with a zero-width character, look-alike recipient, pasted address never auto-signs, policy throwing ends DENIED, hidden amount (R14), daily limit re-checked at confirm, K6 mismatch, reverts.'),
       f('packages/orchestrator/test/proposal.test.ts', 'Agent proposals: always an explicit confirm, never auto-signed, denied above the cap, on another chain or for a look-alike.'),
+      f('packages/orchestrator/test/approvals.test.ts', 'Approve and revoke through the real resolver, policy, builder and verifier: an approval above approve_max is blocked (R5) and never built; a revoke always builds approve(spender, 0), even when the planner copied an amount into it.'),
       f('packages/orchestrator/test/fx-orchestrator.test.ts', 'FX quote re-checked at sign time: slippage beyond the limit blocks the signer.'),
     ],
   },
