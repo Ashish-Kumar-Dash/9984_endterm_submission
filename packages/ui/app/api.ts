@@ -16,6 +16,15 @@ export interface WalletStatus {
   today: Array<{ token: string; symbol: string; decimals: number; spent: string; daily: string }>;
 }
 
+/** /api/allowances. Connected account's active token allowances for known spenders. */
+export interface AllowanceItem {
+  token: string;
+  tokenAddress: string;
+  spender: string;
+  spenderAddress: string;
+  allowance: string;
+}
+
 export interface Session {
   network: string;
   chain_id: number;
@@ -187,6 +196,7 @@ export function api(token: string) {
     connect: (address: string) => post<{ from: string }>('connect', { address }),
     disconnect: () => post<{ from: null }>('disconnect'),
     balance: () => post<WalletStatus>('balance'),
+    allowances: () => post<{ allowances: AllowanceItem[] }>('allowances'),
     fee: (request_id: string, gas: GasMode) => post<FeeQuote>('fee', { request_id, gas }),
     signed: (request_id: string, outcome: WalletOutcome) => post<{ ok: true }>('signed', { request_id, outcome }),
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. Only text and pasted go to the server (strict schema). */
