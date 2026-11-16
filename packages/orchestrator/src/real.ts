@@ -23,7 +23,7 @@ import type { NetworkConfig } from '@acl/config';
 import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
-import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
+import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, type SecondDecoder } from '@acl/verifier';
 import {
   BUNDLED_CHAINS,
   HandleTable,
@@ -60,7 +60,10 @@ function actionSlots(resolved: Resolved, ctx: BuildContext) {
   const { recipient, spender, amount, asset, chain } = resolved.slots;
   if (!BUILDABLE.has(resolved.action)) return null;
   const counterparty = recipient ?? spender;
-  if (!counterparty || !amount) return null;
+  // A revoke sets the allowance to zero and carries no amount of its own (ACTION_REQUIRES: amount false); any amount the
+  // planner copied into it is ignored, as the builder ignores it. Every other action needs its amount.
+  const revoke = resolved.action === 'REVOKE_APPROVAL';
+  if (!counterparty || (!amount && !revoke)) return null;
   const isNative = resolved.action === 'TRANSFER_NATIVE';
   if (!isNative && !asset?.contractAddress) return null;
   return {
@@ -68,7 +71,7 @@ function actionSlots(resolved: Resolved, ctx: BuildContext) {
     user: getAddress(ctx.from),
     token: isNative ? NATIVE_TOKEN : getAddress(asset!.contractAddress!),
     counterparty: getAddress(counterparty.value),
-    amount: amount.value,
+    amount: revoke ? 0n : amount!.value,
     chainId: chain?.chainId ?? ctx.chain_id,
   };
 }
@@ -127,6 +130,8 @@ export interface RealOptions {
   fxQuotesFetcher?: (chainId: number) => Promise<Record<string, FxQuote>>;
   /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
   explainerClient?: HardenedLLMClient;
+  /** K1's second calldata decoder. Absent means Foundry `cast` in a subprocess (the default); tests pass `decodeWithEthers`. */
+  secondDecoder?: SecondDecoder;
 }
 
 /**
@@ -238,6 +243,7 @@ export function createReal(opts: RealOptions): Components {
       // model is built from this bundle, so it cannot be an input to it. See the note on the two digests in the README.
       renderModelJson: '',
       publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+      ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
     });
   };
 
