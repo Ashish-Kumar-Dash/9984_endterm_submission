@@ -47,6 +47,15 @@ corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WET
 corepack pnpm app:anvil                    # the API on Anvil, signing with Anvil's test account
 ```
 
+**Switching networks from the UI.** Instead of `app:server` / `app:anvil` (and without starting Anvil yourself):
+
+```bash
+corepack pnpm --filter @acl/ui app anvil   # or sepolia; starts and stops Anvil as needed
+```
+
+The network picker in the header then restarts the API server on the other chain with the same launch token, so the
+open page reloads onto it. Refused (409) while a request runs.
+
 - `pnpm llama` finds llama-server through `ACL_LLAMA_SERVER`, winget's install folder, or PATH. It passes
   `--device none -ngl 0` (CPU only) unless `ACL_LLAMA_GPU=on`, and `--jinja` so the model's own chat template applies.
 - Other settings: `ACL_LLM_THINKING` (off), `ACL_LLM_TIMEOUT_MS` (120000), `ACL_LLAMA_THREADS` (half the logical
