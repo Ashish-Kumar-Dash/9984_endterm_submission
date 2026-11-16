@@ -2,7 +2,7 @@
  * Reference policy: the R1–R17 spec as executable code (H1). It is the differential oracle for H2's engine and the
  * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
  */
-import { TRUSTED_FOR_R9, combineOutcomes, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
+import { ACTION_REQUIRES, TRUSTED_FOR_R9, combineOutcomes, type IntentAction, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
 import { isSigning } from './properties.ts';
 
 const NON_PROPOSABLE = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
@@ -30,8 +30,15 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
       if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'untrusted non-allowlisted spender');
       if (!pi.approval.spender_seen_before) add('R5', 'REQUIRE_CONFIRM', 'new spender');
     }
+    const req = !NON_PROPOSABLE.has(pi.action) && pi.action in ACTION_REQUIRES ? ACTION_REQUIRES[pi.action as IntentAction] : null;
+    const missingPayload =
+      req !== null &&
+      (req.slots.some((s) => pi[s] === null) ||
+        (req.amount && pi.amount === null) ||
+        (req.approval && pi.approval === null) ||
+        (req.permission && pi.permission_change === null));
     if (pi.drift === 'ONCE') add('R7', 'HALT_CLARIFY'); else if (pi.drift === 'REPEATED') add('R7', 'BLOCK_VIOLATION');
-    if (pi.ambiguity_flags.length || pi.conflict_flags.length) add('R8', 'HALT_CLARIFY');
+    if (pi.ambiguity_flags.length || pi.conflict_flags.length || missingPayload) add('R8', 'HALT_CLARIFY');
     if (pi.calldata_has_note_or_pii || pi.disclosure_beyond_policy) add('R10', 'BLOCK_VIOLATION');
     if (pi.first_time_recipient) warnings.push('R11_FIRST_TIME_RECIPIENT');
     if (pi.contract_unknown) add('R12', 'BLOCK_VIOLATION');
@@ -43,6 +50,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.path === 'SESSION') {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
         && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted)
+        && !missingPayload
         && (pi.prescheduled || (pi.act_mode && pi.imperative));
       add('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM');
     }

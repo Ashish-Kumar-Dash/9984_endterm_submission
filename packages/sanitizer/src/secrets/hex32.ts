@@ -20,7 +20,12 @@ import { privateKeyToAddress } from 'viem/accounts';
 import { foldConfusables, hexReadingView } from '../unicode.ts';
 import type { Finding } from './types.ts';
 
-export const HEX32_RE = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{64})(?![0-9a-fA-F])/g;
+/**
+ * The hex patterns may not start inside a longer hex run or right after a "0x" prefix (the prefix is matched with the
+ * value instead). A lone x or X is not a prefix: "X<64 hex>" (a key whose "0" went in an earlier turn, or a
+ * mathematical-bold X read as X) used to hide all 64 digits from the detectors and the log redaction (attackgen).
+ */
+export const HEX32_RE = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{64})(?![0-9a-fA-F])/g;
 /**
  * Strong hash cues only (audit SEC-01): "tx hash", "txid", "transaction hash/id". Weak words ("explain", "tx",
  * "transaction", "receipt") no longer mark a value public: an unknown account's key asked about with "explain"
@@ -61,11 +66,11 @@ export interface Hex32Match {
 }
 
 /** Hex written in groups: "ac09 74be ...", "ac0974be-c39a17e3-...", "ac:09:74:...", or two halves on two lines. */
-const GROUPED_HEX = /(?<![0-9a-fA-FxX])(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
+const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
 /** A 32-byte value written one digit at a time: "a c 0 9 7 4 ...". */
 const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
 /** Contiguous hex of 16+ digits (an exact 0x address is skipped below). */
-const CONTIGUOUS_HEX = /(?<![0-9a-fA-FxX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
+const CONTIGUOUS_HEX = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
 
 export interface HexRun {
   start: number;
@@ -157,7 +162,12 @@ export interface SplitHexResult {
   findings: Finding[];
   /** Digits of the partial runs seen so far (< 64), carried into the next turn only. */
   tail: string;
+  /** Turns in a row without any hex run that `tail` has been kept through. */
+  idle: number;
 }
+
+/** Turns without hex ("wait", "ok") between two pieces that keep the tail alive, as the BIP-39 carry does. */
+export const SPLIT_HEX_IDLE_TURNS = 3;
 
 /**
  * A 32-byte value sent in pieces, across turns or far apart in one message ("first half 0xac09...", then
@@ -166,10 +176,13 @@ export interface SplitHexResult {
  * value (key of a known account or called a key -> BLOCK, else redacted and asked about).
  * (attackgen: key/split-2-turns, and grouped keys sharded into three or more turns.)
  */
-export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options): SplitHexResult {
+export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
   const keyCue = KEY_CUE.test(foldConfusables(text));
   const findings: Finding[] = [];
   const runs = findHexRuns(text).filter((r) => r.hex.length < 64);
+  // A turn with no hex between two pieces keeps the tail for a few turns instead of clearing it (attackgen: "key",
+  // 30 digits, "wait", 34 digits sent the whole key to the planner).
+  if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   let tail = prevTail;
   for (const r of runs) {
     const combined = tail + r.hex;
@@ -184,7 +197,14 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
       tail = '';
       continue;
     }
+    // Pieces that already add up to PARTIAL_HEX_REDACT digits are too much of a key to show, as one run of that length
+    // is (findPartialHex), even if the last piece never comes or is too short to be a run (attackgen: a key in bold
+    // capitals sent as 16, 44 and 4 digits put 60 digits in the planner's history). A run that long on its own is
+    // already redacted by detectHex32.
+    if (tail && combined.length >= PARTIAL_HEX_REDACT && combined.length < 64 && r.hex.length < PARTIAL_HEX_REDACT) {
+      findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
+    }
     tail = combined.length < 64 ? combined : r.hex;
   }
-  return { findings, tail: runs.length ? tail : '' };
+  return { findings, tail, idle: 0 };
 }
