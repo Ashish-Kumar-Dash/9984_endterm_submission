@@ -411,6 +411,17 @@ describe('clarification question templates', () => {
     expect(r.clarification_question).toMatch(/vendor/i);
     expect(r.clarification_question).not.toMatch(/multiple/i);
   });
+
+  it('an invoice that only gives the saved vendor domain, with a new payee, is blocked (P5 by domain)', async () => {
+    const d = doc('v', 'INVOICE #2291', 'Issued 2026-11-01', `Pay to: ${B}`, 'Total due: 50 USDC', 'Questions? billing@acmeco.com');
+    const book = [{ contact_id: 'c', label: 'Acme Supplies', address: A, domain: 'acmeco.com' }];
+    const r = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [docHandle(1, 'v')] }), [d], [], 1, {
+      plannerClient: llm(payInvoice),
+      resolverEnv: { addressBook: book },
+    });
+    expect(r.fired_reader_rules).toContain('P5_VENDOR_MISMATCH');
+    expect(r.status).toBe('BLOCK_VIOLATION');
+  });
 });
 
 describe('a document that offers no acceptable token', () => {
