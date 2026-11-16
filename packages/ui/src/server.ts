@@ -50,6 +50,7 @@ import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
+import { computeRoutes } from './model-compute.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -532,6 +533,8 @@ function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null
   }
 }
 
+/** /api/model/compute/*: CPU or GPU for llama-server (model-compute.ts); refused with 409 while a request runs. */
+const computeRoute = computeRoutes(() => busy);
 /** /api/contacts/*: refused with 409 while a request runs. */
 const contactRoute = contactRoutes(contactBook, () => busy);
 // `log` is reopened when the transcripts setting changes (same file and key), so the routes read the current one.
@@ -566,6 +569,8 @@ const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
   if (settingsReply) return settingsReply;
+  const computeReply = computeRoute(path, body);
+  if (computeReply) return computeReply;
   const contactReply = contactRoute(path, body);
   if (contactReply) return contactReply;
   const docReply = await docRoutes(path, body);
