@@ -23,6 +23,7 @@ import {
   isSelectable,
   ROLE_KINDS,
 } from './types.ts';
+import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
 import { IntentCompiler } from './planner.ts';
@@ -236,6 +237,7 @@ export async function runAccessLayer(
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
   const intent = await compiler.compileIntent(currentIntake, { configuredChain });
   options?.onIntentCompiled?.(intent);
+  devStep('planner', () => ({ model_saw: { text: currentIntake.text, handles: currentIntake.handles, flags: currentIntake.flags }, intent: structuredClone(intent), model: options?.plannerClient ? 'llm' : 'deterministic stub' }));
 
   // 3. Inspect IntentIR slots for doc roles
   const docRolesMap = new Map<string, Set<Role>>();
@@ -315,6 +317,7 @@ export async function runAccessLayer(
       extractions[docHandle] = ext;
       extractions[docHandle.replace(/^\$/, '')] = ext;
       extractions[doc.doc_id] = ext;
+      devStep('reader', () => ({ doc_handle: docHandle, doc_id: doc.doc_id, requested_roles: requestedRoles, extraction: structuredClone(ext), model: options?.readerClient ? 'llm (only when rules are not OK)' : 'rules only' }));
     }
   }
 
@@ -523,6 +526,7 @@ export async function runAccessLayer(
   };
   const resolver = new DeterministicResolver(resolverEnv);
   let resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  devStep('resolver', () => ({ input_extractions: Object.fromEntries(Object.entries(extractions).filter(([k]) => k.startsWith('$'))), resolved: structuredClone(resolved) }));
   if (resolved.status === 'HALT_CLARIFY' && resolved.slots.amount?.fx_quote && resolved.slots.amount.source_amount) {
     const src = resolved.slots.amount.source_amount;
     const target = resolved.slots.asset?.symbol ?? resolved.slots.amount.unit;
@@ -575,5 +579,6 @@ export async function runAccessLayer(
     const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
     table.recordClarificationEvent(clarifySlot, reasonCode);
   }
+  devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
 }
