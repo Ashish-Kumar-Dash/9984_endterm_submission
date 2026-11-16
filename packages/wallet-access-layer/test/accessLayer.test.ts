@@ -2274,8 +2274,12 @@ prompts:
           version: 'I1.v2',
           request_id: 'req-lookalike',
           turn: 1,
-          text: 'send 1 ETH',
-          handles: [],
+          text: 'send $amt_1 ETH to $addr_1',
+          // The resolver only accepts handles this request minted, so the intake lists the two the table holds.
+          handles: [
+            { id: '$amt_1', kind: 'AMOUNT', raw: '1', decimal: '1', unit: 'ETH', label: 'USER' },
+            { id: '$addr_1', kind: 'ADDRESS', value: LOOKALIKE, eip55: 'UNCHECKSUMMED', label: 'USER', pasted: false },
+          ],
           pending_questions: [],
           flags: [],
         };
