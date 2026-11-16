@@ -6,6 +6,7 @@ import type { UnsignedPayload } from '@acl/interfaces';
 import { SignerError } from '../../signer/src/adapter.ts';
 import { MetaMaskAdapter } from '../../signer/src/metamask.ts';
 import type { SignRequest, WalletOutcome } from './api.ts';
+import { withGas, type GasMode } from './gas.ts';
 
 export interface Provider {
   request(args: { method: string; params?: unknown }): Promise<unknown>;
@@ -61,12 +62,20 @@ export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545')
   }
 }
 
+/**
+ * Withdraws this site's access to the account in MetaMask (EIP-2255), so the next Connect asks again. Wallets without
+ * the method keep the permission; the page forgets the account either way.
+ */
+export async function disconnect(): Promise<void> {
+  await provider()?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => undefined);
+}
+
 /** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
-export async function sign(request_id: string, req: SignRequest): Promise<WalletOutcome> {
+export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
   try {
-    const outcome = await new MetaMaskAdapter(p).sign({ request_id, payload: req.payload as UnsignedPayload, approval_digest: req.approval_digest as `0x${string}` });
+    const outcome = await new MetaMaskAdapter(withGas(p, gas)).sign({ request_id, payload: req.payload as UnsignedPayload, approval_digest: req.approval_digest as `0x${string}` });
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'TX') return { status: 'SUBMITTED', kind: 'TX', tx_hash: outcome.tx_hash };
     if (outcome.status === 'REJECTED') return outcome;
     // Batches and typed data have no K6 yet (pipeline.ts), so the UI does not claim them.
