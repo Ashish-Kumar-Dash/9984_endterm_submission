@@ -486,12 +486,25 @@ export class DeterministicResolver {
     intake: SanitizedIntake,
     handleTable: HandleTable,
     extractions: Record<string, QuarantinedExtraction> = {},
+    /** Requests whose pending clarification this turn answers (runAccessLayer checked each answer against it). */
+    continuesRequests: readonly string[] = [],
   ): ResolvedIntent {
     const resolverFlags = new TracedSet<ResolverFlag>('resolver_flag');
     const firedReaderRules = new TracedSet<RuleFired>('reader_rule');
     let lookalikeDetails: LookalikeDetails | undefined;
     let clarificationQuestion: string | null = null;
     let blockReason: string | null = null;
+
+    // A slot may only name a handle the user's text minted in THIS request. The handle table lives for the whole
+    // conversation, and the planner sees earlier turns, so without this "send 0.01 ETH to Charlie" (no such contact,
+    // no handle) resolved to the `$contact_1` that "send 0.01 ETH to Alice" minted one request earlier, and paid Alice.
+    // A handle from another request reads as missing, so the user is asked (MISSING_REQUIRED_SLOT -> HALT_CLARIFY).
+    // A turn that answers another request's clarification continues that request, so its handles count too.
+    const requestHandles = new Set([
+      ...intake.handles.map((h) => h.id),
+      ...[intake.request_id, ...continuesRequests].flatMap((id) => [...handleTable.handlesOfRequest(id)]),
+    ]);
+    const entryOf = (handle: string) => (requestHandles.has(handle) ? handleTable.getEntry(handle) : undefined);
 
     if (intent.ambiguity_flags && intent.ambiguity_flags.includes('LLM_FAILURE')) {
       resolverFlags.add('LLM_FAILURE');
@@ -651,7 +664,7 @@ export class DeterministicResolver {
       if (!slot) return null;
 
       if (slot.kind === 'handle') {
-        const entry = handleTable.getEntry(slot.value);
+        const entry = entryOf(slot.value);
         if (!entry) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
           return null;
@@ -1007,7 +1020,7 @@ export class DeterministicResolver {
     if (intent.slots.amount) {
       const amtSlot = intent.slots.amount;
       if (amtSlot.kind === 'handle') {
-        const entry = handleTable.getEntry(amtSlot.value);
+        const entry = entryOf(amtSlot.value);
         if (!entry) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         } else {
@@ -1101,7 +1114,7 @@ export class DeterministicResolver {
 
       if (lim.amount) {
         if (lim.amount.startsWith('$amt_')) {
-          const entry = handleTable.getEntry(lim.amount);
+          const entry = entryOf(lim.amount);
           if (entry) {
             limDec = entry.decimal ?? entry.value;
             limProv = entry.provenance;
@@ -1177,7 +1190,7 @@ export class DeterministicResolver {
     if (intent.slots.subject) {
       const subSlot = intent.slots.subject;
       if (subSlot.kind === 'handle') {
-        const entry = handleTable.getEntry(subSlot.value);
+        const entry = entryOf(subSlot.value);
         if (entry) {
           if (entry.kind === 'TX_HASH' && !isT3Action) {
             resolverFlags.add('INVALID_SLOT_VALUE');
