@@ -8,6 +8,7 @@ export * from './provider.ts';
 export * from './remote-filter.ts';
 export * from './planner.ts';
 export * from './reader.ts';
+export * from './fx.ts';
 export * from './resolver.ts';
 export * from './accessLayer.ts';
 
