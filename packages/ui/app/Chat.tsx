@@ -226,6 +226,7 @@ function Note({ tone, children }: { tone: keyof typeof TONE; children: ReactNode
 const DENIALS: Record<string, string> = {
   BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
+  POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
 };
 
 const FAILURES: Record<string, string> = {
