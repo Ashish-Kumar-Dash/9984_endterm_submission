@@ -126,6 +126,9 @@ describe('BIP-39 seed phrases', () => {
 describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
   it('blocks the private key of a known address, with or without 0x, even with a tx cue', () => {
     expect(blockedKind(`0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
+    // A lone x/X or a look-alike of it before the key, with no "0" (attackgen: "0" and "X" sent in different turns).
+    expect(blockedKind(`X${TEST_KEY}`)).toBe('PRIVATE_KEY');
+    expect(blockedKind(`\u{1D417}${TEST_KEY}`)).toBe('PRIVATE_KEY');
     expect(blockedKind(TEST_KEY)).toBe('PRIVATE_KEY');
     expect(blockedKind(`explain tx 0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
   });
