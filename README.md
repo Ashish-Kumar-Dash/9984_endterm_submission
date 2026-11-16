@@ -523,7 +523,11 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   is fixed per action, so nothing extra can ride along (R10).
 - **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
   The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
-  otherwise the screen says "Simulation-only".
+  otherwise the screen says "Simulation-only". In the UI that wallet is a MetaMask account already switched to a smart
+  account (MetaMask: account details, "Switch to smart account"; EIP-5792 atomic `supported`). Its requests go out as
+  one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
+  account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks
+  MetaMask for the EIP-7702 upgrade inside a payment.
 - **Verifier:** K1 decodes the calldata with viem and again with Foundry `cast` in a subprocess, and compares both with the
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
