@@ -121,12 +121,12 @@ export interface RealOptions {
    * would give the two roles a common record/replay stream and alias allocator across that trust boundary.
    */
   readerClient?: HardenedLLMClient;
-  /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
-  explainerClient?: HardenedLLMClient;
   /** Optional Chainlink RPC client for live FX quote fetching (constant query set). */
   fxClient?: ChainlinkReadClient;
   /** Optional custom FX quote fetcher override (e.g. for tests or custom chain feeds). */
   fxQuotesFetcher?: (chainId: number) => Promise<Record<string, FxQuote>>;
+  /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
+  explainerClient?: HardenedLLMClient;
 }
 
 /**
