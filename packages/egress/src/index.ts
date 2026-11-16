@@ -15,6 +15,11 @@ import type { EgressRecord } from './types.ts';
 export * from './internal-port.ts';
 export * from './types.ts';
 export * from './circuitBreaker.ts';
+export * from './socksTransport.ts';
+export * from './roleSplitManager.ts';
+export * from './jitter.ts';
+export * from './centralEgress.ts';
+export * from './canaryDetector.ts';
 export {
   RpcBackendManager,
   redactUrl,
