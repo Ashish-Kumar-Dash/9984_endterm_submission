@@ -11,6 +11,7 @@
 | [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md) | First session: what was built, run, found and fixed | |
 | [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md) | Second session: seed sweep 30–100, API probe, code reading; bugs 11–14 | |
 | [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) | Third session: seed sweep 101–300, two open requests end to end; bugs 16–19 | |
+| [`SESSION-2026-11-16-17.md`](SESSION-2026-11-16-17.md) | Research ideas built (#85, #94–#98), Z3 and Halmos proofs (#88–#91), P5 domain check (#92), live Sepolia test of the on-chain assertions | 10 bugs, fixed in #85, #86, #88, #89, #92, #94, #97, #98 |
 | [`NEXT-SESSION.md`](NEXT-SESSION.md) | **Start here next time:** preflight, how to run, triage, fix, and what is untested | |
 
 Unit tests stay next to their code in `packages/*/test` (`corepack pnpm test`).
