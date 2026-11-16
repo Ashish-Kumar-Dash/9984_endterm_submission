@@ -43,6 +43,23 @@ export interface Settings {
  */
 const EMPTY_CODE_HASH: Hex = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
 
+/**
+ * A transfer proposed by an external agent through the MCP gateway (§5.15). The gateway validates the fields first (strict
+ * address, exact amount, supported chain and token), so what arrives here is structured data, never text for a model.
+ */
+export interface AgentProposal {
+  /** Chosen by the caller of `submitProposal`, never by the agent. */
+  request_id: string;
+  to: string;
+  /** Base units of the asset. */
+  amount: bigint;
+  /** ETH has no `contractAddress`. */
+  asset: { symbol: string; contractAddress?: string | undefined };
+  chain_id: number;
+  /** Facts the gateway already found, as resolver flags (for example LOOKALIKE_ADDRESS, FIRST_TIME_RECIPIENT). */
+  resolver_flags?: readonly string[] | undefined;
+}
+
 export interface Submission {
   request_id: string;
   flow: RequestFlow;
@@ -105,6 +122,7 @@ function counterpartySource(slot: Pick<NonNullable<Resolved['slots']['recipient'
   if (sb) {
     return { source: { kind: 'DOCUMENT', doc_id: sb.doc_id ?? sb.source ?? 'document', sha256: sb.sha256, block_id: sb.block_id ?? 'unknown' }, untrusted: true };
   }
+  if (slot.provenance === 'AGENT_PROPOSED') return { source: { kind: 'AGENT_PROPOSED' }, untrusted: true };
   if (slot.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
     return { source: { kind: 'ADDRESS_BOOK_FROM_EXTERNAL', contact_label: contactLabel ?? 'saved contact', origin_note: 'saved from pasted text or a document' }, untrusted: true };
   }
@@ -116,7 +134,10 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
+  // A request an external agent proposed through the MCP gateway: every field came from the agent, so all are marked.
+  const agentProposed = resolved.slots.recipient?.provenance === 'AGENT_PROPOSED';
   const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
+    if (agentProposed) return { source: { kind: 'AGENT_PROPOSED' }, untrusted: true };
     // The amount slot carries the same provenance as an address; without it, an amount read from an invoice showed as
     // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
     const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
@@ -141,6 +162,8 @@ export class Orchestrator {
   private readonly documents: DocumentStage | undefined;
   /** The render model last shown per request, for the `approved` event. Set by every verification, so a resumed request logs what was shown then. */
   private readonly shown = new Map<string, RenderModel>();
+  /** Values that appear only in hidden document text, per request (R16). Kept so a resumed request is checked the same way. */
+  private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
     | undefined;
@@ -204,14 +227,7 @@ export class Orchestrator {
   async submit(input: SanitizeInput): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = input;
-    const sink: AuditSink = (e) => {
-      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: this.shown.get(request_id) as unknown as Record<string, unknown> } });
-      else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
-        const audit = flowEventToAudit(e);
-        this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
-      } else this.log.sink(e);
-    };
-    const flow = new RequestFlow(request_id, sink);
+    const flow = this.makeFlow(request_id);
 
     const sanitized = c.sanitizer(input);
     let intake = sanitized.intake;
@@ -254,9 +270,67 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates);
+  }
+
+  /**
+   * A transfer an external agent proposed through the MCP gateway, with its fields already validated there. It skips [1a]-[4]:
+   * no text reaches a model, so nothing the agent wrote can steer the planner. Every field is labelled AGENT_PROPOSED, so [6]
+   * always asks for an explicit confirmation and never signs automatically (R3, R9). From [5] on it is the same path as
+   * `submit`, and it ends at AWAITING_CONFIRM. Only the user's own `confirm` can move it on.
+   */
+  async submitProposal(p: AgentProposal): Promise<Submission> {
+    const { request_id } = p;
+    const flow = this.makeFlow(request_id);
+    const native = p.asset.symbol.toUpperCase() === 'ETH' && !p.asset.contractAddress;
+    // No user text: the intake is empty, so there is nothing to sanitise and nothing to log.
+    const intake: SanitizedIntake = { version: 'I1.v2', request_id, turn: 0, text: '', handles: [], pending_questions: [], flags: [] };
+    this.log.append({ request_id, event: 'request.received', data: { source: 'MCP_AGENT' } });
+    flow.sanitised();
+    const out: Submission = { request_id, flow, state: flow.state, intake };
+
+    const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
+    const resolved: Resolved = {
+      request_id,
+      mode: 'EXECUTE',
+      action: native ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20',
+      slots: {
+        recipient: { value: p.to, ...slot },
+        amount: { value: p.amount, ...slot },
+        asset: p.asset,
+        chain: { chainId: p.chain_id },
+      },
+      fired_reader_rules: [],
+      resolver_flags: p.resolver_flags ?? [],
+      status: 'RESOLVED',
+    };
+    this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
+    flow.interpreted('EXECUTE');
+    out.resolved = resolved;
+    return this.prepareAndVerify(out, flow, resolved, [], []);
+  }
+
+  /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
+  private makeFlow(request_id: string): RequestFlow {
+    const sink: AuditSink = (e) => {
+      if (e.type === 'approved') this.log.append({ request_id, event: 'approved', data: { digest: e.digest, render_model: this.shown.get(request_id) as unknown as Record<string, unknown> } });
+      else if (e.type === 'state' && e.to === 'BLOCKED_SECRET') {
+        const audit = flowEventToAudit(e);
+        this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
+      } else this.log.sink(e);
+    };
+    return new RequestFlow(request_id, sink);
+  }
+
+
+  /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[]): Promise<Submission> {
+    const { components: c } = this.registry;
+    const { request_id } = out;
     out.resolved = resolved;
     flow.resolved();
     const hidden = hiddenOnlyValues(candidates as Array<{ kind?: string; normalized: string; base_units?: string; visible: boolean }>);
+    this.hiddenOnly.set(request_id, hidden);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
     let verdict: PolicyVerdict;
@@ -349,6 +423,7 @@ export class Orchestrator {
   /** [9] then the second policy check; on a pass, the render model and the digest the user will approve. */
   private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null): Promise<Submission> {
     const { flow, request_id } = out;
+    const hidden = this.hiddenOnly.get(request_id);
     const bundle = await this.registry.components.verifier(payload, spec, resolved, this.buildContext());
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');

@@ -114,6 +114,15 @@ export interface Poll {
   view: View | null;
 }
 
+export interface AgentProposalItem {
+  request_id: string;
+  to: string;
+  amount: string;
+  token: string;
+  chain_id: number;
+  created_at: number;
+}
+
 export interface Contact {
   contact_id: string;
   label: string;
@@ -186,6 +195,7 @@ export function api(token: string) {
       return post<{ request_id: string }>('submit', documents.length ? { segments: s, documents } : { segments: s });
     },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
+    proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),

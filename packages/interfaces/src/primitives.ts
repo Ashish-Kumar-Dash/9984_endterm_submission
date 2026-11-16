@@ -90,6 +90,7 @@ export const Provenance = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('ADDRESS_BOOK'), contact_id: z.string().min(1) }),
   z.strictObject({ kind: z.literal('ADDRESS_BOOK_FROM_EXTERNAL'), contact_id: z.string().min(1), origin_note: z.string().max(300) }),
   z.strictObject({ kind: z.literal('CHAIN_VERIFIED'), method: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('AGENT_PROPOSED'), agent_id: z.string().optional() }),
   UntrustedSource,
 ]);
 export type Provenance = z.infer<typeof Provenance>;
@@ -99,7 +100,7 @@ export const SelectedBy = UntrustedSource.nullable();
 export type SelectedBy = z.infer<typeof SelectedBy>;
 
 /** Join of labels for derived values: the most restrictive wins (§5.3). */
-const LABEL_RANK: Record<Label, number> = { USER: 0, ADDRESS_BOOK: 0, CHAIN_VERIFIED: 1, ADDRESS_BOOK_FROM_EXTERNAL: 2, UNTRUSTED_EXTERNAL: 3 };
+const LABEL_RANK: Record<Label, number> = { USER: 0, ADDRESS_BOOK: 0, CHAIN_VERIFIED: 1, ADDRESS_BOOK_FROM_EXTERNAL: 2, UNTRUSTED_EXTERNAL: 3, AGENT_PROPOSED: 3 };
 export function joinLabels(labels: readonly Label[]): Label {
   if (labels.length === 0) throw new Error('joinLabels of nothing');
   return labels.reduce((a, b) => (LABEL_RANK[b] > LABEL_RANK[a] ? b : a));

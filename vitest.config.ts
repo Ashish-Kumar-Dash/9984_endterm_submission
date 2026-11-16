@@ -1,11 +1,26 @@
 import { defineConfig } from 'vitest/config';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@acl/interfaces': path.resolve(__dirname, 'packages/interfaces/src/index.ts'),
+      '@acl/policy': path.resolve(__dirname, 'packages/policy/src/index.ts'),
+      '@acl/lookalike': path.resolve(__dirname, 'packages/lookalike/src/index.ts'),
+      '@acl/sanitizer': path.resolve(__dirname, 'packages/sanitizer/src/index.ts'),
+      '@acl/config': path.resolve(__dirname, 'packages/config/src/index.ts'),
+      '@acl/harness': path.resolve(__dirname, 'packages/harness/src/index.ts'),
+    },
+  },
   test: {
     include: ['packages/*/test/**/*.test.ts'],
     environment: 'node',
     // Generous per-test timeout (D-018): heavy property and corpus tests exceeded the 5 s default under CPU load on a
     // laptop-class machine; correctness never depends on time.
     testTimeout: 60_000,
+    execArgv: ['--max-old-space-size=4096'],
   },
 });

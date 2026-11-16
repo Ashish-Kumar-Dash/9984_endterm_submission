@@ -122,6 +122,7 @@ export function App() {
   const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
   const showTab = useCallback((t: PanelTab) => { setPanelTab(t); rememberPanelTab(t); }, []);
   const history = useHistory(useMemo(() => (client ? client.history : null), [client]));
+  const seenProposals = useRef(new Set<string>());
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -309,6 +310,7 @@ export function App() {
       setTurns([]);
       setSelected(null);
       setNotice(null);
+      seenProposals.current.clear();
     } catch (e) {
       setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request before switching accounts.' : 'Could not reach the local server.');
     }
@@ -340,6 +342,27 @@ export function App() {
   const isMetaMask = session?.wallet === 'metamask';
   const chainId = session?.chain_id;
   const from = session?.from ?? null;
+  useEffect(() => {
+    if (!client || !from) return;
+    let active = true;
+    const pollProposals = async () => {
+      try {
+        const { proposals } = await client.proposals();
+        if (!active) return;
+        for (const p of proposals) {
+          if (seenProposals.current.has(p.request_id)) continue;
+          seenProposals.current.add(p.request_id);
+          const label = `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
+          setTurns((ts) => [...ts, { id: p.request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: false, error: null }]);
+          setSelected((cur) => cur ?? p.request_id);
+          void follow(p.request_id, 0);
+        }
+      } catch { /* ignore transient poll errors */ }
+    };
+    void pollProposals();
+    const timer = setInterval(() => void pollProposals(), 1_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [client, from, follow]);
   useEffect(() => {
     const p = provider();
     if (!isMetaMask || !from || !p?.on) return;

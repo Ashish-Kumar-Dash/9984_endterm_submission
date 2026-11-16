@@ -27,7 +27,7 @@ const ALLOWED_CHAINS: ReadonlySet<number> = new Set([31337, 11155111]);
 
 const isSigning = (pi: PolicyInput) => pi.mode === 'PREPARE' || pi.mode === 'EXECUTE';
 const sensitive = (pi: PolicyInput) => SLOTS.flatMap((name) => (pi[name] ? [{ name, slot: pi[name] }] : []));
-const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.selected_by !== null;
+const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.label === 'AGENT_PROPOSED' || x.selected_by !== null;
 
 const r1: Rule = (pi) =>
   NON_PROPOSABLE.has(pi.action) || (pi.approval !== null && (pi.approval.kind !== 'APPROVE' || pi.approval.unlimited))
