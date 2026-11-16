@@ -93,12 +93,12 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
 type FieldSource = RenderModel['fields'][number]['source'];
 
 /**
- * Where a counterparty address came from, for the confirmation screen: a document (and which one), a saved contact
- * (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for anything the user did
- * not type themselves (a document, a paste, a contact saved from a paste), so the screen says so next to the address.
- * Pure projection of [5]'s slot; it decides nothing.
+ * Where a counterparty address or an amount came from, for the confirmation screen: a document (and which one), a
+ * saved contact (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for
+ * anything the user did not type themselves (a document, a paste, a contact saved from a paste), so the screen says so
+ * next to the value. Pure projection of [5]'s slot; it decides nothing.
  */
-function counterpartySource(slot: NonNullable<Resolved['slots']['recipient']>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
+function counterpartySource(slot: Pick<NonNullable<Resolved['slots']['recipient']>, 'selected_by' | 'provenance' | 'pasted'>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
   const sb = slot.selected_by as { source?: string; doc_id?: string; sha256: string; block_id?: string; span?: unknown } | null;
   if (sb) {
     return { source: { kind: 'DOCUMENT', doc_id: sb.doc_id ?? sb.source ?? 'document', sha256: sb.sha256, block_id: sb.block_id ?? 'unknown' }, untrusted: true };
@@ -115,7 +115,9 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
   const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
-    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : null;
+    // The amount slot carries the same provenance as an address; without it, an amount read from an invoice showed as
+    // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
+    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
     return slot ? counterpartySource(slot, contactLabel) : { source: { kind: 'USER' }, untrusted: false };
   };
   return {
