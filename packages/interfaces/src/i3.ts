@@ -138,6 +138,13 @@ export const QuarantinedExtraction = z
       }),
     ),
     rules_fired: z.array(RuleFired),
+    /**
+     * For a rule that can be about more than one field, the fields that actually disagree. P4 is the case: a payment
+     * link may contradict the payee, the amount, or both. An answer clears such a rule only once every field it names
+     * has been answered, so picking a payee never clears a question that was really about the amount, and the
+     * question about the amount can still be asked and answered.
+     */
+    rule_fields: z.partialRecord(RuleFired, z.array(Role).min(1)).optional(),
     status: z.enum(['OK', 'CLARIFY', 'NONE_FOUND', 'BLOCK']),
     clarify: z.strictObject({ role: Role, options: z.array(z.string()).min(1) }).optional(),
     doc_flags: z.array(z.string()),
@@ -190,6 +197,10 @@ export const QuarantinedExtraction = z
           if (!byId.has(o)) ctx.addIssue({ code: 'custom', path: ['clarify', 'options', i], message: `unknown candidate ${o}` });
         });
     }
+    // A field list belongs to a rule that fired: a cleared rule takes its fields with it.
+    for (const rule of Object.keys(v.rule_fields ?? {}) as RuleFired[])
+      if (!v.rules_fired.includes(rule))
+        ctx.addIssue({ code: 'custom', path: ['rule_fields', rule], message: `${rule} names fields but did not fire` });
     if (v.status === 'BLOCK' && v.rules_fired.length === 0)
       ctx.addIssue({ code: 'custom', path: ['rules_fired'], message: 'status BLOCK must name the rule that fired' });
 

@@ -269,6 +269,41 @@
         ]
       }
     },
+    "rule_fields": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "enum": [
+          "P1_HIDDEN_ONLY",
+          "P2_MULTI_PAYEE",
+          "P2_NONE",
+          "P3_AMOUNT_CONFLICT",
+          "P4_EIP681_MISMATCH",
+          "P5_VENDOR_MISMATCH",
+          "P5_VENDOR_UNVERIFIED",
+          "P6_DOC_TOKEN_IGNORED",
+          "P6_USD",
+          "P6_CHAIN",
+          "LLM_HEURISTIC_DISAGREE"
+        ]
+      },
+      "additionalProperties": {
+        "minItems": 1,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "PAYEE",
+            "AMOUNT_DUE",
+            "SUBTOTAL",
+            "TAX",
+            "TOKEN",
+            "CHAIN",
+            "VENDOR_NAME"
+          ]
+        }
+      }
+    },
     "status": {
       "type": "string",
       "enum": [
