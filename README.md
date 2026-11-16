@@ -40,7 +40,8 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 | **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
 | **corepack** (ships with Node) | Runs the pinned pnpm 10.18.0, no global install | `corepack --version` |
 | **Foundry** (`anvil`, `cast`) | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast` every ERC-20 request fails K1, closed | `cast --version`, or set `ACL_CAST_PATH` |
-| **A local model** | The planner [3] and reader [4]. Either llama.cpp's `llama-server` with a GGUF, or Ollama. Best tested: qwen3-4b-instruct-2507, Q4_K_M | `curl http://127.0.0.1:8080/health` or `ollama list` |
+| **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
+| **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (about 2.5 GB, runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
 | **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
 | **Windows: System32 on PATH** | The vault key is protected with DPAPI through `powershell.exe` | `Get-Command powershell.exe` |
 
@@ -59,8 +60,29 @@ corepack, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
 cp .env.example .env
 ```
 
-Then edit `.env` (it is gitignored). For **llama.cpp**: set `ACL_LLM_API_KEY` to a long random string and
-`ACL_LLAMA_MODEL` to the GGUF path. For **Ollama** instead:
+Then edit `.env` (it is gitignored). The provider is already llama.cpp (`ACL_LLM_PROVIDER=llamacpp`,
+`ACL_LLM_URL=http://127.0.0.1:8080`); two values are yours to fill in:
+
+| Variable | Set it to | Why |
+|---|---|---|
+| `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) | `pnpm llama` loads it |
+| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"` | `llama-server` is started with it and the model client refuses a llama-server without one (§5.15), so no other local program can use the model |
+
+Optional, all read by `pnpm llama`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACL_LLAMA_SERVER` | `llama-server` on PATH, else winget's install folder | Path to the binary when it is elsewhere |
+| `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads; hyper-threads do not help |
+| `ACL_LLAMA_CTX` | `8192` | Context size |
+| `ACL_LLAMA_GPU` | `off` | `on` lets a CUDA/Vulkan build offload layers to a GPU |
+| `ACL_LLM_THINKING` | `off` | Qwen3's hidden reasoning; off keeps CPU latency down |
+| `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
+
+A variable set in the shell wins over `.env`. The `cast` path and the rest are in `.env.example`.
+
+<details>
+<summary>Using Ollama instead (supported, not the default)</summary>
 
 ```
 ACL_LLM_PROVIDER=ollama
@@ -68,8 +90,11 @@ ACL_LLM_URL=http://127.0.0.1:11434
 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
 ```
 
-A variable set in the shell wins over `.env`. Other settings (timeouts, threads, GPU, `cast` path) are documented in
-`.env.example` and [`docs/model-providers.md`](docs/model-providers.md).
+Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `corepack pnpm llama` below. Ollama needs no API key, so any
+local program can call it. The on-chain campaign ([`test/onchain-campaign/`](test/onchain-campaign/README.md)) still
+expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/model-providers.md).
+
+</details>
 
 ### 4. Run on Sepolia (the default)
 
@@ -79,7 +104,10 @@ Three terminals, from the repo root.
 corepack pnpm llama
 ```
 
-That starts `llama-server` on 127.0.0.1:8080 (skip it when you use Ollama).
+That starts `llama-server` on 127.0.0.1:8080 with your model, CPU only, bound to localhost, with the API key from `.env`.
+It refuses to start if the model file is missing, the key is still `change-me`, or `ACL_LLM_URL` is not on 127.0.0.1.
+Wait for `server is listening`; loading a 4B model takes a few seconds. Check it with
+`curl -H "Authorization: Bearer <your key>" http://127.0.0.1:8080/health`.
 
 ```bash
 corepack pnpm app:server
@@ -142,7 +170,10 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
 | `Port 8545 already in use` | Anvil is running while you start Sepolia | Stop Anvil |
-| Every request asks "LLM planner encountered an error" | The model server is not running | `corepack pnpm llama` or start Ollama; the dev trace page shows the failed call |
+| Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `corepack pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
+| `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
+| `'llama-server' is not recognized` / `spawn llama-server ENOENT` | llama.cpp is not installed or not on PATH | `winget install llama.cpp` and open a new terminal, or set `ACL_LLAMA_SERVER` to the `.exe` |
+| Each request takes over a minute | Too many or too few threads, or thinking is on | Leave `ACL_LLAMA_THREADS` unset, keep `ACL_LLM_THINKING=off`; a Q4_K_M 4B model is the tested size |
 | Every ERC-20 request is denied after build | `cast` not found (K1 fails closed) | Install Foundry or set `ACL_CAST_PATH` |
 | "Some details are missing or conflicting" for an invoice in ETH | The planner cannot read documents and guessed a token transfer | Say the currency: "pay this invoice in ETH" ([Known limits](#known-limits-and-open-bugs)) |
 | HTTP 423 on every request | The settings file is invalid | Fix it, or press Reset in the Settings panel |
@@ -252,7 +283,7 @@ label or point:
 | [1b] document normaliser | `docnorm` | Yes (PDF, HTML, text, in a sandboxed child process) |
 | [1c] candidates, rules P1–P6 | `candidates` | Yes |
 | [2] handle table | `wallet-access-layer` | Yes |
-| [3] planner | `wallet-access-layer` | Yes (llama.cpp or Ollama, local only) |
+| [3] planner | `wallet-access-layer` | Yes (llama.cpp by default; Ollama optional; local only) |
 | [4] reader | `wallet-access-layer` + `candidates` | Yes (rules decide; the model is asked only when they are unsure) |
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
