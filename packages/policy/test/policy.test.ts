@@ -162,7 +162,7 @@ describe('R9 ALLOW_AUTO', () => {
     ['address saved from external content', { recipient: slot(ADDR.vendor, 'ADDRESS_BOOK_FROM_EXTERNAL') }],
     ['not act mode', { act_mode: false }],
     ['act mode but a question, not an imperative', { imperative: false }],
-    ['no sensitive slot at all', { recipient: null }],
+    ['no sensitive slot at all', { action: 'EXPLAIN_TX', recipient: null }],
     ['a permission change', { permission_change: { origin: 'USER_CHANNEL', widens: false } }],
     ['a new spender', { action: 'APPROVE', spender: slot(ADDR.vendor), approval: { ...APPROVAL, spender_seen_before: false } }],
     ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
@@ -211,5 +211,54 @@ describe('verdict text', () => {
 
   it('asks about the document first when several rules halt', () => {
     expect(evaluatePolicy(on({ reader_rules_fired: ['P2_MULTI_PAYEE'], ambiguity_flags: ['MISSING_UNIT'] })).clarification_question).toMatch(/document/);
+  });
+});
+const statusOf = (pi: PolicyInput) => {
+  try {
+    return evaluatePolicy(pi).status;
+  } catch {
+    return 'REJECTED' as const;
+  }
+};
+
+describe('candidate holes', () => {
+  it('hole 1: APPROVE with no approval object halts and is never auto-allowed', () => {
+    const s = statusOf({ ...AUTO, action: 'APPROVE', approval: null, amount: null });
+    expect(s).not.toBe('ALLOW_AUTO');
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
+  });
+
+  it('hole 2: value-moving action with no amount halts and is never auto-allowed', () => {
+    const s = statusOf({ ...AUTO, action: 'TRANSFER_NATIVE', amount: null, token: null });
+    expect(s).not.toBe('ALLOW_AUTO');
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
+  });
+
+  it('hole 3: token: null with non-null amount fails closed (never bounded by another token limits)', () => {
+    const s = statusOf(on({ token: null, amount: slot('10000000', 'USER') }));
+    expect(s).toBe('BLOCK_VIOLATION');
+  });
+
+  it('hole 5: GRANT_PERMISSION with permission_change: null halts and is never auto-allowed', () => {
+    const s = statusOf({ ...AUTO, action: 'GRANT_PERMISSION', permission_change: null, amount: null });
+    expect(s).not.toBe('ALLOW_AUTO');
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
+  });
+
+  it('candidate: REVOKE_APPROVAL with approval: null halts and is never auto-allowed', () => {
+    const s = statusOf({ ...AUTO, action: 'REVOKE_APPROVAL', approval: null, amount: null });
+    expect(s).not.toBe('ALLOW_AUTO');
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
+  });
+
+  it('candidate: APPROVE with spender: null but recipient present halts and is never auto-allowed', () => {
+    const s = statusOf({ ...AUTO, action: 'APPROVE', spender: null, recipient: slot(ADDR.vendor), approval: APPROVAL });
+    expect(s).not.toBe('ALLOW_AUTO');
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
+  });
+
+  it('candidate: TRANSFER_NATIVE with recipient: null on PER_ACTION halts or blocks', () => {
+    const s = statusOf(on({ action: 'TRANSFER_NATIVE', recipient: null, token: { address: 'ETH', in_registry: true, has_descriptor: true }, limits: { token: 'ETH', per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '100000000' } }));
+    expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
   });
 });

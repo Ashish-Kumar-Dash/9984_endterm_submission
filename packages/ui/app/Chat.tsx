@@ -148,9 +148,37 @@ function Reply({ turn, session, onAct, onAnswerHash, busy }: {
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return <Note tone="bad">{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
-    case 'EXPLAINED':
-      // The pipeline stops here for an explain request, but nothing looks the transaction up or explains it yet.
-      return <Note tone="neutral">I understood that you want an explanation, but explaining transactions and signatures is not built yet. Nothing was looked up or signed.</Note>;
+    case 'EXPLAINED': {
+      const exp = v.explanation;
+      if (!exp) {
+        return <Note tone="neutral">Explain request completed. Nothing was signed.</Note>;
+      }
+      if (exp.status !== 'EXPLAINED') {
+        return <Note tone="warn">{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
+      }
+      const hasRisk = (exp.risk_flags?.length ?? 0) > 0;
+      return (
+        <div className="space-y-3">
+          {exp.summary_dropped ? (
+            <>
+              {exp.fallback_narrative ? (
+                <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.fallback_narrative}</Note>
+              ) : null}
+              <p className="text-[12.5px] text-ink-3">
+                Model prose was withheld by the G10 safety check{exp.rejection_reasons?.length ? ` (${exp.rejection_reasons.join('; ')})` : ''}; showing deterministic summary and verified facts.
+              </p>
+            </>
+          ) : exp.rendered_narrative ? (
+            <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.rendered_narrative}</Note>
+          ) : null}
+          {exp.facts_panel ? (
+            <pre className="whitespace-pre-wrap rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2">
+              {exp.facts_panel}
+            </pre>
+          ) : null}
+        </div>
+      );
+    }
     case 'AWAITING_CONFIRM':
       return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} /> : null;
     case 'SENT_TO_WALLET':
