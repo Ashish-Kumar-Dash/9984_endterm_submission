@@ -20,6 +20,7 @@ import {
   type Role,
   type RuleFired,
 } from '@acl/interfaces';
+import { TracedSet } from '@acl/interfaces/dev-trace';
 import { domainDocFlag, findDomainLookalikes } from '@acl/lookalike';
 import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
@@ -73,7 +74,7 @@ export function decide(
   opts: CandidateOptions,
   llm?: LlmLabels,
 ): QuarantinedExtraction {
-  const rules = new Set<RuleFired>();
+  const rules = new TracedSet<RuleFired>('reader_rule');
   const docFlags = new Set<string>(doc.doc_flags);
   // R17: links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link).
   // The flag carries the bundled site only; the document's host never leaves the extraction except in the viewer.

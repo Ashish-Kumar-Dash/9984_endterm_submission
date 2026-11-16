@@ -7,7 +7,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   resolve: {
     alias: {
-      '@acl/interfaces': path.resolve(__dirname, 'packages/interfaces/src/index.ts'),
+      // Before '@acl/interfaces', which would otherwise turn this subpath into ".../index.ts/dev-trace".
+      '@acl/interfaces/dev-trace': path.resolve(__dirname, 'packages/interfaces/src/dev-trace.ts'),
+      '@acl/interfaces':path.resolve(__dirname, 'packages/interfaces/src/index.ts'),
       '@acl/policy': path.resolve(__dirname, 'packages/policy/src/index.ts'),
       '@acl/lookalike': path.resolve(__dirname, 'packages/lookalike/src/index.ts'),
       '@acl/sanitizer': path.resolve(__dirname, 'packages/sanitizer/src/index.ts'),
