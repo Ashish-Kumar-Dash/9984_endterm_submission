@@ -38,9 +38,23 @@ export const canonicalEvent = (e: AuditEvent): string => canonicalJson(e);
 
 export interface ChainRow {
   seq: number;
+  /** Copies of body fields, kept as columns for lookups (ledger, trace, retention); checked against the body. */
+  request_id: string;
+  event: string;
+  ts: string;
   body: string;
   prev_hash: string;
   row_hash: string;
+}
+
+/** True when the row's lookup columns hold the same values as its hashed body. */
+function columnsMatchBody(r: ChainRow): boolean {
+  try {
+    const e = JSON.parse(r.body) as Partial<AuditEvent>;
+    return e.request_id === r.request_id && e.event === r.event && e.ts === r.ts;
+  } catch {
+    return false;
+  }
 }
 export type ChainResult = { ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string };
 
@@ -52,6 +66,7 @@ export function verifyChain(rows: Iterable<ChainRow>, anchor: string = GENESIS_H
   for (const r of rows) {
     if (r.prev_hash !== prev) return { ok: false, bad_seq: r.seq, reason: 'prev_hash does not match the previous row' };
     if (r.row_hash !== chainHash(prev as Hex, r.body)) return { ok: false, bad_seq: r.seq, reason: 'row_hash does not match the row body' };
+    if (!columnsMatchBody(r)) return { ok: false, bad_seq: r.seq, reason: 'request_id, event or ts column differs from the row body' };
     prev = r.row_hash;
     lastSeq = r.seq;
     n++;
