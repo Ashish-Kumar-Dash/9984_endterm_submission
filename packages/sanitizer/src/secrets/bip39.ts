@@ -53,6 +53,8 @@ interface WordList {
   latin: boolean;
   /** lookup key -> canonical wordlist word */
   index: Map<string, string>;
+  /** Keys of the start or end of a list word, not a word itself (see isWordFragment). */
+  fragments: Set<string>;
 }
 
 const LEET_BACK: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
@@ -72,7 +74,27 @@ function makeList(name: string, words: string[], latin: boolean): WordList {
     const k = keyFor(w, latin);
     if (!index.has(k)) index.set(k, w);
   }
-  return { name, words, latin, index };
+  const fragments = new Set<string>();
+  // Latin fragments shorter than 3 letters are chatter ("ok", "no", "so" each start many list words).
+  const min = latin ? 3 : 1;
+  for (const k of index.keys()) {
+    const chars = [...k];
+    for (let n = min; n < chars.length; n++) {
+      fragments.add(chars.slice(0, n).join(''));
+      fragments.add(chars.slice(-n).join(''));
+    }
+  }
+  for (const k of index.keys()) fragments.delete(k);
+  return { name, words, latin, index, fragments };
+}
+
+/**
+ * A turn that is only the start or the end of a list word ("비" of "비디오") is a phrase cut mid-word, not chatter: it
+ * must not use up one of the carry's idle turns (attackgen: three chatter turns after such a half expired the carry,
+ * and the next turn's 7 words passed, 8 words in all).
+ */
+function isWordFragment(toks: readonly Tok[], list: WordList): boolean {
+  return toks.length === 1 && list.fragments.has(keyFor(toks[0]!.text, list.latin));
 }
 
 export const WORDLISTS: readonly WordList[] = [
@@ -292,7 +314,8 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
     // keeps the carry for up to carryIdleTurns turns instead of resetting it (attackgen: a seed sent in
     // seven pieces with chatter in between leaked 11 of 12 words).
     if (prev.length && !toks.some((t) => list.index.has(keyFor(t.text, list.latin)))) {
-      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0);
+      // Half of a list word in a turn of its own is not chatter (isWordFragment): it keeps the carry at its age.
+      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0) - (isWordFragment(toks, list) ? 1 : 0);
       if (age < BIP39_THRESHOLDS.carryIdleTurns) {
         nextCarry.set(list.name, [...prev]);
         nextCarry.set(`${AGE_PREFIX}${list.name}`, [String(age + 1)]);
