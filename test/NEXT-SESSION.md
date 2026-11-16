@@ -12,7 +12,7 @@ Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest,
 
 All of them merge together with no conflicts.
 
-**Not yet a PR:** bugs 15 and 20 are fixed on the local branch `h2/fix-unused-lookalike` (on top of #55, not pushed). Before raising them, run the full `corepack pnpm test`, then cherry-pick each `fix(wallet-access-layer)` commit onto its own branch from `main` (one bug, one PR).
+**Bugs 15 and 20:** #74 and #75, ready for review, base `main`; they merge together cleanly.
 
 ## Start here next time: continue the campaign
 1. Start the model server if it is down (§1). With a portable Ollama, set `OLLAMA_MODELS` to the models folder and run `ollama serve`.
