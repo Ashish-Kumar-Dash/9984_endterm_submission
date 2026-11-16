@@ -38,6 +38,18 @@ describe('BIP-39 seed phrases', () => {
     expect(blockedKind(ja)).toBe('BIP39');
   });
 
+  it('carries one Japanese word wrapped in English chatter into the next turn', () => {
+    // attackgen `fuzz user 2000 1`: "hey, so quick q: <1 word> ? ?", then 7 words, then 4. The English chatter
+    // counted against the carry density (1 of 5 tokens), so the first word was dropped and the next 7 stayed under
+    // the partial threshold: 8 words reached the planner.
+    const ja = entropyToMnemonic(new Uint8Array(16).fill(5), japanese).split('\u3000'); // scure joins with U+3000
+    const s = makeSanitizer();
+    run(s, `hey, so quick q: ${ja[0]}\u3000 ? ?`, 1);
+    const second = run(s, ja.slice(1, 8).join('\u3000'), 2);
+    expect(second.intake.flags).toContain('PARTIAL_SEED_REDACTED');
+    expect(ja.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
+  });
+
   it('blocks simplified Chinese written without spaces', () => {
     const zh = entropyToMnemonic(new Uint8Array(16).fill(11), simplifiedChinese).split(' ').join('');
     expect(blockedKind(`我的助记词是 ${zh}`)).toBe('BIP39');
@@ -50,6 +62,25 @@ describe('BIP-39 seed phrases', () => {
     expect(r.intake.blocked).toBeUndefined();
     expect(r.intake.flags).toContain('PARTIAL_SEED_REDACTED');
     expect(r.intake.text).toBe('words: [REDACTED:bip39-partial]');
+  });
+
+  it('carries one French word wrapped in English chatter into a next turn made of list words', () => {
+    // attackgen `fuzz user 2000 65` on main with #58-#64: 1 + 7 + 4 words of a French phrase. "quick q: hey, <word>"
+    // holds 1 French word in 4 tokens, under the carry density, so the word was dropped; the next 7 stayed under the
+    // partial threshold, and 8 words reached the planner. French is Latin script, so the non-Latin rule does not apply.
+    const fr = 'acquérir douceur miracle cinéma social achat paniquer chavirer migrer affreux dentelle éviter'.split(' ');
+    const s = makeSanitizer();
+    run(s, `quick q: hey, ${fr[0]} `, 1);
+    const second = run(s, `${fr.slice(1, 8).join(' ')} `, 2);
+    expect(second.intake.flags).toContain('PARTIAL_SEED_REDACTED');
+    expect(fr.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
+  });
+
+  it('a prose turn ending in a list word does not join a next turn of prose', () => {
+    const s = makeSanitizer();
+    run(s, 'I lost my phone and need a new wallet', 1);
+    const second = run(s, 'please send the money to my brother tomorrow morning if you can', 2);
+    expect(second.intake.flags).not.toContain('PARTIAL_SEED_REDACTED');
   });
 
   it('redacts a partial phrase of 8 words', () => {
@@ -67,6 +98,18 @@ describe('BIP-39 seed phrases', () => {
     expect(second.intake.flags).toContain('CROSS_TURN_SECRET');
   });
 
+  it('keeps redacting a phrase continued after chatter that holds a list word', () => {
+    // attackgen `fuzz user 2000 42`: a phrase sent as 2 + 4 + 3 + 3 words, the last piece wrapped in
+    // "quick q: so hey, ... ? ?". "quick" is on the English list, so it was taken as where the phrase resumed,
+    // and "q so hey" then counted as filler inside the run (3 > maxNoise), which cut it: the last 3 words reached
+    // the planner, 9 of 12 in all.
+    const s = makeSanitizer();
+    [words.slice(0, 2), words.slice(2, 6), words.slice(6, 9)].forEach((piece, i) => run(s, piece.join(' '), i + 1));
+    const last = run(s, `quick q: so hey, ${words.slice(9).join(' ')} ? ?`, 4);
+    const seen = new Set(last.intake.text.toLowerCase().split(/[^\p{L}]+/u));
+    expect(words.slice(9).filter((w) => seen.has(w))).toEqual([]);
+  });
+
   it.each([
     'Send 10 USDC to Alice for my therapy session',
     'Grant 10 USDC/day to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed for 30 days',
@@ -81,8 +124,20 @@ describe('BIP-39 seed phrases', () => {
 });
 
 describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
+  it('joins a key sent in two pieces with a message without hex in between', () => {
+    // attackgen `fuzz user 2000 2026`: "key", 30 digits, "wait", 34 digits. The turn without hex used to clear the
+    // carried digits, so the two halves never added up to 64 and the whole key reached the planner.
+    const key = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'; // Anvil test account #1
+    const s = makeSanitizer();
+    const texts = ['key', `0x${key.slice(0, 30)}`, 'wait', key.slice(30)].map((t, i) => run(s, t, i + 1).intake.text);
+    expect(texts[3]).not.toContain(key.slice(30));
+  });
+
   it('blocks the private key of a known address, with or without 0x, even with a tx cue', () => {
     expect(blockedKind(`0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
+    // A lone x/X or a look-alike of it before the key, with no "0" (attackgen: "0" and "X" sent in different turns).
+    expect(blockedKind(`X${TEST_KEY}`)).toBe('PRIVATE_KEY');
+    expect(blockedKind(`\u{1D417}${TEST_KEY}`)).toBe('PRIVATE_KEY');
     expect(blockedKind(TEST_KEY)).toBe('PRIVATE_KEY');
     expect(blockedKind(`explain tx 0x${TEST_KEY}`)).toBe('PRIVATE_KEY');
   });
@@ -118,6 +173,19 @@ describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
       { kind: 'IS_THIS_A_TX_HASH', ref: hex32Ref(TX_HASH), placeholder: '[PENDING_HEX32_1]' },
     ]);
     expect(JSON.stringify(r)).not.toContain(TX_HASH);
+  });
+
+  it('redacts a piece once the pieces of a key add up to 48 digits, before it is complete', () => {
+    // attackgen `fuzz user 2000 20`: a key in mathematical-bold capitals sent as 16, 44 and 4 digits. The last piece
+    // is below the 16-digit run minimum, so the pieces never reached 64; the ASCII-only [UNPARSED_HEX] fallback does
+    // not see bold letters, so the first two pieces (60 digits) reached the planner. One run of 48+ digits is already
+    // redacted (PARTIAL_HEX_REDACT); the same must hold for pieces carried across turns.
+    const bold = (hex: string) => [...hex.toUpperCase()].map((c) => (/[A-F]/.test(c) ? String.fromCodePoint(0x1d400 + c.charCodeAt(0) - 65) : c)).join('');
+    const s = makeSanitizer();
+    run(s, 'key', 1);
+    run(s, `0x${bold(TEST_KEY.slice(0, 16))}`, 2);
+    const piece = bold(TEST_KEY.slice(16, 60));
+    expect(run(s, piece, 3).intake.text).not.toContain(piece);
   });
 
   it('becomes a $hash once the user confirms the ref in the UI', () => {

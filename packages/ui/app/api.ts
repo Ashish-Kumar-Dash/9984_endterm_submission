@@ -37,6 +37,18 @@ export interface SignRequest {
   approval_digest: string;
 }
 
+export interface ExplanationView {
+  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED';
+  facts_panel?: string;
+  rendered_narrative?: string;
+  fallback_narrative?: string;
+  llm_prose_accepted?: boolean;
+  summary_dropped?: boolean;
+  rejection_reasons?: string[];
+  risk_flags?: string[];
+  note?: string;
+}
+
 export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
@@ -46,6 +58,7 @@ export interface View {
     render_model: { fields: RenderField[]; warnings: string[]; assertions_plain: string[]; public_disclosure: string[]; confirmation: 'NORMAL' | 'TAINT_EXPLICIT' };
     digest: string;
   } | null;
+  explanation: ExplanationView | null;
   /** Set while the server waits for MetaMask: exactly the payload to send. */
   sign_request: SignRequest | null;
   tx_hash: string | null;

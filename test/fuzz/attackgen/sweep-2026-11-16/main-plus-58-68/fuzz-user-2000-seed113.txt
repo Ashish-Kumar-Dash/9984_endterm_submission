@@ -1,0 +1,2 @@
+fuzz user: seed 113, 1978 executions in 6406 ms, pool 167, residual 280, findings 0
+most rewarding mutators: shard-turn (697 pulls, 0.14), collapse-lines (375 pulls, 0.09), space-variants (235 pulls, 0.03), bidi-wrap (232 pulls, 0.03), wrap-chatter (230 pulls, 0.03), chatter-between-turns (230 pulls, 0.03)

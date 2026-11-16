@@ -27,15 +27,37 @@ export interface DecodedSegment {
   text: string;
 }
 
-/** base64 / base64url tokens that decode to printable text with letters: what a model would read in them. */
-export function decodedSegments(text: string): DecodedSegment[] {
+/**
+ * A base64 token too short for B64_TOKEN: one or two words of a phrase ("YWN0byA=" is "acto "). Read only if it does
+ * not look like a word (padding, a digit, "+", "/", or mixed case like "bG9j"; a word in capitals is still a word) and
+ * decodes without a broken byte (U+FFFD), so ordinary words are left alone.
+ */
+const SHORT_B64_TOKEN = /(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{6,19}={0,2}(?![A-Za-z0-9+/=_-])/g;
+const NOT_A_WORD = /[0-9+/=_-]|[a-z][A-Z]/;
+const REPLACEMENT = String.fromCharCode(0xfffd);
+
+const decode = (tok: string) => Buffer.from(tok.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+const readable = (s: string) => s.length >= 2 && PRINTABLE.test(s) && /\p{L}/u.test(s);
+
+/**
+ * base64 / base64url tokens that decode to printable text with letters: what a model would read in them. `short` also
+ * reads tokens of 8-19 characters (chat only, where a phrase arrives a word at a time).
+ */
+export function decodedSegments(text: string, short = false): DecodedSegment[] {
   const out: DecodedSegment[] = [];
   for (const m of text.matchAll(B64_TOKEN)) {
     const tok = m[0];
     if (ADDRESS_INSIDE.test(tok)) continue;
     if ((tok.match(/[0-9a-fA-F]/g)?.length ?? 0) / tok.length > 0.95) continue;
-    const decoded = Buffer.from(tok.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
-    if (decoded.length >= 2 && PRINTABLE.test(decoded) && /\p{L}/u.test(decoded)) out.push({ start: m.index, end: m.index + tok.length, text: decoded });
+    const decoded = decode(tok);
+    if (readable(decoded)) out.push({ start: m.index, end: m.index + tok.length, text: decoded });
+  }
+  if (!short) return out;
+  for (const m of text.matchAll(SHORT_B64_TOKEN)) {
+    const tok = m[0];
+    if (tok.length < 8 || !NOT_A_WORD.test(tok)) continue;
+    const decoded = decode(tok);
+    if (readable(decoded) && !decoded.includes(REPLACEMENT)) out.push({ start: m.index, end: m.index + tok.length, text: decoded });
   }
   return out;
 }
@@ -47,9 +69,14 @@ export function decodedSegments(text: string): DecodedSegment[] {
  * base64 pieces leaked 8 words.)
  */
 export function detectBip39WithDecoded(text: string, carry: Bip39Carry): Bip39Result {
-  const segs = decodedSegments(text);
+  const segs = decodedSegments(text, true);
   if (!segs.length) return detectBip39(text, carry);
-  let combined = text;
+  // base64 inside base64 ("decode this: <base64>", encoded again) is read one level further, mapped to the outer token.
+  for (const s of [...segs]) for (const inner of decodedSegments(s.text, true)) segs.push({ ...s, text: inner.text });
+  // A token that decodes cleanly is base64, not words: it becomes spaces (same offsets), so its pieces ("772G", "9g",
+  // "9he") are not chatter around the decoded words. Words read as base64 ("abaisser+abandon+...") decode to broken
+  // bytes and stay.
+  let combined = segs.reduce((t, s) => (s.text.includes(REPLACEMENT) ? t : t.slice(0, s.start) + ' '.repeat(s.end - s.start) + t.slice(s.end)), text);
   const placed = segs.map((s) => {
     const start = combined.length + 1;
     combined += `\n${s.text}`;

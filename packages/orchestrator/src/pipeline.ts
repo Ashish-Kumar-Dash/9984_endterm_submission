@@ -5,16 +5,16 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, precedence, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
-import { toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
+import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { BuildContext, ComponentName, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
+import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -53,6 +53,8 @@ export interface Submission {
   verdict?: PolicyVerdict;
   /** Set once the request is waiting for the user: exactly what the confirmation screen shows and what will be signed. */
   pending?: { payload: UnsignedPayload; assertion_spec: AssertionSpec | null; render_model: RenderModel; digest: Hex };
+  /** Set for EXPLAIN requests when the [4b] explainer ran. */
+  explanation?: ExplanationOutput;
   tx_hash?: Hex;
   post_verified?: boolean;
 }
@@ -93,12 +95,12 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
 type FieldSource = RenderModel['fields'][number]['source'];
 
 /**
- * Where a counterparty address came from, for the confirmation screen: a document (and which one), a saved contact
- * (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for anything the user did
- * not type themselves (a document, a paste, a contact saved from a paste), so the screen says so next to the address.
- * Pure projection of [5]'s slot; it decides nothing.
+ * Where a counterparty address or an amount came from, for the confirmation screen: a document (and which one), a
+ * saved contact (and whether it was saved from pasted text), or the user's own message. `untrusted` is true for
+ * anything the user did not type themselves (a document, a paste, a contact saved from a paste), so the screen says so
+ * next to the value. Pure projection of [5]'s slot; it decides nothing.
  */
-function counterpartySource(slot: NonNullable<Resolved['slots']['recipient']>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
+function counterpartySource(slot: Pick<NonNullable<Resolved['slots']['recipient']>, 'selected_by' | 'provenance' | 'pasted'>, contactLabel: string | null): { source: FieldSource; untrusted: boolean } {
   const sb = slot.selected_by as { source?: string; doc_id?: string; sha256: string; block_id?: string; span?: unknown } | null;
   if (sb) {
     return { source: { kind: 'DOCUMENT', doc_id: sb.doc_id ?? sb.source ?? 'document', sha256: sb.sha256, block_id: sb.block_id ?? 'unknown' }, untrusted: true };
@@ -115,7 +117,9 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
   const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
-    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : null;
+    // The amount slot carries the same provenance as an address; without it, an amount read from an invoice showed as
+    // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
+    const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
     return slot ? counterpartySource(slot, contactLabel) : { source: { kind: 'USER' }, untrusted: false };
   };
   return {
@@ -162,14 +166,17 @@ export class Orchestrator {
     this.log.append({ request_id, event, data, ...(this.registry.isStub(name) ? { stub: true } : {}) });
   }
 
-  private policyContext(verifier_passed: boolean): PolicyContext {
+  private policyContext(verifier_passed: boolean, hidden_only_values?: ReadonlySet<string>): PolicyContext {
     const s = this.settings;
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     return {
+      // R9: act_mode is user-settings-only; submit() only handles direct user commands.
       path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
-      // R8/R12: a spender is allowlisted only when the settings name it (the network's bundled spender list).
+      // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
+      ...(hidden_only_values ? { hidden_only_values } : {}),
     };
   }
 
@@ -248,11 +255,61 @@ export class Orchestrator {
 
     out.resolved = resolved;
     flow.resolved();
+    const hidden = hiddenOnlyValues(candidates as Array<{ kind?: string; normalized: string; base_units?: string; visible: boolean }>);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
-    const verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true)));
+    let verdict: PolicyVerdict;
+    try {
+      verdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(true, hidden)));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message.slice(0, 200) : 'Policy evaluation failed.';
+      const blocked: PolicyVerdict = {
+        version: 'I4.v2',
+        request_id,
+        status: 'BLOCK_VIOLATION',
+        rule_ids: ['R1'],
+        outcomes: [{ rule_id: 'R1', status: 'BLOCK_VIOLATION', detail: 'Invalid policy input.' }],
+        reason: `R1 Action must be in enabled task set: ${detail}`.slice(0, 500),
+        warnings: [],
+      };
+      out.verdict = blocked;
+      flow.policyChecked(blocked);
+      return { ...out, state: flow.state };
+    }
     out.verdict = verdict;
     flow.policyChecked(verdict);
+    if ((flow.state as State) === 'EXPLAINED' && c.explain) {
+      const explanation = await c.explain({
+        request_id,
+        resolved,
+        chain_id: this.settings.chain_id,
+        docs,
+        lookupTransaction: async (hash: Hex) => {
+          if (!this.rpc) return null;
+          const tx = (await this.rpc.request({ method: 'eth_getTransactionByHash', params: [hash] }).catch(() => null)) as
+            | { chainId?: string; from?: string; to?: string | null; value?: string; input?: string }
+            | null;
+          if (!tx) return null;
+          return {
+            chainId: tx.chainId ? Number(BigInt(tx.chainId)) : this.settings.chain_id,
+            from: tx.from ? getAddress(tx.from) : null,
+            to: tx.to ? getAddress(tx.to) : null,
+            value: tx.value ? BigInt(tx.value) : 0n,
+            input: (tx.input ?? '0x') as Hex,
+          };
+        },
+      });
+      if (explanation) {
+        out.explanation = explanation;
+        if (explanation.summary_dropped) {
+          this.log.append({
+            request_id,
+            event: 'explain.summary_dropped',
+            data: { reasons: explanation.rejection_reasons ?? [] },
+          });
+        }
+      }
+    }
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
 
     const buildCtx = this.buildContext();
@@ -271,7 +328,13 @@ export class Orchestrator {
       flow.deny('VERIFIER_FAILED');
       return { ...out, state: flow.state };
     }
-    const finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified)));
+    let finalVerdict: PolicyVerdict;
+    try {
+      finalVerdict = evaluatePolicy(toPolicyInput(resolved, this.policyContext(bundle.verified, hidden)));
+    } catch {
+      flow.deny('POLICY_ERROR');
+      return { ...out, state: flow.state };
+    }
     out.verdict = finalVerdict;
     renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, intake);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
@@ -291,6 +354,16 @@ export class Orchestrator {
       }
     }
     const { payload, assertion_spec, render_model, digest } = s.pending;
+    // The screen may have been open for a while: another request can have used up today's limit since, or a setting
+    // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
+    if (s.resolved && s.verdict) {
+      const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true)));
+      if (precedence(now.status) > precedence(s.verdict.status)) {
+        this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
+        s.flow.deny('POLICY_CHANGED');
+        return { ...s, state: s.flow.state, verdict: now };
+      }
+    }
     s.flow.approve({ request_id: s.request_id, digest });
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
     let outcome: SignOutcome;
