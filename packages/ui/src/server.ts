@@ -48,6 +48,7 @@ import { SettingsApi } from './settings-api.ts';
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
+import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
@@ -296,7 +297,7 @@ const config: ComponentConfig = {
 };
 
 /** Builds a local ENS lookup table so names like "alice.eth" resolve in the app. */
-function buildEnsRegistry(book: readonly { label: string; address: string }[], chainId: number): Record<string, string> {
+function buildEnsRegistry(book: readonly { label: string; address: string }[], _chainId?: number): Record<string, string> {
   const reg: Record<string, string> = {
     'alice.eth': ADDR.alice,
     'bob.eth': ADDR.vendor,
@@ -687,26 +688,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     const registry = Object.values(network.registryTokens);
     const spenders = Object.values(network.allowlistedSpenders);
     try {
-      const allowances: Array<{ token: string; tokenAddress: string; spender: string; spenderAddress: string; allowance: string }> = [];
-      for (const t of registry) {
-        for (const s of spenders) {
-          try {
-            const val = await client.readContract({
-              address: t.address as Hex,
-              abi: erc20Abi,
-              functionName: 'allowance',
-              args: [owner, s.address as Hex],
-            });
-            allowances.push({
-              token: t.symbol,
-              tokenAddress: t.address,
-              spender: s.label,
-              spenderAddress: s.address,
-              allowance: val.toString(),
-            });
-          } catch {}
-        }
-      }
+      const allowances = await fetchAllowances(client, owner, registry, spenders);
       return { status: 200, body: { allowances } };
     } catch (e) {
       console.error('[ui-server] allowance read failed:', e);
