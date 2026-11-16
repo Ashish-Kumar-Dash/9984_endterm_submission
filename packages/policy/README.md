@@ -39,6 +39,36 @@ pnpm vitest run --mode fuzz packages/policy/test/c4   # the same kit with 100k i
 The comparison test checks that this engine is never looser than `referencePolicy`, and that status and rule ids match
 outside the five cases below.
 
+## Bounded authority proof (`test/smt.test.ts`)
+
+Fuzzing says "we found no bypass". This says "there is none", for the amount and approval rules.
+
+**Claim.** If a PREPARE or EXECUTE request gets a verdict that can lead to a signature (ALLOW_AUTO, REQUIRE_CONFIRM,
+REQUIRE_EXPLICIT_TAINT_CONFIRM), then it is inside the user's authority: a proposable action, an amount within
+`per_tx`, `daily_remaining` and `hard_cap` in the limits' own token, an amount whose token fits the action, and for an
+approval a bounded `APPROVE` within `approve_max` whose untrusted spender is allowlisted.
+
+**How.**
+
+1. *Proof.* `MODEL` restates R1, R4, R5 and R8. Z3 checks `MODEL ∧ ¬AUTHORITY` over 256-bit amounts and limits and every
+   mode, action, token and approval shape. `unsat` means no input breaks the claim. `sat` prints the input and replays
+   it through the real `evaluatePolicy`.
+2. *Conformance.* The proof is about `MODEL`, so the test also pins `policy.ts` to it. The rules read amounts only
+   through `>` against the four limits, so the sweep covers every combination of those comparisons, at a = limit and
+   a = limit + 1, near 0 and near 2^256, for every mode, action, token and approval shape (673,200 inputs). Each real
+   verdict must match `MODEL` and satisfy `AUTHORITY`.
+
+`MODEL` and `AUTHORITY` are written once over a small algebra and run both on Z3 terms and on plain values, so the proof
+and the sweep use the same definitions.
+
+**What a failure looks like.** A bug in `policy.ts`, such as dropping the hard-cap check, fails the sweep with the exact
+input that now gets signed. A rule removed from `MODEL` fails the proof with Z3's counterexample.
+
+**Not covered.** Only the amount and approval rules are modelled. The other rules only add escalations, so they are held
+at their quietest, the worst case for this claim (`combineOutcomes` never lowers a status, D-009). Whether `PolicyInput`
+describes the real request (sanitizer, resolver, builder) is outside this proof. The daily limit is only as fresh as
+the `daily_remaining` it is given.
+
 ## Questions for H1 (`TODO(decision)` in code)
 
 Here this engine is stricter than `referencePolicy`. D-008 makes the kit the definition, and the kit allows all five.

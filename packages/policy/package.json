@@ -14,6 +14,7 @@
   "devDependencies": {
     "@acl/harness": "workspace:*",
     "fast-check": "4.10.2",
+    "z3-solver": "5.3.3",
     "tsx": "^4.19.0"
   }
 }
