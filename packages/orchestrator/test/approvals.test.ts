@@ -1,0 +1,121 @@
+/**
+ * Approve and revoke through the real pipeline: sanitiser [1a], resolver [5], policy [6], builder [7], assertions [8] and
+ * verifier [9] are all real; only the planner [3] is scripted (`setC4Override`, so no model is needed) and K6 is a stub.
+ * K1's second decoder is the in-process ethers one, so the test does not need Foundry's `cast`.
+ *
+ * Regression: a revoke has no amount, and the build step used to require one, so every revoke ended
+ * DENIED: BUILDER_UNSUPPORTED although policy allowed it.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ANVIL_CONFIG } from '@acl/config';
+import { ADDR, type IntentIR } from '@acl/interfaces';
+import { Sanitizer } from '@acl/sanitizer';
+import { decodeWithEthers } from '@acl/verifier';
+import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
+import { encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
+import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings } from '../src/index.ts';
+
+const ROUTER = getAddress('0x3bfa4769fb09eefc5a80d6e87c3b9c650f7ae48e');
+const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
+const BOOK = [{ contact_id: 'router', label: 'Router', address: ROUTER, provenance: 'ADDRESS_BOOK' as const }];
+
+const dirs: string[] = [];
+const logs: AuditLog[] = [];
+afterEach(() => {
+  for (const l of logs.splice(0)) l.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** "approve <amount> USDC for <contact>" and "revoke the USDC approval for <contact>", using the handles it was given. */
+function scriptedPlanner(): HardenedLLMClient {
+  const client = new HardenedLLMClient({ apiKey: 'test' });
+  client.setC4Override((req: LLMCompletionRequest<unknown>) => {
+    if (req.channel !== 'AI1_PLANNER') return null;
+    const text = req.messages.at(-1)?.content ?? '';
+    const contact = /\$contact_\d+/.exec(text)?.[0];
+    const amount = /\$amt_\d+/.exec(text)?.[0];
+    const spender = { kind: 'handle', value: contact! } as const;
+    const asset = { kind: 'symbol', value: 'USDC' } as const;
+    if (/revoke/i.test(text)) {
+      // A planner may still copy a number it saw into the amount slot; a revoke must ignore it.
+      return { version: 'I2.v2', mode: 'EXECUTE', action: 'REVOKE_APPROVAL', ambiguity_flags: [], slots: { spender, asset, ...(amount ? { amount: { kind: 'handle', value: amount } } : {}) } } satisfies IntentIR;
+    }
+    return { version: 'I2.v2', mode: 'EXECUTE', action: 'APPROVE', ambiguity_flags: [], slots: { spender, amount: { kind: 'handle', value: amount! }, asset } } satisfies IntentIR;
+  });
+  return client;
+}
+
+function rig() {
+  const dir = mkdtempSync(join(tmpdir(), 'approvals-'));
+  dirs.push(dir);
+  const from = ADDR.user;
+  const unit = (n: string) => parseUnits(n, USDC.decimals).toString();
+  const settings: Settings = {
+    from,
+    chain_id: 31337,
+    limits: [...limitsFromNetwork(ANVIL_CONFIG), { token: USDC.address, per_tx: unit('100'), daily_remaining: unit('500'), hard_cap: unit('1000'), approve_max: unit('100') }],
+    path: 'PER_ACTION',
+    act_mode: false,
+    within_delegation_scope: null,
+    registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+  };
+  const real = createReal({
+    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
+    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
+    configuredChain: ANVIL_CONFIG.networkId,
+    knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    getTransaction: async () => null,
+    plannerClient: scriptedPlanner(),
+    secondDecoder: decodeWithEthers,
+  });
+  const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
+  logs.push(log);
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings });
+  let turn = 0;
+  return (text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] });
+}
+
+const approveData = (spender: Hex, amount: bigint) => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] });
+
+describe('approvals through the real pipeline', () => {
+  it('a revoke reaches the confirmation screen as approve(spender, 0) on the token', async () => {
+    const s = await rig()('revoke the USDC approval for Router');
+    expect(s.resolved?.action).toBe('REVOKE_APPROVAL');
+    expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    const call = s.pending!.payload.kind === 'TX' ? s.pending!.payload.calls[0]! : null;
+    expect(getAddress(call!.to)).toBe(getAddress(USDC.address));
+    expect(call!.value).toBe('0');
+    expect(call!.data).toBe(approveData(ROUTER, 0n));
+    // What the confirmation screen shows: the action by name, the spender, and an allowance of zero.
+    const field = (key: string) => s.pending!.render_model.fields.find((f) => f.key === key)?.canonical;
+    expect(field('action')).toBe('revoke_approval');
+    expect(getAddress(field('spender')!)).toBe(ROUTER);
+    expect(field('allowance')).toBe('0');
+  });
+
+  it('a revoke ignores an amount the planner copied into it', async () => {
+    const s = await rig()('revoke the 50 USDC approval for Router');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    const call = s.pending!.payload.kind === 'TX' ? s.pending!.payload.calls[0]! : null;
+    expect(call!.data).toBe(approveData(ROUTER, 0n));
+  });
+
+  it('a bounded approval reaches the confirmation screen with the exact allowance', async () => {
+    const s = await rig()('approve 50 USDC for Router');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    const call = s.pending!.payload.kind === 'TX' ? s.pending!.payload.calls[0]! : null;
+    expect(call!.data).toBe(approveData(ROUTER, parseUnits('50', USDC.decimals)));
+  });
+
+  it('an approval above approve_max is blocked (R5), not built', async () => {
+    const s = await rig()('approve 500 USDC for Router');
+    expect(s.state).toBe('DENIED');
+    expect(s.verdict?.rule_ids).toContain('R5');
+    expect(s.pending).toBeUndefined();
+  });
+});

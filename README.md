@@ -23,8 +23,8 @@ The design baseline is [`architecture_v2.1.md`](architecture_v2.1.md). Decisions
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,446 pass and 11 are skipped across 119 files; the typecheck is clean. The run excludes one timing-only test
-  ([Known limits](#known-limits-and-open-bugs)). 87 of those files are adversarial; they are organised by target in
+- **Tests:** 5,450 pass and 11 are skipped across 120 files; the typecheck is clean. The run excludes one timing-only test
+  ([Known limits](#known-limits-and-open-bugs)). 88 of those files are adversarial; they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md).
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model and 1 with a worst-case model ([ablation](#attack-resistance-what-each-layer-stops)).
@@ -178,9 +178,9 @@ works and what does not; "verified" notes say how it was checked for this README
 - [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
   approvals, R5 blocks an approval above the token's `approve_max` (the per-transaction limit) or a spender taken from
   untrusted content that is not allowlisted. Verified through the real resolver and policy.
-- [ ] **Revoke an existing token approval.** The builder can build `approve(spender, 0)` and policy allows it, but the
-  orchestrator's build step requires an amount and a revoke has none, so the request ends `DENIED: BUILDER_UNSUPPORTED`.
-  A small fix; found while writing this README.
+- [x] **Revoke an existing token approval.** Builds `approve(spender, 0)` on the token, verified by K1, and shows
+  "Revoke Approval" with an allowance of 0 on the confirmation screen. Fixed while writing this README: the build step
+  used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
 - [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
   limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
   templates, never model text; they do not yet say *which* value conflicted (the dev trace page does).
@@ -255,7 +255,7 @@ label or point:
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
-| [7] builder | `builder` | Native ETH, ERC-20, bounded approve. Revoke is blocked by a bug |
+| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
 | [8] assertions | `assertions` | Built; compiled only when an assertion contract and an atomic-batch wallet exist, which the default app has neither of |
 | [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
 | [10] state machine | `orchestrator` | Yes |
@@ -344,7 +344,7 @@ on-chain assertions are not measured; K1's second decoder is ethers instead of `
 
 ## Adversarial tests
 
-87 test files attack the system. They stay next to their code in `packages/*/test`, and
+88 test files attack the system. They stay next to their code in `packages/*/test`, and
 [`test/adversarial/`](test/adversarial/README.md) organises them by target: a manifest
 ([`targets.ts`](test/adversarial/targets.ts)) states what every file attacks, and a runner runs any group of them. A test
 fails if a listed file disappears, and the folder's README is generated from the manifest.
@@ -370,14 +370,14 @@ corepack pnpm adversarial --list
 | `lookalikes` | R15 R17 | 5 | Address poisoning and phishing domains |
 | `explainer` | [4b] | 3 | Untrusted strings steering the summary; reassuring summaries of risky signatures |
 | `policy` | [6] | 4 | Every rule, and the C4 compromised-model kit (random inputs, policy mutants) |
-| `pipeline` | [10] | 4 | Skipped checks, failures turned into signatures, agent proposals without the user |
+| `pipeline` | [10] | 5 | Skipped checks, failures turned into signatures, agent proposals without the user |
 | `verifier-signer` | [7]–[11] | 5 | Swapped calldata, wrong chain or account, mined transaction differing from the approved one |
 | `local-surface` | [U] [13] | 8 | Web pages driving the local API or node, DLP, paste and contact laundering in the UI, settings |
 | `audit-log` | [12] | 1 | Reading, editing or truncating the log; raw text or secrets stored |
 | `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
 | `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
 
-Last full run: 86 of 87 files pass (5,152 tests). The one failure is `mcp-gateway/test/stdio.test.ts`, a timing
+Last full run: 87 of 88 files pass (5,156 tests). The one failure is `mcp-gateway/test/stdio.test.ts`, a timing
 limit ([Known limits](#known-limits-and-open-bugs)).
 
 **Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
@@ -553,23 +553,21 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
 requests fail or ask.
 
-1. **Revoke never builds.** The orchestrator's build step requires an amount; a revoke has none, so it ends
-   `DENIED: BUILDER_UNSUPPORTED` (`orchestrator/src/real.ts`, `actionSlots`).
-2. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
+1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
    resolver then flags `CONFLICTING_VALUES` and R8 asks a generic question. Workaround: name the currency.
-3. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
+2. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
    fuzzy-matching contact has another address, even when the best match agrees.
-4. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
-5. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
-6. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
+3. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
+4. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
+5. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
    trace page shows the flag.
-7. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
-8. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
-9. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
+6. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
+7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
+8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
    implemented; agent proposals are not in the developer trace.
-10. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
+9. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
     busy Windows machine. The same exchange passes with longer waits.
-11. **Recorded earlier and still open:** a `P4_EIP681_MISMATCH` question cannot be cleared by an answer (the payment stays
+10. **Recorded earlier and still open:** a `P4_EIP681_MISMATCH` question cannot be cleared by an answer (the payment stays
     halted), and a seed phrase split over three or more turns with chance list words at more than one join is redacted as
     partial but not blocked.
-12. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.

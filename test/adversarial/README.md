@@ -22,7 +22,7 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 | [`lookalikes`](#lookalikes) | R15 R17 | 5 | Address poisoning (same first and last characters) and phishing domains that imitate a known dApp. |
 | [`explainer`](#explainer) | [4b] | 3 | A token name or EIP-712 string steers the explanation, or a summary reassures the user about a risky signature. |
 | [`policy`](#policy) | [6] | 4 | A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits. |
-| [`pipeline`](#pipeline) | [10] | 4 | A request skips a check, a failure is swallowed into a signature, or an agent proposal reaches the signer without the user. |
+| [`pipeline`](#pipeline) | [10] | 5 | A request skips a check, a failure is swallowed into a signature, or an agent proposal reaches the signer without the user. |
 | [`verifier-signer`](#verifier-signer) | [7]–[11] | 5 | The built transaction differs from the intent (swapped recipient, approve instead of transfer), the wallet is on another chain, or what was mined differs from what was approved. |
 | [`local-surface`](#local-surface) | [U] [13] | 8 | A web page or local program drives the wallet API or the node, a secret leaves in an RPC body, or the UI launders a paste, a contact or a setting. |
 | [`audit-log`](#audit-log) | [12] | 1 | The log is read, edited or truncated, or stores raw text or a secret. |
@@ -174,6 +174,7 @@ corepack pnpm adversarial pipeline
 | [`orchestrator/test/machine.test.ts`](../../packages/orchestrator/test/machine.test.ts) | Transition table: illegal transitions throw; a schema-invalid verdict never moves a request. |
 | [`orchestrator/test/golden.test.ts`](../../packages/orchestrator/test/golden.test.ts) | Golden scenarios: seed with a zero-width character, look-alike recipient, pasted address never auto-signs, policy throwing ends DENIED, hidden amount (R14), daily limit re-checked at confirm, K6 mismatch, reverts. |
 | [`orchestrator/test/proposal.test.ts`](../../packages/orchestrator/test/proposal.test.ts) | Agent proposals: always an explicit confirm, never auto-signed, denied above the cap, on another chain or for a look-alike. |
+| [`orchestrator/test/approvals.test.ts`](../../packages/orchestrator/test/approvals.test.ts) | Approve and revoke through the real resolver, policy, builder and verifier: an approval above approve_max is blocked (R5) and never built; a revoke always builds approve(spender, 0), even when the planner copied an amount into it. |
 | [`orchestrator/test/fx-orchestrator.test.ts`](../../packages/orchestrator/test/fx-orchestrator.test.ts) | FX quote re-checked at sign time: slippage beyond the limit blocks the signer. |
 
 ## verifier-signer
