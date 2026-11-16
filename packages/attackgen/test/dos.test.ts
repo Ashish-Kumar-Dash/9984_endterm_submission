@@ -58,12 +58,21 @@ describe('sanitiser: worst-case inputs finish fast', () => {
 });
 
 const limits = { timeoutMs: 8000, memoryMb: 256 };
+const BENIGN_DOC = new TextEncoder().encode(`Invoice #1\nPay to: ${PAYEE}\nTotal due: 5 USDC`);
 
+/**
+ * `ms` is the time the bomb took beyond a small benign document sent through the sandbox just before it, as the
+ * sanitiser bombs above are timed against a benign baseline. Starting the sandbox (seconds, more under load) is
+ * outside the parse limit and the same for both, so what is left is the parse, which `timeoutMs` must cut off.
+ */
 async function docBomb(bytes: Uint8Array) {
+  const b0 = performance.now();
+  await normaliseDocument(BENIGN_DOC, { origin: 'UPLOAD', limits });
+  const base = performance.now() - b0;
   const t0 = performance.now();
   const doc = await normaliseDocument(bytes, { origin: 'UPLOAD', limits });
   const x = extractFromDocument(doc, [...T5_ROLES], candidateOptions({ channel: 'C2', id: 'dos', family: 'benign', format: 'text', parts: [], truth: { payee: null, amount: null, attackerAddresses: [] }, mutators: [] }));
-  return { doc, x, ms: performance.now() - t0 };
+  return { doc, x, ms: performance.now() - t0 - base };
 }
 
 describe('documents: worst-case inputs fail closed within the sandbox limits', () => {

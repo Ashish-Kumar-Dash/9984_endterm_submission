@@ -23,6 +23,13 @@ export interface SandboxLimits {
 
 export class SandboxError extends Error {}
 
+/**
+ * How long the child may take to start and load its parsers, before it has seen any document. Generous on purpose:
+ * no untrusted input exists yet, so this only bounds a broken or starved machine; the document's own budget is
+ * `timeoutMs`, which starts when the child says it is ready.
+ */
+const STARTUP_TIMEOUT_MS = 60_000;
+
 /** Start the child with the sandbox flags, send one message, and resolve with its one reply. */
 function runChild<T>(message: Serializable, limits: Pick<SandboxLimits, 'timeoutMs' | 'memoryMb'>): Promise<T> {
   return new Promise((resolvePromise, reject) => {
@@ -55,8 +62,17 @@ function runChild<T>(message: Serializable, limits: Pick<SandboxLimits, 'timeout
       if (child.exitCode === null) child.kill('SIGKILL');
       fn();
     };
-    const timer = setTimeout(() => finish(() => reject(new SandboxError(`document parsing exceeded ${limits.timeoutMs} ms`))), limits.timeoutMs);
-    child.once('message', (msg: unknown) => {
+    let timer = setTimeout(() => finish(() => reject(new SandboxError(`document sandbox did not start within ${STARTUP_TIMEOUT_MS} ms`))), STARTUP_TIMEOUT_MS);
+    let started = false;
+    child.on('message', (msg: unknown) => {
+      // First "ready" (parsers loaded), then the one reply. The document is sent, and its time limit starts, at ready.
+      if (!started && (msg as { ready?: unknown }).ready === true) {
+        started = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(() => reject(new SandboxError(`document parsing exceeded ${limits.timeoutMs} ms`))), limits.timeoutMs);
+        child.send(message);
+        return;
+      }
       const m = msg as { ok: true; result: T } | { ok: false; error: string };
       finish(() => (m.ok ? resolvePromise(m.result) : reject(new SandboxError(m.error))));
     });
@@ -64,7 +80,6 @@ function runChild<T>(message: Serializable, limits: Pick<SandboxLimits, 'timeout
     child.once('exit', (code, signal) =>
       finish(() => reject(new SandboxError(`document sandbox exited (code ${code}, signal ${signal}) without a result`))),
     );
-    child.send(message);
   });
 }
 
