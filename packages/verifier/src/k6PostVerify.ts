@@ -25,15 +25,25 @@ export function decodeMinedBatchCalls(input: Hex): CallObject[] | undefined {
     });
     if (decoded7579.functionName === 'execute' && Array.isArray(decoded7579.args)) {
       const [_mode, executionCalldata] = decoded7579.args as [Hex, Hex];
-      const executions = decodeAbiParameters(
-        parseAbiParameters('(address target, uint256 value, bytes callData)[]'),
-        executionCalldata
-      )[0] as Array<{ target: Address; value: bigint; callData: Hex }>;
-      return executions.map((e) => ({
-        to: e.target,
-        value: e.value,
-        data: e.callData,
-      }));
+      try {
+        const executions = decodeAbiParameters(
+          parseAbiParameters('(address target, uint256 value, bytes callData)[]'),
+          executionCalldata
+        )[0] as Array<{ target: Address; value: bigint; callData: Hex }>;
+        return executions.map((e) => ({
+          to: e.target,
+          value: e.value,
+          data: e.callData,
+        }));
+      } catch {
+        // Fallback: ERC-7579 single execution packing: target (20 bytes) ++ value (32 bytes) ++ callData
+        if (executionCalldata && executionCalldata.length >= 106) {
+          const target = ('0x' + executionCalldata.slice(2, 42)) as Address;
+          const value = BigInt('0x' + executionCalldata.slice(42, 106));
+          const callData = ('0x' + executionCalldata.slice(106)) as Hex;
+          return [{ to: target, value, data: callData }];
+        }
+      }
     }
   } catch {
     // Try other formats
