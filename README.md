@@ -573,3 +573,51 @@ requests fail or ask.
     halted), and a seed phrase split over three or more turns with chance list words at more than one join is redacted as
     partial but not blocked.
 11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+
+---
+
+## Unlinkability experiment and protections
+
+### 1. Threat Model & External Party Visibility
+This module evaluates what an untrusted or adversarial RPC provider can link about an Ethereum wallet user across multiple sessions and requests:
+* **The Commercial Keyed RPC View:** The provider observes user requests tagged with a persistent API key (`x-api-key: key_xxx`) originating from a stable home IP address. An adversary trivially clusters $100\%$ of user actions into a single identity profile.
+* **The Keyless Public RPC View:** While eliminating API keys, requests originating from a static residential IP allow exact IP-level clustering and temporal correlation ($F_1 = 1.00$).
+* **The Keyless + Tor View:** Requests route through randomized Tor SOCKS5 exit relays per session. The adversary sees independent exit IPs per session, degrading naive clustering ($F_1 = 18.5\%$). However, single-point EOA exposure during transaction broadcast (`eth_sendRawTransaction`) still reveals the sender's ECDSA signature.
+* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) prevents read queries from being correlated with broadcast transactions. Decoy-padded batch reads ($k=8$) inject plausible distractors, masking queried account addresses.
+
+### 2. How to Run
+```bash
+# 1. Run the 10-seed unlinkability adversary benchmark
+pnpm experiment:linkability
+
+# 2. Run the cross-egress canary secret-leak test suite
+pnpm test:canary
+
+# 3. Run all protections and static boundary lint tests
+pnpm test packages/egress/test/protections.test.ts packages/egress/test/egress-boundaries.test.ts
+```
+
+### 3. Headline Results Summary (10 Seeds, 20 Users, 1,000 Actions/Seed)
+Results from `results/linkability.md`:
+* **Condition A (Keyed + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (Complete identity linkage).
+* **Condition B (Keyless + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (Full linkage via static IP).
+* **Condition C (Keyless + Tor):** Weak Adversary $F_1 = 18.5\%$, $\text{ARI} = 0.135$ ($>81\%$ reduction in linkability).
+* **Condition D (Role-Split + Tor):** Strong Adversary on read provider isolated ($F_1 = 9.2\%$, $\text{ARI} = 0.000$).
+* **Condition E (Role-Split + Decoys + Jitter):** Overhead $0.60\times$ isolated / $1.00\times$ full, Decoy top-1 guess rate suppressed to $16.4\%$.
+
+### 4. Failures & Linkage Analysis
+* **Broadcast Anomaly:** Regardless of read privacy, `eth_sendRawTransaction` requires an ECDSA signature, irrevocably linking the sender's EOA to that specific transaction.
+* **Temporal Cluster Correlations:** Multiple actions conducted within seconds from the same Tor exit relay allow strong adversaries to cluster session sub-graphs.
+* **Decoy Set Intersection:** Repeating queries over 5+ sessions allows strong adversaries to intersect candidate sets and elevate real address guess confidence above single-shot baselines.
+
+### 5. Real vs. Simulated Components
+* **Real Implementations (Production Access Layer):**
+  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. **Active by default** with graceful fallback (`fallbackOnUnreachable: true`) so user transactions are never blocked if the Tor daemon is offline.
+  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover.
+  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist.
+  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. **Active by default** (`JITTER_ENABLED=true`) to obfuscate traffic analysis.
+  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification.
+* **Simulated Components (Offline Benchmark Harness):**
+  * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
+  * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
+  * Mock JSON-RPC Backend: Simulates EVM node responses offline without requiring live Anvil or faucet testnet funds.
