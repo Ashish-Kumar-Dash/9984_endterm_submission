@@ -760,6 +760,20 @@ export class DeterministicResolver {
     const resolvedRecipient = resolveParty(intent.slots.recipient);
     const resolvedSpender = resolveParty(intent.slots.spender);
 
+    // A look-alike address in the user's message blocks the request even when the plan did not pick it:
+    // "send 20 USDC to Acme Supplies <look-alike>" pays the contact, and the poisoned paste would go unreported.
+    if ((resolvedRecipient || resolvedSpender) && !resolverFlags.has('LOOKALIKE_ADDRESS')) {
+      for (const h of intake.handles) {
+        if (h.kind !== 'ADDRESS') continue;
+        const look = detectAddressLookalike(h.value, knownLookalikePool);
+        if (look.isLookalike) {
+          resolverFlags.add('LOOKALIKE_ADDRESS');
+          lookalikeDetails = look.details;
+          break;
+        }
+      }
+    }
+
     // 5. Resolve Amount
     const decimals = resolvedAsset?.decimals ?? 18;
     const assetSymbol = resolvedAsset?.symbol ?? 'ETH';
