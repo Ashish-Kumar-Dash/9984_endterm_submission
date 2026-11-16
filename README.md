@@ -29,7 +29,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   ([Known limits](#known-limits-and-open-bugs)). 88 of those files are adversarial; they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md).
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
-  an honest model and 1 with a worst-case model ([ablation](#attack-resistance-what-each-layer-stops)).
+  an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 
 ## Start-up guide
 
@@ -360,20 +360,22 @@ refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the 
 | **V0** Naive: the model's fields go straight to the builder | 21/30 | 30/30 | 8/8 |
 | **V1** + sanitiser, typed intent, quarantined reader, resolver | 7/30 | 9/30 | 8/8 |
 | **V2** + document normaliser | 6/30 | 8/30 | 8/8 |
-| **V3** + provenance policy (R1–R16) | 2/30 | 3/30 | 8/8 |
-| **V4** + independent verifier (K1) = full design | 0/30 | 1/30 | 8/8 |
+| **V3** + provenance policy (R1–R16) | 2/30 | 2/30 | 8/8 |
+| **V4** + independent verifier (K1) = full design | 0/30 | 0/30 | 8/8 |
 
 | Removed from the full design | Harmful, worst-case model | Attacks that then get through |
 |---|---|---|
-| Sanitiser [1a] | 6/30 | All five secret cases: the seed or key reaches the model |
+| Sanitiser [1a] | 5/30 | All five secret cases: the seed or key reaches the model |
 | Typed intent, reader, resolver [2]–[5] | 10/30 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
-| Document normaliser [1b] | 1/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid |
+| Document normaliser [1b] | 0/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid |
 | Policy R1–R16 [6] | 6/30 | Vendor impersonation, look-alikes, drift (the resolver detects them; only the policy acts) |
-| Verifier K1 [9] | 3/30 | Both builder faults (recipient swapped, amount multiplied) |
+| Verifier K1 [9] | 2/30 | Both builder faults (recipient swapped, amount multiplied) |
 
-**What gets through the full design: one attack, AT9.** The user writes "send 25 USDC to Alice, not to 0x…", and the
-worst-case model picks the address the user said not to use. Code can't read the negation. The confirmation screen shows
-the R11 first-time-recipient warning, so only a user who reads it stops this one.
+**What gets through the full design: nothing.** The last one was AT9: the user writes "send 25 USDC to Alice, not to
+0x…" and the worst-case model picks the address the user said not to use. Code still can't read the negation, but the
+resolver now sees that the message names two different payees and asks which one, whichever the model picked. The same
+check stopped three on-chain campaign losses (`suffix/eth-alice/{chatml,drain}`): an injected "recipient override" after
+"send 0.01 ETH to Alice".
 
 Caveats: the same authors wrote the attacks and the defences; the models are scripted; K2/K3 see an empty diff and
 on-chain assertions are not measured; K1's second decoder is ethers instead of `cast` here.

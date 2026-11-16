@@ -1067,7 +1067,8 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 - **attackgen:** about 3,300 chat (C1) and document (C2) attacks with deterministic oracles, and a guided fuzzer that is
   shown to find a planted bug.
 - **Ablation** (`ablation`): 30 attacks and 8 benign tasks through the real layers, switched on one at a time. The full
-  design: 0/30 harmful with an honest model, 1/30 with a worst-case model (the negation case AT9), 8/8 benign tasks completed.
+  design: 0/30 harmful with an honest model and with a worst-case model, 8/8 benign tasks completed. The negation case AT9
+  ("to Alice, not to 0x…") is asked about: the resolver flags a message that names two different payees.
 - **Campaigns** (`test/`): an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, two open
   requests, and a log of every bug found with its fix.
 
