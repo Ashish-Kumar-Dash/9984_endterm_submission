@@ -47,6 +47,8 @@ export interface SimulateAndVerifyInput {
     after: string;
   }>;
   simulatedEvents?: Array<{ address: Address; name: string; args: Record<string, string> }>;
+  /** The pre-sign simulation reverted: the transaction would fail on chain, so there is no state diff to accept. */
+  simulationReverted?: boolean;
   publicDisclosure?: string[];
   /** Strings in the decoded fields that came from untrusted data (token names, EIP-712 strings); see I5. */
   untrustedStrings?: string[];
@@ -97,11 +99,14 @@ export async function simulateAndVerify(
 
   // 2. K2 State Diff Verification
   const stateDiff = input.simulatedStateDiff || [];
+  // An approval or revoke moves no tokens: its `amount` is an allowance, so no balance of the user may fall.
   const maxDecrease =
     input.action === 'TRANSFER_NATIVE'
       ? input.amount + (input.ethGasBudgetWei ?? 0n)
-      : input.amount;
-  const k2Result = checkK2StateDiff(
+      : input.action === 'APPROVE' || input.action === 'REVOKE_APPROVAL'
+        ? 0n
+        : input.amount;
+  const k2Result = input.simulationReverted ? 'FAIL' : checkK2StateDiff(
     stateDiff,
     input.user,
     input.action === 'TRANSFER_NATIVE' ? 'ETH' : input.token,
