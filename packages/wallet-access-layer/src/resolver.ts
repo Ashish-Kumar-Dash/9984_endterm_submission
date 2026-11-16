@@ -25,6 +25,7 @@ import {
   type TokenInfo,
   IntentAction,
 } from './types.ts';
+import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable, joinProvenance } from './handleTable.ts';
 import {
   checkQuoteSlippage,
@@ -486,8 +487,8 @@ export class DeterministicResolver {
     handleTable: HandleTable,
     extractions: Record<string, QuarantinedExtraction> = {},
   ): ResolvedIntent {
-    const resolverFlags = new Set<ResolverFlag>();
-    const firedReaderRules = new Set<RuleFired>();
+    const resolverFlags = new TracedSet<ResolverFlag>('resolver_flag');
+    const firedReaderRules = new TracedSet<RuleFired>('reader_rule');
     let lookalikeDetails: LookalikeDetails | undefined;
     let clarificationQuestion: string | null = null;
     let blockReason: string | null = null;
