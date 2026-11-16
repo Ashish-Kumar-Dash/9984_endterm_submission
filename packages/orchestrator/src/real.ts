@@ -24,7 +24,26 @@ import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type San
 import type { TokenLimits } from '@acl/resolver-bridge';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction } from '@acl/verifier';
-import { QuarantinedExplainer, buildDeterministicNarrative, resubstituteUntrustedPlaceholders, runAccessLayer, sanitizeBundleWithPlaceholders, type Candidate, type ClarificationResolution, type HardenedLLMClient, type NormalisedDoc, type ResolverEnvironment, type SimulatedBundle as WalSimulatedBundle } from '@acl/wallet-access-layer';
+import {
+  BUNDLED_CHAINS,
+  HandleTable,
+  QuarantinedExplainer,
+  buildDeterministicNarrative,
+  checkQuoteSlippage,
+  fetchChainlinkFxQuotes,
+  isQuoteFresh,
+  resubstituteUntrustedPlaceholders,
+  runAccessLayer,
+  sanitizeBundleWithPlaceholders,
+  type Candidate,
+  type ChainlinkReadClient,
+  type ClarificationResolution,
+  type FxQuote,
+  type HardenedLLMClient,
+  type NormalisedDoc,
+  type ResolverEnvironment,
+  type SimulatedBundle as WalSimulatedBundle,
+} from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
@@ -102,6 +121,10 @@ export interface RealOptions {
    * would give the two roles a common record/replay stream and alias allocator across that trust boundary.
    */
   readerClient?: HardenedLLMClient;
+  /** Optional Chainlink RPC client for live FX quote fetching (constant query set). */
+  fxClient?: ChainlinkReadClient;
+  /** Optional custom FX quote fetcher override (e.g. for tests or custom chain feeds). */
+  fxQuotesFetcher?: (chainId: number) => Promise<Record<string, FxQuote>>;
   /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
   explainerClient?: HardenedLLMClient;
 }
@@ -111,6 +134,7 @@ export interface RealOptions {
  * the others keep their stub, and the audit log marks every event a stub produced.
  */
 export function createReal(opts: RealOptions): Components {
+  const handleTable = new HandleTable('orchestrator-session');
   const sanitizer: Components['sanitizer'] = (input: SanitizeInput) => {
     // The real [1a] takes typed/pasted runs, not character offsets: offsets do not survive normalisation and
     // redaction (§5.2, v2.1 M3). A caller that has no paste events sends one typed segment.
@@ -132,14 +156,26 @@ export function createReal(opts: RealOptions): Components {
     // names their real types, where the orchestrator hands them to [4].
     const docs = [...ctx.docs] as NormalisedDoc[];
     const candidates = [...ctx.candidates] as Candidate[];
+    const chainId = BUNDLED_CHAINS[opts.configuredChain.toLowerCase()]?.chainId ?? 11155111;
+    const liveFxQuotes = opts.fxQuotesFetcher
+      ? await opts.fxQuotesFetcher(chainId)
+      : opts.fxClient
+        ? await fetchChainlinkFxQuotes(opts.fxClient, chainId)
+        : undefined;
+    const resolverEnv: ResolverEnvironment = {
+      ...opts.resolverEnv,
+      ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
+    };
     const resolved = await runAccessLayer(intake, docs, candidates, ctx.turn, {
-      resolverEnv: opts.resolverEnv,
+      handleTable,
+      resolverEnv,
       configuredChain: opts.configuredChain,
       ...(opts.profile ? { profile: opts.profile } : {}),
       // Passed through independently. A caller that wants a model in [4] says so; it never inherits [3]'s client.
       ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
       ...(opts.readerClient ? { readerClient: opts.readerClient } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
+      ...(ctx.confirm_fx_conversion ? { confirmFxConversion: true } : {}),
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
       onIntentCompiled: (intent) => { proposed = structuredClone(intent); },
@@ -334,6 +370,48 @@ function extractTypedDataFromDocs(docs: ReadonlyArray<NormalisedDoc>): TypedData
     }
   }
   return null;
+}
+
+/**
+ * Creates a sign-time FX verifier for `Orchestrator`: re-queries Chainlink feeds via
+ * `fetchChainlinkFxQuotes` right before `signer.sign()` and checks staleness + slippage
+ * against the confirmed quote. Fails closed if any required feed is missing, stale, or drifted.
+ */
+export function createFxSignVerifier(
+  client: ChainlinkReadClient,
+  chainId: number,
+  maxSlippageBps?: number,
+): (confirmedQuote: FxQuote) => Promise<{ ok: boolean; reason?: string }> {
+  return async (confirmedQuote: FxQuote) => {
+    const liveQuotes = await fetchChainlinkFxQuotes(client, chainId);
+    const targetQuote = liveQuotes[confirmedQuote.quote_currency.toUpperCase()];
+    if (!targetQuote || !isQuoteFresh(targetQuote)) {
+      return { ok: false, reason: 'FX_QUOTE_STALE_AT_SIGN' };
+    }
+    const baseUpper = confirmedQuote.base_currency.toUpperCase();
+    if (baseUpper === 'USD') {
+      const slip = checkQuoteSlippage(confirmedQuote, targetQuote, maxSlippageBps);
+      return slip.ok ? { ok: true } : { ok: false, reason: 'FX_SLIPPAGE_EXCEEDED' };
+    }
+    // Token -> ETH derived quote: recompute derived rate from live base/USD and ETH/USD feeds
+    const srcQuote = liveQuotes[baseUpper];
+    if (!srcQuote || !isQuoteFresh(srcQuote)) {
+      return { ok: false, reason: 'FX_QUOTE_STALE_AT_SIGN' };
+    }
+    const derivedRateDecimals = 18;
+    const derivedRateScaled =
+      (BigInt(srcQuote.rate_scaled) * 10n ** BigInt(targetQuote.rate_decimals) * 10n ** BigInt(derivedRateDecimals)) /
+      (BigInt(targetQuote.rate_scaled) * 10n ** BigInt(srcQuote.rate_decimals));
+    const liveDerived: FxQuote = {
+      ...targetQuote,
+      base_currency: baseUpper,
+      rate_scaled: derivedRateScaled.toString(10),
+      rate_decimals: derivedRateDecimals,
+      updated_at: Math.min(srcQuote.updated_at, targetQuote.updated_at),
+    };
+    const slip = checkQuoteSlippage(confirmedQuote, liveDerived, maxSlippageBps);
+    return slip.ok ? { ok: true } : { ok: false, reason: 'FX_SLIPPAGE_EXCEEDED' };
+  };
 }
 
 /** Settings and build context derived from a network config, so the demo and the harness agree on both. */
