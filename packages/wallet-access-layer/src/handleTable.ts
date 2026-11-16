@@ -2,6 +2,7 @@
  * [2] Value / Handle Table (architecture_v2 §5.3).
  */
 import {
+  joinLabels,
   plannerView,
   type FxQuote,
   type Handle,
@@ -45,22 +46,6 @@ export type PlannerHistoryEntry =
   | { turn: number; request_id?: string; kind: 'USER_TEXT'; text: string; handles: PlannerHandle[] }
   | { turn: number; request_id?: string; kind: 'PLANNER_INTENT'; intent: IntentIR }
   | { turn: number; request_id?: string; kind: 'CLARIFICATION_EVENT'; clarify_slot: string; reason_code: string; user_reply?: string };
-
-const PROVENANCE_HIERARCHY: ProvenanceLabel[] = [
-  'UNTRUSTED_EXTERNAL',
-  'ADDRESS_BOOK_FROM_EXTERNAL',
-  'ADDRESS_BOOK',
-  'USER',
-  'CHAIN_VERIFIED',
-];
-
-export function joinProvenance(labels: ProvenanceLabel[]): ProvenanceLabel {
-  if (labels.length === 0) return 'USER';
-  for (const rank of PROVENANCE_HIERARCHY) {
-    if (labels.includes(rank)) return rank;
-  }
-  return 'USER';
-}
 
 export interface SlotFixContext {
   action?: string;
@@ -256,7 +241,7 @@ export class HandleTable {
       return e;
     });
 
-    const provenance = joinProvenance(inputs.map((i) => i.provenance));
+    const provenance = inputs.length === 0 ? 'USER' : joinLabels(inputs.map((i) => i.provenance));
     const anyPasted = inputs.some((i) => i.pasted);
     const tainted = inputs.find((i) => i.selected_by !== null)?.selected_by ?? null;
     const source = inputs.find((i) => i.sourceDetails !== undefined)?.sourceDetails;
