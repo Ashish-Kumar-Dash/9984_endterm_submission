@@ -77,6 +77,16 @@ describe('MetaMask adapter', () => {
     expect(((sent?.params as Array<{ calls: unknown[] }>)[0]!).calls).toHaveLength(3);
   });
 
+  it('leaves out the empty data of a plain ETH transfer in a batch, which MetaMask rejects as invalid', async () => {
+    const w = wallet({ wallet_getCapabilities: atomic('supported'), wallet_sendCalls: { id: 'bundle-1' } });
+    const p = fixtures.payloadBatch();
+    const withTransfer = { ...p, calls: [p.calls[0]!, { to: p.calls[1]!.to, value: '1', data: '0x' }, p.calls[2]!] } as typeof p;
+    await new MetaMaskAdapter(w.provider).sign(request(withTransfer));
+    const calls = ((w.sent()[0]?.params as Array<{ calls: Array<Record<string, unknown>> }>)[0]!).calls;
+    expect(calls[1]).toEqual({ to: p.calls[1]!.to, value: '0x1' });
+    expect(calls[0]).toHaveProperty('data', p.calls[0]!.data);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ['reports unsupported', { wallet_getCapabilities: atomic('unsupported') }],
     ['reports nothing for this chain', { wallet_getCapabilities: atomic('ready', 1) }],

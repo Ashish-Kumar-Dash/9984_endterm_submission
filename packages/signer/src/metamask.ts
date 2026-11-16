@@ -71,7 +71,8 @@ export class MetaMaskAdapter implements SignerAdapter {
             chainId: chainHex(p.chain_id),
             // A top-level field in EIP-5792 v2, not a capability: a wallet rejects a capability it does not know (5700).
             atomicRequired: true,
-            calls: p.calls.map(rpcCall),
+            // `data` is optional in EIP-5792, and MetaMask rejects an empty one (-32602): a plain ETH transfer leaves it out.
+            calls: p.calls.map((c) => { const { data, ...rest } = rpcCall(c); return data === '0x' ? rest : { ...rest, data }; }),
           },
         ],
       })) as { id?: unknown } | null;
