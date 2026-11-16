@@ -12,6 +12,8 @@
 
 import net from 'node:net';
 import http from 'node:http';
+import https from 'node:https';
+import tls from 'node:tls';
 import { createTransport } from 'viem';
 import { redactUrl } from './rpcBackendManager.ts';
 
@@ -156,10 +158,11 @@ export async function connectViaSocks5(
  */
 export function createSocksAgent(
   proxyConfig: SocksProxyConfig,
-  sessionCredentials?: { username: string; password?: string }
-): http.Agent {
+  sessionCredentials?: { username: string; password?: string },
+  isHttps = false
+): http.Agent | https.Agent {
   if (!proxyConfig.enabled) {
-    return new http.Agent({ keepAlive: true });
+    return isHttps ? new https.Agent({ keepAlive: true }) : new http.Agent({ keepAlive: true });
   }
 
   const parsed = new URL(proxyConfig.proxyUrl);
@@ -168,13 +171,31 @@ export function createSocksAgent(
 
   const auth = sessionCredentials || (parsed.username ? { username: parsed.username, password: parsed.password } : undefined);
 
-  return new http.Agent({
-    createConnection(options: any, callback: (err: Error | null, socket?: net.Socket) => void) {
-      const targetHost = options.host || '127.0.0.1';
-      const targetPort = options.port || 80;
+  const AgentClass = isHttps ? https.Agent : http.Agent;
+
+  return new AgentClass({
+    createConnection(options: any, callback: (err: Error | null, socket?: net.Socket | tls.TLSSocket) => void) {
+      const targetHost = options.host || options.hostname || '127.0.0.1';
+      const targetPort = options.port || (isHttps ? 443 : 80);
 
       connectViaSocks5(proxyHost, proxyPort, targetHost, targetPort, auth, proxyConfig.timeoutMs)
-        .then((sock) => callback(null, sock))
+        .then((sock) => {
+          if (!isHttps) {
+            callback(null, sock);
+            return;
+          }
+          const secureSocket = tls.connect(
+            {
+              socket: sock,
+              servername: targetHost,
+              checkServerIdentity: options.checkServerIdentity,
+            },
+            () => {
+              callback(null, secureSocket);
+            }
+          );
+          secureSocket.on('error', (err) => callback(err));
+        })
         .catch((err) => callback(err));
     },
   } as any);
@@ -202,17 +223,19 @@ export function createTorTransport(params: {
       async request({ method, params }: any) {
         if (proxyConfig.enabled) {
           try {
-            const agent = createSocksAgent(proxyConfig, sessionCredentials);
+            const parsed = new URL(rpcUrl);
+            const isHttps = parsed.protocol === 'https:';
+            const clientModule = isHttps ? https : http;
+            const agent = createSocksAgent(proxyConfig, sessionCredentials, isHttps);
 
             return await new Promise((resolve, reject) => {
               const body = JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params });
-              const parsed = new URL(rpcUrl);
 
-              const req = http.request(
+              const req = clientModule.request(
                 {
                   protocol: parsed.protocol,
                   hostname: parsed.hostname,
-                  port: parsed.port,
+                  port: parsed.port || (isHttps ? 443 : 80),
                   path: parsed.pathname + parsed.search,
                   method: 'POST',
                   headers: {

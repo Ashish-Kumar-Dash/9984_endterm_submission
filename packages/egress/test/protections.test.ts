@@ -199,5 +199,21 @@ describe('Phase 2B: Access Layer Protections', () => {
         server.close();
       }
     });
+
+    it('correctly handles HTTPS URLs and SOCKS HTTPS agents without protocol error', () => {
+      const agent = createSocksAgent(
+        { enabled: true, proxyUrl: 'socks5h://127.0.0.1:9050', fallbackOnUnreachable: false },
+        undefined,
+        true
+      );
+      expect(agent).toBeDefined();
+
+      const transport = createTorTransport({
+        rpcUrl: 'https://eth-sepolia.g.alchemy.com/v2/test',
+        proxyConfig: { enabled: true, proxyUrl: 'socks5h://127.0.0.1:65430', fallbackOnUnreachable: false },
+      });
+      const reqFn = transport({ chain: undefined });
+      expect(typeof reqFn.request).toBe('function');
+    });
   });
 });
