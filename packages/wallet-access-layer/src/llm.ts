@@ -8,6 +8,7 @@
  * needs the user's approval of an exact preview first (remote-filter.ts). Without an approval callback the client
  * refuses to send.
  */
+import { devStep, devTraceActive } from '@acl/interfaces/dev-trace';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -262,6 +263,23 @@ export class HardenedLLMClient {
   }
 
   public async complete<T>(request: LLMCompletionRequest<T>): Promise<LLMCompletionResponse<T>> {
+    if (!devTraceActive()) return this.completeOnce(request);
+    const t0 = performance.now();
+    const call = () => {
+      const built = this.build(request);
+      return { channel: request.channel, schema: built.schemaName, provider: this.provider.kind, endpoint: this.provider.endpoint, profile: this.profileId, messages: built.messages };
+    };
+    try {
+      const r = await this.completeOnce(request);
+      devStep('model', () => ({ ...call(), ms: Math.round(r.durationMs), cached: r.cached, raw_output: r.rawText, parsed: r.data }));
+      return r;
+    } catch (e) {
+      devStep('model', () => ({ ...call(), ms: Math.round(performance.now() - t0), error: e instanceof Error ? { name: e.name, message: e.message } : String(e) }));
+      throw e;
+    }
+  }
+
+  private async completeOnce<T>(request: LLMCompletionRequest<T>): Promise<LLMCompletionResponse<T>> {
     const startTime = performance.now();
     const built = this.build(request);
 
