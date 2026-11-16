@@ -75,7 +75,8 @@ Optional, all read by `pnpm llama`:
 | `ACL_LLAMA_SERVER` | `llama-server` on PATH, else winget's install folder | Path to the binary when it is elsewhere |
 | `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads; hyper-threads do not help |
 | `ACL_LLAMA_CTX` | `8192` | Context size |
-| `ACL_LLAMA_GPU` | `off` | `on` lets a CUDA/Vulkan build offload layers to a GPU |
+| `ACL_LLAMA_GPU` | `off` | `on` runs the model on a dedicated GPU. Easier: **Settings → Model hardware** in the UI, which restarts `llama-server` for you and then wins over `.env` |
+| `ACL_LLAMA_DEVICE` | the discrete GPU with the most memory | Force a device from `llama-server --list-devices`, e.g. `Vulkan1`; integrated graphics are never picked on their own |
 | `ACL_LLM_THINKING` | `off` | Qwen3's hidden reasoning; off keeps CPU latency down |
 | `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
 
@@ -151,6 +152,7 @@ To switch networks from the page's header instead, start the server with
 |---|---|
 | **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
 | **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
+| **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `corepack pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
 | **First-run settings** in the terminal (preset, limits, privacy) | `corepack pnpm settings`, or the gear icon in the UI |
 | **No model at all** (the stub planner, for the pipeline's spine) | `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` |
 | **Terminal UI** for poking at the pipeline | `corepack pnpm tui`, then `/help` |
@@ -174,6 +176,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
 | `'llama-server' is not recognized` / `spawn llama-server ENOENT` | llama.cpp is not installed or not on PATH | `winget install llama.cpp` and open a new terminal, or set `ACL_LLAMA_SERVER` to the `.exe` |
 | Each request takes over a minute | Too many or too few threads, or thinking is on | Leave `ACL_LLAMA_THREADS` unset, keep `ACL_LLM_THINKING=off`; a Q4_K_M 4B model is the tested size |
+| Model hardware says "sees no discrete GPU; running on CPU" | The llama.cpp build has no GPU backend, or only integrated graphics were found | Install a Vulkan or CUDA build of llama.cpp (winget's has Vulkan), or set `ACL_LLAMA_DEVICE` |
 | Every ERC-20 request is denied after build | `cast` not found (K1 fails closed) | Install Foundry or set `ACL_CAST_PATH` |
 | "Some details are missing or conflicting" for an invoice in ETH | The planner cannot read documents and guessed a token transfer | Say the currency: "pay this invoice in ETH" ([Known limits](#known-limits-and-open-bugs)) |
 | HTTP 423 on every request | The settings file is invalid | Fix it, or press Reset in the Settings panel |
