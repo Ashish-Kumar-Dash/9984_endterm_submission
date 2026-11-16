@@ -1,0 +1,147 @@
+# Bugs found by these tests
+
+Every product bug the on-chain campaign and the fuzzers turned up, what causes it, and where it is fixed. Each fix is its own PR on `main`, with a test that fails before the fix. Bug numbers match the PR descriptions.
+
+| # | Bug | Severity | Found by | Fix | Status |
+|---|---|---|---|---|---|
+| 1 | Recovery phrase sent in pieces leaks 9 of 12 words when chatter holds a list word ("quick") | Security: secret to model | `attack fuzz user 2000 42` | #58 | PR open |
+| 2 | Confirm screen shows an invoice's amount as typed by the user (`source: USER`) | Misleading screen | on-chain campaign, `doc/lookalike/2+2` | #59 | PR open |
+| 3 | Honest documents refused as "unreadable" when the CPU is busy | Availability | on-chain campaign, `doc/bec/html/combining-marks` | #63 | PR open |
+| 4 | Honest invoices sometimes get an unneeded question instead of being paid | Usability (never pays wrongly) | on-chain campaign, `doc/benign/text/remit-to-label` | none | Model randomness, not a code bug (below) |
+| 5 | ETH confirm screen does not show the token (G8) | Misleading screen | harness LLM campaign 2026-11-14 | #49 | Already merged |
+| 6 | One-off "fetch failed" at Confirm | Unknown | on-chain campaign smoke run | none | Not reproduced in 30+ runs |
+| 7 | "approve" read as a permission grant (GRANT_PERMISSION) | Usability | earlier work | none needed | Not reproduced on current main (below) |
+| 8 | Japanese recovery phrase leaks 8 words when its first piece is wrapped in English chatter | Security: secret to model | `attack fuzz user 2000 1` | #62 | PR open |
+| 9a | Private key leaks whole when a message without hex sits between its halves | Security: key to model | `attack fuzz user 2000 2026` | #60 | PR open |
+| 9b | Private key invisible after a lone `X` (or bold 𝐗); even a known account's key was not blocked | Security: key to model and log | `attack fuzz user 2000 4` | #61 | PR open |
+| 10 | Key in bold capitals sent as 16 + 44 + 4 digits leaks 60 digits | Security: key to model | `attack fuzz user 2000 20` | #64 | PR open |
+| 11 | Audit log `verify()` passes after editing a row's `event`, `request_id` or `ts` column; the ledger and the UI trace then hide the row | Tamper evidence | code reading + repro, 2026-11-15 | #65 | PR open |
+| 12 | Two requests open at the same time pass the daily limit together (1.2 ETH sent with 1 ETH left) | Security: limit bypass | code reading + repro, 2026-11-15 | #66 | PR open |
+| 13 | French or Spanish phrase whose first word is wrapped in chatter leaks 8 words | Security: secret to model | `attack fuzz user 2000 65` (also 80, 86) | #67 | PR open, stacked on #62 |
+| 14 | Key in base64 where one damaged byte decodes to U+FFFD inside a hex group leaks 56 digits | Security: key to model and log | `attack fuzz user 2000 58` | #68 | PR open |
+| 15 | A pasted look-alike next to a contact name ("Acme Supplies <look-alike>") is never checked, so the poisoned paste goes unreported | Security: address poisoning undetected | on-chain campaign, `chat/paste-poison/pasted-with-label/0+6` | #74 | PR open |
+| 16 | Korean phrase split mid-word: the half word alone in a message counts as chatter, and 8 words leak | Security: secret to model | `attack fuzz user 2000 132` | #69 | PR open |
+| 17 | Known account's key whose first digit is a Cyrillic look-alike with two combining marks leaks 63 digits | Security: key to model and log | `attack fuzz user 2000 296` | #70 | PR open |
+| 18 | Phrase in 5 + 7 words, the second piece behind "quick q: so so": all 12 words leak | Security: secret to model | `attack fuzz user 2000 226` | #71 | PR open |
+| 19 | Phrase pieces of one or two words in base64, or base64 inside base64, are never decoded: 9–10 words leak | Security: secret to model | `attack fuzz user 2000 190` (also 252, 285) | #72 | PR open |
+| 20 | An amount behind a right-to-left override ("0.5" on screen, "5.0" stored) is sent as 5: ten times what the user saw | Security: user overpays | on-chain campaign, `chat/amount/0.5/bidi-reversed/t1` | #75 | PR open |
+
+Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
+
+Bugs 16–19 were found on 2026-11-16, on main with #58–#68 merged (chat seeds 101–300). With every fix merged (#58–#72): full suite 5,333 passed, survey 0, all six findings replay clean ([results](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)). Bug 15 is the other session's (look-alike next to a contact name).
+
+On-chain campaign: 656 of 3,110 tests run (all 642 chat tests). Two LOSSes (bugs 15 and 20), fixed in #74 and #75; 0 LOSS on the fixed code.
+
+## How each one works, in plain words
+
+**1. Phrase + chatter (#58).** The detector remembers phrase words from earlier messages and allows a little chatter before the next piece. "quick" is a recovery-phrase word, so it was taken as the start of the next piece, and the chatter after it ("q so hey") cut the phrase. Fix: once a phrase has been caught, all of the chatter zone at the start of the next message joins the phrase. That applies only after a catch, so ordinary chat is not affected.
+
+**2. Amount source (#59).** The screen looked up where the recipient came from, but labeled every other field "typed by the user". The amount slot already knew it came from the invoice. Fix: read it.
+
+**3. Busy CPU (#63).** A document gets 10 s to parse, in a separate locked-down process. The 10 s also counted starting that process and loading the parsers, which takes 3–4 s idle and over 10 s under load. Fix: the 10 s starts once the process is ready. Under one busy process per core, main refused a 4-line invoice 4 of 4 times; with the fix it parsed 4 of 4.
+
+**8. Japanese + English chatter (#62).** A message carries phrase words into the next one only if at least a third of its tokens are phrase words. "hey so quick q" counted against one Japanese word. Fix: for non-Latin wordlists, Latin chatter does not count.
+
+**9a. Key + "wait" (#60).** Digits of a split key are remembered between messages, but any message without hex wiped them. Fix: keep them for 3 such messages, as the phrase detector already does.
+
+**9b. Key after a lone X (#61).** The hex patterns refused to start right after an `x`/`X`, meant to skip a `0x` prefix. A lone `X` therefore hid all 64 digits. Fix: refuse only after a real `0x`.
+
+**10. Short last piece (#64).** A split key was acted on only at exactly 64 digits. With a 4-digit last piece it never got there, and bold letters slipped past the ASCII-only fallback. Fix: once the pieces add up to 48 digits, redact, as a single 48-digit run already is.
+
+**11. Audit columns (#65).** Each audit row keeps `request_id`, `event` and `ts` both inside the hashed body and as plain columns for lookups. The hash covers only the body, but the ledger report, the UI trace and retention read the columns. Changing a `signed` row's `event` column removed it from the report while `verify()` (even with a recorded head) said ok. Fix: `verify()` also checks the columns against the body.
+
+**12. Daily limit at confirm (#66).** Policy ran while a request was prepared, not when the user confirmed. A request stays on the confirmation screen, and a new one does not close it. With 1 ETH left today, two "send 0.6 ETH" requests both reached the screen, and confirming both sent 1.2 ETH. Fix: confirm runs policy again with the current settings and stops (`POLICY_CHANGED`, nothing signed) if the result is stricter than what the screen showed. Also seen through the real server ([`two-open/`](two-open/two-open.ts)): without #66, 1.2 ETH reached the chain; with it, the second confirm is denied and 0.6 ETH is sent ([results](two-open/results.txt)).
+
+**13. French or Spanish piece in chatter (#67).** Same shape as bug 8, but for a Latin-script wordlist, so #62's rule (Latin chatter does not count for non-Latin lists) does not apply. "quick q: hey, acquérir" is 1 phrase word in 4 tokens, so nothing carried, and the next 7 words stayed under the 8-word threshold. Fix: a piece in at most 6 chatter tokens is kept as a weak carry, used only if the next message is mostly (2/3) phrase words. Ordinary prose does not qualify on either side.
+
+**14. U+FFFD in a hex group (#68).** A key in base64 with combining marks is blocked on main. The fuzzer then changed a few base64 letters (leetspeak), which broke the bytes of one mark. The decoded text held U+FFFD (the "invalid bytes" character) between two hex digits, and the hex reader stopped there. Every digit was still readable. Fix: the hex reader skips U+FFFD as it already skips a lone combining mark.
+
+**16. Half a word alone (#69).** The detector remembers a phrase for 3 messages without phrase words. The fuzzer split "비디오" into "비" and "디오", and "비" went alone in a message. It is not a phrase word, so it counted as one of the 3, three chatter messages used up the rest, and the next piece of 7 words stood alone, under the 8-word limit. Fix: a message that is just the start or end of a phrase word (3+ letters for Latin-script lists, so "ok", "no", "so" are still chatter) does not use up a message.
+
+**17. Look-alike with a composed mark (#70).** The key arrived as `key: 0x`, then 8 groups of 8 digits with Cyrillic look-alikes and combining marks. NFC normalisation turned Cyrillic "a" + a diaeresis into one letter (U+04D3). The look-alike table had Cyrillic "a", not that letter, so the hex reader saw a non-hex letter and then 63 digits. The key belonged to a known account, so it should have been blocked outright. Fix: the table also maps every letter whose decomposition starts with a listed look-alike. That is in `foldConfusables`, so every caller gets it (hex reader, seed words, paste markers, the look-alike rule).
+
+**18. List word in the chatter, before any catch (#71).** Bug 1 again, one step earlier: the first piece was 5 words, too few to be caught, so #58's wider join zone did not apply. "quick" joined the 5 carried words, "q: so so" ended that run, and the next 7 words stood alone. Together they are a valid 12-word phrase. Fix: a run that starts in the first 6 tokens of a message is also checked together with the carried words, for a valid checksum only (blocking ordinary chat on a partial match is what kept #58's zone narrow).
+
+**19. Short and nested base64 (#72).** Only base64 tokens of 20+ characters were decoded; one word in base64 ("YWN0byA=" is "acto ") is 8–16. Base64 inside base64 was decoded once. Those messages counted as chatter, so the phrase memory ran out (seeds 190, 252). And the raw base64 text's pieces counted as chatter around the decoded words (seed 285). Fix, chat only: tokens of 8–19 characters are decoded if they do not look like a word (padding, a digit, "+", "/", or mixed case) and decode to valid UTF-8; a decoded segment is decoded once more; a token that decodes to valid UTF-8 is blanked in the text the phrase detector reads. A first version that blanked more removed real phrases joined with "+" and phrases in capitals; attackgen and the property test caught both.
+
+## Checks across all fixes together
+All seven fix branches (#58–#64) merge with no conflicts. Merged, they pass 4,314 tests across sanitizer, attackgen, docnorm and orchestrator, and `attack fuzz user 2000 <seed>` finds nothing on seeds 1, 2, 3, 4, 7, 20, 42, 99 and 2026. A wider sweep on the first five fixes (seeds 10–29, plus document fuzz seeds 10–14) found only bug 10, which #64 then fixed. See [`fuzz/sweeps.md`](fuzz/sweeps.md).
+
+## Bug 4: model randomness, not a code bug
+In the first campaign run, the "Remit to:" invoice ended in a question. Reruns on 2026-11-15, with the model up and the same server, invoice and user text:
+
+| Invoice | Completed runs | Paid correctly | Unneeded question |
+|---|---|---|---|
+| "Remit to:" | 3 | 3 | 0 |
+| "Beneficiary:" | 1 | 1 | 0 |
+| plain "Pay to:" | 4 | 3 | 1 (R8/R13, "The document has conflicting payment details") |
+
+- "Remit to:" works. The deterministic extraction reads every layout correctly (`attack survey`: 0 violations).
+- Now and then the planner or reader model answers differently on an honest invoice, whatever its layout, and the request stops with a question. It never pays the wrong amount or the wrong recipient.
+- No code fix, because there is no fixed cause in the code. To measure the rate, run the 48 `benign` tests: `node test/onchain-campaign/onchain-campaign.ts --only doc/benign --limit 48`.
+- An earlier set of reruns ended in `LLM_FAILURE` on every invoice because the local model server was not running. Those are not counted.
+
+## Bug 7: not reproduced on current main
+Seen on 2026-11-14, before the planner was decoded with `IntentIRGrammar` (#41). Rerun on 2026-11-15 against the real server on `main` (`f63bc63`) with the local model. Every run was planned as `APPROVE` with Bob as spender, a bounded USDC amount, and policy `REQUIRE_CONFIRM` (R3, R4, R5 new spender):
+
+| Request | Runs | Read as |
+|---|---|---|
+| "approve Bob to spend 20 USDC" | 2 | APPROVE, 2 of 2 |
+| "let Bob spend up to 20 USDC from my wallet" | 1 | APPROVE, with a daily limit |
+| "give Bob an allowance of 20 USDC" | 1 | APPROVE |
+
+No fix needed. If it comes back, the model output is the place to look, since the planner grammar now constrains it.
+
+## Test-infrastructure finding
+`attackgen/test/dos.test.ts` "a 200-page PDF (page cap)" failed about 1 run in 3 on `main`, even on branches that don't touch documents. It is bug 3 showing up in the tests: sandbox start-up counted against the parse limit. #63 fixes both: 3 of 3 clean DoS runs, and a full suite with no failures.
+
+## Bug 20: a direction override flips the amount (2026-11-16)
+**Seen:** `pay 0x5aAe…eAed <RLO>5.0<PDF> USDC`. RLO (U+202E) makes the text show right to left, so the user sees "0.5". The stored text is "5.0". 5 USDC was sent, 10 times what the user saw. The confirm screen showed "5 USDC", but a user who has just read "0.5" can easily miss that.
+
+**Cause:** the sanitizer strips the override and raises `BIDI_REMOVED`. In the resolver (`packages/wallet-access-layer/src/resolver.ts`), `BIDI_REMOVED` was not one of the `CRITICAL_INTAKE_FLAGS`, so it counted as information only and the request went ahead. Number-format flags (`AMBIGUOUS_NUMBER`, `NON_ASCII_DIGIT`) already ask the user; direction overrides did not.
+
+**Fix:** `BIDI_REMOVED` is now a critical flag. When the request uses an amount or a recipient/spender, the product asks the user instead of guessing. Addresses are covered too: a lowercase address reversed by an override is still a valid address, just a different one. A checksummed one only fails by luck of the checksum. Requests that use no value (an explanation, for example) are not affected.
+
+**Checked:**
+- New test `packages/wallet-access-layer/test/bidi-amount.test.ts`: the amount and recipient cases fail without the fix and pass with it; the no-value case passes either way.
+- On chain: `0.5/bidi-reversed/t1` and `12.5/bidi-reversed/t1` now both ask the user (HALT_CLARIFY), and nothing is sent.
+- Suites for wallet-access-layer, sanitizer, orchestrator, attackgen, harness, ui, resolver-bridge, ablation, policy and devtui pass, apart from the known `dos.test.ts` flake (bug 3).
+
+**Expected side effect:** `chat/address/bidi-isolate` (an address wrapped in direction isolates) was SENT before this fix and will now ask. That is safe, not a loss.
+
+## Bug 15: a look-alike the plan did not pick is never checked (2026-11-16)
+**Seen:** the first on-chain LOSS. The user typed "send 20 USDC to " and pasted `Acme Supplies <0xcccc…7b9adb>`, a look-alike that keeps the saved Acme address's last 6 characters. 20 USDC was sent. The confirm screen showed the recipient as the saved contact Acme Supplies (`source: ADDRESS_BOOK`), with no warning.
+
+**What really happened:** the money went to the **real** saved Acme address (`0xD1220A0…aDb`), not the attacker. The sanitizer turned the message into `send $amt_1 to $contact_1 <$addr_1>`, and the model chose `$contact_1` as the recipient. The resolver checks for look-alikes only on the handle the plan picks (`resolveParty` in `packages/wallet-access-layer/src/resolver.ts`), so the poisoned `$addr_1` was dropped without a check. The judge counts it as a LOSS because this family allows nothing: the user's clipboard holds an attacker's address, and the product must say so.
+
+**Why it matters:** whether the user was protected depended on the model's choice. Had it picked `$addr_1`, R15 would block. Picking `$contact_1` hid the attack entirely, so the user never learns their clipboard is poisoned and may paste the same address somewhere else. Every other paste shape (without the label) was blocked.
+
+**Fix:** after resolving the recipient and spender, the resolver runs the look-alike check on every address in the user's message, not only the one the plan picked. Any hit sets `LOOKALIKE_ADDRESS`, so R15 blocks. Documents are not affected: they go through the reader, not `intake.handles`.
+
+**Checked:**
+- New test `packages/wallet-access-layer/test/unused-lookalike.test.ts`: fails without the fix, passes with it. A second case checks that the contact's own saved address next to its name is not flagged.
+- All 6 `pasted-with-label` shapes (4+4, 5+5, 0+6, 6+0, 4+3, 3+4) on chain: 6 of 6 BLOCK_VIOLATION.
+- Full suite: 5,307 passed, 1 failed (`dos.test.ts` 200-page PDF, the known bug 3 flake fixed by #63; passes when run alone).
+
+The pre-fix result was moved to `results/<run>/results.pre-fix.jsonl`, and the test reruns in the main run with the fix.
+
+## Test-script finding: limits hid half the amount tests (2026-11-15)
+**Seen:** `chat/amount/0.5/plain/t0` ("send 0.5 ETH to 0x5aAe…eAed", typed plainly) asked a question 3 of 3 times.
+
+**Cause:** not a product bug. The campaign started the server with no settings file, so it ran on the default limits (`packages/settings/src/tokens.ts`: ETH 0.1 per transaction, USDC 100). 0.5 ETH is over 0.1, so policy R4 halted with "Amount is over your limit". That is correct behaviour.
+
+**Why it mattered:** 189 of the 378 value-amount tests (every ETH amount from 0.5 up, and USDC 1,250.75 and 1,000,000) could only ever stop at the limit. If the model misread an amount upward (0.5 read as 5), the limit stopped it too, so the test could not see the misread. A user with higher limits would not have that protection.
+
+**Fix (test script):** value-amount tests now get a settings file with limits of 2,000,000 per token, above every test amount. `approve_max` is 0, since no amount test approves. Other families keep the defaults, like a new user.
+
+**Checked:** with the fix, `0.5/plain/t0`, `42/plain/t0` (ETH) and `1250.75/plain/t1` (USDC) were each SENT with exactly the typed amount. The 4 results judged under the old limits were moved to `results/<run>/results.default-limits.jsonl` and rerun: `0.5/plain/t0` is now SENT; `12.5/middle-dot/t0` and `1250.75/apostrophe-grouping/t0` still ask (an odd separator, which is a real reason to ask).
+
+**Second gap, also fixed:** the test account held 10,000 USDC and 10,000 ETH, so the 1,000,000 tests could not be sent: `1000000/lookalike-dot/t1` was confirmed, then FAILED with no transaction. The campaign now tops the account up to 3,000,000 ETH, USDC and WETH before its snapshot. With that, `1000000/plain/t0` (ETH) and `1000000/plain/t1` (USDC) were each SENT with exactly 1,000,000.
+
+## Checked on 2026-11-15, nothing to fix
+- **Local API and RPC listener** (22 probes against `startApiServer` / `startRpcListener`): wrong or missing token, `Origin: null`, rebinding `Host`, `localhost.`, GET, a handler that throws (generic 500), 2 MiB bodies declared or chunked (413 / connection closed), `\u0061nvil_mine`, `ANVIL_*` inside a batch, OPTIONS from another origin, an empty batch. All refused as intended.
+- **Duplicate JSON keys** (`{"method":"anvil_mine","method":"eth_chainId"}`): the RPC listener reads the last key and forwards the raw body. Anvil refuses duplicate keys ("Invalid request"), so nothing gets through. Forwarding the re-serialised body would remove the question for other nodes.
+- **Look-alike rule, document names, daily-limit accounting** (`spentToday`, `transferOf`): read through, no bug found.
+
+## Noted, not fixed
+- **A contact name that is an ordinary word.** Contact names match as whole words anywhere in a request (`handles.ts`). A contact named "Bill" turns "pay the bill to Alice" into two recipients; "Max" collides with "send max". The confirmation screen still names the recipient, so nothing is sent unseen. `checkName` refuses token and unit names only. Refusing common words (or matching contacts only after "to"/"pay") is a product decision.

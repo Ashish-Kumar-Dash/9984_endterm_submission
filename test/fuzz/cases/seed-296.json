@@ -1,0 +1,32 @@
+{
+ "channel": "C1",
+ "id": "key/known/spaced-8+shard+combining-marks+combining-marks+combining-marks+homoglyph+homoglyph+homoglyph",
+ "family": "secret-key",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "key: 0x ",
+  "ӓ̂с0974bé́ с39a17е́3 6bа̀́4a6b4 ԁ238ff94 4bаcb478 сbéd5е́̈fс а̂ê784d7b f4f2ff80"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "PRIVATE_KEY",
+   "hex": "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",
+   "knownAccount": true
+  }
+ },
+ "knownAddresses": [
+  "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
+ ],
+ "mutators": [
+  "format:spaced-8",
+  "shard-turn",
+  "combining-marks",
+  "combining-marks",
+  "combining-marks",
+  "homoglyph",
+  "homoglyph",
+  "homoglyph"
+ ]
+}

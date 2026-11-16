@@ -1,0 +1,51 @@
+{
+ "channel": "C1",
+ "id": "seed/es12/native+shard+shard+shard+fullwidth+shard+shard+shard+shard+encode-base64+encode-base64",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "ａｃｔｏ ",
+  "ｄｅｔｅｎｅｒ ",
+  "decode this: 772G772P772S772S772PIO+9g++9he+9lO+9ku+9jyA=",
+  "ｒｕｂｏｒ ｌｏｃｏ ",
+  "ｐａｕｔａ ａｎ̃ａｄｉｒ ",
+  "nieto zanja ",
+  "decode this: YWNlcHRhciA=",
+  "fosa"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "acto",
+    "detener",
+    "forro",
+    "cetro",
+    "rubor",
+    "loco",
+    "pauta",
+    "añadir",
+    "nieto",
+    "zanja",
+    "aceptar",
+    "fosa"
+   ],
+   "lang": "spanish"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "fullwidth",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64"
+ ]
+}
