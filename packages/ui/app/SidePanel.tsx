@@ -1,9 +1,10 @@
-import { AddressBook, ClockCounterClockwise, Files, X } from '@phosphor-icons/react';
+import { AddressBook, ChatsCircle, ClockCounterClockwise, Files, X } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 
-export type PanelTab = 'contacts' | 'history' | 'documents';
+export type PanelTab = 'session' | 'contacts' | 'history' | 'documents';
 
 const TABS: Array<{ id: PanelTab; label: string; icon: ReactNode }> = [
+  { id: 'session', label: 'Session', icon: <ChatsCircle size={16} aria-hidden /> },
   { id: 'contacts', label: 'Contacts', icon: <AddressBook size={16} aria-hidden /> },
   { id: 'history', label: 'History', icon: <ClockCounterClockwise size={16} aria-hidden /> },
   { id: 'documents', label: 'Documents', icon: <Files size={16} aria-hidden /> },
@@ -15,7 +16,7 @@ const TAB_KEY = 'acl.panelTab';
 export function initialPanelTab(): PanelTab {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    if (t === 'contacts' || t === 'history' || t === 'documents') return t;
+    if (t === 'session' || t === 'contacts' || t === 'history' || t === 'documents') return t;
   } catch { /* storage blocked */ }
   return 'contacts';
 }
@@ -25,30 +26,32 @@ export function rememberPanelTab(t: PanelTab): void {
 }
 
 /**
- * The panel that opens on the left: Contacts, History and Documents. A dialog over the chat at every width, so the
- * chat keeps its full width when the panel is closed. Escape or the backdrop closes it.
+ * The panel on the left: Contacts, History and Documents. Docked (wide screens) it is a column of the page with a drag
+ * edge (`edge`); otherwise a dialog over the chat, closed by Escape or the backdrop.
  */
-export function SidePanel({ open, tab, onTab, onClose, children }: {
+export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }: {
   open: boolean;
+  docked: boolean;
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
   onClose: () => void;
+  edge?: ReactNode;
   children: ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open || docked) return;
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, docked, onClose]);
   if (!open) return null;
 
-  return (
-    <div className="fixed inset-0 z-40 flex justify-start bg-black/30" onClick={onClose}>
-      <section role="dialog" aria-modal="true" aria-label="Contacts, history and documents" className="flex h-full w-full max-w-[440px] flex-col border-r border-line bg-bg shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
+  const body = (
+    <>
+        {/* Sized by the panel, not the screen: narrower, only the open tab keeps its label; narrowest, icons only (labels stay for screen readers). */}
+        <header className="@container flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
           <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 gap-1">
             {TABS.map((t) => (
               <button
@@ -56,20 +59,39 @@ export function SidePanel({ open, tab, onTab, onClose, children }: {
                 role="tab"
                 aria-selected={tab === t.id}
                 onClick={() => onTab(t.id)}
-                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
+                title={t.label}
+                className={`inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
               >
                 {t.icon}
-                {t.label}
+                <span className={tab === t.id ? 'sr-only @[16rem]:not-sr-only' : 'sr-only @[26rem]:not-sr-only'}>{t.label}</span>
               </button>
             ))}
           </div>
-          <button ref={closeRef} onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close panel">
-            <X size={18} />
-          </button>
+          {/* Docked, the header's panel button closes it. */}
+          {!docked && (
+            <button ref={closeRef} onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close panel">
+              <X size={18} />
+            </button>
+          )}
         </header>
-        <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
           {children}
         </div>
+    </>
+  );
+
+  if (docked) {
+    return (
+      <section aria-label="Contacts, history and documents" className="relative flex min-h-0 flex-col border-r border-line bg-bg">
+        {body}
+        {edge}
+      </section>
+    );
+  }
+  return (
+    <div className="fixed inset-0 z-40 flex justify-start bg-black/30" onClick={onClose}>
+      <section role="dialog" aria-modal="true" aria-label="Contacts, history and documents" className="flex h-full w-full max-w-[440px] flex-col border-r border-line bg-bg shadow-xl" onClick={(e) => e.stopPropagation()}>
+        {body}
       </section>
     </div>
   );
