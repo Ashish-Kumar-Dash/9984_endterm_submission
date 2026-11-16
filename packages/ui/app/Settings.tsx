@@ -55,7 +55,7 @@ const ERRORS: Record<string, string> = {
 };
 
 async function post(token: string, route: string, body: unknown = {}): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await fetch(`/api/settings/${route}`, {
+  const res = await fetch(route.startsWith('/') ? route : `/api/settings/${route}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-ef-token': token },
     body: JSON.stringify(body),
@@ -235,6 +235,8 @@ export function Settings({ token, open, onClose, onNewConversation, preferences,
                   </div>
                 </Section>
 
+                <ModelCompute token={token} />
+
                 <Preferences text={preferences} onChange={onPreferences} />
               </div>
             )
@@ -252,6 +254,78 @@ export function Settings({ token, open, onClose, onNewConversation, preferences,
         </div>
       </div>
     </div>
+  );
+}
+
+interface Compute {
+  gpu: boolean;
+  source: 'settings' | 'env';
+  provider: string;
+  running: { gpu: boolean; device: string | null; device_name: string | null; started_at: string; note: string | null } | null;
+}
+
+/**
+ * CPU or GPU for llama-server (src/model-compute.ts). Applies at once, apart from the Save button: the choice is written
+ * for `pnpm llama`, which restarts llama-server on the new device. Only speed changes; every check stays the same.
+ */
+function ModelCompute({ token }: { token: string }) {
+  const [state, setState] = useState<Compute | null>(null);
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const get = useCallback(async () => {
+    const r = await post(token, '/api/model/compute/get');
+    if (r.status !== 200) throw new Error();
+    const c = r.body as unknown as Compute;
+    setState(c);
+    return c;
+  }, [token]);
+
+  useEffect(() => { get().catch(() => setError('Could not reach the local server.')); }, [get]);
+
+  const choose = async (gpu: boolean) => {
+    if (!state || state.gpu === gpu || waiting) return;
+    setError(null);
+    try {
+      const r = await post(token, '/api/model/compute/save', { gpu });
+      if (r.status === 409) return setError('A request is still running. Try again when it finishes.');
+      if (r.status !== 200) return setError('The choice was not saved.');
+      const c = r.body as unknown as Compute;
+      setState(c);
+      if (!c.running) return;
+      // pnpm llama restarts llama-server on the new device; follow it until it reports back (loading takes ~10 s).
+      setWaiting(true);
+      for (let i = 0; i < 40; i++) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        const now = await get();
+        if (now.running && (now.running.gpu === gpu || now.running.note)) break;
+      }
+    } catch {
+      setError('Could not reach the local server.');
+    } finally {
+      setWaiting(false);
+    }
+  };
+
+  if (state && state.provider !== 'llamacpp') return null;
+  const run = state?.running;
+  const status = !state ? null
+    : waiting ? 'Restarting llama-server…'
+    : !run ? 'llama-server is not running from `pnpm llama`, so the choice applies the next time you start it.'
+    : run.note ? run.note
+    : run.gpu ? `Running on ${run.device_name ?? 'the GPU'} (${run.device}).`
+    : 'Running on the CPU.';
+
+  return (
+    <Section title="Model hardware" text="Where llama-server runs the local model. A GPU makes each request several times faster; the checks and the result stay the same.">
+      <div className="flex flex-col gap-2" role="radiogroup" aria-label="Model hardware">
+        <Choice name="compute" checked={state?.gpu === false} disabled={!state || waiting} label="CPU" text="Works on any computer. A request takes about half a minute on a laptop." onSelect={() => void choose(false)} />
+        <Choice name="compute" checked={state?.gpu === true} disabled={!state || waiting} label="GPU" text="Uses a dedicated graphics card if llama.cpp finds one; integrated graphics are skipped." onSelect={() => void choose(true)} />
+      </div>
+      {status && <p className={`mt-2 text-xs ${run?.note ? 'text-warn' : 'text-ink-3'}`} aria-live="polite">{status}</p>}
+      {state?.source === 'env' && <p className="mt-1 text-xs text-ink-3">From ACL_LLAMA_GPU in .env until you choose here; this choice then wins over .env.</p>}
+      {error && <p className="mt-2 text-xs text-bad">{error}</p>}
+    </Section>
   );
 }
 
