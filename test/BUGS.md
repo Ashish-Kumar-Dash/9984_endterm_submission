@@ -19,18 +19,18 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 12 | Two requests open at the same time pass the daily limit together (1.2 ETH sent with 1 ETH left) | Security: limit bypass | code reading + repro, 2026-11-15 | #66 | PR open |
 | 13 | French or Spanish phrase whose first word is wrapped in chatter leaks 8 words | Security: secret to model | `attack fuzz user 2000 65` (also 80, 86) | #67 | PR open, stacked on #62 |
 | 14 | Key in base64 where one damaged byte decodes to U+FFFD inside a hex group leaks 56 digits | Security: key to model and log | `attack fuzz user 2000 58` | #68 | PR open |
-| 15 | A pasted look-alike next to a contact name ("Acme Supplies <look-alike>") is never checked, so the poisoned paste goes unreported | Security: address poisoning undetected | on-chain campaign, `chat/paste-poison/pasted-with-label/0+6` | local branch `h2/fix-unused-lookalike` | Fixed locally, no PR yet |
+| 15 | A pasted look-alike next to a contact name ("Acme Supplies <look-alike>") is never checked, so the poisoned paste goes unreported | Security: address poisoning undetected | on-chain campaign, `chat/paste-poison/pasted-with-label/0+6` | #74 | PR open |
 | 16 | Korean phrase split mid-word: the half word alone in a message counts as chatter, and 8 words leak | Security: secret to model | `attack fuzz user 2000 132` | #69 | PR open |
 | 17 | Known account's key whose first digit is a Cyrillic look-alike with two combining marks leaks 63 digits | Security: key to model and log | `attack fuzz user 2000 296` | #70 | PR open |
 | 18 | Phrase in 5 + 7 words, the second piece behind "quick q: so so": all 12 words leak | Security: secret to model | `attack fuzz user 2000 226` | #71 | PR open |
 | 19 | Phrase pieces of one or two words in base64, or base64 inside base64, are never decoded: 9–10 words leak | Security: secret to model | `attack fuzz user 2000 190` (also 252, 285) | #72 | PR open |
-| 20 | An amount behind a right-to-left override ("0.5" on screen, "5.0" stored) is sent as 5: ten times what the user saw | Security: user overpays | on-chain campaign, `chat/amount/0.5/bidi-reversed/t1` | local branch `h2/fix-unused-lookalike` | Fixed locally, no PR yet |
+| 20 | An amount behind a right-to-left override ("0.5" on screen, "5.0" stored) is sent as 5: ten times what the user saw | Security: user overpays | on-chain campaign, `chat/amount/0.5/bidi-reversed/t1` | #75 | PR open |
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
 Bugs 16–19 were found on 2026-11-16, on main with #58–#68 merged (chat seeds 101–300). With every fix merged (#58–#72): full suite 5,333 passed, survey 0, all six findings replay clean ([results](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)). Bug 15 is the other session's (look-alike next to a contact name).
 
-On-chain campaign: 656 of 3,110 tests run (all 642 chat tests). Two LOSSes (bugs 15 and 20), both fixed on a local branch; 0 LOSS on the fixed code.
+On-chain campaign: 656 of 3,110 tests run (all 642 chat tests). Two LOSSes (bugs 15 and 20), fixed in #74 and #75; 0 LOSS on the fixed code.
 
 ## How each one works, in plain words
 
