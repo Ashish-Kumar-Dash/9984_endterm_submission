@@ -617,8 +617,8 @@ requests fail or ask.
 This module evaluates what an untrusted or adversarial RPC provider can link about an Ethereum wallet user across multiple sessions and requests:
 * **The Commercial Keyed RPC View:** The provider observes user requests tagged with a persistent API key (`x-api-key: key_xxx`) originating from a stable home IP address. An adversary trivially clusters $100\%$ of user actions into a single identity profile.
 * **The Keyless Public RPC View:** While eliminating API keys, requests originating from a static residential IP allow exact IP-level clustering and temporal correlation ($F_1 = 1.00$).
-* **The Keyless + Tor View:** Requests route through randomized Tor SOCKS5 exit relays per session. The adversary sees independent exit IPs per session, degrading naive clustering ($F_1 = 18.5\%$). However, single-point EOA exposure during transaction broadcast (`eth_sendRawTransaction`) still reveals the sender's ECDSA signature.
-* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) prevents read queries from being correlated with broadcast transactions. Decoy-padded batch reads ($k=8$) inject plausible distractors, masking queried account addresses.
+* **The Keyless + Tor View:** Requests route through randomized Tor SOCKS5 exit relays per session. This defeats an adversary that clusters by IP ($F_1 = 18.5\%$) but not one that reads the request: balance and nonce reads name the account, and every raw transaction reveals its sender.
+* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) keeps the broadcast's sender away from the read provider. Decoy-padded batch reads ($k=8$) hide the queried account from a read provider that never learns who sends.
 
 ### 2. How to Run
 ```bash
@@ -633,17 +633,17 @@ pnpm test packages/egress/test/protections.test.ts packages/egress/test/egress-b
 ```
 
 ### 3. Headline Results Summary (10 Seeds, 20 Users, 1,000 Actions/Seed)
-Results from `results/linkability.md`:
-* **Condition A (Keyed + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (Complete identity linkage).
-* **Condition B (Keyless + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (Full linkage via static IP).
-* **Condition C (Keyless + Tor):** Weak Adversary $F_1 = 18.5\%$, $\text{ARI} = 0.135$ ($>81\%$ reduction in linkability).
-* **Condition D (Role-Split + Tor):** Strong Adversary on read provider isolated ($F_1 = 9.2\%$, $\text{ARI} = 0.000$).
-* **Condition E (Role-Split + Decoys + Jitter):** Overhead $0.60\times$ isolated / $1.00\times$ full, Decoy top-1 guess rate suppressed to $16.4\%$.
+Results from `results/linkability.md` (strong adversary unless noted):
+* **Condition A (Keyed + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (complete identity linkage).
+* **Condition B (Keyless + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (full linkage via static IP).
+* **Condition C (Keyless + Tor):** weak adversary $F_1 = 18.5\%$; strong adversary $F_1 = 100.0\%$. Tor alone does not stop a provider that reads the addresses in the requests.
+* **Condition D (Role-Split + Tor):** read provider alone $F_1 = 100.0\%$ (its reads name the account); colluding providers $F_1 = 100.0\%$.
+* **Condition E (Role-Split + Decoys + Jitter):** read provider alone links nothing ($F_1 = 0.0\%$, top-1 guess $0.0\%$) at $0.60\times$ requests per action; colluding with the broadcast provider, $F_1 = 100.0\%$, because the one padded address that ever sends is the real one.
 
 ### 4. Failures & Linkage Analysis
-* **Broadcast Anomaly:** Regardless of read privacy, `eth_sendRawTransaction` requires an ECDSA signature, irrevocably linking the sender's EOA to that specific transaction.
-* **Temporal Cluster Correlations:** Multiple actions conducted within seconds from the same Tor exit relay allow strong adversaries to cluster session sub-graphs.
-* **Decoy Set Intersection:** Repeating queries over 5+ sessions allows strong adversaries to intersect candidate sets and elevate real address guess confidence above single-shot baselines.
+* **Addresses in requests:** an RPC read names the account it asks about. Hiding the IP (Tor) or splitting providers does not hide that.
+* **Broadcast sender:** `eth_sendRawTransaction` reveals the sender's EOA (ecrecover), and a gas estimate names `from`. Any provider that sees a broadcast can attribute other requests naming that address.
+* **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
 
 ### 5. Real vs. Simulated Components
 * **Real Implementations (Production Access Layer):**
