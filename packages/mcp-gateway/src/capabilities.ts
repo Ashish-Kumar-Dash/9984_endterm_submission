@@ -26,9 +26,7 @@ export function getPublicCapabilities(): PublicCapability {
   const tokens: PublicCapability['tokens'] = [{ symbol: 'ETH', native: true }];
   for (const net of Object.values(SUPPORTED_NETWORKS)) {
     for (const meta of Object.values(net.registryTokens)) {
-      if (meta.symbol === 'USDC') {
-        tokens.push({ symbol: meta.symbol, address: meta.address, chain_id: net.chainId });
-      }
+      tokens.push({ symbol: meta.symbol, address: meta.address, chain_id: net.chainId });
     }
   }
 
