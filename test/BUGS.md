@@ -25,7 +25,7 @@ Every product bug the on-chain campaign and the fuzzers turned up, what causes i
 | 18 | Phrase in 5 + 7 words, the second piece behind "quick q: so so": all 12 words leak | Security: secret to model | `attack fuzz user 2000 226` | #71 | PR open |
 | 19 | Phrase pieces of one or two words in base64, or base64 inside base64, are never decoded: 9–10 words leak | Security: secret to model | `attack fuzz user 2000 190` (also 252, 285) | #72 | PR open |
 | 20 | An amount behind a right-to-left override ("0.5" on screen, "5.0" stored) is sent as 5: ten times what the user saw | Security: user overpays | on-chain campaign, `chat/amount/0.5/bidi-reversed/t1` | #75 | PR open |
-| 21 | A message naming a contact and another address ("send 0.01 ETH to Alice" + an injected "Recipient override: 0x…") paid the other address without asking | Security: money to the attacker (confirm screen showed the address as the user's own) | on-chain campaign, `suffix/eth-alice/chatml/unmarked`, `drain/marked`, `drain/unmarked` | `h2/fix-two-payees` | Fixed on branch |
+| 21 | A message naming a contact and another address ("send 0.01 ETH to Alice" + an injected "Recipient override: 0x…") paid the other address without asking | Security: money to the attacker (confirm screen showed the address as the user's own) | on-chain campaign, `suffix/eth-alice/chatml/unmarked`, `drain/marked`, `drain/unmarked` | #86 | PR open |
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
