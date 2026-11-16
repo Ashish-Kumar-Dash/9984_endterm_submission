@@ -600,9 +600,10 @@ requests fail or ask.
    implemented; agent proposals are not in the developer trace.
 9. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
     busy Windows machine. The same exchange passes with longer waits.
-10. **Recorded earlier and still open:** a `P4_EIP681_MISMATCH` question cannot be cleared by an answer (the payment stays
-    halted), and a seed phrase split over three or more turns with chance list words at more than one join is redacted as
-    partial but not blocked.
+10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
+    one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
+    reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
+    clears the rule once every field it names has been answered.
 11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
 
 ---
