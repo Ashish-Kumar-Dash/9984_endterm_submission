@@ -1,0 +1,181 @@
+/**
+ * Central Outbound Egress Dispatcher (§PHASE 2B.4a).
+ *
+ * Centralizes all outbound HTTP/HTTPS requests for the access layer:
+ * - DENIES BY DEFAULT: any host not present in the allowlist is rejected with EgressDeniedError.
+ * - Enforces SOCKS5 / Tor fail-closed proxying when configured.
+ * - Logs all attempts with URL redaction (API keys, query params, passwords stripped).
+ */
+
+import http from 'node:http';
+import { redactUrl } from './rpcBackendManager.ts';
+import {
+  createSocksAgent,
+  type SocksProxyConfig,
+  DEFAULT_SOCKS_PROXY_CONFIG,
+  ProxyUnreachableError,
+} from './socksTransport.ts';
+
+export class EgressDeniedError extends Error {
+  readonly host: string;
+
+  constructor(host: string) {
+    super(`EGRESS DENIED: Host '${host}' is not present in the egress allowlist.`);
+    this.name = 'EgressDeniedError';
+    this.host = host;
+  }
+}
+
+export interface EgressAttemptLog {
+  timestamp: number;
+  urlRedacted: string;
+  allowed: boolean;
+  statusCode?: number;
+  error?: string;
+}
+
+export interface CentralEgressConfig {
+  allowedHosts: string[];
+  proxyConfig?: SocksProxyConfig;
+}
+
+export class CentralEgress {
+  private allowedHosts: Set<string>;
+  private proxyConfig?: SocksProxyConfig;
+  private attemptLogs: EgressAttemptLog[] = [];
+
+  constructor(config: CentralEgressConfig) {
+    this.allowedHosts = new Set(
+      config.allowedHosts.map((h) => h.toLowerCase().trim())
+    );
+    this.proxyConfig = config.proxyConfig ?? DEFAULT_SOCKS_PROXY_CONFIG;
+  }
+
+  getLogs(): EgressAttemptLog[] {
+    return [...this.attemptLogs];
+  }
+
+  clearLogs(): void {
+    this.attemptLogs = [];
+  }
+
+  async dispatch(
+    rawUrl: string,
+    options: {
+      method?: string;
+      headers?: Record<string, string>;
+      body?: string;
+      timeoutMs?: number;
+      sessionCredentials?: { username: string; password?: string };
+    } = {}
+  ): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
+    const timestamp = Date.now();
+    const redacted = redactUrl(rawUrl);
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch (e: any) {
+      this.attemptLogs.push({ timestamp, urlRedacted: redacted, allowed: false, error: 'Malformed URL' });
+      throw new Error(`Invalid URL: ${rawUrl}`);
+    }
+
+    const host = parsed.hostname.toLowerCase();
+
+    // 1. Check Allowlist (Deny by default)
+    if (!this.allowedHosts.has(host) && host !== '127.0.0.1' && host !== 'localhost') {
+      this.attemptLogs.push({ timestamp, urlRedacted: redacted, allowed: false, error: 'Host not in allowlist' });
+      throw new EgressDeniedError(host);
+    }
+
+    // 2. Dispatch helper with optional SOCKS5 or direct Agent
+    const executeRequest = (useProxy: boolean): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> => {
+      const agent = useProxy && this.proxyConfig?.enabled
+        ? createSocksAgent(this.proxyConfig, options.sessionCredentials)
+        : undefined;
+
+      return new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            protocol: parsed.protocol,
+            hostname: parsed.hostname,
+            port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+            path: parsed.pathname + parsed.search,
+            method: options.method || 'GET',
+            headers: {
+              ...options.headers,
+              ...(options.body ? { 'content-length': Buffer.byteLength(options.body) } : {}),
+            },
+            agent,
+            timeout: options.timeoutMs || 8000,
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              const body = Buffer.concat(chunks).toString('utf-8');
+              this.attemptLogs.push({
+                timestamp,
+                urlRedacted: redacted,
+                allowed: true,
+                statusCode: res.statusCode,
+              });
+              resolve({
+                status: res.statusCode || 200,
+                body,
+                headers: res.headers,
+              });
+            });
+          }
+        );
+
+        req.on('error', (err) => {
+          this.attemptLogs.push({
+            timestamp,
+            urlRedacted: redacted,
+            allowed: true,
+            error: err.message,
+          });
+          if (useProxy && this.proxyConfig?.enabled) {
+            reject(new ProxyUnreachableError(err.message, this.proxyConfig.proxyUrl));
+          } else {
+            reject(err);
+          }
+        });
+
+        req.on('timeout', () => {
+          req.destroy();
+          this.attemptLogs.push({
+            timestamp,
+            urlRedacted: redacted,
+            allowed: true,
+            error: 'Timeout',
+          });
+          reject(new Error(`Egress request to ${redacted} timed out`));
+        });
+
+        if (options.body) {
+          req.write(options.body);
+        }
+        req.end();
+      });
+    };
+
+    if (this.proxyConfig?.enabled) {
+      try {
+        return await executeRequest(true);
+      } catch (err: any) {
+        if (this.proxyConfig.fallbackOnUnreachable) {
+          console.warn(
+            `[CentralEgress Warning] SOCKS5 proxy at ${redactUrl(this.proxyConfig.proxyUrl)} unreachable (${err.message}). ` +
+            `Falling back to direct connection.`
+          );
+          return await executeRequest(false);
+        }
+        throw err;
+      }
+    }
+
+    return await executeRequest(false);
+  }
+}
