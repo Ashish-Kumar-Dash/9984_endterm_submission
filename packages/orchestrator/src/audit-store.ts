@@ -161,7 +161,7 @@ export class AuditLog {
   }
 
   private rows(): IterableIterator<ChainRow> {
-    return this.db.prepare('SELECT seq, body, prev_hash, row_hash FROM audit ORDER BY seq').iterate() as IterableIterator<ChainRow>;
+    return this.db.prepare('SELECT seq, request_id, event, ts, body, prev_hash, row_hash FROM audit ORDER BY seq').iterate() as IterableIterator<ChainRow>;
   }
 
   /** Checks the whole chain. Pass a head recorded earlier to also detect rows cut from the end. */

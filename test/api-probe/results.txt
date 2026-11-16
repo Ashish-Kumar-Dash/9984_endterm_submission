@@ -1,0 +1,23 @@
+ok   api ok: got 200 want 200 
+ok   api GET: got 405 want 405 
+ok   api no token: got 403 want 403 
+ok   api token case: got 403 want 403 
+ok   api origin null: got 403 want 403 
+ok   api host rebind: got 403 want 403 
+ok   api host trailing dot: got 403 want 403 
+ok   api handler throw is generic: got 500 want 500 
+ok   api 2MiB declared: got 413 want 413 
+ok   api 2MiB chunked: got -1 want -1 
+ok   api path traversal: got 200 want 200 
+ok   api absolute-form url: got 200 want 200 
+ok   rpc ui ok: got 200 want 200 
+ok   rpc no origin no token: got 403 want 403 
+ok   rpc anvil from ui: got 403 want 403 
+ok   rpc anvil in batch: got 403 want 403 
+ok   rpc escaped anvil: got 403 want 403 
+ok   rpc dup key: got 200 want 200 
+ok   rpc eth_sendTransaction from ui: got 200 want 200 
+ok   rpc eth_sign from ui: got 200 want 200 
+ok   rpc OPTIONS evil: got 403 want 403 
+ok   rpc empty batch: got 400 want 400 
+upstream saw: UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"method":"anvil_mine","method":"eth_chainId"} | UP:{"method":"eth_sendTransaction"} | UP:{"method":"eth_sign"}
