@@ -281,6 +281,15 @@ describe('MCP Gateway Security Test Suite (Phases 1 & 2)', () => {
     assert.ok(!('daily_remaining' in caps), 'daily_remaining must be omitted');
     assert.ok(!('limits' in caps), 'limits must be omitted');
     assert.ok(!('balance' in caps), 'balance must be omitted');
+
+    // Verified tokens are advertised
+    const symbols = new Set(caps.tokens.map((t) => t.symbol));
+    assert.ok(symbols.has('ETH'), 'Must advertise ETH');
+    assert.ok(symbols.has('USDC'), 'Must advertise USDC');
+    assert.ok(symbols.has('USDT'), 'Must advertise USDT');
+    assert.ok(symbols.has('DAI'), 'Must advertise DAI');
+    assert.ok(symbols.has('LINK'), 'Must advertise LINK');
+    assert.ok(symbols.has('UNI'), 'Must advertise UNI');
   });
 
   // --------------------------------------------------------------------------
@@ -391,6 +400,20 @@ describe('MCP Gateway Security Test Suite (Phases 1 & 2)', () => {
     assert.equal(parsedUsdc.action, 'TRANSFER_ERC20');
     assert.equal(parsedUsdc.amount, '10.5');
     assert.equal(parsedUsdc.token, 'USDC');
+
+    // 11d-2: Valid USDT, DAI, LINK, and UNI transfers
+    for (const sym of ['USDT', 'DAI', 'LINK', 'UNI']) {
+      const res = await (gateway.server as any)._registeredTools['prepare_transfer'].handler({
+        to: VENDOR_ADDR,
+        amount: '1.0',
+        token: sym,
+        chain_id: 31337,
+      });
+      assert.equal(res.isError, undefined, `Transfer with ${sym} must succeed`);
+      const parsed = JSON.parse(res.content[0].text);
+      assert.equal(parsed.token, sym);
+      assert.equal(parsed.action, 'TRANSFER_ERC20');
+    }
 
     // 11e: Cross-chain mismatch (R2): requesting 11155111 on 31337-configured gateway blocks via R2
     const crossChain = await (gateway.server as any)._registeredTools['prepare_transfer'].handler({

@@ -8,6 +8,7 @@
  */
 
 import http from 'node:http';
+import https from 'node:https';
 import { redactUrl } from './rpcBackendManager.ts';
 import {
   createSocksAgent,
@@ -88,18 +89,21 @@ export class CentralEgress {
       throw new EgressDeniedError(host);
     }
 
+    const isHttps = parsed.protocol === 'https:';
+    const clientModule = isHttps ? https : http;
+
     // 2. Dispatch helper with optional SOCKS5 or direct Agent
     const executeRequest = (useProxy: boolean): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> => {
       const agent = useProxy && this.proxyConfig?.enabled
-        ? createSocksAgent(this.proxyConfig, options.sessionCredentials)
+        ? createSocksAgent(this.proxyConfig, options.sessionCredentials, isHttps)
         : undefined;
 
       return new Promise((resolve, reject) => {
-        const req = http.request(
+        const req = clientModule.request(
           {
             protocol: parsed.protocol,
             hostname: parsed.hostname,
-            port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+            port: parsed.port || (isHttps ? 443 : 80),
             path: parsed.pathname + parsed.search,
             method: options.method || 'GET',
             headers: {
