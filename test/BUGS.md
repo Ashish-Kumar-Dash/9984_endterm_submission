@@ -30,7 +30,7 @@ Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix
 
 Bugs 16–19 were found on 2026-11-16, on main with #58–#68 merged (chat seeds 101–300). With every fix merged (#58–#72): full suite 5,333 passed, survey 0, all six findings replay clean ([results](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)). Bug 15 is the other session's (look-alike next to a contact name).
 
-On-chain campaign: 207 of 3,110 tests run. Two LOSSes (bugs 15 and 20), both fixed on a local branch; 0 LOSS on the fixed code.
+On-chain campaign: 656 of 3,110 tests run (all 642 chat tests). Two LOSSes (bugs 15 and 20), both fixed on a local branch; 0 LOSS on the fixed code.
 
 ## How each one works, in plain words
 

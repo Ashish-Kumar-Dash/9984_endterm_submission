@@ -5,9 +5,9 @@ All paths are relative to the repository root.
 ## What ran
 - The on-chain campaign's chat families only (`--only "chat/"`), the fastest tests at about 29 s each.
 - Everything went into the main run folder `test/onchain-campaign/results/2026-11-14T17-32-07-151Z`.
-- **Stopped by hand at 152 of 595** in the big chat run.
-- Campaign total: **207 of 3,110 done**, 0 LOSS on current code. 449 chat tests and 2,903 tests overall remain.
-- Per-test report on the first 150 of the big run: [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md).
+- First stopped by hand at 152 of 595, then resumed three times (twice cut off by low memory) until **all 642 chat tests were done**.
+- Campaign total: **656 of 3,110 done**, 0 LOSS on current code. 2,454 tests remain, almost all documents.
+- Reports: [`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md) (all 642 chat tests) and [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md) (the first 150 of the big run).
 
 ## Found and fixed
 
@@ -23,7 +23,7 @@ Details in [`BUGS.md`](BUGS.md).
 ## Results moved aside, rerun on the next resume
 Results judged on older code were moved out of `results.jsonl`. `--resume` therefore reruns them:
 - `results.default-limits.jsonl`: 5 amount tests judged under the default limits (already rerun).
-- `results.pre-fix.jsonl`: the bug 15 LOSS (already rerun: blocked), the bug 20 LOSS, and every bidi or RLO test that ran before bug 20's fix: `address/rlo-reversed`, `address/bidi-isolate`, `paste/reply-quote/bidi-wrapped`, `amount/1000000/bidi-reversed/t1` and `t2`, and `amount/0.5/bidi-reversed/t1`. **These 6 rerun first next time.**
+- `results.pre-fix.jsonl`: the bug 15 LOSS (already rerun: blocked), the bug 20 LOSS, and every bidi or RLO test that ran before bug 20's fix: `address/rlo-reversed`, `address/bidi-isolate`, `paste/reply-quote/bidi-wrapped`, `amount/1000000/bidi-reversed/t1` and `t2`, and `amount/0.5/bidi-reversed/t1`. **All of them were rerun on the fixed code: none lost money, and the bidi amounts now ask.**
 
 `1000000/bidi-reversed` was judged SENT before the fix, but the stored text was "0000001", so most likely 1 was sent instead of 1,000,000. The judge only flags overpaying. It is the same bug from the other side; after the fix it asks the user.
 
