@@ -16,7 +16,7 @@ import { Sanitizer } from '@acl/sanitizer';
 import { decodeWithEthers } from '@acl/verifier';
 import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
 import { encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
-import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings } from '../src/index.ts';
+import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type RealOptions, type Settings } from '../src/index.ts';
 
 const ROUTER = getAddress('0x3bfa4769fb09eefc5a80d6e87c3b9c650f7ae48e');
 const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
@@ -48,7 +48,7 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig() {
+function rig(simulate?: RealOptions['simulate']) {
   const dir = mkdtempSync(join(tmpdir(), 'approvals-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -70,6 +70,7 @@ function rig() {
     getTransaction: async () => null,
     plannerClient: scriptedPlanner(),
     secondDecoder: decodeWithEthers,
+    ...(simulate ? { simulate } : {}),
   });
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
@@ -110,6 +111,24 @@ describe('approvals through the real pipeline', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     const call = s.pending!.payload.kind === 'TX' ? s.pending!.payload.calls[0]! : null;
     expect(call!.data).toBe(approveData(ROUTER, parseUnits('50', USDC.decimals)));
+  });
+
+  describe('with a pre-sign simulation', () => {
+    const approval = { address: getAddress(USDC.address), name: 'Approval', args: {} };
+    it('reaches the confirmation screen when the simulated approval emits only its Approval event', async () => {
+      const s = await rig(async () => ({ reverted: false, state_diff: [], events: [approval] }))('approve 50 USDC for Router');
+      expect(s.state).toBe('AWAITING_CONFIRM');
+    });
+
+    it.each<[string, Awaited<ReturnType<NonNullable<RealOptions['simulate']>>>]>([
+      ['the simulation reverts', { reverted: true, state_diff: [], events: [] }],
+      ['the token also grants ApprovalForAll', { reverted: false, state_diff: [], events: [approval, { ...approval, name: 'ApprovalForAll' }] }],
+      ['the approval also moves tokens out of the account', { reverted: false, state_diff: [{ account: ADDR.user, asset: getAddress(USDC.address), before: '100', after: '0', delta: '-100' }], events: [approval] }],
+    ])('is stopped before the confirmation screen when %s', async (_, sim) => {
+      const s = await rig(async () => sim)('approve 50 USDC for Router');
+      expect(s.state).toBe('DENIED');
+      expect(s.pending).toBeUndefined();
+    });
   });
 
   it('an approval above approve_max is blocked (R5), not built', async () => {
