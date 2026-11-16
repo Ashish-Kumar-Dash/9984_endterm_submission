@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-16T11:34:13.684Z",
+  "timestamp": "2026-11-16T18:03:04.096Z",
   "seedsRun": 10,
   "userCount": 20,
   "sessionsPerUser": 5,
@@ -67,7 +67,7 @@
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "latencyP50": {
@@ -149,7 +149,7 @@
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "latencyP50": {
@@ -215,7 +215,7 @@
       "conditionName": "Keyless + Tor",
       "adversary": "strong",
       "precision": {
-        "mean": 0.049,
+        "mean": 1,
         "stdDev": 0
       },
       "recall": {
@@ -223,15 +223,15 @@
         "stdDev": 0
       },
       "f1": {
-        "mean": 0.0935,
+        "mean": 1,
         "stdDev": 0
       },
       "ari": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "latencyP50": {
@@ -256,7 +256,7 @@
       "conditionName": "Role-Split + Tor",
       "adversary": "strong",
       "precision": {
-        "mean": 0.0484,
+        "mean": 1,
         "stdDev": 0
       },
       "recall": {
@@ -264,11 +264,11 @@
         "stdDev": 0
       },
       "f1": {
-        "mean": 0.0924,
+        "mean": 1,
         "stdDev": 0
       },
       "ari": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "top1GuessRate": {
@@ -297,7 +297,7 @@
       "conditionName": "Role-Split + Tor",
       "adversary": "collusion",
       "precision": {
-        "mean": 0.049,
+        "mean": 1,
         "stdDev": 0
       },
       "recall": {
@@ -305,15 +305,15 @@
         "stdDev": 0
       },
       "f1": {
-        "mean": 0.0935,
+        "mean": 1,
         "stdDev": 0
       },
       "ari": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0,
+        "mean": 1,
         "stdDev": 0
       },
       "latencyP50": {
@@ -338,20 +338,20 @@
       "conditionName": "Role-Split + Decoys + Jitter",
       "adversary": "strong",
       "precision": {
-        "mean": 0.1561,
-        "stdDev": 0.007
+        "mean": 1,
+        "stdDev": 0
       },
       "recall": {
-        "mean": 0.2233,
-        "stdDev": 0.0094
+        "mean": 0,
+        "stdDev": 0
       },
       "f1": {
-        "mean": 0.1837,
-        "stdDev": 0.0072
+        "mean": 0,
+        "stdDev": 0
       },
       "ari": {
-        "mean": 0.1344,
-        "stdDev": 0.0078
+        "mean": 0,
+        "stdDev": 0
       },
       "top1GuessRate": {
         "mean": 0,
@@ -379,24 +379,24 @@
       "conditionName": "Role-Split + Decoys + Jitter",
       "adversary": "collusion",
       "precision": {
-        "mean": 0.1642,
-        "stdDev": 0.0071
+        "mean": 1,
+        "stdDev": 0
       },
       "recall": {
-        "mean": 0.2339,
-        "stdDev": 0.0093
+        "mean": 1,
+        "stdDev": 0
       },
       "f1": {
-        "mean": 0.1928,
-        "stdDev": 0.0072
+        "mean": 1,
+        "stdDev": 0
       },
       "ari": {
-        "mean": 0.1435,
-        "stdDev": 0.0078
+        "mean": 1,
+        "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0.0001,
-        "stdDev": 0.0004
+        "mean": 1,
+        "stdDev": 0
       },
       "latencyP50": {
         "mean": 1,
