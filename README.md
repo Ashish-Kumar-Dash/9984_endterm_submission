@@ -306,6 +306,8 @@ Every party the system sends data to, what it receives, and where that is enforc
 settings: local model only, direct broadcast, transcripts off. Written from the code; not yet checked against
 captured traffic.
 
+What still links requests, measured, and the answers to the zk-API hint: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+
 | Party | Sees | Never sees | Enforced by |
 |---|---|---|---|
 | **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request, with addresses, ENS names, amounts, hashes and contacts replaced by handles. Per handle only its kind, plus the unit for amounts and the label for contacts. Document handles only, never document text | Keys and seed phrases (the request is blocked first), addresses, amounts, balances, document contents | `@acl/sanitizer`, `plannerView()`, `provider.ts` (local providers must be on loopback), `llm.ts` (`LOCAL_ONLY` refuses a provider that leaves the machine) |
