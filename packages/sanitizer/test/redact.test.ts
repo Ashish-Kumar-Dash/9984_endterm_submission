@@ -11,6 +11,12 @@ describe('log redaction and egress DLP (I-B9)', () => {
     expect(line).toBe('user said [REDACTED:bip39] and [REDACTED:hex32]');
   });
 
+  it('redacts 32-byte hex right after a lone x or X, plain or as a look-alike letter', () => {
+    // attackgen `fuzz user 2000 4`: the key's "0" and "X" landed in different turns, so one turn read "X<64 hex>".
+    // The hex patterns refused to start after any x/X (meant to skip a "0x" prefix), and the log kept all 64 digits.
+    for (const x of ['X', 'x', '\u{1D417}']) expect(redactForLog(`${x}${TEST_KEY}`), x).not.toContain(TEST_KEY);
+  });
+
   it('replaces a whole string that contains a registered secret or a keystore', () => {
     expect(redactForLog('error: token canary 55e1 90ab rejected', { registry })).toBe('[REDACTED:secret]');
     expect(redactForLog('{"crypto":{"ciphertext":"x","kdf":"scrypt"}}')).toBe('[REDACTED:secret]');
