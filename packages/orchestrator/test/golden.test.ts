@@ -231,6 +231,27 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.pending?.render_model.fields.find((f) => f.key === 'amount')).toMatchObject({ source: { kind: 'USER' }, untrusted: false });
   });
 
+  it('says what the chain will check when the transaction carries assertions', async () => {
+    const spec = {
+      version: 'AS.v1' as const,
+      postconditions: [
+        { kind: 'BALANCE_DELTA_EQ' as const, asset: 'ETH' as const, account: ALICE, delta: '50000000000000000' },
+        { kind: 'BALANCE_DELTA_GTE' as const, asset: 'ETH' as const, account: ADDR.user, delta: '-60000000000000000' },
+        { kind: 'ALLOWANCE_UNCHANGED' as const, token: ALICE, owner: ADDR.user, spender: ALICE },
+        { kind: 'CODE_UNCHANGED' as const, account: ADDR.user },
+      ],
+    };
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, { assertions: () => spec });
+    const lines = (await go(orchestrator, 'Send 0.05 ETH to Alice')).pending?.render_model.assertions_plain;
+    expect(lines).toEqual([
+      'Checked on chain: if any of these fails, the whole transaction reverts and nothing is sent.',
+      'The recipient receives exactly the amount shown.',
+      'Your ETH falls by no more than the amount shown plus 0.01 ETH for gas.',
+      "Your account's code does not change.",
+      'No token approval you have given changes.',
+    ]);
+  });
+
   it('an amount taken from a document is shown as from that document, not as typed by the user', async () => {
     // On-chain campaign (doc/lookalike/2+2): "pay this invoice" showed the invoice's 20 USDC as `source: USER,
     // untrusted: false`, although the user typed no amount.
