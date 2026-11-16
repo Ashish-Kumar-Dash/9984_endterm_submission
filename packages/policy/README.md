@@ -37,11 +37,11 @@ pnpm vitest run --mode fuzz packages/policy/test/c4   # the same kit with 100k i
 3k inputs. To include this engine in `pnpm fuzz-ci` as well, H1 can add it to `ENGINES` in the harness C4 test.
 
 The comparison test checks that this engine is never looser than `referencePolicy`, and that status and rule ids match
-outside the four cases below.
+outside the five cases below.
 
 ## Questions for H1 (`TODO(decision)` in code)
 
-Here this engine is stricter than `referencePolicy`. D-008 makes the kit the definition, and the kit allows all four.
+Here this engine is stricter than `referencePolicy`. D-008 makes the kit the definition, and the kit allows all five.
 
 1. **R5:** an `APPROVE` with no amount is blocked, because it cannot be shown to be bounded.
 2. **R9, empty slots:** "all sensitive slots trusted" must not pass when there are no sensitive slots.
@@ -49,6 +49,10 @@ Here this engine is stricter than `referencePolicy`. D-008 makes the kit the def
    R6's "permission change + explicit confirm". Here R9 falls back to REQUIRE_CONFIRM in those cases.
 4. **R12:** also blocks a non-native token outside the registry or without a descriptor (§5.6, I-E2). The invariant
    registry lists `token` as read by R12, but `referencePolicy` only reads `contract_unknown`.
+5. **R4, unit vs action:** blocks an amount whose token does not match the action: a `TRANSFER_NATIVE` must move ETH,
+   a `TRANSFER_ERC20` or `APPROVE` a token. The builder sends a native transfer's amount as wei, so 1000 DAI checked
+   against DAI limits would otherwise send 1000 ETH. The resolver already flags this (`CONFLICTING_VALUES`); this is
+   the policy's own check. Found by the Z3 proof of bounded authority.
 
 Two interface gaps are written up in `docs/INTERFACE_CHANGES.md`: `pasted` is not in `PolicyInput` (R9, v2.1 M3), and
 R15 cannot name the known address (v2.1 M9).
