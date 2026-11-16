@@ -69,10 +69,8 @@ export class MetaMaskAdapter implements SignerAdapter {
             version: '2.0.0',
             from: p.from,
             chainId: chainHex(p.chain_id),
+            // A top-level field in EIP-5792 v2, not a capability: a wallet rejects a capability it does not know (5700).
             atomicRequired: true,
-            capabilities: {
-              atomicRequired: true,
-            },
             calls: p.calls.map(rpcCall),
           },
         ],
