@@ -49,6 +49,7 @@ import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
+import { devRoutes, devUiOn, record } from './dev-traces.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -398,10 +399,10 @@ let busy = false;
 let turn = 0;
 
 /** Runs one step at a time, so a second click cannot race the first one through the state machine. */
-function runInBackground(job: Job, step: () => Promise<Submission>): void {
+function runInBackground(job: Job, request_id: string, kind: string, step: () => Promise<Submission>): void {
   busy = true;
   job.running = true;
-  void step()
+  void record(request_id, kind, step)
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
       console.error('[ui-server] step failed:', e);
@@ -459,7 +460,7 @@ function startRequest(
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
-  runInBackground(job, async () => {
+  runInBackground(job, request_id, 'submit', async () => {
     const s = await o.submit({
       request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
@@ -571,6 +572,11 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (docReply) return docReply;
   const historyReply = await historyRoute(path);
   if (historyReply) return historyReply;
+  const devReply = devRoutes(path, body, (id) => {
+    const job = jobs.get(id);
+    return job ? { view: view(job), running: job.running, error: job.error ?? null, error_detail: job.errorDetail ?? null, events: eventsFor(id, 0) } : null;
+  });
+  if (devReply) return devReply;
 
   if (path === '/api/session') {
     const st = backendManager?.getStatus();
@@ -778,7 +784,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!(await onConfiguredChain())) return wrongChain;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
-    runInBackground(job, () => o.resume(s));
+    runInBackground(job, input.request_id, 'resume', () => o.resume(s));
     return { status: 200, body: { ok: true } };
   }
 
@@ -804,7 +810,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
     const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
     const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
-    runInBackground(job, async () => {
+    runInBackground(job, input.request_id, 'confirm', async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
       if (job.wallet) job.minBlock = await client.getBlockNumber();
@@ -890,6 +896,10 @@ try {
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
 console.log(`[ui-server] settings: ${userSettings.describe()}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
+if (devUiOn()) console.log(`[ui-server] developer trace page (ACL_DEV_UI=1):
+
+  ${UI_ORIGIN}/dev.html#token=${token}
+`);
 
 const cleanup = async () => {
   if (proposalBridge) await proposalBridge.close();
