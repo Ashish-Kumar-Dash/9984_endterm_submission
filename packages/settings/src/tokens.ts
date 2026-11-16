@@ -8,6 +8,10 @@ const DEFAULTS: Record<string, Pick<TokenChoice, 'default_per_tx' | 'default_dai
   ETH: { default_per_tx: '0.1', default_daily: '0.5', default_auto_sign: '0.01' },
   WETH: { default_per_tx: '0.1', default_daily: '0.5', default_auto_sign: '0.01' },
   USDC: { default_per_tx: '100', default_daily: '500', default_auto_sign: '10' },
+  USDT: { default_per_tx: '100', default_daily: '500', default_auto_sign: '10' },
+  DAI: { default_per_tx: '100', default_daily: '500', default_auto_sign: '10' },
+  LINK: { default_per_tx: '10', default_daily: '50', default_auto_sign: '1' },
+  UNI: { default_per_tx: '10', default_daily: '50', default_auto_sign: '1' },
 };
 const FALLBACK = { default_per_tx: '1', default_daily: '5', default_auto_sign: '0' };
 

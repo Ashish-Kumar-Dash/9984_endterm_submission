@@ -73,6 +73,26 @@ export const ANVIL_CONFIG: NetworkConfig = {
       symbol: 'WETH',
       decimals: 18,
     },
+    USDT: {
+      address: '0x0165878A594ca255338adfa4d48449f69242Eb8F',
+      symbol: 'USDT',
+      decimals: 6,
+    },
+    DAI: {
+      address: '0xa513E6E4b8f2a923D98304ec87F64353C4D5C853',
+      symbol: 'DAI',
+      decimals: 18,
+    },
+    LINK: {
+      address: '0x2279B7a0A67E3424514797733643AB599749223a',
+      symbol: 'LINK',
+      decimals: 18,
+    },
+    UNI: {
+      address: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318',
+      symbol: 'UNI',
+      decimals: 18,
+    },
   },
   allowlistedSpenders: {
     Permit2: {
@@ -131,6 +151,26 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
     WETH: {
       address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', // Official Sepolia WETH
       symbol: 'WETH',
+      decimals: 18,
+    },
+    USDT: {
+      address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', // Official Sepolia USDT
+      symbol: 'USDT',
+      decimals: 6,
+    },
+    DAI: {
+      address: '0x68194a729C2450ad26072b3D33ADaCbcef39D574', // Official Sepolia DAI
+      symbol: 'DAI',
+      decimals: 18,
+    },
+    LINK: {
+      address: '0x779877A7B0D9E8603169DdbD7836e478b4624789', // Official Sepolia LINK (Chainlink)
+      symbol: 'LINK',
+      decimals: 18,
+    },
+    UNI: {
+      address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984', // Official Sepolia UNI (Uniswap)
+      symbol: 'UNI',
       decimals: 18,
     },
   },
