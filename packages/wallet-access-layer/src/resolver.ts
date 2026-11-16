@@ -24,9 +24,10 @@ import {
   type SanitizedIntake,
   type TokenInfo,
   IntentAction,
+  joinLabels,
 } from './types.ts';
 import { TracedSet } from '@acl/interfaces/dev-trace';
-import { HandleTable, joinProvenance } from './handleTable.ts';
+import { HandleTable } from './handleTable.ts';
 import {
   checkQuoteSlippage,
   convertTokenToEthBaseUnits,
@@ -672,7 +673,7 @@ export class DeterministicResolver {
             return null;
           }
           const contact = matches[0]!;
-          const prov = joinProvenance([entry.provenance, 'ADDRESS_BOOK']);
+          const prov = joinLabels([entry.provenance, 'ADDRESS_BOOK']);
           return {
             value: contact.address,
             provenance: prov,
