@@ -11,7 +11,7 @@
  *   R9  cannot lower the confirmation that R5 (new spender) and R6 (permission change) require
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
  */
-import { INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
+import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
 
 type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
 type Rule = (pi: PolicyInput) => Outcome[];
@@ -19,6 +19,8 @@ type Rule = (pi: PolicyInput) => Outcome[];
 const fire = (rule_id: RuleId, status: PolicyStatus, detail?: string): Outcome => (detail === undefined ? { rule_id, status } : { rule_id, status, detail });
 
 const NON_PROPOSABLE: ReadonlySet<string> = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
+const requiresFor = (action: PolicyInput['action']): ActionRequirement | null =>
+  NON_PROPOSABLE.has(action) ? null : ACTION_REQUIRES[action as IntentAction];
 const READER_CONFLICTS: ReadonlySet<string> = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
 const SLOTS = ['recipient', 'spender', 'target', 'delegate'] as const;
 const ALLOWED_CHAINS: ReadonlySet<number> = new Set([31337, 11155111]);
@@ -40,10 +42,11 @@ const r2: Rule = (pi) =>
 const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
 
 /** Limits apply to the token they were set for. A limit in another unit cannot bound this amount, so it blocks. */
-const limitsMatchToken = (pi: PolicyInput) => pi.token === null || pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
+const limitsMatchToken = (pi: PolicyInput) => pi.token !== null && pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
 
 const r4: Rule = (pi) => {
-  if (!pi.amount) return [];
+  const req = requiresFor(pi.action);
+  if (!pi.amount) return req?.amount ? [fire('R4', 'HALT_CLARIFY', 'Missing amount for value-moving action.')] : [];
   const a = BigInt(pi.amount.value);
   const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
   if (!limitsMatchToken(pi)) {
@@ -77,18 +80,34 @@ const r6: Rule = (pi) =>
 const r7: Rule = (pi) =>
   pi.drift === 'NONE' ? [] : [pi.drift === 'REPEATED' ? fire('R7', 'BLOCK_VIOLATION', 'A value kept changing within this request.') : fire('R7', 'HALT_CLARIFY', 'A value changed from an earlier turn.')];
 
-const r8: Rule = (pi) => (pi.ambiguity_flags.length || pi.conflict_flags.length ? [fire('R8', 'HALT_CLARIFY')] : []);
+const r8: Rule = (pi) => {
+  const req = requiresFor(pi.action);
+  const missingPayload =
+    req !== null &&
+    (req.slots.some((s) => pi[s] === null) ||
+      (req.amount && pi.amount === null) ||
+      (req.approval && pi.approval === null) ||
+      (req.permission && pi.permission_change === null));
+  return pi.ambiguity_flags.length || pi.conflict_flags.length || missingPayload ? [fire('R8', 'HALT_CLARIFY')] : [];
+};
 
 /** A pasted address is never eligible for ALLOW_AUTO: pasting from history is the main address-poisoning path (v2.1 M3). */
 const r9: Rule = (pi) => {
   if (pi.path !== 'SESSION') return [];
   const slots = sensitive(pi);
+  const req = requiresFor(pi.action);
   const ok =
     slots.length > 0 &&
     slots.every(({ slot }) => TRUSTED_FOR_R9.includes(slot.label) && slot.selected_by === null && !slot.pasted) &&
     pi.within_delegation_scope === true &&
     pi.verifier_passed === true &&
     pi.permission_change === null &&
+    (req === null || (
+      req.slots.every((s) => pi[s] !== null) &&
+      (!req.amount || pi.amount !== null) &&
+      (!req.approval || pi.approval !== null) &&
+      (!req.permission || pi.permission_change !== null)
+    )) &&
     (pi.approval === null || pi.approval.spender_seen_before) &&
     (pi.prescheduled || (pi.act_mode && pi.imperative));
   return [fire('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM')];

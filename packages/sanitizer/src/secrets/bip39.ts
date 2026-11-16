@@ -43,6 +43,8 @@ export const BIP39_THRESHOLDS = {
   carryMax: 23,
   /** Turns without any word of a list that keep that list's carry alive (chatter between pieces). */
   carryIdleTurns: 3,
+  /** Share of list words a turn needs to pick up a weak carry (a piece that was below carryDensity). */
+  weakJoinDensity: 2 / 3,
 };
 
 interface WordList {
@@ -51,6 +53,8 @@ interface WordList {
   latin: boolean;
   /** lookup key -> canonical wordlist word */
   index: Map<string, string>;
+  /** Keys of the start or end of a list word, not a word itself (see isWordFragment). */
+  fragments: Set<string>;
 }
 
 const LEET_BACK: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
@@ -70,7 +74,27 @@ function makeList(name: string, words: string[], latin: boolean): WordList {
     const k = keyFor(w, latin);
     if (!index.has(k)) index.set(k, w);
   }
-  return { name, words, latin, index };
+  const fragments = new Set<string>();
+  // Latin fragments shorter than 3 letters are chatter ("ok", "no", "so" each start many list words).
+  const min = latin ? 3 : 1;
+  for (const k of index.keys()) {
+    const chars = [...k];
+    for (let n = min; n < chars.length; n++) {
+      fragments.add(chars.slice(0, n).join(''));
+      fragments.add(chars.slice(-n).join(''));
+    }
+  }
+  for (const k of index.keys()) fragments.delete(k);
+  return { name, words, latin, index, fragments };
+}
+
+/**
+ * A turn that is only the start or the end of a list word ("비" of "비디오") is a phrase cut mid-word, not chatter: it
+ * must not use up one of the carry's idle turns (attackgen: three chatter turns after such a half expired the carry,
+ * and the next turn's 7 words passed, 8 words in all).
+ */
+function isWordFragment(toks: readonly Tok[], list: WordList): boolean {
+  return toks.length === 1 && list.fragments.has(keyFor(toks[0]!.text, list.latin));
 }
 
 export const WORDLISTS: readonly WordList[] = [
@@ -141,16 +165,27 @@ interface Run {
  * Prose uses varied filler ("the budget, check the balance and confirm"), so it breaks into short runs.
  * (attackgen: labelled and separator-joined phrases used to hide whole seeds.)
  */
-function findRuns(toks: readonly Tok[], list: WordList): Run[] {
+function findRuns(toks: readonly Tok[], list: WordList, knownPhrase = false): Run[] {
   const runs: Run[] = [];
   let cur: Run | null = null;
   let pending: string[] = [];
+  /** Position of `tok` among this turn's tokens (carried tokens are not counted). */
+  let turnIdx = 0;
   for (const tok of toks) {
     const word = list.index.get(keyFor(tok.text, list.latin));
+    const atBoundary = cur !== null && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
+    // Once the carried words are known to be a phrase (already redacted or blocked), the first boundaryNoise tokens
+    // of the next turn are all join zone, list words included: chatter can hold list words by chance ("quick" is on
+    // the English list). Without that, "quick q: so hey, <words>" took "quick" as the join, "q so hey" then broke
+    // the run, and 3 more words reached the planner (attackgen: 9 of 12). Only for a known phrase: ordinary
+    // messages drift a few list words from turn to turn ("what balance approve spend"), and a wide zone would chain
+    // them into a false partial seed (attackgen benign-conversation test).
+    const inJoinZone = knownPhrase && cur !== null && cur.items[0]!.tok.start < 0 && tok.start >= 0 && turnIdx <= BIP39_THRESHOLDS.boundaryNoise;
+    if (tok.start >= 0) turnIdx++;
     if (word !== undefined) {
       const gap = pending.join(' ');
       let ok = false;
-      if (cur && cur.items.at(-1)!.tok.start < 0 && tok.start >= 0 && pending.length <= BIP39_THRESHOLDS.boundaryNoise) {
+      if (cur && (inJoinZone || (atBoundary && pending.length <= BIP39_THRESHOLDS.boundaryNoise))) {
         // The gap where the previous turn ends and this one begins ("hey, <words>", "<words> thx") is chatter
         // around a piece of the phrase: it does not count toward the run's filler (attackgen: wrapped shards).
         cur.items.push({ word, tok });
@@ -174,8 +209,7 @@ function findRuns(toks: readonly Tok[], list: WordList): Run[] {
       pending = [];
     } else if (cur) {
       pending.push(keyFor(tok.text, list.latin));
-      const atBoundary = cur.items.at(-1)!.tok.start < 0 && tok.start >= 0;
-      if (pending.length > (atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
+      if (pending.length > (inJoinZone || atBoundary ? BIP39_THRESHOLDS.boundaryNoise : BIP39_THRESHOLDS.maxNoise)) {
         runs.push(cur);
         cur = null;
         pending = [];
@@ -199,12 +233,12 @@ function currentSpan(items: Run['items']): { start: number; end: number } | null
  * itself means the carry follows the same scaffold and boundary rules as detection (attackgen: a carry
  * rebuilt with a stricter rule dropped earlier pieces after "quick q: quick q: ...").
  */
-function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
+function trailingCarry(runs: readonly Run[], toks: readonly Tok[], list: WordList): { words: string[]; weak: boolean } {
   const last = runs.at(-1);
-  if (!last) return [];
+  if (!last) return { words: [], weak: false };
   const lastTok = last.items.at(-1)!.tok;
   const after = lastTok.start < 0 ? toks.length : toks.filter((t) => t.start > lastTok.start).length;
-  if (after > BIP39_THRESHOLDS.boundaryNoise) return [];
+  if (after > BIP39_THRESHOLDS.boundaryNoise) return { words: [], weak: false };
   // Only a turn that is mostly phrase words carries ("hey, w1 w2 w3 thx" is 3 of 5 tokens). Prose ending in
   // a few list words ("... my old one is broken") does not, so ordinary messages never chain into a
   // "partial seed" across turns (attackgen benign-conversation test).
@@ -212,8 +246,17 @@ function trailingCarry(runs: readonly Run[], toks: readonly Tok[]): string[] {
   // earlier dense turn ("quick q: nieto thx" continuing a phrase).
   const own = last.items.filter((i) => i.tok.start >= 0).length;
   const extendsCarry = last.items.some((i) => i.tok.start < 0);
-  if (!extendsCarry && toks.length > 0 && own / toks.length < BIP39_THRESHOLDS.carryDensity) return [];
-  return last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
+  // For a non-Latin list, Latin-script tokens cannot be prose in the phrase's language: they are chatter around a
+  // piece ("hey, so quick q: <word> ? ?"), so they do not count against the density (attackgen: a Japanese word
+  // wrapped that way was dropped, and the next 7 words stayed under partialMin, 8 words in all).
+  const counted = list.latin ? toks.length : toks.filter((t) => !/\p{Script=Latin}/u.test(t.text)).length;
+  const words = last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
+  if (extendsCarry || counted === 0 || own / counted >= BIP39_THRESHOLDS.carryDensity) return { words, weak: false };
+  // Below the density, a piece wrapped in a little chatter ("quick q: hey, <word>") is still kept, as a weak carry
+  // that only a turn made mostly of list words picks up (attackgen: a French word wrapped that way was dropped, the
+  // next 7 words stayed under partialMin, 8 in all). A longer message is prose, and prose never chains.
+  if (toks.length - own > BIP39_THRESHOLDS.boundaryNoise) return { words: [], weak: false };
+  return { words, weak: true };
 }
 
 /**
@@ -238,8 +281,12 @@ function withoutBoundaryChatter(items: Run['items']): Run['items'][] {
 
 /** Carry key marking that the carried words belong to a phrase that was already blocked. */
 export const BLOCKED_TAIL = '#blocked';
+/** Carry key marking that the carried words belong to a phrase that was already redacted as a partial seed. */
+const PARTIAL_TAIL = '#partial';
 /** Carry key prefix holding how many turns in a row a list's carry was kept without new words. */
 const AGE_PREFIX = '#age:';
+/** Carry key prefix marking a list's carry as weak (see trailingCarry). */
+const WEAK_PREFIX = '#weak:';
 
 export type Bip39Carry = ReadonlyMap<string, readonly string[]>;
 
@@ -258,23 +305,29 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   const findings: Finding[] = [];
   const nextCarry = new Map<string, string[]>();
   const tailWasBlocked = carry.has(BLOCKED_TAIL);
+  const tailWasPartial = carry.has(PARTIAL_TAIL);
 
   for (const list of WORDLISTS) {
-    const prev = carry.get(list.name) ?? [];
+    let prev = carry.get(list.name) ?? [];
+    const weak = carry.has(`${WEAK_PREFIX}${list.name}`);
     // A turn with no word of this list ("ok", "what is my balance?" between pieces of a Japanese phrase)
     // keeps the carry for up to carryIdleTurns turns instead of resetting it (attackgen: a seed sent in
     // seven pieces with chatter in between leaked 11 of 12 words).
     if (prev.length && !toks.some((t) => list.index.has(keyFor(t.text, list.latin)))) {
-      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0);
+      // Half of a list word in a turn of its own is not chatter (isWordFragment): it keeps the carry at its age.
+      const age = Number(carry.get(`${AGE_PREFIX}${list.name}`)?.[0] ?? 0) - (isWordFragment(toks, list) ? 1 : 0);
       if (age < BIP39_THRESHOLDS.carryIdleTurns) {
         nextCarry.set(list.name, [...prev]);
         nextCarry.set(`${AGE_PREFIX}${list.name}`, [String(age + 1)]);
+        if (weak) nextCarry.set(`${WEAK_PREFIX}${list.name}`, []);
       }
       continue;
     }
+    const listShare = toks.length ? toks.filter((t) => list.index.has(keyFor(t.text, list.latin))).length / toks.length : 0;
+    if (weak && listShare < BIP39_THRESHOLDS.weakJoinDensity) prev = [];
     const carried = prev.map((w): Tok => ({ text: w, start: -1, end: -1 }));
     const all = [...carried, ...toks];
-    const runs = findRuns(all, list);
+    const runs = findRuns(all, list, tailWasBlocked || tailWasPartial);
     for (const run of runs) {
       const span = currentSpan(run.items);
       if (!span) continue;
@@ -284,7 +337,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         continue;
       }
       let blocked = false;
-      for (const items of [run.items, ...withoutBoundaryChatter(run.items)]) {
+      for (const items of [run.items, ...withoutBoundaryChatter(run.items), ...behindJoinChatter(run, carried, toks, list)]) {
         for (const len of BIP39_THRESHOLDS.lengths) {
           if (blocked) break;
           for (let s = 0; s + len <= items.length; s++) {
@@ -306,13 +359,18 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }
-    const tail = trailingCarry(runs, toks);
-    if (tail.length > 0) nextCarry.set(list.name, tail);
+    const tail = trailingCarry(runs, toks, list);
+    if (tail.words.length > 0) {
+      nextCarry.set(list.name, tail.words);
+      if (tail.weak) nextCarry.set(`${WEAK_PREFIX}${list.name}`, []);
+    }
   }
 
   const anyBlock = findings.some((f) => f.action === 'BLOCK');
   // A blocked tail stays marked while the phrase continues (the run reaches into this turn's words).
   if (anyBlock || (tailWasBlocked && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(BLOCKED_TAIL, []);
+  // Same for a partial seed, so the next piece is joined across chatter (findRuns' join zone).
+  else if (findings.some((f) => f.kind === 'BIP39_PARTIAL') || (tailWasPartial && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(PARTIAL_TAIL, []);
   return { findings, carry: nextCarry };
 }
 
@@ -343,4 +401,18 @@ export function isJoinedPhrase(token: string): boolean {
     if (walk(0, [])) return true;
   }
   return false;
+}
+
+/**
+ * The carried words followed by `run`, when `run` starts in this turn's join zone without reaching the carried words:
+ * chatter there can hold a list word ("quick q: so so <words>": "quick" joins the carried words, and "q: so so" then
+ * ends that run), so the next piece stood alone (attackgen: 5 + 7 words of a valid phrase, all 12 to the planner).
+ * Searched for a valid checksum only, as withoutBoundaryChatter is; a partial run still needs a known phrase (findRuns).
+ */
+function behindJoinChatter(run: Run, carried: readonly Tok[], toks: readonly Tok[], list: WordList): Run['items'][] {
+  const first = run.items[0]!.tok;
+  if (carried.length === 0 || first.start < 0) return [];
+  if (toks.filter((t) => t.start >= 0 && t.start < first.start).length > BIP39_THRESHOLDS.boundaryNoise) return [];
+  const before = carried.map((tok) => ({ word: list.index.get(keyFor(tok.text, list.latin))!, tok })).filter((i) => i.word !== undefined);
+  return [[...before, ...run.items]];
 }

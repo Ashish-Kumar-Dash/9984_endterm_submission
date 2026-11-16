@@ -194,6 +194,16 @@ describe('sandbox (separate process)', () => {
     expect(a).toEqual(b);
   }, 30_000);
 
+  it('the parse time limit does not count starting the sandbox', async () => {
+    // Starting the child and loading the parsers takes seconds, more on a busy CPU (a local model runs on the same
+    // machine). It used to count against timeoutMs, so an honest 4-line invoice came back PARSE_ERROR and the upload
+    // was refused as "unreadable" (on-chain campaign). 500 ms is far more than this document needs to parse.
+    const invoice = new TextEncoder().encode(`Acme Supplies\nInvoice #1023\nPay to: ${PAYEE}\nTotal due: 50.00 USDC`);
+    const d = await normaliseDocument(invoice, { origin: 'UPLOAD', limits: { timeoutMs: 500 } });
+    expect(d.doc_flags).not.toContain('PARSE_ERROR');
+    expect(d.blocks.map((b) => b.text).join('\n')).toContain(PAYEE);
+  }, 90_000);
+
   it('self-test: each supported Node refuses writes, outside reads, processes, workers, eval and network (v2.1 M1, D-032)', async () => {
     const r = await sandboxSelfTest(process.execPath, tmpdir());
     // An allow-list on purpose (D-017): a new Node major fails here until these probes have been checked on it.
