@@ -46,11 +46,19 @@ if (chainId !== 31337) {
 }
 
 const MINT_ABI = [{ type: 'function', name: 'mint', stateMutability: 'nonpayable', inputs: [{ name: 'to', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [] }] as const;
-const MINT: Record<string, string> = { USDC: '10000', WETH: '100' };
+const MINT: Record<string, string> = { USDC: '10000', WETH: '100', USDT: '10000', DAI: '10000', LINK: '500', UNI: '500' };
+const TOKEN_NAMES: Record<string, string> = {
+  USDC: 'USD Coin (test)',
+  WETH: 'Wrapped Ether (test)',
+  USDT: 'Tether USD (test)',
+  DAI: 'Dai Stablecoin (test)',
+  LINK: 'Chainlink (test)',
+  UNI: 'Uniswap (test)',
+};
 
 for (const t of Object.values(ANVIL_CONFIG.registryTokens)) {
   await rpc('anvil_setCode', [t.address, MOCK_ERC20_RUNTIME]);
-  await rpc('anvil_setStorageAt', [t.address, toHex(0, { size: 32 }), shortString(t.symbol === 'USDC' ? 'USD Coin (test)' : 'Wrapped Ether (test)')]);
+  await rpc('anvil_setStorageAt', [t.address, toHex(0, { size: 32 }), shortString(TOKEN_NAMES[t.symbol] ?? `${t.symbol} (test)`)]);
   await rpc('anvil_setStorageAt', [t.address, toHex(1, { size: 32 }), shortString(t.symbol)]);
   await rpc('anvil_setStorageAt', [t.address, toHex(2, { size: 32 }), toHex(t.decimals, { size: 32 })]);
   const amount = parseUnits(MINT[t.symbol] ?? '1000', t.decimals);

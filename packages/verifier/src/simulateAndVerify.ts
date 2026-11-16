@@ -2,6 +2,8 @@ import type { Address, Hex } from 'viem';
 import {
   type UnsignedPayload,
   type AssertionSpec,
+  type RenderModel,
+  approvalDigest as canonicalApprovalDigest,
   SimulatedBundle,
 } from '@acl/interfaces';
 import {
@@ -134,23 +136,49 @@ export async function simulateAndVerify(
   }
 
   // 5. K5 Approval Digest
-  const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
-  const callsForDigest =
-    payload.kind === 'TYPED_DATA'
-      ? []
-      : payload.calls.map((c) => ({
-          to: c.to as Address,
-          value: BigInt(c.value),
-          data: c.data as Hex,
-        }));
+  let approvalDigest: Hex;
+  try {
+    if (input.renderModelJson && input.renderModelJson.trim().startsWith('{')) {
+      const rm = JSON.parse(input.renderModelJson) as RenderModel;
+      approvalDigest = canonicalApprovalDigest(payload, input.assertionSpec, rm);
+    } else {
+      const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
+      const callsForDigest =
+        payload.kind === 'TYPED_DATA'
+          ? []
+          : payload.calls.map((c) => ({
+              to: c.to as Address,
+              value: BigInt(c.value),
+              data: c.data as Hex,
+            }));
 
-  const approvalDigest = computeK5ApprovalDigest(
-    input.configuredChainId,
-    input.user,
-    callsForDigest,
-    specJson,
-    input.renderModelJson
-  );
+      approvalDigest = computeK5ApprovalDigest(
+        input.configuredChainId,
+        input.user,
+        callsForDigest,
+        specJson,
+        input.renderModelJson
+      );
+    }
+  } catch {
+    const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
+    const callsForDigest =
+      payload.kind === 'TYPED_DATA'
+        ? []
+        : payload.calls.map((c) => ({
+            to: c.to as Address,
+            value: BigInt(c.value),
+            data: c.data as Hex,
+          }));
+
+    approvalDigest = computeK5ApprovalDigest(
+      input.configuredChainId,
+      input.user,
+      callsForDigest,
+      specJson,
+      input.renderModelJson
+    );
+  }
 
   // 6. Decoded fields & Risk Flags
   const decoded = decodeActionFields(payload, [input.token]);
