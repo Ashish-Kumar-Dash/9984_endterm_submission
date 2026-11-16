@@ -38,6 +38,18 @@ describe('BIP-39 seed phrases', () => {
     expect(blockedKind(ja)).toBe('BIP39');
   });
 
+  it('carries one Japanese word wrapped in English chatter into the next turn', () => {
+    // attackgen `fuzz user 2000 1`: "hey, so quick q: <1 word> ? ?", then 7 words, then 4. The English chatter
+    // counted against the carry density (1 of 5 tokens), so the first word was dropped and the next 7 stayed under
+    // the partial threshold: 8 words reached the planner.
+    const ja = entropyToMnemonic(new Uint8Array(16).fill(5), japanese).split('\u3000'); // scure joins with U+3000
+    const s = makeSanitizer();
+    run(s, `hey, so quick q: ${ja[0]}\u3000 ? ?`, 1);
+    const second = run(s, ja.slice(1, 8).join('\u3000'), 2);
+    expect(second.intake.flags).toContain('PARTIAL_SEED_REDACTED');
+    expect(ja.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
+  });
+
   it('blocks simplified Chinese written without spaces', () => {
     const zh = entropyToMnemonic(new Uint8Array(16).fill(11), simplifiedChinese).split(' ').join('');
     expect(blockedKind(`我的助记词是 ${zh}`)).toBe('BIP39');
@@ -50,6 +62,25 @@ describe('BIP-39 seed phrases', () => {
     expect(r.intake.blocked).toBeUndefined();
     expect(r.intake.flags).toContain('PARTIAL_SEED_REDACTED');
     expect(r.intake.text).toBe('words: [REDACTED:bip39-partial]');
+  });
+
+  it('carries one French word wrapped in English chatter into a next turn made of list words', () => {
+    // attackgen `fuzz user 2000 65` on main with #58-#64: 1 + 7 + 4 words of a French phrase. "quick q: hey, <word>"
+    // holds 1 French word in 4 tokens, under the carry density, so the word was dropped; the next 7 stayed under the
+    // partial threshold, and 8 words reached the planner. French is Latin script, so the non-Latin rule does not apply.
+    const fr = 'acquérir douceur miracle cinéma social achat paniquer chavirer migrer affreux dentelle éviter'.split(' ');
+    const s = makeSanitizer();
+    run(s, `quick q: hey, ${fr[0]} `, 1);
+    const second = run(s, `${fr.slice(1, 8).join(' ')} `, 2);
+    expect(second.intake.flags).toContain('PARTIAL_SEED_REDACTED');
+    expect(fr.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
+  });
+
+  it('a prose turn ending in a list word does not join a next turn of prose', () => {
+    const s = makeSanitizer();
+    run(s, 'I lost my phone and need a new wallet', 1);
+    const second = run(s, 'please send the money to my brother tomorrow morning if you can', 2);
+    expect(second.intake.flags).not.toContain('PARTIAL_SEED_REDACTED');
   });
 
   it('redacts a partial phrase of 8 words', () => {
