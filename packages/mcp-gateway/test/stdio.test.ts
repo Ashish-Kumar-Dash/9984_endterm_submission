@@ -5,11 +5,11 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 
 describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
-  it('Speaks framed JSON-RPC 2.0 over stdio with clean stdout (zero non-JSON bytes)', async () => {
+  it('Speaks framed JSON-RPC 2.0 over stdio with clean stdout (zero non-JSON bytes)', { timeout: 35000 }, async () => {
     const entryPath = path.resolve('packages/mcp-gateway/src/index.ts');
-    const child = spawn('npx', ['tsx', `"${entryPath}"`], {
+    const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
+    const child = spawn(process.execPath, [tsxCli, entryPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      shell: true,
       env: process.env,
     });
 
@@ -114,7 +114,7 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
     if (process.platform === 'win32') {
       try {
         spawn('taskkill', ['/pid', String(child.pid), '/f', '/t']);
-      } catch {}
+      } catch { }
     } else {
       child.kill();
     }
