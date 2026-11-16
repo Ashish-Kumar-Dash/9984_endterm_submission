@@ -1,19 +1,26 @@
-import { GearSix, Moon, SidebarSimple, Sun, Wallet } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, takeToken, type Session, type TraceEvent, type View } from './api.ts';
+import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { formatEther, formatUnits } from 'viem';
+import { api, ApiError, errorDetail, takeToken, type Action, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
-import { Thread } from './Chat.tsx';
+import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
+import { doubleCheckFor, loadPreferences, parsePreferences, savePreferences } from './preferences.ts';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
+import { GAS_MODES, type GasMode } from './gas.ts';
+import { Resizer, useWidth } from './Resizer.tsx';
+import { loadTurns, saveTurns } from './saved-turns.ts';
+import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { connect as walletConnect, provider, sign as walletSign } from './wallet.ts';
+import { connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -26,6 +33,8 @@ export interface Turn {
   local?: LocalMessage;
   /** How the user answered this turn's "is this a transaction hash?" question. */
   hashAnswer?: 'yes' | 'no';
+  /** What went wrong underneath `error`, shown under "More info". */
+  errorDetail?: string | null;
   /** How the user answered this turn's FX conversion confirmation prompt. */
   fxAnswer?: 'yes' | 'no';
 }
@@ -48,6 +57,33 @@ function initialTheme(): Theme {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+/** One size for every chip and select in the header. */
+const CHIP = 'h-8 items-center rounded-md border border-line px-2 text-xs';
+
+/** Wide enough (Tailwind's lg) for the side panels to sit beside the chat instead of over it. */
+const WIDE = '(min-width: 1024px)';
+function useWide(): boolean {
+  const [wide, setWide] = useState(() => matchMedia(WIDE).matches);
+  useEffect(() => {
+    const m = matchMedia(WIDE);
+    const on = () => setWide(m.matches);
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
+const LEFT = { initial: 360, min: 280, max: 560 };
+const RIGHT = { initial: 400, min: 320, max: 640 };
+
+function initialGas(): GasMode {
+  try {
+    const saved = localStorage.getItem('acl.gas');
+    if ((GAS_MODES as readonly string[]).includes(saved ?? '')) return saved as GasMode;
+  } catch { /* storage blocked: default */ }
+  return 'medium';
+}
+
 export function App() {
   const token = useMemo(takeToken, []);
   const client = useMemo(() => (token ? api(token) : null), [token]);
@@ -55,17 +91,34 @@ export function App() {
   const [fatal, setFatal] = useState<string | null>(token ? null : 'no_token');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  // The session's name, shown in the tab title; remembered in this browser.
+  const [sessionName, setSessionName] = useState(() => { try { return localStorage.getItem('acl.sessionName') ?? ''; } catch { return ''; } });
+  useEffect(() => {
+    document.title = sessionName.trim() ? `${sessionName.trim()} · Access Layer` : 'Access Layer';
+    try { localStorage.setItem('acl.sessionName', sessionName); } catch { /* not critical */ }
+  }, [sessionName]);
   const [notice, setNotice] = useState<string | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
-  const localCount = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [gas, setGas] = useState<GasMode>(initialGas);
+  // Read when MetaMask is asked to sign, which happens inside a poll loop that started before any later change.
+  const gasRef = useRef(gas);
   const following = useRef(new Set<string>());
   // Requests already handed to MetaMask, so a poll never opens a second MetaMask prompt for the same payload.
   const signing = useRef(new Set<string>());
   const docs = useDocuments(useMemo(() => (token ? documentsApi(token) : null), [token]));
   const [panelOpen, setPanelOpen] = useState(false);
+  // A paid address handed to the Contacts form by "Save as a contact".
+  const [prefill, setPrefill] = useState<PaidAddress | null>(null);
+  // A contact's name sent to the message box.
+  const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
+  // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
+  const wide = useWide();
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [leftW, setLeftW] = useWidth('acl.leftWidth', LEFT.initial, LEFT.min, LEFT.max);
+  const [rightW, setRightW] = useWidth('acl.rightWidth', RIGHT.initial, RIGHT.min, RIGHT.max);
   const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
   const showTab = useCallback((t: PanelTab) => { setPanelTab(t); rememberPanelTab(t); }, []);
   const history = useHistory(useMemo(() => (client ? client.history : null), [client]));
@@ -75,9 +128,35 @@ export function App() {
     try { localStorage.setItem('acl.theme', theme); } catch { /* not critical */ }
   }, [theme]);
 
+
+  useEffect(() => {
+    gasRef.current = gas;
+    try { localStorage.setItem('acl.gas', gas); } catch { /* not critical */ }
+  }, [gas]);
+
   useEffect(() => {
     client?.session().then(setSession).catch((e: unknown) => setFatal(e instanceof ApiError && e.status === 403 ? 'forbidden' : 'offline'));
   }, [client]);
+
+  // The saved conversation for this chain and account: loaded when they are known, saved on every change after that.
+  const turnsKey = session?.from ? `${session.chain_id}:${session.from}` : null;
+  const loadedKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (!session?.from) return;
+    setTurns(loadTurns(session.chain_id, session.from));
+    setSelected(null);
+    loadedKey.current = turnsKey;
+  }, [turnsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (session?.from && loadedKey.current === turnsKey) saveTurns(session.chain_id, session.from, turns);
+  }, [turns]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pasting the server's link into a tab already on this page changes only the hash, which does not reload it,
+  // so the new token would never be read. Reload, and takeToken picks it up.
+  useEffect(() => {
+    const onHash = () => { if (new URLSearchParams(location.hash.slice(1)).has('token')) location.reload(); };
+    addEventListener('hashchange', onHash);
+    return () => removeEventListener('hashchange', onHash);
+  }, []);
 
   const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
 
@@ -105,25 +184,26 @@ export function App() {
           const fresh = p.events.filter((e) => !seen.has(e.seq)).map((e) => ({ ...e, batch: b }));
           // A blocked secret is dropped from the page too, not only hidden.
           const segments = p.view?.state === 'BLOCKED_SECRET' ? [] : t.segments;
-          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error };
+          return { ...t, segments, events: [...t.events, ...fresh], view: p.view, running: p.running, error: p.error, errorDetail: p.error_detail };
         });
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
           signing.current.add(id);
-          void walletSign(id, req).then((o) => client.signed(id, o)).catch(() => undefined);
+          void walletSign(id, req, gasRef.current).then((o) => client.signed(id, o)).catch(() => undefined);
         }
         if (!p.running) break;
         await sleep(POLL_MS);
       }
-    } catch {
-      patch(id, (t) => ({ ...t, running: false, error: 'Lost contact with the local server.' }));
+    } catch (e) {
+      patch(id, (t) => ({ ...t, running: false, error: 'Lost contact with the local server.', errorDetail: `${errorDetail(e)} (after ${POLL_RETRIES} tries). Is the server still running?` }));
     } finally {
       following.current.delete(id);
     }
   }, [client, patch]);
 
   const appendLocal = useCallback((local: LocalMessage) => {
-    const id = `local-${++localCount.current}`;
+    // Unique across reloads: saved turns come back with their ids.
+    const id = `local-${crypto.randomUUID()}`;
     setTurns((ts) => [...ts, { id, segments: [], events: [], view: null, running: false, error: null, local }]);
     return id;
   }, []);
@@ -202,23 +282,23 @@ export function App() {
         setSettingsOpen(true);
         return false;
       }
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
+      setNotice(e instanceof ApiError && e.status === 503 ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.' : e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
   }, [client, follow, commands, docs, turns, answerHash]);
 
-  const act = useCallback(async (turn: Turn, action: 'confirm' | 'reject') => {
+  const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
-    patch(turn.id, (t) => ({ ...t, running: true, error: null }));
+    patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     try {
-      await client[action](turn.id);
-    } catch {
-      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.' }));
+      await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
+    } catch (e) {
+      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.', errorDetail: errorDetail(e) }));
       return;
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
-  }, [client, follow, patch]);
+  }, [client, follow, patch, gas]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {
@@ -241,6 +321,22 @@ export function App() {
     else await switchAccount(r.address);
   }, [session, switchAccount]);
 
+  /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
+  const disconnectWallet = useCallback(async () => {
+    if (!client) return;
+    try {
+      await client.disconnect();
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request before disconnecting.' : 'Could not reach the local server.');
+      return;
+    }
+    await walletDisconnect();
+    setSession((s) => (s ? { ...s, from: null } : s));
+    setTurns([]);
+    setSelected(null);
+    setNotice(null);
+  }, [client]);
+
   const isMetaMask = session?.wallet === 'metamask';
   const chainId = session?.chain_id;
   const from = session?.from ?? null;
@@ -261,94 +357,325 @@ export function App() {
     };
   }, [isMetaMask, from, chainId, switchAccount]);
 
+  // The server restarts on the other network (scripts/app.ts) with the same token; reload once it answers there.
+  const [switching, setSwitching] = useState(false);
+  const switchNetwork = useCallback(async (to: 'anvil' | 'sepolia') => {
+    if (!client) return;
+    if (turns.length > 0 && !confirm('Switching networks restarts the server and clears this conversation. Continue?')) return;
+    setSwitching(true);
+    try {
+      await client.switchNetwork(to);
+    } catch (e: unknown) {
+      setSwitching(false);
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Wait for the current request to finish, then switch networks.' : 'Could not reach the local server.');
+      return;
+    }
+    const want = to === 'anvil' ? 31337 : 11155111;
+    let wentDown = false;
+    for (let i = 0; i < 120; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const s = await client.session().catch(() => null);
+      if (!s) { wentDown = true; continue; }
+      if (s.chain_id === want) return location.reload();
+      if (wentDown) break; // back up on the old network: the new one failed to start
+    }
+    setSwitching(false);
+    setNotice(`Could not start on ${to === 'anvil' ? 'Anvil' : 'Sepolia'}. See the server's terminal.`);
+    client.session().then(setSession).catch(() => setFatal('offline'));
+  }, [client, turns.length]);
+  // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
+  const finished = turns.filter((t) => !t.running).length;
+  const [wallet, setWallet] = useState<WalletStatus | null>(null);
+  // 503 wrong_chain: the server's node is not serving this network (public Sepolia nodes down, local fallback active).
+  // Asked again every 30 s until it is back; the server retries the public nodes on each ask.
+  const [chainDown, setChainDown] = useState(false);
+  // The user's preferences (Settings), as written; parsed by a fixed parser, never by the model.
+  const [prefs, setPrefs] = useState(loadPreferences);
+  useEffect(() => savePreferences(prefs), [prefs]);
+  const rules = useMemo(() => parsePreferences(prefs).rules, [prefs]);
+  /**
+   * The ask-twice rule a pending payment is above. The token's symbol and decimals come from the limits list; ETH needs
+   * neither. A token the page cannot size is asked twice whenever any rule exists: a preference fails safe, not open.
+   */
+  const doubleFor = (fields: ReadonlyArray<{ key: string; canonical: string }>) => {
+    const token = fields.find((f) => f.key === 'token')?.canonical.toLowerCase();
+    const amount = fields.find((f) => f.key === 'amount')?.canonical;
+    if (!rules.length) return null;
+    if (!token || !amount || !/^[0-9]+$/.test(amount)) return rules[0]!;
+    const known = token === 'eth' ? { symbol: 'ETH', decimals: 18 } : wallet?.today.find((l) => l.token.toLowerCase() === token);
+    if (!known) return rules[0]!;
+    return doubleCheckFor(rules, known.symbol, known.decimals, BigInt(amount));
+  };
+  // The network fee for the request waiting for approval: asked when it appears, when the gas speed changes, and every
+  // 15 s while it waits (fees move with each block). A failed estimate shows as unavailable, never as a guess.
+  const awaiting = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending)?.id ?? null;
+  const [fee, setFee] = useState<{ request_id: string; quote: FeeQuote | null; gas: string } | null>(null);
+  const [feeTick, setFeeTick] = useState(0);
+  useEffect(() => {
+    if (!client || !awaiting) return setFee(null);
+    let live = true;
+    client.fee(awaiting, gas)
+      .then((quote) => { if (live) setFee({ request_id: awaiting, quote, gas }); })
+      .catch(() => { if (live) setFee({ request_id: awaiting, quote: null, gas }); });
+    return () => { live = false; };
+  }, [client, awaiting, gas, feeTick]);
+  useEffect(() => {
+    if (!awaiting) return;
+    const t = setInterval(() => setFeeTick((n) => n + 1), 15_000);
+    return () => clearInterval(t);
+  }, [awaiting]);
+  const [recheck, setRecheck] = useState(0);
+  useEffect(() => {
+    if (!client || !from) return setWallet(null);
+    let live = true;
+    client.balance()
+      .then((r) => { if (live) { setWallet(r); setChainDown(false); } })
+      .catch((e: unknown) => { if (live) { setWallet(null); setChainDown(e instanceof ApiError && e.status === 503); } });
+    return () => { live = false; };
+  }, [client, from, finished, recheck]);
+  useEffect(() => {
+    if (!chainDown) return;
+    const t = setInterval(() => setRecheck((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [chainDown]);
+
   if (fatal) return <Fatal reason={fatal} />;
 
   const busy = turns.some((t) => t.running);
   const requests = turns.filter((t) => !t.local);
   const current = requests.find((t) => t.id === selected) ?? requests.at(-1) ?? null;
+  /** Switches theme with a circle growing from the toggle (View Transitions). Instant without support or with reduced motion. */
+  const toggleTheme = (e: MouseEvent<HTMLButtonElement>) => {
+    const next: Theme = theme === 'dark' ? 'light' : 'dark';
+    const doc = document as Document & { startViewTransition?: (update: () => void) => { ready: Promise<void> } };
+    if (!doc.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return setTheme(next);
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const radius = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const t = doc.startViewTransition(() => {
+      // The new snapshot must already have the new colours, so apply them synchronously.
+      document.documentElement.dataset.theme = next;
+      flushSync(() => setTheme(next));
+    });
+    void t.ready.then(() => document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+      { duration: 550, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', pseudoElement: '::view-transition-new(root)' },
+    ));
+  };
+  const showPanel = wide ? leftOpen : panelOpen;
+  // Every waiting card gets the ask-twice check; only the newest gets a fee (the one fetched).
+  const approvalFor = (t: Turn): Approval | null => (t.view?.state === 'AWAITING_CONFIRM' && t.view.pending ? {
+    request_id: t.id,
+    gas,
+    latest: t.id === awaiting,
+    estimating: fee?.request_id !== t.id,
+    quote: fee?.request_id === t.id ? fee.quote : null,
+    double: doubleFor(t.view.pending.render_model.fields),
+  } : null);
+  /** From the Session list: select the request, show its trace, and scroll the chat to it. */
+  const openTurn = (id: string) => {
+    setSelected(id);
+    setPane('chat');
+    if (!wide) setPanelOpen(false);
+    requestAnimationFrame(() => document.getElementById(`turn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+  };
+  const savedAddresses = new Set(contacts.contacts.map((c) => c.address.toLowerCase()));
+  const saveContact = (paid: PaidAddress) => {
+    setPrefill(paid);
+    showTab('contacts');
+    if (wide) setLeftOpen(true);
+    else setPanelOpen(true);
+  };
+  const closePanel = () => (wide ? setLeftOpen(false) : setPanelOpen(false));
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
-    <div className="grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:grid-rows-[auto_minmax(0,1fr)]">
-      <header className="col-span-full flex h-14 items-center gap-3 border-b border-line px-4 lg:px-6">
-        <button onClick={() => setPanelOpen(true)} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
+    <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className={`grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-rows-[auto_minmax(0,1fr)] ${showPanel && wide ? 'lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[minmax(0,1fr)_var(--right)]'}`}>
+      <header className="col-span-full flex min-h-14 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 lg:px-6">
+        <button onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
           <SidebarSimple size={20} />
         </button>
-        <span className="font-mono text-[13px] font-medium tracking-tight">access&#8239;layer</span>
+        <span className="hidden shrink-0 font-mono text-[13px] font-medium tracking-tight sm:inline">access&#8239;layer</span>
         {session ? (
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
-            <span className="hidden rounded-md border border-line px-2 py-1 sm:inline">{session.network} · {session.chain_id}</span>
+            {session.can_switch ? (
+              <select
+                aria-label="Network"
+                title={`${session.network} · chain ${session.chain_id}`}
+                value={switching ? '' : session.chain_id === 31337 ? 'anvil' : 'sepolia'}
+                disabled={switching || busy}
+                onChange={(e) => void switchNetwork(e.target.value as 'anvil' | 'sepolia')}
+                className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink hover:border-ink-3 disabled:cursor-wait disabled:opacity-60`}
+              >
+                {switching && <option value="">Switching…</option>}
+                <option value="anvil">Anvil</option>
+                <option value="sepolia">Sepolia</option>
+              </select>
+            ) : (
+              <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
+            )}
             {session.rpc_tier && (
-              <span className={`hidden rounded-md border px-2 py-1 font-mono text-xs sm:inline ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
+            {session.model && (
+              <span
+                className={`${CHIP} hidden max-w-[16ch] truncate font-mono md:inline-flex ${session.model.remote ? 'border-warn/40 text-warn' : 'border-line text-ink-2'}`}
+                title={`Model: ${session.model.name ?? 'unknown'} via ${session.model.provider}${session.model.remote ? '. Prompts leave this machine.' : ', on this machine.'}`}
+              >
+                {/* "qwen3:4b-instruct-2507-q4_K_M" reads as "qwen3:4b"; the title has the full name. */}
+                {session.model.name?.split('-')[0] ?? session.model.provider}
+              </span>
+            )}
             {stubbed.length > 0 && (
-              <span className="truncate rounded-md border border-warn/40 px-2 py-1 text-warn" title={`Stubbed components: ${stubbed.join(', ')}`}>
+              <span className={`${CHIP} inline-flex truncate border-warn/40 text-warn`} title={`Stubbed components: ${stubbed.join(', ')}`}>
                 Stubbed<span className="hidden sm:inline">: {stubbed.join(', ')}</span>
               </span>
             )}
           </div>
         ) : (
-          <span className="h-6 w-40 animate-pulse rounded-md bg-raised" aria-hidden />
+          <span className="h-8 w-28 animate-pulse rounded-md bg-raised" aria-hidden />
         )}
-        <div className="ml-auto flex items-center gap-1">
+        {/* Phones: a full-width second row under the header; tablets: inline. */}
+        <div className="order-last flex basis-full rounded-lg border border-line p-0.5 text-xs sm:order-none sm:basis-auto lg:hidden" role="tablist" aria-label="View">
+          {([['chat', 'Chat'], ['trace', 'Trace']] as const).map(([p, label]) => (
+            <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 flex-1 rounded-md px-3 transition-colors ${pane === p ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           {session && (session.from ? (
-            <span className="hidden rounded-md border border-line px-2 py-1 font-mono text-xs text-ink-2 md:inline" title={session.from}>
-              {session.from.slice(0, 6)}…{session.from.slice(-4)}
-            </span>
+            <>
+              <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
+                {session.from.slice(0, 6)}…{session.from.slice(-4)}
+              </span>
+              {chainDown && (
+                <span className={`${CHIP} inline-flex border-warn/40 text-warn`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
+                  {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
+                </span>
+              )}
+              {wallet?.wei != null && <WalletMenu wallet={wallet} wei={wallet.wei} />}
+              {isMetaMask && (
+                <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
+                  <SignOut size={16} aria-hidden /> <span className="hidden xl:inline">Disconnect</span>
+                </button>
+              )}
+            </>
           ) : (
             <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
               <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <div className="flex rounded-lg border border-line p-0.5 text-xs lg:hidden" role="tablist" aria-label="View">
-            {(['chat', 'trace'] as const).map((p) => (
-              <button key={p} role="tab" aria-selected={pane === p} onClick={() => setPane(p)} className={`min-h-9 rounded-md px-3 capitalize ${pane === p ? 'bg-raised text-ink' : 'text-ink-2'}`}>
-                {p}
-              </button>
-            ))}
-          </div>
+          <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
+            <span className="hidden sm:inline">Gas</span>
+            <select value={gas} onChange={(e) => setGas(e.target.value as GasMode)} aria-label="Gas speed" className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink capitalize hover:border-ink-3`}>
+              {GAS_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </label>
           <button onClick={() => setSettingsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Settings" title="Settings">
             <GearSix size={18} />
           </button>
-          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          <button onClick={toggleTheme} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
           </button>
         </div>
       </header>
 
-      <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} />
-        <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
-          {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
-          <Composer
-            disabled={!session?.from || busy}
-            onSend={send}
-            attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
-            attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
-          />
-        </div>
-      </main>
-      <SidePanel open={panelOpen} tab={panelTab} onTab={showTab} onClose={() => setPanelOpen(false)}>
-        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} />}
-        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={panelOpen && panelTab === 'history'} />}
+      <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
+        {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
+        {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} onUse={(c) => { setInsert((p) => ({ text: c.label, n: (p?.n ?? 0) + 1 })); setPane('chat'); if (!wide) setPanelOpen(false); }} />}
+        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'documents' && (
           <DocumentsList
             docs={docs.docs}
             attachedIds={new Set(docs.attached.map((d) => d.id))}
             canAttach={docs.attached.length < MAX_ATTACHMENTS}
-            onUse={(d) => { docs.attach(d); setPanelOpen(false); }}
+            onUse={(d) => { docs.attach(d); if (!wide) setPanelOpen(false); }}
             onDelete={(id) => void docs.remove(id)}
           />
         )}
       </SidePanel>
 
-      <aside className={`min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+      <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
+          {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
+          <Composer
+            disabled={!session?.from || busy}
+            onSend={send}
+            insert={insert}
+            attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
+            attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
+          />
+        </div>
+      </main>
+
+      <aside className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+        <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
-      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
+      {token && <Settings preferences={prefs} onPreferences={setPrefs} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
     </div>
+  );
+}
+
+/** Four decimals at most; a balance too small to show is "<0.0001", never a misleading 0. The exact value is in the title. */
+const amount = (base: string, decimals: number) => {
+  const v = BigInt(base);
+  if (v === 0n) return '0';
+  const n = Number(formatUnits(v, decimals));
+  return n < 0.0001 ? '<0.0001' : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+};
+
+/** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
+function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  // <details> stays open on its own; close it on a click elsewhere or Escape.
+  useEffect(() => {
+    const close = (e: Event) => {
+      const el = menu.current;
+      if (el?.open && (e instanceof KeyboardEvent ? e.key === 'Escape' : !el.contains(e.target as Node))) el.open = false;
+    };
+    addEventListener('pointerdown', close);
+    addEventListener('keydown', close);
+    return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', close); };
+  }, []);
+  return (
+    <details ref={menu} className="relative hidden md:block">
+      <summary className={`${CHIP} flex cursor-pointer list-none font-mono text-ink tabular-nums hover:border-ink-3 [&::-webkit-details-marker]:hidden`} title={`${formatEther(BigInt(wei))} ETH`}>
+        {amount(wei, 18)} ETH
+      </summary>
+      <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">
+        <p className="mb-1 font-medium text-ink-2">Balances</p>
+        <ul className="mb-3 space-y-1 font-mono tabular-nums">
+          <li className="flex justify-between"><span>ETH</span><span>{amount(wei, 18)}</span></li>
+          {wallet.tokens.map((t) => (
+            <li key={t.symbol} className="flex justify-between"><span>{t.symbol}</span><span>{t.amount === null ? 'n/a' : amount(t.amount, t.decimals)}</span></li>
+          ))}
+        </ul>
+        <p className="mb-1 font-medium text-ink-2">Left today</p>
+        <ul className="space-y-2">
+          {wallet.today.map((l) => {
+            const daily = BigInt(l.daily);
+            const spent = BigInt(l.spent);
+            const left = spent >= daily ? 0n : daily - spent;
+            const used = daily === 0n ? 100 : Number((spent * 100n) / daily);
+            return (
+              <li key={l.symbol}>
+                <div className="flex justify-between font-mono tabular-nums"><span>{l.symbol}</span><span>{amount(left.toString(), l.decimals)} of {amount(l.daily, l.decimals)}</span></div>
+                <div className="mt-1 h-1 rounded-full bg-raised" role="progressbar" aria-label={`${l.symbol} daily limit used`} aria-valuenow={Math.min(used, 100)} aria-valuemin={0} aria-valuemax={100}>
+                  <div className={`h-1 rounded-full ${used >= 100 ? 'bg-bad' : used >= 80 ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(used, 100)}%` }} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-3 text-[11px] text-ink-3">Change limits in Settings.</p>
+      </div>
+    </details>
   );
 }
 

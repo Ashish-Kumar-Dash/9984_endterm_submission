@@ -260,6 +260,27 @@ describe('T1 up to the confirmation screen', () => {
     expect(s.pending).toBeUndefined();
   });
 
+  it('a prepared request stops at VERIFIED, and resuming it re-verifies and asks for confirmation', async () => {
+    // qwen3-4b answers PREPARE for a plain "send ...": without resume the request could never reach the wallet.
+    const stubs = createStubs(WORLD);
+    const { orchestrator, events } = setup(SETTINGS, WORLD, undefined, {
+      understand: async (i, ctx) => {
+        const r = await stubs.understand(i, ctx);
+        return { ...r, intent: { ...r.intent, mode: 'PREPARE' } };
+      },
+    });
+    const s = await go(orchestrator, 'Send 0.05 ETH to Alice');
+    expect(s.state).toBe('VERIFIED');
+    expect(s.pending).toBeUndefined();
+
+    const r = await orchestrator.resume(s);
+    expect(r.state).toBe('AWAITING_CONFIRM');
+    expect(r.pending?.payload).toEqual({ kind: 'TX', chain_id: 31337, from: ADDR.user, calls: [{ to: ALICE, value: '50000000000000000', data: '0x' }] });
+    // Rebuilt and verified a second time, not signed from the stored copy.
+    expect(events().filter((e) => e.event === 'built')).toHaveLength(2);
+    await expect(orchestrator.resume(r)).rejects.toThrow(/nothing prepared/);
+  });
+
   it('an action the builder cannot build is denied, not thrown', async () => {
     // e.g. the model reads "let the router spend 20 USDC" as GRANT_PERMISSION, which policy confirms but [7] cannot build.
     const { orchestrator } = setup(SETTINGS, WORLD, undefined, { builder: () => null });
