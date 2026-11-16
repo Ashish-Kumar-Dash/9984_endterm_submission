@@ -251,9 +251,6 @@ export function createReal(opts: RealOptions): Components {
     if (payload.kind === 'TYPED_DATA') return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
-    // A batch is compared call by call once the smart account's inner calls can be decoded (BC1); until then a batch
-    // has no K6 evidence and fails closed rather than claiming a pass.
-    if (payload.kind === 'BATCH') return false;
     return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls)).k6Pass;
   };
 
