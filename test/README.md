@@ -2,6 +2,7 @@
 
 | Folder | What | Bugs found so far |
 |---|---|---|
+| [`adversarial/`](adversarial/README.md) | **Index of every adversarial unit test** (87 files in `packages/*/test`), by the component it attacks, with a runner: `corepack pnpm adversarial [target]` | — |
 | [`onchain-campaign/`](onchain-campaign/README.md) | 3,110 attacks against the real server, judged on the blockchain. 22 done, 3,088 to go; the README says how to run the rest. | 0 money lost; 4 leads, 2 confirmed and fixed (#59 amount source, #63 honest invoice refused), 1 was model randomness, 1 not reproduced |
 | [`fuzz/`](fuzz/README.md) | Automatic fuzzing: C4 compromised-model kit, attackgen, older harness campaign, [seed sweeps](fuzz/sweeps.md) | 7 ways a recovery phrase or private key reached the model or the log (G5); ETH confirm screen hid the token (G8, fixed by #49) |
 | [`api-probe/`](api-probe/probe.ts) | 22 requests against the local API and RPC listener ([results](api-probe/results.txt)) | none |
