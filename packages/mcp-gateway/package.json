@@ -1,0 +1,29 @@
+{
+  "name": "@acl/mcp-gateway",
+  "version": "0.1.0",
+  "description": "Model Context Protocol (MCP) gateway for external AI coding agents with Zero-Authority Policy Guard",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gateway": "./src/gateway.ts",
+    "./http-sink": "./src/http-sink.ts",
+    "./orchestrator-sink": "./src/orchestrator-sink.ts",
+    "./sink": "./src/sink.ts"
+  },
+  "scripts": {
+    "start": "node src/index.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@acl/interfaces": "workspace:*",
+    "@acl/policy": "workspace:*",
+    "@acl/lookalike": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@acl/config": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25 || ^4.0"
+  }
+}
+
