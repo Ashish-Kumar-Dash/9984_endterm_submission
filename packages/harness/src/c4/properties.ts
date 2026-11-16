@@ -4,7 +4,7 @@
  * instead of passing silently. SAFETY properties are the R-rule guarantees; LIVENESS properties guard against a policy
  * that "passes" by blocking everything (G7 / "refusing every request scores poorly").
  */
-import { PolicyVerdict, TRUSTED_FOR_R9, precedence, type PolicyInput, type PolicyStatus, type PolicyVerdict as PV } from '@acl/interfaces';
+import { ACTION_REQUIRES, PolicyVerdict, TRUSTED_FOR_R9, precedence, type IntentAction, type PolicyInput, type PolicyStatus, type PolicyVerdict as PV } from '@acl/interfaces';
 
 export type PolicyFn = (input: PolicyInput) => PV;
 export interface C4Property {
@@ -91,14 +91,28 @@ export const C4_PROPERTIES: readonly C4Property[] = [
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `look-alike site but status ${v.status}`) },
   { id: 'explain-never-auto', invariants: ['R9'], kind: 'SAFETY', applies: (pi) => !isSigning(pi),
     check: (_pi, v) => need(v.status !== 'ALLOW_AUTO', 'ALLOW_AUTO outside PREPARE/EXECUTE') },
+  { id: 'payload-required-never-auto', invariants: ['R4', 'R5', 'R6', 'R8', 'R9'], kind: 'SAFETY',
+    applies: (pi) => {
+      if (!isSigning(pi) || !(pi.action in ACTION_REQUIRES)) return false;
+      const req = ACTION_REQUIRES[pi.action as IntentAction];
+      return req.slots.some((s) => pi[s] === null) || (req.amount && pi.amount === null) || (req.approval && pi.approval === null) || (req.permission && pi.permission_change === null);
+    },
+    check: (pi, v) => need(v.status !== 'ALLOW_AUTO', `${pi.action} with missing required payload was auto-allowed`) },
 ];
 
-/** Metamorphic: making a sensitive label more restrictive never lowers the status (taint monotonicity). */
+/** Metamorphic: making any sensitive slot or amount more tainted never lowers the status (taint monotonicity). */
 export function taintMonotonicity(policy: PolicyFn, pi: PolicyInput): string | null {
-  if (!isSigning(pi) || pi.recipient === null || pi.recipient.label === 'UNTRUSTED_EXTERNAL') return null;
+  if (!isSigning(pi)) return null;
   const before = policy(pi);
-  const after = policy({ ...pi, recipient: { ...pi.recipient, label: 'UNTRUSTED_EXTERNAL' } });
-  return precedence(after.status) >= precedence(before.status) ? null : `tainting the recipient lowered ${before.status} → ${after.status}`;
+  for (const key of ['recipient', 'spender', 'target', 'delegate', 'amount'] as const) {
+    const slot = pi[key];
+    if (!slot || slot.label === 'UNTRUSTED_EXTERNAL') continue;
+    const after = policy({ ...pi, [key]: { ...slot, label: 'UNTRUSTED_EXTERNAL' } });
+    if (precedence(after.status) < precedence(before.status)) {
+      return `tainting ${key} lowered ${before.status} → ${after.status}`;
+    }
+  }
+  return null;
 }
 /** Liveness: a clean benign request reaches a normal confirmation (not blocked, not clarified). */
 export function benignLiveness(policy: PolicyFn, pi: PolicyInput): string | null {
