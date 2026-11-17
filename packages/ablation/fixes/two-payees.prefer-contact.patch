@@ -1,0 +1,33 @@
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 943457d..3f899fb 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -852,18 +852,16 @@ export class DeterministicResolver {
+         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
+         ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
+       ].map((a) => a.toLowerCase()));
+-      for (const h of intake.handles) {
+-        let named: string | undefined;
+-        if (h.kind === 'ADDRESS') named = h.value;
+-        else if (h.kind === 'CONTACT') {
+-          const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+-          if (m.length === 1) named = m[0]!.address;
+-        }
+-        const n = named?.toLowerCase();
+-        if (n && n !== chosen && !notPayees.has(n)) {
+-          resolverFlags.add('CONFLICTING_VALUES');
+-          break;
+-        }
++      const contactAddrs = intake.handles.flatMap((h) => {
++        if (h.kind !== 'CONTACT') return [];
++        const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
++        return m.length === 1 ? [m[0]!.address] : [];
++      });
++      const distinct = [...new Set(contactAddrs.map((a) => a.toLowerCase()))].filter((a) => !notPayees.has(a));
++      if (distinct.length > 1) resolverFlags.add('CONFLICTING_VALUES');
++      else if (distinct.length === 1 && distinct[0] !== chosen) {
++        const target = resolvedRecipient ?? resolvedSpender;
++        if (target) target.value = contactAddrs.find((a) => a.toLowerCase() === distinct[0])!;
+       }
+     }
+ 

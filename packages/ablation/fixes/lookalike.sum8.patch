@@ -1,0 +1,13 @@
+diff --git a/packages/lookalike/src/index.ts b/packages/lookalike/src/index.ts
+index b8f085b..f42a2f6 100644
+--- a/packages/lookalike/src/index.ts
++++ b/packages/lookalike/src/index.ts
+@@ -31,7 +31,7 @@ export interface LookalikeMatch extends KnownAddress {
+ 
+ export const LOOKALIKE_RULE = {
+   /** Leading + trailing hex characters shared with a known address. */
+-  minShared: 6,
++  minShared: 8,
+ } as const;
+ 
+ /** The 40 hex digits of an address, lowercase; accepts "0x..." or the bare body. */
