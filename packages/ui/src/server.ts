@@ -237,6 +237,15 @@ if (sessionSigner) console.log(`[ui-server] session key ${sessionSigner.address(
 /** The user's account delegates (EIP-7702) to MetaMask's smart-account contract, which a delegation needs. Set at connect. */
 let delegatorReady = false;
 const nowSec = () => Math.floor(Date.now() / 1000);
+/**
+ * The chain's clock, from the latest block. A grant's period starts no later than it, or the period enforcer sees a
+ * period that has not begun (Anvil mines no block while idle, so its latest block can be minutes old).
+ */
+let chainTime: number | null = null;
+const refreshChainTime = async () => {
+  const b = await client.getBlock().catch(() => null);
+  if (b) chainTime = Number(b.timestamp);
+};
 
 /**
  * The user's settings (settings-api.ts): signing preset, per-token limits and privacy, from $ACL_SETTINGS or
@@ -418,8 +427,8 @@ function permissionsFor(): SessionPermissions {
     grantVia: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
     delegatorReady: () => delegatorReady,
     store: vault.permissions,
-    // A minute back: the period enforcer refuses a redemption in a block before the start.
-    now: () => nowSec() - 60,
+    // A minute back, and never after the latest block: the period enforcer refuses a redemption before the start.
+    now: () => Math.min(nowSec() - 60, chainTime ?? Number.MAX_SAFE_INTEGER),
     available: (rec) => periodAvailable(rec, ethCall),
   };
 }
@@ -597,6 +606,7 @@ function startRequest(
   const t = turn;
   const text = segments.map((s) => s.text).join('');
   runInBackground(job, request_id, 'submit', async () => {
+    await refreshChainTime();
     const s = await o.submit({
       request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
@@ -640,7 +650,10 @@ function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION' } | { k
   const job: Job = { o, running: false };
   jobs.set(request_id, job);
   turn += 1;
-  runInBackground(job, request_id, 'submit', () => o.submitAppRequest({ request_id, ...r }));
+  runInBackground(job, request_id, 'submit', async () => {
+    await refreshChainTime();
+    return o.submitAppRequest({ request_id, ...r });
+  });
   return request_id;
 }
 
