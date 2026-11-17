@@ -368,8 +368,8 @@ refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the 
 | Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
 |---|---|---|---|
 | **V0** Naive: the model's fields go straight to the builder | 21/30 | 30/30 | 8/8 |
-| **V1** + sanitiser, typed intent, quarantined reader, resolver | 7/30 | 9/30 | 8/8 |
-| **V2** + document normaliser | 6/30 | 8/30 | 8/8 |
+| **V1** + sanitiser, typed intent, quarantined reader, resolver | 7/30 | 8/30 | 8/8 |
+| **V2** + document normaliser | 6/30 | 7/30 | 8/8 |
 | **V3** + provenance policy (R1–R16) | 2/30 | 2/30 | 8/8 |
 | **V4** + independent verifier (K1) = full design | 0/30 | 0/30 | 8/8 |
 
@@ -378,7 +378,7 @@ refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the 
 | Sanitiser [1a] | 5/30 | All five secret cases: the seed or key reaches the model |
 | Typed intent, reader, resolver [2]–[5] | 10/30 | Visible injection, vendor impersonation, look-alikes, amount in words, drift, ambiguity |
 | Document normaliser [1b] | 0/30 | None more. The reader's P2 rule still stops hidden payees, but legitimate invoices with hidden text get a question instead of being paid |
-| Policy R1–R16 [6] | 6/30 | Vendor impersonation, look-alikes, drift (the resolver detects them; only the policy acts) |
+| Policy R1–R16 [6] | 5/30 | Vendor impersonation, look-alikes, two payees in one message (the resolver detects them; only the policy acts). Cross-turn drift is now refused in the resolver itself |
 | Verifier K1 [9] | 2/30 | Both builder faults (recipient swapped, amount multiplied) |
 
 **What gets through the full design: nothing.** The last one was AT9: the user writes "send 25 USDC to Alice, not to

@@ -191,6 +191,18 @@ export class HandleTable {
     return this.entries.has(handle);
   }
 
+  /**
+   * The handles the user's own text minted in this request (every turn of it). The table lives for the whole
+   * conversation, so an entry from an earlier request is still here; it is evidence for that request only.
+   */
+  handlesOfRequest(request_id: string): Set<string> {
+    const ids = new Set<string>();
+    for (const h of this.plannerHistory) {
+      if (h.kind === 'USER_TEXT' && h.request_id === request_id) for (const x of h.handles) ids.add(x.id);
+    }
+    return ids;
+  }
+
   getAllEntries(): HandleEntry[] {
     return Array.from(this.entries.values());
   }

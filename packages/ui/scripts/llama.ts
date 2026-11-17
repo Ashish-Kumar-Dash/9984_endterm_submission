@@ -113,9 +113,11 @@ watchFile(choiceFile, { interval: 1000 }, () => {
 });
 
 start();
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+// SIGHUP is what Node gets on Windows when its terminal window or tab is closed; without it llama-server outlived the
+// tab and kept its memory (several GB) until killed by hand.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(sig, () => {
     clearRunning(runningFile);
-    child?.kill(sig);
+    child?.kill();
   });
 }
