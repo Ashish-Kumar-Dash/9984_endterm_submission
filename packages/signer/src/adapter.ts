@@ -36,6 +36,11 @@ export type SignOutcome =
   /** `tx_hash`: the one transaction the batch landed in, once the wallet reports it (`wallet_getCallsStatus`). */
   | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash?: Hex }
   | { status: 'SIGNED'; kind: 'TYPED_DATA'; signature: Hex }
+  /**
+   * ERC-7715: the wallet granted a permission. `context` is the encoded delegation it built and signed; K6 decodes it
+   * and checks it is inside the approved scope before anything is stored.
+   */
+  | { status: 'GRANTED'; kind: 'PERMISSION'; context: Hex; delegation_manager: Hex }
   /** The user declined in the wallet. */
   | { status: 'REJECTED' }
   /**

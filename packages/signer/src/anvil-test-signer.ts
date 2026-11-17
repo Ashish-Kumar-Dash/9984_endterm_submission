@@ -35,6 +35,7 @@ export class AnvilTestSigner implements SignerAdapter {
     const account = accounts().find((a) => isAddressEqual(a.address, p.from as Hex));
     if (!account) throw new SignerError('NOT_A_TEST_ACCOUNT');
 
+    if (p.kind === 'PERMISSION_REQUEST') throw new SignerError('UNSUPPORTED_KIND'); // a wallet request, not a key's job
     if (p.kind === 'TYPED_DATA') {
       const signature = await account.signTypedData(p.typed_data as Parameters<HDAccount['signTypedData']>[0]);
       return { status: 'SIGNED', kind: 'TYPED_DATA', signature };

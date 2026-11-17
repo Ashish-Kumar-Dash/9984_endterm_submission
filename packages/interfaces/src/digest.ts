@@ -49,6 +49,10 @@ function coreBytes(p: UnsignedPayload): Uint8Array {
     const typedDataHash = hashTypedData(p.typed_data as Parameters<typeof hashTypedData>[0]);
     return new TextEncoder().encode(canonicalJson({ chainId: p.chain_id, from: lowerHex(p.from), typedDataHash }));
   }
+  if (p.kind === 'PERMISSION_REQUEST') {
+    const permissionRequest = normaliseAddresses(p.request);
+    return new TextEncoder().encode(canonicalJson({ chainId: p.chain_id, from: lowerHex(p.from), permissionRequest, recipient: p.recipient === null ? null : lowerHex(p.recipient) }));
+  }
   const core = {
     chainId: p.chain_id,
     from: lowerHex(p.from),

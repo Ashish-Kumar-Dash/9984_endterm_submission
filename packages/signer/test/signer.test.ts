@@ -126,6 +126,42 @@ describe('MetaMask adapter', () => {
     });
   });
 
+  describe('ERC-7715 permission request (session permissions)', () => {
+    const SESSION = '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc';
+    const DM = '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3';
+    const permissionRequest = {
+      chainId: toHex(SEPOLIA), from: ADDR.user, to: SESSION,
+      permission: { type: 'erc20-token-periodic' as const, isAdjustmentAllowed: false as const, data: { tokenAddress: ADDR.usdc, periodAmount: '0x1312d00', periodDuration: 86400, startTime: 1800000000, justification: 'x' } },
+      rules: [{ type: 'expiry' as const, data: { timestamp: 1802592000 } }],
+    };
+    const payload: UnsignedPayload = { kind: 'PERMISSION_REQUEST', chain_id: SEPOLIA, from: ADDR.user, request: permissionRequest, recipient: null };
+    const CONTEXT = `0x${'00'.repeat(31)}20${'00'.repeat(32)}` as Hex;
+
+    it('asks MetaMask for exactly the approved request and returns the context it grants', async () => {
+      const w = wallet({ wallet_requestExecutionPermissions: [{ ...permissionRequest, context: CONTEXT, delegationManager: DM, dependencies: [] }] });
+      expect(await new MetaMaskAdapter(w.provider).sign(request(payload))).toEqual({ status: 'GRANTED', kind: 'PERMISSION', context: CONTEXT, delegation_manager: DM });
+      expect(w.sent()).toEqual([{ method: 'wallet_requestExecutionPermissions', params: [permissionRequest] }]);
+    });
+
+    it.each([
+      ['no answer', null],
+      ['two permissions', [{ context: CONTEXT, delegationManager: DM }, { context: CONTEXT, delegationManager: DM }]],
+      ['a malformed context', [{ context: 'nope', delegationManager: DM }]],
+      ['no delegation manager', [{ context: CONTEXT }]],
+      ['an account still to be deployed', [{ context: CONTEXT, delegationManager: DM, dependencies: [{ factory: DM, factoryData: '0x01' }] }]],
+    ])('refuses %s', async (_, answer) => {
+      await refuses(new MetaMaskAdapter(wallet({ wallet_requestExecutionPermissions: answer }).provider).sign(request(payload)), 'WALLET_ERROR');
+    });
+
+    it('a decline in MetaMask is a rejection', async () => {
+      expect(await new MetaMaskAdapter(wallet({ wallet_requestExecutionPermissions: walletError(4001) }).provider).sign(request(payload))).toEqual({ status: 'REJECTED' });
+    });
+
+    it('the Anvil test signer never handles a wallet request', async () => {
+      await refuses(new AnvilTestSigner(wallet({}, 31337).provider).sign(request({ ...payload, chain_id: 31337, request: { ...permissionRequest, chainId: toHex(31337) } })), 'UNSUPPORTED_KIND');
+    });
+  });
+
   it('reports a user rejection as an outcome', async () => {
     expect(await new MetaMaskAdapter(wallet({ eth_sendTransaction: walletError(4001) }).provider).sign(request(TX))).toEqual({ status: 'REJECTED' });
   });

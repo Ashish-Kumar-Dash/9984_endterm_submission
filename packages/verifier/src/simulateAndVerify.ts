@@ -64,6 +64,8 @@ export async function simulateAndVerify(
   input: SimulateAndVerifyInput
 ): Promise<SimulatedBundle> {
   const payload = input.payload;
+  // A wallet permission request has no calls or typed data of its own to check here: verifyPermission does it.
+  if (payload.kind === 'PERMISSION_REQUEST') throw new Error('simulateAndVerify: use verifyPermission for a PERMISSION_REQUEST');
   const isTypedData = payload.kind === 'TYPED_DATA';
   const k4Skippable = isTypedData || input.atomicCapability === 'unsupported';
 
