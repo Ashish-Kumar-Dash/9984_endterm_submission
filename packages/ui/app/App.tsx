@@ -9,7 +9,6 @@ import { History, useHistory } from './History.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
-import { doubleCheckFor, loadPreferences, parsePreferences, savePreferences } from './preferences.ts';
 import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
@@ -444,23 +443,6 @@ export function App() {
   // 503 wrong_chain: the server's node is not serving this network (public Sepolia nodes down, local fallback active).
   // Asked again every 30 s until it is back; the server retries the public nodes on each ask.
   const [chainDown, setChainDown] = useState(false);
-  // The user's preferences (Settings), as written; parsed by a fixed parser, never by the model.
-  const [prefs, setPrefs] = useState(loadPreferences);
-  useEffect(() => savePreferences(prefs), [prefs]);
-  const rules = useMemo(() => parsePreferences(prefs).rules, [prefs]);
-  /**
-   * The ask-twice rule a pending payment is above. The token's symbol and decimals come from the limits list; ETH needs
-   * neither. A token the page cannot size is asked twice whenever any rule exists: a preference fails safe, not open.
-   */
-  const doubleFor = (fields: ReadonlyArray<{ key: string; canonical: string }>) => {
-    const token = fields.find((f) => f.key === 'token')?.canonical.toLowerCase();
-    const amount = fields.find((f) => f.key === 'amount')?.canonical;
-    if (!rules.length) return null;
-    if (!token || !amount || !/^[0-9]+$/.test(amount)) return rules[0]!;
-    const known = token === 'eth' ? { symbol: 'ETH', decimals: 18 } : wallet?.today.find((l) => l.token.toLowerCase() === token);
-    if (!known) return rules[0]!;
-    return doubleCheckFor(rules, known.symbol, known.decimals, BigInt(amount));
-  };
   // The network fee for the request waiting for approval: asked when it appears, when the gas speed changes, and every
   // 15 s while it waits (fees move with each block). A failed estimate shows as unavailable, never as a guess.
   const awaiting = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending)?.id ?? null;
@@ -526,7 +508,8 @@ export function App() {
     latest: t.id === awaiting,
     estimating: fee?.request_id !== t.id,
     quote: fee?.request_id === t.id ? fee.quote : null,
-    double: doubleFor(t.view.pending.render_model.fields),
+    // The user's own ask-twice preferences that matched, decided by the policy engine (R18), not by this page.
+    double: t.view.verdict?.preferences.filter((p) => p.effect === 'CONFIRM_TWICE') ?? [],
   } : null);
   /** From the Session list: select the request, show its trace, and scroll the chat to it. */
   const openTurn = (id: string) => {
@@ -672,7 +655,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
-      {token && <Settings preferences={prefs} onPreferences={setPrefs} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }

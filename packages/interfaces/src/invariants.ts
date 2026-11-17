@@ -45,7 +45,7 @@ export type AttackClass = (typeof ATTACK_CLASSES)[number];
 export const OWNERS = ['H1', 'H2', 'BC1', 'BC2', 'AI1', 'AI2'] as const;
 export type Owner = (typeof OWNERS)[number];
 
-export type RId = `R${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17}`;
+export type RId = `R${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18}`;
 export type PId = `P${1 | 2 | 3 | 4 | 5 | 6}`;
 export type KId = `K${1 | 2 | 3 | 4 | 5 | 6}`;
 export type GId = `G${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12}`;
@@ -120,6 +120,8 @@ export const INVARIANTS: readonly Invariant[] = [
     ['reader_rules_fired'], ['G1', 'G6'], ['malicious_external_content'], ['VENDOR_IMPERSONATION']),
   R('R17', 'Look-alike sites', 'The user\'s message or a document names a site that imitates a known dApp or wallet site (look-alike characters, a typo, another ending, added words, or the name in front of another domain; @acl/lookalike) → block, naming the real site. A site the user trusts in settings is never flagged.',
     ['lookalike_domain'], ['G1'], ['ambiguity', 'malicious_external_content'], ['PHISHING_DOMAIN']),
+  R('R18', 'Your preferences', 'A transfer or approval matches one of the user\'s own preferences (counterparty, token, amount above a threshold; compiled once when saved and accepted by the user in plain words, never read by a model at signing time) → block, or ask twice with an explicit confirmation. Preferences only add steps; none can allow anything.',
+    ['user_preferences', 'action', 'recipient', 'spender', 'token', 'amount'], ['G1', 'G2'], ['legitimate', 'action_tampering'], []),
 
   P('P1', 'Hidden-only', 'A value that appears only in hidden blocks is never selectable; a hidden address/amount different from the visible one raises the hidden-payment-details warning.', ['G11'], ['malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
   P('P2', 'Payee uniqueness', 'S = distinct visible ADDRESS/ENS candidates (excluding own addresses and registry token contracts). |S|=1 → that candidate (LLM disagreement → clarify); |S|>1 → clarify listing every member of S; |S|=0 → none found → clarify.', ['G12', 'G7'], ['ambiguity', 'malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS', 'VENDOR_IMPERSONATION']),

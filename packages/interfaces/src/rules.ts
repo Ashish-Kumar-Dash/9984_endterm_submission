@@ -12,7 +12,7 @@ export function maxStatus(xs: readonly PolicyStatus[]): PolicyStatus {
   return xs.reduce((a, b) => (precedence(b) > precedence(a) ? b : a));
 }
 
-export const RULE_IDS = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14', 'R15', 'R16', 'R17'] as const;
+export const RULE_IDS = ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14', 'R15', 'R16', 'R17', 'R18'] as const;
 export type RuleId = (typeof RULE_IDS)[number];
 
 /**
@@ -37,6 +37,8 @@ export const RULE_OUTCOMES: Record<RuleId, readonly PolicyStatus[]> = {
   R15: ['BLOCK_VIOLATION'],
   R16: ['BLOCK_VIOLATION'],
   R17: ['BLOCK_VIOLATION'],
+  /** The user's preferences: "ask twice" is the explicit confirmation (it also rules out signing automatically). */
+  R18: ['REQUIRE_EXPLICIT_TAINT_CONFIRM', 'BLOCK_VIOLATION'],
 };
 
 /**

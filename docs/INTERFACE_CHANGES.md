@@ -43,3 +43,23 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
   inside the approved scope. `hasCalls(payload)` narrows to TX and BATCH for the code that reads `calls`.
 - **Impact.** `i5.ts`, `digest.ts`, `schemas/`, the MetaMask adapter, `riskFlags.ts` (DELEGATION_GRANT),
   `simulateAndVerify.ts` (refuses this kind; `verifyPermission` checks it), harness G2.
+
+### 3. User preferences (R18)
+
+- **Status.** Implemented on `feat/preference-rules` (see [`user-settings.md`](user-settings.md#your-preferences-r18)).
+  Kept here until H1 accepts it.
+- **Problem.** The Settings panel had a "Your preferences" box, but a fixed regex in the browser read it, it understood
+  one sentence shape ("ask twice above 1 ETH"), and it only delayed the Sign button. "Never pay Alice" was ignored, and
+  nothing stopped a transaction on the server, an agent proposal, or a session-key path.
+- **Proposal.** Add `user_preferences?: UserPreference[]` to `PolicyInput` and rule **R18** to the rule table:
+  `{ id, effect: BLOCK | CONFIRM_TWICE, counterparties: Address[] | null, token: Address | 'ETH' | null, above: Uint256Str | null }`.
+  R18 fires when every set part matches a value-moving action (transfers and approvals; never a revocation): BLOCK →
+  `BLOCK_VIOLATION`, CONFIRM_TWICE → `REQUIRE_EXPLICIT_TAINT_CONFIRM` (which also rules out ALLOW_AUTO). The outcome
+  detail is fixed text, `Preference <id>: …` (`PREFERENCE_DETAIL`), never request content.
+- **Optional field.** Producers that know nothing about preferences, and the existing C4 arbitraries, are unchanged.
+- **C4 kit.** The reference policy implements R18 independently. There is a perturbation that aims a preference at the
+  generated request (its counterparty, token, and a threshold at the amount, ±1). There are properties for block,
+  for ask-twice never auto-signing, and for R18 never blocking when no block preference matches. Two mutants must be
+  caught: preferences ignored, and an inclusive threshold.
+- **Impact.** `policy-input.ts`, `rules.ts`, `invariants.ts` (R18, docs regenerated), `@acl/policy`, the bridge's
+  `PolicyContext.user_preferences`, the orchestrator's `Settings.preferences`, `/schemas`.
