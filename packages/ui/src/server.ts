@@ -28,7 +28,8 @@ import { dirname, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
-import { ADDR } from '@acl/interfaces';
+import { ADDR, UnsignedPayload } from '@acl/interfaces';
+import { computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
@@ -52,6 +53,9 @@ import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
+
+/** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
+const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -239,7 +243,7 @@ const userSettings = new SettingsApi({
     log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
     if (account) orchestrator = orchestratorFor(account);
     // Agent proposals queued on the old orchestrator are dropped with its requests.
-    proposalSink = orchestrator ? new OrchestratorProposalSink({ orchestrator }) : null;
+    proposalSink = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
     jobs.clear();
     turn = 0;
   },
@@ -428,7 +432,7 @@ if (wallet === 'anvil-test') {
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
-let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator }) : null;
+let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
 
 interface Job {
   /** The orchestrator the request started on, for resume. */
@@ -776,7 +780,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     account = getAddress(input.address);
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
     orchestrator = orchestratorFor(account);
-    proposalSink = new OrchestratorProposalSink({ orchestrator });
+    proposalSink = new OrchestratorProposalSink({ orchestrator, trace: agentTrace });
     jobs.clear();
     turn = 0;
     return { status: 200, body: { from: account } };
@@ -964,6 +968,28 @@ const bridgeSink: ProposalSink = {
   async status(requestId: string) {
     if (!proposalSink) return null;
     return proposalSink.status(requestId);
+  },
+  // Read-only: the agent's explain_tx. Decoded by the verifier's code from this server's own node; no model, no wallet.
+  async explain(txHash: string, chainId: number) {
+    if (chainId !== network.chainId) return { status: 'WRONG_CHAIN' as const, chain_id: network.chainId };
+    const tx = await client.getTransaction({ hash: txHash as Hex }).catch(() => null);
+    if (!tx) return { status: 'NOT_FOUND' as const, chain_id: chainId };
+    const payload = UnsignedPayload.parse({
+      kind: 'TX',
+      chain_id: chainId,
+      from: getAddress(tx.from),
+      calls: [{ to: tx.to ? getAddress(tx.to) : '0x0000000000000000000000000000000000000000', value: tx.value.toString(), data: tx.input }],
+    });
+    const knownContracts = Object.values(network.registryTokens).map((t) => getAddress(t.address));
+    return {
+      status: 'OK' as const,
+      chain_id: chainId,
+      from: getAddress(tx.from),
+      ...(tx.to ? { to: getAddress(tx.to) } : {}),
+      value_wei: tx.value.toString(),
+      fields: decodeActionFields(payload).map((f) => ({ name: f.key, value: f.display })),
+      risk_flags: computeRiskFlags(payload, { configuredChainId: network.chainId, knownContracts }),
+    };
   },
 };
 
