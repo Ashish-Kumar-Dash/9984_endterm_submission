@@ -54,6 +54,7 @@ import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
+import { buildEnsRegistry } from './ens-registry.ts';
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -321,22 +322,6 @@ const config: ComponentConfig = {
   postVerify: 'real',
 };
 
-/** Builds a local ENS lookup table so names like "alice.eth" resolve in the app. */
-function buildEnsRegistry(book: readonly { label: string; address: string }[], _chainId?: number): Record<string, string> {
-  const reg: Record<string, string> = {
-    'alice.eth': ADDR.alice,
-    'bob.eth': ADDR.vendor,
-  };
-  for (const c of book) {
-    const raw = c.label.toLowerCase().trim();
-    if (raw.endsWith('.eth')) {
-      reg[raw] = c.address;
-    } else {
-      reg[`${raw.replace(/\s+/g, '')}.eth`] = c.address;
-    }
-  }
-  return reg;
-}
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
