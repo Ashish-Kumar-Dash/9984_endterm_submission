@@ -11,6 +11,9 @@ export interface ContactRef {
   contact_id: string;
   label: string;
   address: string;
+  /** The vendor's website or email domain ("acme.com"), if the user saved one. A document that uses it, or a
+   *  look-alike of it, names this contact for P5. */
+  domain?: string;
 }
 
 export interface CandidateOptions {
