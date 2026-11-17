@@ -38,7 +38,7 @@ describe('Fallback ERC-7710 Delegation EIP-712 Typed Data Builder', () => {
     expect(built.typedData.domain.version).toBe('1');
     expect(built.typedData.domain.chainId).toBe(SEPOLIA_CHAIN_ID);
     expect(built.typedData.domain.verifyingContract).toBe(
-      '0xDb6f1920A889355780Af7570498428a801B65896'
+      '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3'
     );
     expect(built.typedData.primaryType).toBe('Delegation');
   });
