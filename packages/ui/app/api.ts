@@ -103,7 +103,11 @@ export interface HistoryEntry {
   status: HistoryStatus;
 }
 
-export type WalletOutcome = { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string } | { status: 'REJECTED' } | { status: 'ERROR'; code: string };
+export type WalletOutcome =
+  | { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string }
+  | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash: string }
+  | { status: 'REJECTED' }
+  | { status: 'ERROR'; code: string };
 
 export interface Poll {
   events: TraceEvent[];
@@ -184,7 +188,8 @@ export function api(token: string) {
   return {
     session: () => post<Session>('session'),
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
-    connect: (address: string) => post<{ from: string }>('connect', { address }),
+    /** `atomic`: what MetaMask reports for this account (EIP-5792); the server uses the on-chain checks only on `supported`. */
+    connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported') => post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}) }),
     disconnect: () => post<{ from: null }>('disconnect'),
     balance: () => post<WalletStatus>('balance'),
     fee: (request_id: string, gas: GasMode) => post<FeeQuote>('fee', { request_id, gas }),
