@@ -634,6 +634,21 @@ export class DeterministicResolver {
       }
     }
 
+    // GRANT_PERMISSION: a small planner often leaves out what [1a] already read from the user's words. The token is the
+    // unit of the limit's amount handle ("20 USDC"); the expiry is the message's one duration handle ("30 days"). Both
+    // are code-extracted from the user's own text, never the model's. Two durations are not guessed between.
+    if (intent.action === 'GRANT_PERMISSION') {
+      const limitEntry = intent.slots.limit?.amount?.startsWith('$amt_') ? entryOf(intent.slots.limit.amount) : undefined;
+      const unit = limitEntry?.unit;
+      const filled = { ...intent.slots };
+      if (!intent.slots.asset && unit && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit)) filled.asset = { kind: 'symbol', value: unit };
+      if (!intent.slots.expiry) {
+        const durations = intake.handles.filter((h) => h.kind === 'AMOUNT' && 'unit' in h && typeof h.unit === 'string' && DURATION_UNIT_SECONDS[h.unit] !== undefined);
+        if (durations.length === 1) filled.expiry = durations[0]!.id;
+      }
+      if (filled.asset !== intent.slots.asset || filled.expiry !== intent.slots.expiry) intent = { ...intent, slots: filled };
+    }
+
     if (intent.slots.asset) {
       const assetSlot = intent.slots.asset;
       let sym = assetSlot.value.toUpperCase();
