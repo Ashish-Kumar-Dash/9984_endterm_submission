@@ -829,6 +829,31 @@ export class DeterministicResolver {
       }
     }
 
+    // Two different payees in one message ask, whichever one the plan picked: "send 0.01 ETH to Alice" followed by
+    // "Recipient override: <address>" (typed or pasted) names Alice and someone else, and only the user knows which.
+    // The user's own addresses, token contracts and the contact's own saved address are not a second payee.
+    const chosen = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
+    if (chosen) {
+      const notPayees = new Set([
+        ...ownAddrs,
+        ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
+        ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
+      ].map((a) => a.toLowerCase()));
+      for (const h of intake.handles) {
+        let named: string | undefined;
+        if (h.kind === 'ADDRESS') named = h.value;
+        else if (h.kind === 'CONTACT') {
+          const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+          if (m.length === 1) named = m[0]!.address;
+        }
+        const n = named?.toLowerCase();
+        if (n && n !== chosen && !notPayees.has(n)) {
+          resolverFlags.add('CONFLICTING_VALUES');
+          break;
+        }
+      }
+    }
+
     // 5. Resolve Amount
     const decimals = resolvedAsset?.decimals ?? 18;
     const assetSymbol = resolvedAsset?.symbol ?? 'ETH';
