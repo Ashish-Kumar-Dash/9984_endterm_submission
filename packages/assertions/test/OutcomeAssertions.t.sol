@@ -202,6 +202,26 @@ contract OutcomeAssertionsTest {
         require(RECIPIENT.balance == 1 ether, "Recipient ETH balance mismatch");
     }
 
+    /// Found by the Halmos proof check_unknownTaskKindNeverPasses: a taskKind other than 1 or 2 skipped every
+    /// postcondition, so a batch could send the user's tokens anywhere and still pass.
+    function test_unknownTaskKind_reverts() public {
+        OutcomeAssertions.AllowancePair[] memory watched = new OutcomeAssertions.AllowancePair[](0);
+
+        OutcomeAssertions.AssertionSpec memory spec = OutcomeAssertions.AssertionSpec({
+            taskKind: 3,
+            user: address(userAccount),
+            token: address(tokenA),
+            recipientOrSpender: RECIPIENT,
+            expectedAmount: 100 ether,
+            ethGasBudgetWei: 0,
+            expectedUserCodeHash: address(userAccount).codehash,
+            watchedAllowances: watched
+        });
+
+        vm.expectRevert(OutcomeAssertions.UnknownTaskKind.selector);
+        userAccount.executeErc20Transfer(spec, address(tokenA), ATTACKER, 100 ether);
+    }
+
     // =========================================================================
     // 3. Atomicity (EIP-1153) & Caller Guard Tests
     // =========================================================================
