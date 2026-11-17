@@ -425,6 +425,34 @@ export class Orchestrator {
     return this.prepareAndVerify(out, flow, resolved, [], []);
   }
 
+  /**
+   * A request the app built from one of its own buttons (Settings, Permissions): revoke the live permission, or fund
+   * the session key with ETH for gas (docs/session-permissions.md, Decision 5). No text and no model; the resolved
+   * intent is built here from code values, and from [5] on it is the same path as `submit`, waiting for the user.
+   */
+  async submitAppRequest(r: { request_id: string; kind: 'REVOKE_PERMISSION' } | { request_id: string; kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): Promise<Submission> {
+    const session = this.permissions?.sessionAddress() ?? null;
+    if (r.kind === 'FUND_SESSION_KEY' && (!session || r.amount_wei <= 0n)) throw new Error('there is no session key to fund');
+    const { request_id } = r;
+    const flow = this.makeFlow(request_id);
+    const intake: SanitizedIntake = { version: 'I1.v2', request_id, turn: 0, text: '', handles: [], pending_questions: [], flags: [] };
+    this.log.append({ request_id, event: 'request.received', data: { source: 'APP_BUTTON', kind: r.kind } });
+    flow.sanitised();
+    const out: Submission = { request_id, flow, state: flow.state, intake };
+    // The user pressed the button; the address is the app's own session key, from [S].
+    const slot = { selected_by: null, pasted: false, provenance: 'USER' as const };
+    const resolved: Resolved = r.kind === 'REVOKE_PERMISSION'
+      ? { request_id, mode: 'EXECUTE', action: 'REVOKE_PERMISSION', slots: { chain: { chainId: this.settings.chain_id } }, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' }
+      : {
+        request_id, mode: 'EXECUTE', action: 'TRANSFER_NATIVE',
+        slots: { recipient: { value: session!, ...slot }, amount: { value: r.amount_wei, ...slot }, asset: { symbol: 'ETH' }, chain: { chainId: this.settings.chain_id } },
+        fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED',
+      };
+    this.log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: resolved.action } });
+    flow.interpreted('EXECUTE');
+    return this.prepareAndVerify(out, flow, resolved, [], []);
+  }
+
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
   private makeFlow(request_id: string): RequestFlow {
     const sink: AuditSink = (e) => {
