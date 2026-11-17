@@ -43,7 +43,7 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
   const ATTACKER: Address = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
   const USDC_ADDRESS: Address = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
   const ASSERTIONS_ADDRESS: Address = '0x29aa2FF7484548305307182604EE39985A1C2928';
-  const DELEGATION_MANAGER: Address = '0xDb6f1920A889355780Af7570498428a801B65896';
+  const DELEGATION_MANAGER: Address = '0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3';
 
   // The gateway refuses an originless request that does not carry the launch token (§5.15), so the orchestrator-
   // style calls below send it in LAUNCH_TOKEN_HEADER.
