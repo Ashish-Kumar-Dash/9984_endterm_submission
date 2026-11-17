@@ -64,6 +64,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   INVALID_SLOT_VALUE: 'BLOCK',
   UNSUPPORTED_CHAIN: 'BLOCK',
   UNKNOWN_ACTION: 'BLOCK',
+  ACTION_NOT_IN_REQUEST: 'CLARIFY',
   NON_REGISTRY_TOKEN: 'BLOCK', // conditional override for explain-only actions
   CROSS_TURN_DRIFT: 'CLARIFY', // upgrades to BLOCK on DRIFT_BLOCK
   MISSING_REQUIRED_SLOT: 'CLARIFY',
@@ -100,6 +101,25 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
   LLM_HEURISTIC_DISAGREE: 'CLARIFY',
   P1_HIDDEN_ONLY: 'INFO',
 };
+
+const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
+const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
+const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
+
+/**
+ * Bug 32: the plan's action must be one the user's own words ask for, or a payment would be signed as an approval
+ * (the exhaustive adversary found 144 such runs). `text` is the user's typed text: a paste sits behind a `$doc` handle,
+ * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
+ * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
+ */
+export function actionInWords(action: IntentIR['action'], text: string): boolean {
+  const approve = APPROVE_WORDS.test(text);
+  const revoke = REVOKE_WORDS.test(text);
+  if (action === 'APPROVE') return approve && !revoke;
+  if (action === 'REVOKE_APPROVAL') return revoke;
+  if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text) || (!approve && !revoke);
+  return true;
+}
 
 export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'AMBIGUOUS_NUMBER',
@@ -433,6 +453,7 @@ function clarificationTemplate(
     return 'This document has content we cannot read, such as a scanned page. Please paste the payment details.';
   }
   if (intake.pending_questions.length > 0) return 'A 32-byte value was found. Please confirm whether it is a transaction hash.';
+  if (flags.has('ACTION_NOT_IN_REQUEST')) return 'Your message does not say whether to send, approve or revoke. Please say which one you want.';
   if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
@@ -532,6 +553,10 @@ export class DeterministicResolver {
       if (!intent.ambiguity_flags?.includes('LLM_FAILURE')) {
         resolverFlags.add('UNKNOWN_ACTION');
       }
+    }
+
+    if ((intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') && !actionInWords(intent.action, intake.text)) {
+      resolverFlags.add('ACTION_NOT_IN_REQUEST');
     }
 
     if (intake.flags.length > 0) {
