@@ -392,6 +392,13 @@ async function batchAccountFor(address: Hex, atomic: string | undefined): Promis
   return code && code !== '0x' ? { code_hash: keccak256(code) } : null;
 }
 
+// Anvil: the test user counts as a smart account once scripts/anvil-smart-account.ts delegated it (EIP-7702 code).
+if (wallet === 'anvil-test') {
+  const code = await client.getCode({ address: ADDR.user as Hex }).catch(() => undefined);
+  batchAccount = await batchAccountFor(ADDR.user as Hex, code?.toLowerCase().startsWith('0xef0100') ? 'supported' : undefined);
+  console.log(`[ui-server] Anvil test user: ${batchAccount ? 'smart account, on-chain assertions on' : 'plain account, simulation-only'}`);
+}
+
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator }) : null;
