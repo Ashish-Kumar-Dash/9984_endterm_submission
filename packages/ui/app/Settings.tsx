@@ -1,6 +1,7 @@
 import { ArrowRight, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { parsePreferences } from './preferences.ts';
+import type { PermissionItem, PermissionsView } from './api.ts';
 
 /**
  * The Settings panel: how transactions are signed, limits per token, privacy (docs/user-settings.md). Reads and writes
@@ -26,14 +27,14 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; privacy: Privacy; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
 interface Draft { permission: Preset; privacy: Privacy; limits: Record<string, { per_tx: string; daily: string }> }
 
 const PRESETS: ReadonlyArray<[Preset, string, string]> = [
   ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
   ['CONFIRM_ABOVE_LIMIT', 'Sign small amounts automatically', 'Amounts up to a limit you set would be signed without asking; anything above it goes to your wallet.'],
-  ['SESSION_AUTO', 'Sign automatically within my limits', 'Everything inside your session delegation and per-transaction limit would be signed without asking.'],
+  ['SESSION_AUTO', 'Sign automatically within my limits', 'Everything inside your session permission and per-transaction limit is signed by the session key without asking.'],
 ];
 const FIELD_LABEL: Record<Raise['field'], string> = { per_tx: 'Per transaction', daily: 'Per day', hard_cap: 'Hard cap', approve_max: 'Approval maximum' };
 
@@ -68,7 +69,7 @@ function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
   return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation, preferences, onPreferences }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; preferences: string; onPreferences: (text: string) => void }) {
+export function Settings({ token, open, onClose, onNewConversation, preferences, onPreferences, onAppRequest }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; preferences: string; onPreferences: (text: string) => void; onAppRequest?: (request_id: string, label: string) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -201,10 +202,12 @@ export function Settings({ token, open, onClose, onNewConversation, preferences,
                       );
                     })}
                   </div>
-                  {draft.permission !== 'CONFIRM_ALL' && (
-                    <p className="mt-2 text-xs text-warn">Your settings file chooses this. With no session delegation set up, every transaction still opens your wallet.</p>
+                  {draft.permission !== 'CONFIRM_ALL' && loaded.effective_permission === 'CONFIRM_ALL' && (
+                    <p className="mt-2 text-xs text-warn">Saved, but not in effect: every transaction still opens your wallet. {loaded.permission_note ?? ''}</p>
                   )}
                 </Section>
+
+                <Permissions token={token} onAppRequest={(id, label) => { onAppRequest?.(id, label); onClose(); }} />
 
                 <Section title="Limits per token" text="Anything above a limit is stopped and you are asked. The daily limit is also the most one transfer can ever be, and an approval can never exceed the per-transaction limit.">
                   <div className="flex flex-col gap-3">
@@ -254,6 +257,70 @@ export function Settings({ token, open, onClose, onNewConversation, preferences,
         </div>
       </div>
     </div>
+  );
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const day = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const PERIOD: Record<number, string> = { 3600: 'hour', 86400: 'day', 604800: 'week', 2592000: '30 days' };
+function amountOf(p: PermissionItem, base: string): string {
+  return p.decimals === null ? `${base} base units` : `${fmt(BigInt(base), p.decimals)} ${p.symbol ?? ''}`.trim();
+}
+
+/**
+ * Session permissions (docs/session-permissions.md): the session key and its gas, the live permission with a Revoke
+ * button, and past ones. Granting happens in the chat, where the request goes through the whole pipeline and the
+ * confirmation screen; Revoke and Fund start requests the app builds itself, confirmed the same way.
+ */
+function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (request_id: string, label: string) => void }) {
+  const [view, setView] = useState<PermissionsView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void post(token, '/api/permissions').then((r) => (r.status === 200 ? setView(r.body as unknown as PermissionsView) : setError('Could not read the permissions.'))).catch(() => setError('Could not reach the local server.'));
+  }, [token]);
+  const start = async (route: string, body: unknown, label: string) => {
+    setError(null);
+    const r = await post(token, route, body).catch(() => null);
+    if (r?.status === 200 && typeof r.body.request_id === 'string') onAppRequest(r.body.request_id, label);
+    else setError(r?.status === 409 ? 'A request is still running. Try again when it finishes.' : 'That did not go through. Nothing was changed.');
+  };
+  if (!view) return <Section title="Session permissions">{error ? <p className="text-sm text-bad">{error}</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}</Section>;
+  const live = view.permissions.find((p) => p.status === 'ACTIVE');
+  const past = view.permissions.filter((p) => p.status !== 'ACTIVE');
+  const gas = view.session_balance_wei === null ? null : BigInt(view.session_balance_wei);
+  return (
+    <Section title="Session permissions" text="A session permission lets this app's session key pay for you, up to a limit per period and until it expires. The limits are enforced on chain by MetaMask's Delegation Framework.">
+      <div className="flex flex-col gap-3 text-sm">
+        {!view.session_address ? (
+          <p className="text-bad">There is no session key: the signer process did not start, so permissions are off.</p>
+        ) : (
+          <div className="rounded-lg border border-line p-3">
+            <p className="text-ink-2">Session key <span className="font-mono text-xs text-ink">{view.session_address}</span></p>
+            <p className="mt-1 text-ink-2">Gas: <span className="font-mono">{gas === null ? 'unknown' : `${fmt(gas, 18)} ETH`}</span>{gas !== null && gas < 10n ** 15n ? <span className="text-warn"> (too little to pay for an automatic payment)</span> : null}</p>
+            <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Send it 0.005 ETH for gas</button>
+            <p className="mt-1 text-xs text-ink-3">An ordinary transfer from your account, confirmed in your wallet. It links your account and the session key on chain.</p>
+          </div>
+        )}
+        {!view.delegator_ready && <p className="text-xs text-warn">Your account is not a MetaMask smart account, which a permission needs. Turn on the smart account in MetaMask's settings, then reconnect.</p>}
+        {live ? (
+          <div className="rounded-lg border border-line p-3">
+            <p className="font-medium text-ink">Up to {amountOf(live, live.period_amount)} per {PERIOD[live.period_seconds] ?? `${live.period_seconds} s`}{live.recipient ? <>, only to <span className="font-mono text-xs">{short(live.recipient)}</span></> : ', to anyone your settings allow'}</p>
+            <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{view.available_this_period !== null ? <>. Left this period: {amountOf(live, view.available_this_period)}</> : null}.</p>
+            {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
+            <p className="mt-1 text-xs text-ink-3">{live.via === 'ERC7715' ? 'Granted in MetaMask (ERC-7715).' : 'Signed delegation (ERC-7710).'} Delegate {short(live.delegate)}.</p>
+            <button onClick={() => void start('/api/permissions/revoke', {}, 'Revoke the session permission')} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90">Revoke</button>
+          </div>
+        ) : (
+          <p className="text-ink-2">No live permission. To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days".</p>
+        )}
+        {past.length > 0 && (
+          <ul className="flex flex-col gap-1 text-xs text-ink-3">
+            {past.map((p) => <li key={p.id}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
+          </ul>
+        )}
+        {error && <p className="text-sm text-bad">{error}</p>}
+      </div>
+    </Section>
   );
 }
 
