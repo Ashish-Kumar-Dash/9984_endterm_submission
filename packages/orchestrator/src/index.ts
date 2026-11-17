@@ -10,3 +10,4 @@ export * from './registry.ts';
 export * from './stubs.ts';
 export * from './real.ts';
 export * from './pipeline.ts';
+export * from './simulate.ts';
