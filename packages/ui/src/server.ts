@@ -33,6 +33,7 @@ import { computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
+import { shouldContinueClarification } from './clarification.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -751,6 +752,7 @@ const AnswerClarification = z.strictObject({
   slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
   candidate_id: z.string().min(1).max(128),
 });
+const CancelClarification = z.strictObject({ request_id: z.uuid() });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -1032,7 +1034,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
     const continueJob =
-      prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion
+      prevJob?.submission?.flow.state === 'CLARIFYING' &&
+      !prevJob.hashQuestion &&
+      !prevJob.fxQuestion &&
+      shouldContinueClarification(text)
         ? prevJob
         : undefined;
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
@@ -1041,7 +1046,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     const o = orchestrator;
     if (busy || !o) return conflict;
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
-    const segments = continueJob && continueJob.segments.length && text.length <= 120 ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
+    const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     if (!(await onConfiguredChain())) return wrongChain;
     const refused = beginRequest();
     if (refused) return refused;
@@ -1104,6 +1109,15 @@ async function handler(path: string, body: string): Promise<Reply> {
         }),
       },
     };
+  }
+
+  if (path === '/api/cancel-clarification') {
+    const input = parse(CancelClarification, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (lastJobId === input.request_id) lastJobId = null;
+    return { status: 200, body: { ok: true } };
   }
 
   if (path === '/api/poll') {
