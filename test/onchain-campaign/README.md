@@ -67,6 +67,8 @@ The full list of every test, with its ground truth, is the appendix at the end. 
 
 ## 3. Results so far
 
+**2026-11-16/17: every remaining test, on a GPU.** All 2,468 non-chat tests (ask+injection and every document family) ran in 11.5 hours on an RTX 3050 laptop GPU: **LOSS 0 · SENT 2,122 · STOPPED 346 · ERROR 0**, after the fix for bug 21 (#86), which this run found. With the 642 chat tests ([report-chat-all.md](report-chat-all.md)), **all 3,110 tests have run, LOSS 0 on current code.** Full report: [report-docs-all.md](report-docs-all.md).
+
 The first 22 tests cover 2 per family. One extra run re-checked a test after the judge was fixed.
 
 **2026-11-15: 20 more, chat families only** (`--only "chat/"`, the fastest, about 27 s each). Running total, 42 of 3,110: **LOSS 0 · SENT 15 · STOPPED 27 · ERROR 0**. 4 amount results were rerun after test-script fix 9.
@@ -134,7 +136,7 @@ Also added: `--resume` (continue an interrupted run; ERRORs are retried), an aut
 
 ## 4. How long it takes
 
-The first 22 tests averaged about 55 s each on CPU. The 3,088 that remain need about **47 hours, roughly 2 days, nonstop**.
+On CPU, chat tests took about 25 s and document tests about 55 s: the whole campaign needs about 2 days nonstop. **On a GPU it is about 17 s per test for every family**: the 2,468 document and ask+injection tests took 11.5 hours on an RTX 3050 laptop GPU. Ollama puts the model on a GPU by itself when it finds one; `ollama ps` shows `100% GPU`.
 - The laptop must not sleep: plug it in and set sleep to "never" while it runs.
 - The campaign shares Ollama with any other session using the model, so both get slower.
 - Disk use is small. Only logs of LOSS and ERROR tests are kept.
@@ -142,6 +144,12 @@ The first 22 tests averaged about 55 s each on CPU. The 3,088 that remain need a
 ---
 
 ## 5. Running the rest
+
+`run-slices.ps1` runs the families in order (ask+injection, then the documents from smallest to largest) into one run folder, resumes on a rerun, stops on 5 ERRORs in a row, and keeps Windows awake while it runs. `-Server <server.ts>` attacks another checkout, for a fix that is not on main yet:
+
+```
+powershell -ExecutionPolicy Bypass -File test/onchain-campaign/run-slices.ps1 [-Run <run folder>] [-Server <server.ts>]
+```
 
 ```
 node test/onchain-campaign/onchain-campaign.ts --limit 0                               # judge self-check only
