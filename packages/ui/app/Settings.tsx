@@ -285,7 +285,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
     else setError(r?.status === 409 ? 'A request is still running. Try again when it finishes.' : 'That did not go through. Nothing was changed.');
   };
   if (!view) return <Section title="Session permissions">{error ? <p className="text-sm text-bad">{error}</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}</Section>;
-  const live = view.permissions.find((p) => p.status === 'ACTIVE');
+  const liveList = view.permissions.filter((p) => p.status === 'ACTIVE');
   const past = view.permissions.filter((p) => p.status !== 'ACTIVE');
   const gas = view.session_balance_wei === null ? null : BigInt(view.session_balance_wei);
   return (
@@ -302,15 +302,18 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
           </div>
         )}
         {!view.delegator_ready && <p className="text-xs text-warn">Your account is not a MetaMask smart account, which a permission needs. Turn on the smart account in MetaMask's settings, then reconnect.</p>}
-        {live ? (
-          <div className="rounded-lg border border-line p-3">
-            <p className="font-medium text-ink">Up to {amountOf(live, live.period_amount)} per {PERIOD[live.period_seconds] ?? `${live.period_seconds} s`}{live.recipient ? <>, only to <span className="font-mono text-xs">{short(live.recipient)}</span></> : ', to anyone your settings allow'}</p>
-            <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{view.available_this_period !== null ? <>. Left this period: {amountOf(live, view.available_this_period)}</> : null}.</p>
-            {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
-            <p className="mt-1 text-xs text-ink-3">{live.via === 'ERC7715' ? 'Granted in MetaMask (ERC-7715).' : 'Signed delegation (ERC-7710).'} Delegate {short(live.delegate)}.</p>
-            <button onClick={() => void start('/api/permissions/revoke', {}, 'Revoke the session permission')} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90">Revoke</button>
-          </div>
-        ) : (
+        {liveList.length > 0 ? liveList.map((live) => {
+          const left = view.available_by_id?.[live.id] ?? (liveList.length === 1 ? view.available_this_period : null);
+          return (
+            <div key={live.id} className="rounded-lg border border-line p-3">
+              <p className="font-medium text-ink">Up to {amountOf(live, live.period_amount)} per {PERIOD[live.period_seconds] ?? `${live.period_seconds} s`}{live.recipient ? <>, only to <span className="font-mono text-xs">{short(live.recipient)}</span></> : ', to anyone your settings allow'}</p>
+              <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{left !== null ? <>. Left this period: {amountOf(live, left)}</> : null}.</p>
+              {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
+              <p className="mt-1 text-xs text-ink-3">{live.via === 'ERC7715' ? 'Granted in MetaMask (ERC-7715).' : 'Signed delegation (ERC-7710).'} Delegate {short(live.delegate)}.</p>
+              <button onClick={() => void start('/api/permissions/revoke', { id: live.id }, 'Revoke the session permission')} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90">Revoke</button>
+            </div>
+          );
+        }) : (
           <p className="text-ink-2">No live permission. To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days".</p>
         )}
         {past.length > 0 && (
