@@ -5,8 +5,8 @@
  * 1. Weak Adversary: Exact key or exact IP clustering.
  * 2. Strong Adversary: Multi-heuristic Union-Find clustering:
  *    - Same API key
- *    - Same IP within temporal window
- *    - Shared queried address
+ *    - Same IP within temporal window (not a public Tor exit)
+ *    - Shared queried address, or the one known sender among several
  *    - Action sequence heuristic (nonce read followed by broadcast)
  *    - Decoy intersection across sessions & activity ranking
  * 3. Collusion Variant: Merges logs across all observers.
@@ -16,6 +16,7 @@
  */
 
 import type { ProviderViewRecord } from './types.ts';
+import { TOR_EXIT_POOL } from './conditions.ts';
 
 export class UnionFind {
   private parent: Map<string, string> = new Map();
@@ -117,8 +118,8 @@ export function runWeakAdversary(records: ProviderViewRecord[]): AdversaryCluste
 /**
  * Strong Adversary: Union-find clustering using:
  * - API key
- * - IP temporal window (15 minutes)
- * - Queried address co-occurrence
+ * - IP temporal window (15 minutes), skipped for public Tor exits
+ * - Queried address co-occurrence, attributing a multi-address request to its one known sender
  * - Nonce-then-broadcast sequence pattern
  * - Decoy intersection across sessions
  */
@@ -152,7 +153,11 @@ export function runStrongAdversary(
       byIp.get(r.sourceIp)!.push(r);
     }
   }
-  for (const group of byIp.values()) {
+  // Not for a Tor exit: thousands of users share one, and the exit list is public, so an adversary does not read
+  // "same exit, same 15 minutes" as "same user". Chaining on it merges every user into one cluster.
+  const torExits = new Set(TOR_EXIT_POOL);
+  for (const [ip, group] of byIp.entries()) {
+    if (torExits.has(ip)) continue;
     group.sort((a, b) => a.timestamp - b.timestamp);
     for (let i = 0; i < group.length - 1; i++) {
       for (let j = i + 1; j < group.length; j++) {
@@ -165,12 +170,18 @@ export function runStrongAdversary(
     }
   }
 
-  // Heuristic 3: Shared queried address (when not masked by decoys)
+  // Heuristic 3: Shared queried address (when not masked by decoys).
+  // A request naming several addresses (a gas estimate's from/to, a decoy-padded read) is attributed to the one of them
+  // this observer has seen send a transaction: a provider recovers the sender of every raw transaction it relays.
+  const senders = new Set(records.filter((r) => r.method === 'eth_sendRawTransaction').flatMap((r) => r.addressParams));
+  const ownAddress = (r: ProviderViewRecord): string | undefined => {
+    const own = r.addressParams.length === 1 ? r.addressParams : r.addressParams.filter((a) => senders.has(a.toLowerCase()));
+    return own.length === 1 ? own[0]!.toLowerCase() : undefined;
+  };
   const byAddress = new Map<string, string[]>();
   for (const r of records) {
-    // If request queries only 1 address, it's a direct un-padded query
-    if (r.addressParams.length === 1) {
-      const addr = r.addressParams[0]!.toLowerCase();
+    const addr = ownAddress(r);
+    if (addr) {
       if (!byAddress.has(addr)) byAddress.set(addr, []);
       byAddress.get(addr)!.push(r.id);
     }
@@ -213,7 +224,10 @@ export function runStrongAdversary(
   // For decoy-padded requests, guess top-1 real address as the highest frequency address
   const top1Guesses = new Map<string, string>();
   for (const r of records) {
-    if (r.addressParams.length > 1) {
+    const own = ownAddress(r);
+    if (own) {
+      top1Guesses.set(r.id, own);
+    } else if (r.addressParams.length > 1) {
       let bestAddr = r.addressParams[0]!;
       let bestCount = -1;
       for (const a of r.addressParams) {
@@ -224,8 +238,6 @@ export function runStrongAdversary(
         }
       }
       top1Guesses.set(r.id, bestAddr.toLowerCase());
-    } else if (r.addressParams.length === 1) {
-      top1Guesses.set(r.id, r.addressParams[0]!.toLowerCase());
     }
   }
 

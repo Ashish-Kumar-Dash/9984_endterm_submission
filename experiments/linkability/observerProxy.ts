@@ -193,6 +193,12 @@ export class ObserverProxy {
     };
 
     scan(payload);
+    // A provider recovers the sender of every raw transaction (ecrecover on its signature). The simulated raw
+    // transaction carries the sender in clear in place of a real signature.
+    if (payload?.method === 'eth_sendRawTransaction') {
+      const sender = String(payload.params?.[0] ?? '').match(/sender_([0-9a-fA-F]{40})/);
+      if (sender) addresses.add(`0x${sender[1]!.toLowerCase()}`);
+    }
     return Array.from(addresses);
   }
 }
