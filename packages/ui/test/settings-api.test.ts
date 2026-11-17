@@ -213,6 +213,15 @@ describe('saving', () => {
       expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { permission: 'SESSION_AUTO' })).body).toMatchObject({ error: 'not_available', reason: none.reason });
     });
 
+    it('is not asked while the server is still starting: the first snapshot is confirm-all until a request begins', () => {
+      // Found running the app: a saved SESSION_AUTO made the constructor ask before the server knew the account.
+      const path = join(tmp(), 'settings.json');
+      writeFileSync(path, JSON.stringify({ ...defaultSettings(TOKENS), permission: 'SESSION_AUTO' }));
+      const api = apiAt(path, { delegation: () => { throw new ReferenceError('account is not initialised yet'); } });
+      const view = api.liveSettings({ from: ADDR.user, chain_id: 31337, within_delegation_scope: null });
+      expect([view.path, view.act_mode]).toEqual(['PER_ACTION', false]);
+    });
+
     it('a saved automatic preset acts as confirm-all once the delegation ends, and the file keeps it', () => {
       const path = join(tmp(), 'settings.json');
       let state = live;
