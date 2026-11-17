@@ -11,6 +11,11 @@ import type { PermissionBuildContext } from './permissions.ts';
 export type Resolved = ResolvedIntentLike & {
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
   clarification_question?: string | null | undefined;
+  pending_clarification?: {
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain';
+    role: string;
+    options: ReadonlyArray<{ candidate_id: string; label: string; kind: string }>;
+  } | undefined;
   slots: ResolvedIntentLike['slots'] & {
     amount?: (NonNullable<ResolvedIntentLike['slots']['amount']> & {
       fx_quote?: {
