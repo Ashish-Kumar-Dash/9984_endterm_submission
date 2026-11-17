@@ -20,7 +20,7 @@
 import { compileAssertionSpec } from '@acl/assertions';
 import { compileAndBuildAction, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
@@ -253,7 +253,7 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const postVerify: Components['postVerify'] = async (payload, txHash) => {
-    if (payload.kind === 'TYPED_DATA') return false;
+    if (!hasCalls(payload)) return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
     // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
@@ -325,8 +325,8 @@ export function createReal(opts: RealOptions): Components {
 
     const target = payload.kind === 'TYPED_DATA'
       ? (typeof payload.typed_data.domain.verifyingContract === 'string' ? getAddress(payload.typed_data.domain.verifyingContract) : NATIVE_TOKEN)
-      : payload.calls[0]!.to;
-    const valueWei = payload.kind === 'TYPED_DATA' ? '0' : payload.calls[0]!.value;
+      : hasCalls(payload) ? payload.calls[0]!.to : NATIVE_TOKEN;
+    const valueWei = hasCalls(payload) ? payload.calls[0]!.value : '0';
 
     const bundle: WalSimulatedBundle = {
       version: 'I5.v2',
