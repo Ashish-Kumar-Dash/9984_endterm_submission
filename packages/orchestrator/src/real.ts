@@ -13,15 +13,16 @@
  * drops them, as before.
  *
  * One deliberate restriction in this wiring, recorded in the README:
- *   - Simulation is not a fork. `simulateAndVerify` is given no `simulatedStateDiff`, so K2 sees an empty diff. That
- *     is honest (nothing was simulated) rather than a fabricated pass, and it is why `verified` currently rests on
- *     K1/K3/K5.
+ *   - Simulation is not a fork. With `simulate` (simulate.ts, `eth_simulateV1` on the configured node), K2 and K3 check
+ *     the balance changes and events of the exact payload, and a simulated revert fails K2. Without it, or when the
+ *     node cannot simulate, K2 sees an empty diff: honest (nothing was simulated), not a fabricated pass.
  */
 import { compileAssertionSpec } from '@acl/assertions';
 import { compileAndBuildAction, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
 import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
+import type { Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, type SecondDecoder } from '@acl/verifier';
 import {
@@ -132,6 +133,8 @@ export interface RealOptions {
   explainerClient?: HardenedLLMClient;
   /** K1's second calldata decoder. Absent means Foundry `cast` in a subprocess (the default); tests pass `decodeWithEthers`. */
   secondDecoder?: SecondDecoder;
+  /** Pre-sign simulation for K2/K3 (`simulatePayload` with the app's RPC). Null from it means "could not simulate". */
+  simulate?: (payload: UnsignedPayload) => Promise<Simulation | null>;
 }
 
 /**
@@ -225,7 +228,9 @@ export function createReal(opts: RealOptions): Components {
   const verifier: Components['verifier'] = async (payload, spec, resolved, ctx) => {
     const slots = actionSlots(resolved, ctx);
     if (!slots) throw new Error('verifier called for an action the builder cannot build');
+    const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
     return simulateAndVerify({
+      ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : {}),
       requestId: resolved.request_id,
       payload,
       action: slots.action,
@@ -251,6 +256,9 @@ export function createReal(opts: RealOptions): Components {
     if (payload.kind === 'TYPED_DATA') return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
+    // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
+    // inner calls sent to any other contract would run with that contract, not the user, as the caller.
+    if (payload.kind === 'BATCH' && mined.to?.toLowerCase() !== payload.from.toLowerCase()) return false;
     return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls)).k6Pass;
   };
 

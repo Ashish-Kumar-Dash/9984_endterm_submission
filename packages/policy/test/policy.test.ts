@@ -123,6 +123,18 @@ describe('R4 limits belong to one token', () => {
   it('a native transfer uses ETH limits', () => {
     expect(evaluatePolicy(on({ action: 'TRANSFER_NATIVE', token: { address: 'ETH', in_registry: true, has_descriptor: true }, limits: { ...BASE.limits, token: 'ETH' } })).status).toBe('REQUIRE_CONFIRM');
   });
+
+  // Found by the Z3 proof of bounded authority. The builder sends a native transfer's amount as wei, so a token amount checked
+  // against that token's limits must never become a native transfer: 1000 DAI (18 decimals) would send 1000 ETH.
+  it.each([
+    ['a native transfer of a token amount', { action: 'TRANSFER_NATIVE' }],
+    ['a token transfer of an ETH amount', { token: { address: 'ETH', in_registry: true, has_descriptor: true }, limits: { ...BASE.limits, token: 'ETH' } }],
+    ['an approval of an ETH amount', { action: 'APPROVE', approval: APPROVAL, spender: slot(ADDR.vendor), token: { address: 'ETH', in_registry: true, has_descriptor: true }, limits: { ...BASE.limits, token: 'ETH' } }],
+  ])('blocks %s, even within the limits', (_, patch) => {
+    const v = evaluatePolicy(on(patch));
+    expect(v.status).toBe('BLOCK_VIOLATION');
+    expect(v.reason).toContain('does not match the action');
+  });
 });
 
 describe('precedence', () => {

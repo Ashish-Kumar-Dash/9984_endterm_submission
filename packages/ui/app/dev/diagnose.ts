@@ -60,7 +60,7 @@ export const READER_RULE_TEXT: Record<string, string> = {
   P2_NONE: 'The document has no payee the reader could select.',
   P3_AMOUNT_CONFLICT: 'The document has conflicting amounts (for example two totals).',
   P4_EIP681_MISMATCH: 'The document\'s payment link (EIP-681) disagrees with its visible payee or amount.',
-  P5_VENDOR_MISMATCH: 'The vendor name matches a saved contact (Jaro-Winkler ≥ 0.92) but the payee address differs.',
+  P5_VENDOR_MISMATCH: 'The vendor name (Jaro-Winkler ≥ 0.92) or a contact\'s saved domain (or a look-alike of it) matches a saved contact, but the payee address differs.',
   P5_VENDOR_UNVERIFIED: 'The payee is an ENS name, so the vendor cross-check cannot be done before it resolves.',
   P6_DOC_TOKEN_IGNORED: 'The document names a token by contract address, which a document may not choose.',
   P6_USD: 'The document amount is in USD and needs a conversion.',

@@ -10,7 +10,7 @@ import { evaluatePolicy } from '@acl/policy';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
-import { formatUnits, getAddress, isAddress, type Hex } from 'viem';
+import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
@@ -131,6 +131,30 @@ function counterpartySource(slot: Pick<NonNullable<Resolved['slots']['recipient'
   return { source: { kind: 'USER' }, untrusted: slot.pasted || slot.provenance === 'UNTRUSTED_EXTERNAL' };
 }
 
+/**
+ * What the on-chain assertions check, in words, from the compiled postconditions only (never from the model). Amounts
+ * are the ones in the fields above, so the lines point at them rather than repeat them.
+ */
+export function plainAssertions(spec: AssertionSpec): string[] {
+  const lines = ['Checked on chain: if any of these fails, the whole transaction reverts and nothing is sent.'];
+  const received = spec.postconditions.find((p) => p.kind === 'BALANCE_DELTA_EQ' && BigInt(p.delta) > 0n);
+  for (const p of spec.postconditions) {
+    if (p.kind === 'BALANCE_DELTA_EQ') {
+      lines.push(BigInt(p.delta) > 0n ? 'The recipient receives exactly the amount shown.' : 'You send exactly the amount shown, no more.');
+    } else if (p.kind === 'BALANCE_DELTA_GTE') {
+      // delta = -(amount + gas budget), and the recipient's line carries the amount.
+      const budget = -BigInt(p.delta) - (received?.kind === 'BALANCE_DELTA_EQ' ? BigInt(received.delta) : 0n);
+      lines.push(`Your ETH falls by no more than the amount shown plus ${formatEther(budget)} ETH for gas.`);
+    } else if (p.kind === 'ALLOWANCE_EQ') {
+      lines.push(p.value === '0' ? "The spender's allowance ends at exactly 0." : "The spender's allowance ends at exactly the amount shown.");
+    } else if (p.kind === 'CODE_UNCHANGED') {
+      lines.push("Your account's code does not change.");
+    }
+  }
+  if (spec.postconditions.some((p) => p.kind === 'ALLOWANCE_UNCHANGED')) lines.push('No token approval you have given changes.');
+  return lines;
+}
+
 function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake): RenderModel {
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
@@ -149,7 +173,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     request_id,
     fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), ...sourceOf(f.key) })),
     warnings: verdict.warnings,
-    assertions_plain: bundle.assertion_spec ? [] : ['Simulation-only: no on-chain assertion on this transaction.'],
+    assertions_plain: bundle.assertion_spec ? plainAssertions(bundle.assertion_spec) : ['Simulation-only: no on-chain assertion on this transaction.'],
     public_disclosure: bundle.public_disclosure,
     confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
   };
@@ -498,23 +522,25 @@ export class Orchestrator {
       return { ...s, state: s.flow.state };
     }
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
-    // TODO: batches and typed data are out but have no K6 yet (BC1, BC2), so they stay in SENT_TO_WALLET rather than claim a result.
-    if (outcome.status !== 'SUBMITTED' || outcome.kind !== 'TX') return { ...s, state: s.flow.state };
-    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash: outcome.tx_hash } });
+    // A batch is checked once the wallet names the transaction it landed in. Without that (or for typed data, which has
+    // no K6 yet) the request stays in SENT_TO_WALLET rather than claim a result.
+    const tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
+    if (!tx_hash) return { ...s, state: s.flow.state };
+    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
 
-    const receipt = await this.waitForReceipt(outcome.tx_hash);
+    const receipt = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
     if (receipt?.status !== '0x1') {
       // No receipt is not a revert: the transaction may still be pending, so say which one it was.
       s.flow.fail(receipt ? 'REVERTED' : 'RECEIPT_TIMEOUT');
-      return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash };
+      return { ...s, state: s.flow.state, tx_hash };
     }
-    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash: outcome.tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
 
-    const post_verified = await this.registry.components.postVerify(toSign, outcome.tx_hash).catch(() => false);
+    const post_verified = await this.registry.components.postVerify(toSign, tx_hash).catch(() => false);
     if (post_verified) s.flow.postVerified();
     else s.flow.fail('K6_MISMATCH');
-    return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash, post_verified };
+    return { ...s, state: s.flow.state, tx_hash, post_verified };
   }
 
   private async waitForReceipt(hash: Hex): Promise<{ status: string; blockNumber: string } | null> {
