@@ -143,6 +143,14 @@ corepack pnpm app:anvil
 `anvil:setup` deploys and funds test USDC and WETH (once per Anvil start). `app:anvil` signs with Anvil's public test
 account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `corepack pnpm app:ui` as above.
 
+**On-chain assertions locally.** After `anvil:setup`, run `forge build` and
+`node packages/ui/scripts/anvil-smart-account.ts` (or pass `--smart-account` to `pnpm --filter @acl/ui app anvil`).
+It writes `OutcomeAssertions` and a test batch executor on Anvil and delegates the test account to it with a real
+EIP-7702 authorisation, as a MetaMask smart account does on Sepolia. The server then logs "smart account, on-chain
+assertions on", and every request goes out as one `[assertPre, action, assertPost]` transaction. Without it, Anvil stays
+simulation-only. `packages/orchestrator/test/anvil-backstop.test.ts` shows the chain reverting a batch whose transfer
+differs from its assertions.
+
 To switch networks from the page's header instead, start the server with
 `corepack pnpm --filter @acl/ui app sepolia` (or `anvil`); it starts and stops Anvil for you.
 
