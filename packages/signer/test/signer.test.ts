@@ -77,6 +77,16 @@ describe('MetaMask adapter', () => {
     expect(((sent?.params as Array<{ calls: unknown[] }>)[0]!).calls).toHaveLength(3);
   });
 
+  it('leaves out the empty data of a plain ETH transfer in a batch, which MetaMask rejects as invalid', async () => {
+    const w = wallet({ wallet_getCapabilities: atomic('supported'), wallet_sendCalls: { id: 'bundle-1' } });
+    const p = fixtures.payloadBatch();
+    const withTransfer = { ...p, calls: [p.calls[0]!, { to: p.calls[1]!.to, value: '1', data: '0x' }, p.calls[2]!] } as typeof p;
+    await new MetaMaskAdapter(w.provider).sign(request(withTransfer));
+    const calls = ((w.sent()[0]?.params as Array<{ calls: Array<Record<string, unknown>> }>)[0]!).calls;
+    expect(calls[1]).toEqual({ to: p.calls[1]!.to, value: '0x1' });
+    expect(calls[0]).toHaveProperty('data', p.calls[0]!.data);
+  });
+
   it.each<[string, Record<string, unknown>]>([
     ['reports unsupported', { wallet_getCapabilities: atomic('unsupported') }],
     ['reports nothing for this chain', { wallet_getCapabilities: atomic('ready', 1) }],
@@ -217,11 +227,12 @@ describe('AnvilTestSigner guards', () => {
     expect(w.sent()).toEqual([]);
   });
 
-  it('never sends a batch one call at a time', async () => {
+  it('never sends a batch from a plain account, one call at a time or otherwise', async () => {
     const w = node();
     const batch: UnsignedPayload = { kind: 'BATCH', chain_id: 31337, from: ANVIL_0, atomic_required: true, calls: [{ to: ADDR.alice, value: '1', data: '0x' }] };
     await refuses(new AnvilTestSigner(w.provider).sign(request(batch)), 'UNSUPPORTED_KIND');
-    expect(w.sent()).toEqual([]);
+    // It may read the account's code (to see whether it is a smart account); it sends nothing.
+    expect(w.sent().filter((r) => r.method !== 'eth_getCode')).toEqual([]);
   });
 
   it('signs typed data for a test account', async () => {

@@ -21,7 +21,7 @@ loadRepoEnv();
 const RPC = 'http://127.0.0.1:8545';
 const argv = process.argv.slice(2);
 let network: Network = argv.includes('anvil') ? 'anvil' : 'sepolia';
-const passThrough = argv.filter((a) => a !== 'anvil' && a !== 'sepolia');
+const passThrough = argv.filter((a) => a !== 'anvil' && a !== 'sepolia' && a !== '--smart-account');
 const token = randomBytes(32).toString('hex');
 const here = import.meta.dirname;
 
@@ -62,9 +62,15 @@ async function startAnvil(): Promise<void> {
   for (let i = 0; i < 50 && (await chainAt8545()) !== 31337; i++) await sleep(200);
   if ((await chainAt8545()) !== 31337) throw new Error('Anvil did not start on 8545');
   // The state file keeps the test tokens; set them up only on a new chain, so balances are not minted again.
-  if (await hasTestTokens()) return;
-  const code = await new Promise((done) => spawn(process.execPath, [resolve(here, 'anvil-setup.ts')], { stdio: 'inherit' }).on('exit', done));
-  if (code !== 0) throw new Error('anvil-setup failed');
+  if (!(await hasTestTokens())) {
+    const code = await new Promise((done) => spawn(process.execPath, [resolve(here, 'anvil-setup.ts')], { stdio: 'inherit' }).on('exit', done));
+    if (code !== 0) throw new Error('anvil-setup failed');
+  }
+  // `--smart-account`: the test user delegates to a batch executor, so the on-chain assertions run (needs `forge build`).
+  if (argv.includes('--smart-account')) {
+    const code = await new Promise((done) => spawn(process.execPath, [resolve(here, 'anvil-smart-account.ts')], { stdio: 'inherit' }).on('exit', done));
+    if (code !== 0) throw new Error('anvil-smart-account failed');
+  }
 }
 
 async function stopAnvil(): Promise<void> {

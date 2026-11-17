@@ -20,7 +20,7 @@ import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -305,7 +305,8 @@ export function App() {
   const switchAccount = useCallback(async (address: string) => {
     if (!client) return;
     try {
-      const { from } = await client.connect(address);
+      const atomic = session?.chain_id === undefined ? undefined : await atomicStatus(address, session.chain_id);
+      const { from } = await client.connect(address, atomic);
       setSession((s) => (s ? { ...s, from } : s));
       setTurns([]);
       setSelected(null);
@@ -314,7 +315,7 @@ export function App() {
     } catch (e) {
       setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request before switching accounts.' : 'Could not reach the local server.');
     }
-  }, [client]);
+  }, [client, session?.chain_id]);
 
   const connectWallet = useCallback(async () => {
     if (!session) return;

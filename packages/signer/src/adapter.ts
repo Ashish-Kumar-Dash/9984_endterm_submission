@@ -33,7 +33,8 @@ export interface SignRequest {
 export type SignOutcome =
   /** `raw_tx` is present when this adapter saw the signed bytes (MetaMask never exposes them). */
   | { status: 'SUBMITTED'; kind: 'TX'; tx_hash: Hex; raw_tx?: Hex }
-  | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string }
+  /** `tx_hash`: the one transaction the batch landed in, once the wallet reports it (`wallet_getCallsStatus`). */
+  | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash?: Hex }
   | { status: 'SIGNED'; kind: 'TYPED_DATA'; signature: Hex }
   /** The user declined in the wallet. */
   | { status: 'REJECTED' }
