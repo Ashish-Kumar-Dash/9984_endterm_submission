@@ -148,6 +148,23 @@ export async function verifyGrantedContext(input: {
   return { ok: true, delegation: d, recipient_onchain: within.recipient_onchain };
 }
 
+const PERIOD_VIEW = parseAbi(['function getAvailableAmount(bytes32 delegationHash, address delegationManager, bytes terms) view returns (uint256 available, bool isNewPeriod, uint256 currentPeriod)']);
+
+/**
+ * What the period enforcer itself says is left this period for a delegation (its `getAvailableAmount` view), or null
+ * when it cannot be read. This is the figure the chain will enforce, so it is the one R9 compares against.
+ */
+export async function periodAvailable(record: PermissionRecord, call: (to: Address, data: Hex) => Promise<Hex | null>): Promise<bigint | null> {
+  const c = DELEGATION_FRAMEWORK.contracts;
+  const enforcer = record.scope.token === 'ETH' ? c.NativeTokenPeriodTransferEnforcer : c.ERC20PeriodTransferEnforcer;
+  const caveat = record.delegation.caveats.find((x) => isAddressEqual(x.enforcer, enforcer));
+  if (!caveat) return null;
+  const data = encodeFunctionData({ abi: PERIOD_VIEW, functionName: 'getAvailableAmount', args: [delegationHash(record.delegation), c.DelegationManager, caveat.terms] });
+  const r = await call(enforcer, data).catch(() => null);
+  if (!r || r.length < 66) return null;
+  return BigInt(r.slice(0, 66));
+}
+
 /** After a revoke is mined: does the DelegationManager now say the delegation is disabled? */
 export async function isDisabledOnChain(d: Delegation, call: (to: Address, data: Hex) => Promise<Hex | null>): Promise<boolean> {
   const data = encodeFunctionData({ abi: DELEGATION_MANAGER_V13_ABI, functionName: 'disabledDelegations', args: [delegationHash(d)] });
