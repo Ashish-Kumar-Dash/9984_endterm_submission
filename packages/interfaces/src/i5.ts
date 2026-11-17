@@ -39,7 +39,7 @@ export const UnsignedPayload = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('TX'), chain_id: ChainId, from: Address, calls: z.array(Call).length(1) }),
   z.strictObject({ kind: z.literal('BATCH'), chain_id: ChainId, from: Address, calls: z.array(Call).min(1).max(16), atomic_required: z.literal(true) }),
   z.strictObject({ kind: z.literal('TYPED_DATA'), chain_id: ChainId, from: Address, typed_data: TypedData }),
-  /** `recipient`: a recurring allowance's payee, which ERC-7715 cannot express; bound by [S] and policy off chain. */
+  /** `recipient`: a recurring allowance's payee, which ERC-7715 cannot express; bound off chain by this app (the within-scope check before R9), not by the chain. */
   z.strictObject({ kind: z.literal('PERMISSION_REQUEST'), chain_id: ChainId, from: Address, request: PermissionRequest, recipient: Address.nullable() })
     .refine((p) => BigInt(p.request.chainId) === BigInt(p.chain_id), { message: 'request chainId must be the payload chain', path: ['request', 'chainId'] })
     .refine((p) => p.request.from.toLowerCase() === p.from.toLowerCase(), { message: 'request from must be the payload account', path: ['request', 'from'] }),

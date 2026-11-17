@@ -229,7 +229,8 @@ export type ScopeCheck = { ok: true; recipient_onchain: boolean } | { ok: false;
 /**
  * Is `got` (decoded from what the wallet signed) inside `approved` (what the user approved)? Equal or tighter on every
  * bound. `allowOffchainRecipient`: ERC-7715's periodic permissions have no recipient field, so a recurring allowance
- * granted through MetaMask is bound to its recipient by [S] and policy only; the caller says when that is acceptable.
+ * granted through MetaMask is bound to its recipient by this app only (the within-scope check before R9); the caller says
+ * when that is acceptable.
  */
 export function scopeWithin(got: DecodedScope | PermissionScope, approved: PermissionScope, opts: { allowOffchainRecipient?: boolean } = {}): ScopeCheck {
   const no = (reason: string): ScopeCheck => ({ ok: false, reason });
