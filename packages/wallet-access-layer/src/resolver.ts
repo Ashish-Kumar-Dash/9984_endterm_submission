@@ -20,6 +20,7 @@ import {
   type ResolvedSlots,
   type ResolvedSubject,
   type ResolverFlag,
+  type ConflictField,
   type RuleFired,
   type SanitizedIntake,
   type TokenInfo,
@@ -502,6 +503,12 @@ export class DeterministicResolver {
     continuesRequests: readonly string[] = [],
   ): ResolvedIntent {
     const resolverFlags = new TracedSet<ResolverFlag>('resolver_flag');
+    // Which value each CONFLICTING_VALUES is about, so the question can name it (README known limit 5).
+    const conflictFields = new Set<ConflictField>();
+    const conflict = (field: ConflictField) => {
+      resolverFlags.add('CONFLICTING_VALUES');
+      conflictFields.add(field);
+    };
     const firedReaderRules = new TracedSet<RuleFired>('reader_rule');
     let lookalikeDetails: LookalikeDetails | undefined;
     let clarificationQuestion: string | null = null;
@@ -628,7 +635,7 @@ export class DeterministicResolver {
             provenance: prov,
           };
         } else if (matches.length > 1) {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('token');
         } else {
           resolverFlags.add('NON_REGISTRY_TOKEN');
           resolvedAsset = {
@@ -658,9 +665,9 @@ export class DeterministicResolver {
     // Check action vs asset conflict (e.g. TRANSFER_NATIVE with USDC or TRANSFER_ERC20 with ETH)
     if (resolvedAsset) {
       if (intent.action === 'TRANSFER_NATIVE' && resolvedAsset.symbol !== 'ETH') {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('token_action');
       } else if (intent.action === 'TRANSFER_ERC20' && resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress) {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('token_action');
       }
     }
 
@@ -870,7 +877,7 @@ export class DeterministicResolver {
         }
         const n = named?.toLowerCase();
         if (n && n !== chosen && !notPayees.has(n)) {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('recipient');
           break;
         }
       }
@@ -919,7 +926,7 @@ export class DeterministicResolver {
           const quote = lookupFxQuote(assetSymbol);
           if (!quote || !isQuoteFresh(quote, nowSec, maxStaleSec)) {
             resolverFlags.add('FX_QUOTE_UNAVAILABLE');
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('fx');
             return null;
           }
           const conv = convertUsdToTokenBaseUnits(decStr, assetSymbol, decimals, quote, { depegToleranceBps });
@@ -944,7 +951,7 @@ export class DeterministicResolver {
             !isQuoteFresh(ethQuote, nowSec, maxStaleSec)
           ) {
             resolverFlags.add('FX_QUOTE_UNAVAILABLE');
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('fx');
             return null;
           }
           const conv = convertTokenToEthBaseUnits(decStr, normalizedUnit!, srcQuote, ethQuote);
@@ -1002,7 +1009,7 @@ export class DeterministicResolver {
       }
 
       if (normalizedUnit && resolvedAsset && normalizedUnit !== assetSymbol.toUpperCase()) {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('amount_unit');
       }
       const baseVal = decimalToBaseUnits(decStr, decimals);
       return {
@@ -1054,10 +1061,10 @@ export class DeterministicResolver {
             const docBase = toTargetBaseUnitsForConflictCheck(docDecStr, docUnit);
             if (docBase === null) continue;
             if (userBase !== docBase) {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('amount_document');
             }
           } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('amount_document');
           }
         }
       }
@@ -1083,7 +1090,7 @@ export class DeterministicResolver {
               entry.sourceDetails?.span,
             );
           } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('amount');
           }
         }
       } else if (amtSlot.kind === 'doc_role') {
@@ -1111,7 +1118,7 @@ export class DeterministicResolver {
               candSpan,
             );
           } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('amount');
           }
         }
       } else if (amtSlot.kind === 'literal') {
@@ -1134,7 +1141,7 @@ export class DeterministicResolver {
             };
           } catch {
             // More decimals than the token has, or a number too large to print plainly: ask, never throw.
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('amount');
           }
         }
       }
@@ -1167,7 +1174,7 @@ export class DeterministicResolver {
             try {
               limBig = decimalToBaseUnits(limDec, decimals);
             } catch {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('limit');
             }
           }
         } else if (lim.amount.toLowerCase() === 'unlimited') {
@@ -1180,7 +1187,7 @@ export class DeterministicResolver {
             try {
               limBig = decimalToBaseUnits(limDec, decimals);
             } catch {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('limit');
             }
           } else {
             resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
@@ -1195,7 +1202,7 @@ export class DeterministicResolver {
         // TODO: Duration and spend limits are enforced by Policy Engine [6] (R4/R5) and on-chain caveat enforcers.
         // Resolver parses period to seconds without failing.
         if (secs === null) {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('period');
         } else {
           parsedPeriodSecs = secs;
           if (secs > 2592000) {
@@ -1434,6 +1441,7 @@ export class DeterministicResolver {
       slots,
       fired_reader_rules: Array.from(firedReaderRules),
       resolver_flags: Array.from(resolverFlags),
+      ...(conflictFields.size ? { conflict_fields: [...conflictFields] } : {}),
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       status,
