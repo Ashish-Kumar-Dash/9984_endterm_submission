@@ -435,6 +435,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@acl/builder':
+        specifier: workspace:*
+        version: link:../builder
       '@acl/config':
         specifier: workspace:*
         version: link:../config
