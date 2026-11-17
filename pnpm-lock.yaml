@@ -280,6 +280,9 @@ importers:
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
+      '@acl/lookalike':
+        specifier: workspace:*
+        version: link:../lookalike
       '@acl/policy':
         specifier: workspace:*
         version: link:../policy

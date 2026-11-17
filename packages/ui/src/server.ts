@@ -382,6 +382,8 @@ function orchestratorFor(from: string): Orchestrator {
     settings,
     rpc,
     documents,
+    // Agent proposals are checked against the live book (R15): the MCP gateway itself never sees it.
+    addressBook: () => BOOK,
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
   });
 }
