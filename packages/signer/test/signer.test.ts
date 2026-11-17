@@ -20,7 +20,7 @@ const TYPED_DATA = {
   message: { contents: 'hello' },
 };
 
-const request = (payload: UnsignedPayload, policy_snapshot?: PolicySnapshot) => ({ request_id: 'req-1', payload, approval_digest: DIGEST, ...(policy_snapshot ? { policy_snapshot } : {}) });
+const request = (payload: UnsignedPayload, policy_snapshot?: PolicySnapshot) => ({ request_id: 'req-1', payload, approval_digest: DIGEST, ...(policy_snapshot ? { policy_snapshot, render_model: fixtures.renderT1() } : {}) });
 
 /** A wallet that answers from a table and records what it was asked. */
 function wallet(answers: Record<string, unknown>, chainId = SEPOLIA, accounts: string[] = [ADDR.user]) {
@@ -186,16 +186,16 @@ describe('session key adapter', () => {
   function setup(raw_tx: Hex) {
     const asked: unknown[][] = [];
     const client = { signRedemption: async (...args: unknown[]) => (asked.push(args), { raw_tx }) };
-    const w = wallet({ eth_sendRawTransaction: HASH });
+    const w = wallet({ eth_sendRawTransaction: HASH, eth_getTransactionCount: '0x3', eth_estimateGas: '0x5208', eth_gasPrice: '0x1' });
     return { asked, w, adapter: new SessionKeyAdapter(client, w.provider) };
   }
 
-  it('asks the signer process with payload, digest and policy, then broadcasts', async () => {
+  it('asks the signer process with payload, digest, policy, render model and the tx fields from the node, then broadcasts', async () => {
     const raw = await signed();
     const { adapter, asked, w } = setup(raw);
     expect(await adapter.sign(request(TX, OK))).toEqual({ status: 'SUBMITTED', kind: 'TX', tx_hash: HASH, raw_tx: raw });
-    expect(asked).toEqual([[TX, DIGEST, OK]]);
-    expect(w.sent()).toEqual([{ method: 'eth_sendRawTransaction', params: [raw] }]);
+    expect(asked).toEqual([[{ payload: TX, approval_digest: DIGEST, policy_snapshot: OK, render_model: fixtures.renderT1(), tx: { nonce: 3, gas: '25200', gas_price: '1' } }]]);
+    expect(w.sent().at(-1)).toEqual({ method: 'eth_sendRawTransaction', params: [raw] });
   });
 
   it.each<[string, PolicySnapshot | undefined]>([
@@ -215,13 +215,13 @@ describe('session key adapter', () => {
   ])('does not broadcast signed bytes with a different %s', async (_, over) => {
     const { adapter, w } = setup(await signed(over));
     await refuses(adapter.sign(request(TX, OK)), 'PAYLOAD_MISMATCH');
-    expect(w.sent()).toEqual([]);
+    expect(w.sent().filter((c) => c.method === 'eth_sendRawTransaction')).toEqual([]);
   });
 
   it('refuses garbage instead of broadcasting it', async () => {
     const { adapter, w } = setup('0xdeadbeef');
     await refuses(adapter.sign(request(TX, OK)), 'PAYLOAD_MISMATCH');
-    expect(w.sent()).toEqual([]);
+    expect(w.sent().filter((c) => c.method === 'eth_sendRawTransaction')).toEqual([]);
   });
 
   it('only handles single redemption transactions', async () => {

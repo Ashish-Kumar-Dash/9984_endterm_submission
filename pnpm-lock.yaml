@@ -420,6 +420,9 @@ importers:
 
   packages/signer:
     dependencies:
+      '@acl/builder':
+        specifier: workspace:*
+        version: link:../builder
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces

@@ -12,6 +12,7 @@
     }
   },
   "dependencies": {
+    "@acl/builder": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "@acl/verifier": "workspace:*",
     "viem": "2.57.16"
