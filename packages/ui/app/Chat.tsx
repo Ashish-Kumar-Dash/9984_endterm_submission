@@ -21,7 +21,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
-  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidateId: string, label: string) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
@@ -138,7 +138,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
-  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidateId: string, label: string) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
   onCancelClarification?: (turn: Turn) => void;
   busy: boolean;
   savedAddresses?: ReadonlySet<string>;

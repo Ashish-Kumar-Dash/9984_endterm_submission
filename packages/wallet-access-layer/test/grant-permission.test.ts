@@ -71,6 +71,8 @@ describe('GRANT_PERMISSION in the resolver', () => {
 
   it('two durations in the message: which one is the expiry is not guessed', () => {
     const r = run('let it spend $amt_1 a day for $amt_2 or $amt_3', [...limitHandles, amt('$amt_3', '2 weeks', '2', 'WEEKS')], { asset: null, limit: { amount: '$amt_1', period: 'day' }, expiry: null });
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.conflict_fields).toContain('expiry');
     expect(r.slots.expiry ?? null).toBeNull();
   });
 

@@ -451,7 +451,8 @@ function clarificationTemplate(
   flags: ReadonlySet<ResolverFlag>,
   rules: ReadonlySet<RuleFired>,
   extractions: Record<string, QuarantinedExtraction>,
-  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown },
+  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
+  conflictFields: ReadonlySet<ConflictField> = new Set(),
 ): string {
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
@@ -494,14 +495,27 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DELEGATE_FIXED')) {
     return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
   }
+  if (intent.action === 'GRANT_PERMISSION') {
+    if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
+    if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
+    if (conflictFields.has('limit')) return 'Which spending limit should this permission use?';
+  }
   if (flags.has('PERMISSION_DETAIL_UNCORROBORATED')) {
     return 'How much may it spend, how often, and for how long? Please say it in your message, for example "20 USDC a day for 30 days".';
   }
   if (flags.has('MISSING_REQUIRED_SLOT')) {
     if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
     if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
-    if (!resolved.asset) return 'Please specify the asset or token symbol for this transaction.';
-    if (intent.action === 'GRANT_PERMISSION') return 'How much may it spend, and per day, week or month? For example "20 USDC a day for 30 days".';
+    if (!resolved.asset) {
+      return intent.action === 'GRANT_PERMISSION'
+        ? 'Which token should this spending permission cover?'
+        : 'Please specify the asset or token symbol for this transaction.';
+    }
+    if (intent.action === 'GRANT_PERMISSION') {
+      if (resolved.limit?.amount === undefined) return 'How much may the session spend per period?';
+      if (resolved.limit?.period_seconds === undefined) return 'How often may the session spend that limit: per day, per week, or per month?';
+      return 'How much may it spend, and per day, week or month? For example "20 USDC a day for 30 days".';
+    }
     if (intent.action === 'APPROVE' && !resolved.spender) {
       return 'Please specify the spender address or contact for this permission.';
     }
@@ -516,6 +530,13 @@ function clarificationTemplate(
   const names = intake.handles.flatMap((h: Handle) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   if (names.length > 1) return `Which contact did you mean: ${names.join(', ')}?`;
   return 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+}
+
+export interface ClarifiedGrantSlots {
+  asset?: string;
+  limit?: string;
+  period?: string;
+  expiry?: string;
 }
 
 export class DeterministicResolver {
@@ -534,6 +555,8 @@ export class DeterministicResolver {
     extractions: Record<string, QuarantinedExtraction> = {},
     /** Requests whose pending clarification this turn answers (runAccessLayer checked each answer against it). */
     continuesRequests: readonly string[] = [],
+    /** Explicit UI button selections for GRANT_PERMISSION slots, validated by runAccessLayer. */
+    clarifiedGrantSlots?: ClarifiedGrantSlots,
   ): ResolvedIntent {
     const resolverFlags = new TracedSet<ResolverFlag>('resolver_flag');
     // Which value each CONFLICTING_VALUES is about, so the question can name it (README known limit 5).
@@ -636,17 +659,34 @@ export class DeterministicResolver {
 
     // GRANT_PERMISSION: a small planner often leaves out what [1a] already read from the user's words. The token is the
     // unit of the limit's amount handle ("20 USDC"); the expiry is the message's one duration handle ("30 days"). Both
-    // are code-extracted from the user's own text, never the model's. Two durations are not guessed between.
+    // are code-extracted from the user's own text, never the model's. Two durations ask the user rather than guessing.
     if (intent.action === 'GRANT_PERMISSION') {
       const limitEntry = intent.slots.limit?.amount?.startsWith('$amt_') ? entryOf(intent.slots.limit.amount) : undefined;
       const unit = limitEntry?.unit;
       const filled = { ...intent.slots };
-      if (!intent.slots.asset && unit && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit)) filled.asset = { kind: 'symbol', value: unit };
-      if (!intent.slots.expiry) {
+      if (clarifiedGrantSlots?.asset) filled.asset = { kind: 'symbol', value: clarifiedGrantSlots.asset };
+      if (!filled.asset && unit && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit)) filled.asset = { kind: 'symbol', value: unit };
+      if (clarifiedGrantSlots?.limit || clarifiedGrantSlots?.period) {
+        filled.limit = {
+          ...(filled.limit ?? {}),
+          ...(clarifiedGrantSlots.limit ? { amount: clarifiedGrantSlots.limit } : {}),
+          ...(clarifiedGrantSlots.period ? { period: clarifiedGrantSlots.period } : {}),
+        };
+      }
+      if (clarifiedGrantSlots?.expiry) {
+        filled.expiry = clarifiedGrantSlots.expiry;
+      } else if (!filled.expiry) {
         const durations = intake.handles.filter((h) => h.kind === 'AMOUNT' && 'unit' in h && typeof h.unit === 'string' && DURATION_UNIT_SECONDS[h.unit] !== undefined);
         if (durations.length === 1) filled.expiry = durations[0]!.id;
+        else if (durations.length > 1) conflict('expiry');
       }
-      if (filled.asset !== intent.slots.asset || filled.expiry !== intent.slots.expiry) intent = { ...intent, slots: filled };
+      if (
+        filled.asset !== intent.slots.asset ||
+        filled.expiry !== intent.slots.expiry ||
+        filled.limit !== intent.slots.limit
+      ) {
+        intent = { ...intent, slots: filled };
+      }
     }
 
     if (intent.slots.asset) {
@@ -1235,6 +1275,14 @@ export class DeterministicResolver {
         } else if (lim.amount.toLowerCase() === 'unlimited') {
           limBig = 2n ** 256n - 1n;
           limDec = limBig.toString(10);
+        } else if (clarifiedGrantSlots?.limit === lim.amount) {
+          limDec = lim.amount;
+          limProv = 'USER';
+          try {
+            limBig = decimalToBaseUnits(limDec, decimals);
+          } catch {
+            conflict('limit');
+          }
         } else {
           const corr = corroborateLiteralWords(lim.amount, intake.text, intake.flags);
           if (corr.ok && corr.numericValue !== undefined) {
@@ -1254,8 +1302,9 @@ export class DeterministicResolver {
       if (lim.period) {
         const periodEntry = lim.period.startsWith('$amt_') ? entryOf(lim.period) : undefined;
         const secs = periodEntry ? durationOfHandle(periodEntry) : parsePeriodToSeconds(lim.period);
-        // A grant's period is a bound on chain: it must be the user's own words (or a duration handle from them).
-        if (isGrant && secs !== null && !periodEntry && !durationWordsInText(lim.period, intake.text)) {
+        const clarifiedPeriod = clarifiedGrantSlots?.period === lim.period;
+        // A grant's period is a bound on chain: it must be the user's own words (or a duration handle or UI click from them).
+        if (isGrant && secs !== null && !periodEntry && !clarifiedPeriod && !durationWordsInText(lim.period, intake.text)) {
           resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
         }
         // Architecture_v2: 30 days (2,592,000s) is a Task T4 example and Explainer risk flag (LONG_DEADLINE).
@@ -1282,11 +1331,16 @@ export class DeterministicResolver {
 
     let resolvedExpiry: number | null = null;
     if (intent.slots.expiry && isGrant) {
-      // How long the permission lasts, in seconds. A duration handle ("30 days", extracted by [1a]) or words the user
-      // typed ("a week"); never digits the model wrote.
+      // How long the permission lasts, in seconds. A duration handle ("30 days", extracted by [1a]), an explicit UI
+      // clarification pick, or words the user typed ("a week"); never digits the model wrote.
       const exp = intent.slots.expiry.trim();
       const expEntry = exp.startsWith('$amt_') ? entryOf(exp) : undefined;
-      const secs = expEntry ? durationOfHandle(expEntry) : durationWordsInText(exp, intake.text) ? parsePeriodToSeconds(exp) : null;
+      const clarifiedExp = clarifiedGrantSlots?.expiry === exp;
+      const secs = expEntry
+        ? durationOfHandle(expEntry)
+        : clarifiedExp || durationWordsInText(exp, intake.text)
+        ? parsePeriodToSeconds(exp)
+        : null;
       if (secs === null) resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
       else resolvedExpiry = secs;
     } else if (intent.slots.expiry) {
@@ -1494,7 +1548,8 @@ export class DeterministicResolver {
         amount: resolvedAmount,
         asset: resolvedAsset,
         spender: resolvedSpender,
-      });
+        limit: resolvedLimit,
+      }, conflictFields);
     }
 
     const slots: ResolvedSlots = {
