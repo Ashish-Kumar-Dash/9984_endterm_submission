@@ -19,6 +19,7 @@ import {
   type ResolvedRecipient,
   type ResolvedSlots,
   type ResolvedSubject,
+  type ResolvedBatchItem,
   type ResolverFlag,
   type RuleFired,
   type SanitizedIntake,
@@ -619,14 +620,23 @@ export class DeterministicResolver {
       }
     }
 
-    if (intent.slots.asset) {
-      const assetSlot = intent.slots.asset;
+    const resolveAssetForSlot = (
+      assetSlot: { kind: 'symbol' | 'doc_role'; value: string } | null | undefined,
+      action?: IntentAction,
+    ): ResolvedAsset | null => {
+      if (!assetSlot) {
+        if (action === 'TRANSFER_NATIVE') {
+          return { symbol: 'ETH', decimals: 18, provenance: 'USER' };
+        }
+        return null;
+      }
       let sym = assetSlot.value.toUpperCase();
       let prov: Label = 'USER';
       let docTokenMissing = false;
 
       if (assetSlot.kind === 'doc_role') {
-        const [docId] = assetSlot.value.split('.') as [string, string];
+        const parts = assetSlot.value.split('.');
+        const docId = parts[0]!;
         const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
         const tokRes = ext?.resolved.TOKEN;
         if (tokRes) {
@@ -638,38 +648,35 @@ export class DeterministicResolver {
         }
       }
 
-      if (!docTokenMissing) {
-        const matches = resolvedChain
-          ? tokenRegistry.filter(
-              (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
-            )
-          : [];
-        if (matches.length === 1) {
-          const m = matches[0]!;
-          resolvedAsset = {
-            symbol: m.symbol,
-            ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
-            decimals: m.decimals,
-            provenance: prov,
-          };
-        } else if (matches.length > 1) {
-          resolverFlags.add('CONFLICTING_VALUES');
-        } else {
-          resolverFlags.add('NON_REGISTRY_TOKEN');
-          resolvedAsset = {
-            symbol: sym,
-            decimals: 18,
-            provenance: prov,
-          };
-        }
+      if (docTokenMissing) return null;
+
+      const matches = resolvedChain
+        ? tokenRegistry.filter(
+            (t) => t.symbol.toUpperCase() === sym && t.chainId === resolvedChain.chainId,
+          )
+        : [];
+      if (matches.length === 1) {
+        const m = matches[0]!;
+        return {
+          symbol: m.symbol,
+          ...(m.address !== 'NATIVE' ? { contractAddress: m.address } : {}),
+          decimals: m.decimals,
+          provenance: prov,
+        };
+      } else if (matches.length > 1) {
+        resolverFlags.add('CONFLICTING_VALUES');
+        return null;
+      } else {
+        resolverFlags.add('NON_REGISTRY_TOKEN');
+        return {
+          symbol: sym,
+          decimals: 18,
+          provenance: prov,
+        };
       }
-    } else if (intent.action === 'TRANSFER_NATIVE') {
-      resolvedAsset = {
-        symbol: 'ETH',
-        decimals: 18,
-        provenance: 'USER',
-      };
-    }
+    };
+
+    resolvedAsset = resolveAssetForSlot(intent.slots.asset, intent.action);
 
     // Check action vs asset conflict (e.g. TRANSFER_NATIVE with USDC or TRANSFER_ERC20 with ETH)
     if (resolvedAsset) {
@@ -793,9 +800,15 @@ export class DeterministicResolver {
           };
         }
       } else if (slot.kind === 'doc_role') {
-        const [docId, roleName = 'PAYEE'] = slot.value.split('.') as [string, string];
+        const parts = slot.value.split('.');
+        const docId = parts[0]!;
+        const roleName = parts[parts.length - 1] ?? 'PAYEE';
+        const fullRole = parts.slice(1).join('.');
         const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
-        const payeeRes = (ext?.resolved as Record<string, { candidate_id: string; value: string; corroboration: string[] }> | undefined)?.[roleName] ?? ext?.resolved.PAYEE;
+        const payeeRes =
+          (ext?.resolved as Record<string, { candidate_id: string; value: string; corroboration: string[] }> | undefined)?.[fullRole] ??
+          (ext?.resolved as Record<string, { candidate_id: string; value: string; corroboration: string[] }> | undefined)?.[roleName] ??
+          ext?.resolved.PAYEE;
         if (!ext || !payeeRes) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
           return null;
@@ -850,8 +863,8 @@ export class DeterministicResolver {
       return null;
     };
 
-    const resolvedRecipient = resolveParty(intent.slots.recipient);
-    const resolvedSpender = resolveParty(intent.slots.spender);
+    let resolvedRecipient = resolveParty(intent.slots.recipient);
+    let resolvedSpender = resolveParty(intent.slots.spender);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
     // "send 20 USDC to Acme Supplies <look-alike>" pays the contact, and the poisoned paste would go unreported.
@@ -914,13 +927,16 @@ export class DeterministicResolver {
       pasted: boolean,
       corroboration: string[],
       span?: [number, number],
+      customDecimals?: number,
+      customSymbol?: string,
     ): ResolvedAmount | null => {
+      const effDecimals = customDecimals ?? decimals;
+      const effSymbol = customSymbol ?? assetSymbol;
       const normalizedUnit = unitStr?.toUpperCase().replace(/^\$/, 'USD');
-      const targetUpper = assetSymbol.toUpperCase();
-      const isUsdToToken = normalizedUnit === 'USD' && resolvedAsset && targetUpper !== 'USD';
+      const targetUpper = effSymbol.toUpperCase();
+      const isUsdToToken = normalizedUnit === 'USD' && targetUpper !== 'USD';
       const isTokenToEth =
         Boolean(normalizedUnit) &&
-        Boolean(resolvedAsset) &&
         normalizedUnit !== 'USD' &&
         normalizedUnit !== targetUpper &&
         targetUpper === 'ETH' &&
@@ -932,13 +948,13 @@ export class DeterministicResolver {
         let effectiveQuote: FxQuote;
 
         if (isUsdToToken) {
-          const quote = lookupFxQuote(assetSymbol);
+          const quote = lookupFxQuote(effSymbol);
           if (!quote || !isQuoteFresh(quote, nowSec, maxStaleSec)) {
             resolverFlags.add('FX_QUOTE_UNAVAILABLE');
             resolverFlags.add('CONFLICTING_VALUES');
             return null;
           }
-          const conv = convertUsdToTokenBaseUnits(decStr, assetSymbol, decimals, quote, { depegToleranceBps });
+          const conv = convertUsdToTokenBaseUnits(decStr, effSymbol, effDecimals, quote, { depegToleranceBps });
           if (!conv.ok) {
             if (conv.reason === 'DEPEG') {
               resolverFlags.add('FX_DEPEG_WARNING');
@@ -976,7 +992,7 @@ export class DeterministicResolver {
         const quoteKey = makeFxQuoteKey({
           chainId: resolvedChain?.chainId ?? 0,
           party: (resolvedRecipient ?? resolvedSpender)?.value,
-          assetSymbol,
+          assetSymbol: effSymbol,
           usdDecimal: `${decStr} ${normalizedUnit}`,
         });
         const pending = handleTable.getPendingFxQuote();
@@ -1006,7 +1022,7 @@ export class DeterministicResolver {
         return {
           value: convertedValue,
           decimal: convertedDecimal,
-          unit: assetSymbol,
+          unit: effSymbol,
           provenance,
           selected_by: selectedBy,
           pasted,
@@ -1017,14 +1033,14 @@ export class DeterministicResolver {
         };
       }
 
-      if (normalizedUnit && resolvedAsset && normalizedUnit !== assetSymbol.toUpperCase()) {
+      if (normalizedUnit && normalizedUnit !== effSymbol.toUpperCase()) {
         resolverFlags.add('CONFLICTING_VALUES');
       }
-      const baseVal = decimalToBaseUnits(decStr, decimals);
+      const baseVal = decimalToBaseUnits(decStr, effDecimals);
       return {
         value: baseVal,
         decimal: decStr,
-        unit: unitStr ?? assetSymbol,
+        unit: unitStr ?? effSymbol,
         provenance,
         selected_by: selectedBy,
         pasted,
@@ -1079,79 +1095,142 @@ export class DeterministicResolver {
       }
     };
 
-    if (intent.slots.amount) {
-      const amtSlot = intent.slots.amount;
+    const resolveAmountForSlot = (
+      amtSlot: { kind: 'handle' | 'doc_role' | 'literal'; value: string } | null | undefined,
+      targetAsset: ResolvedAsset | null,
+    ): ResolvedAmount | null => {
+      if (!amtSlot) return null;
+      const decs = targetAsset?.decimals ?? decimals;
+      const sym = targetAsset?.symbol ?? assetSymbol;
+
       if (amtSlot.kind === 'handle') {
         const entry = entryOf(amtSlot.value);
         if (!entry) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
-        } else {
-          const decStr = entry.decimal ?? entry.value;
-          checkUserVsDocAmountConflict(decStr, entry.unit);
-          try {
-            resolvedAmount = resolveAmountWithFx(
-              decStr,
-              entry.unit,
-              entry.provenance,
-              entry.selected_by,
-              entry.pasted,
-              entry.corroboration,
-              entry.sourceDetails?.span,
-            );
-          } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
-          }
+          return null;
+        }
+        const decStr = entry.decimal ?? entry.value;
+        checkUserVsDocAmountConflict(decStr, entry.unit);
+        try {
+          return resolveAmountWithFx(
+            decStr,
+            entry.unit,
+            entry.provenance,
+            entry.selected_by,
+            entry.pasted,
+            entry.corroboration,
+            entry.sourceDetails?.span,
+            decs,
+            sym,
+          );
+        } catch {
+          resolverFlags.add('CONFLICTING_VALUES');
+          return null;
         }
       } else if (amtSlot.kind === 'doc_role') {
-        const [docId, roleName] = amtSlot.value.split('.') as [string, 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX'];
+        const parts = amtSlot.value.split('.');
+        const docId = parts[0]!;
+        const roleName = parts[parts.length - 1] as 'AMOUNT_DUE' | 'SUBTOTAL' | 'TAX';
+        const fullRole = parts.slice(1).join('.');
         const ext = extractions[docId] ?? extractions[docId.replace(/^\$/, '')];
-        const amtRes = ext?.resolved[roleName];
+        const amtRes = (ext?.resolved as any)?.[fullRole] ?? ext?.resolved[roleName] ?? ext?.resolved.AMOUNT_DUE;
         if (!ext || !amtRes) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
-        } else {
-          // Split on whitespace first before stripping '$' or ','
-          const trimmed = amtRes.value.trim();
-          const parts = trimmed.split(/\s+/);
-          const decStr = (parts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
-          const unitPart = parts[1] ?? (trimmed.startsWith('$') ? 'USD' : undefined);
-          try {
-            const cand = ext.candidates?.find((c: any) => c.id === amtRes.candidate_id);
-            const candSpan = cand?.span;
-            resolvedAmount = resolveAmountWithFx(
-              decStr,
-              unitPart,
-              'UNTRUSTED_EXTERNAL',
-              { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
-              false,
-              amtRes.corroboration,
-              candSpan,
-            );
-          } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
-          }
+          return null;
+        }
+        // Split on whitespace first before stripping '$' or ','
+        const trimmed = amtRes.value.trim();
+        const splitParts = trimmed.split(/\s+/);
+        const decStr = (splitParts[0] ?? '').replace(/^\$/, '').replace(/,/g, '');
+        const unitPart = splitParts[1] ?? (trimmed.startsWith('$') ? 'USD' : undefined);
+        try {
+          const cand = ext.candidates?.find((c: any) => c.id === amtRes.candidate_id);
+          const candSpan = cand?.span;
+          return resolveAmountWithFx(
+            decStr,
+            unitPart,
+            'UNTRUSTED_EXTERNAL',
+            { source: ext.doc_id, sha256: ext.doc_sha256, span: candSpan },
+            false,
+            amtRes.corroboration,
+            candSpan,
+            decs,
+            sym,
+          );
+        } catch {
+          resolverFlags.add('CONFLICTING_VALUES');
+          return null;
         }
       } else if (amtSlot.kind === 'literal') {
         const corr = corroborateLiteralWords(amtSlot.value, intake.text, intake.flags);
         if (!corr.ok || corr.numericValue === undefined) {
           resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
-        } else {
-          const decStr = String(corr.numericValue);
-          checkUserVsDocAmountConflict(decStr);
-          try {
-            const baseVal = decimalToBaseUnits(decStr, decimals);
-            resolvedAmount = {
-              value: baseVal,
-              decimal: decStr,
-              unit: assetSymbol,
-              provenance: 'USER',
-              selected_by: null,
-              pasted: false,
-              corroboration: ['LITERAL_WORDS_CORROBORATED'],
-            };
-          } catch {
-            // More decimals than the token has, or a number too large to print plainly: ask, never throw.
-            resolverFlags.add('CONFLICTING_VALUES');
-          }
+          return null;
+        }
+        const decStr = String(corr.numericValue);
+        checkUserVsDocAmountConflict(decStr);
+        try {
+          const baseVal = decimalToBaseUnits(decStr, decs);
+          return {
+            value: baseVal,
+            decimal: decStr,
+            unit: sym,
+            provenance: 'USER',
+            selected_by: null,
+            pasted: false,
+            corroboration: ['LITERAL_WORDS_CORROBORATED'],
+          };
+        } catch {
+          // More decimals than the token has, or a number too large to print plainly: ask, never throw.
+          resolverFlags.add('CONFLICTING_VALUES');
+          return null;
+        }
+      }
+      return null;
+    };
+
+    resolvedAmount = resolveAmountForSlot(intent.slots.amount, resolvedAsset);
+
+    // Resolve batch items when present
+    const resolvedBatch: ResolvedBatchItem[] = [];
+    if (intent.slots.batch && intent.slots.batch.length > 0) {
+      for (const item of intent.slots.batch) {
+        const itemAsset = resolveAssetForSlot(item.asset, item.action);
+        const itemRecipient = resolveParty(item.recipient);
+        const itemSpender = resolveParty(item.spender);
+        const itemAmount = resolveAmountForSlot(item.amount, itemAsset);
+
+        resolvedBatch.push({
+          action: item.action,
+          recipient: itemRecipient,
+          spender: itemSpender,
+          asset: itemAsset,
+          amount: itemAmount,
+        });
+      }
+    }
+
+    if (intent.action === 'BATCH' || resolvedBatch.length > 0) {
+      if (!resolvedRecipient && resolvedBatch.length > 0) {
+        resolvedRecipient = resolvedBatch[0]?.recipient ?? null;
+      }
+      if (!resolvedAsset && resolvedBatch.length > 0) {
+        resolvedAsset = resolvedBatch[0]?.asset ?? null;
+      }
+      if (!resolvedAmount && resolvedBatch.length > 0) {
+        const allAmountsResolved = resolvedBatch.every((b) => b.amount !== null && b.amount !== undefined);
+        if (allAmountsResolved) {
+          const totalVal = resolvedBatch.reduce((sum, b) => sum + b.amount!.value, 0n);
+          const primaryUnit = resolvedAsset?.symbol ?? resolvedBatch[0]?.amount?.unit ?? 'ETH';
+          resolvedAmount = {
+            value: totalVal,
+            decimal: totalVal.toString(),
+            unit: primaryUnit,
+            provenance: 'USER',
+            selected_by: null,
+            pasted: false,
+            corroboration: ['BATCH_CUMULATIVE_SUM'],
+          };
         }
       }
     }
@@ -1313,7 +1392,19 @@ export class DeterministicResolver {
 
     // 8. Check required slots for action
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
-      if (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') {
+      if (intent.action === 'BATCH' || (intent.slots.batch && intent.slots.batch.length > 0)) {
+        if (!intent.slots.batch || intent.slots.batch.length === 0) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        } else {
+          for (const b of resolvedBatch) {
+            if ((b.action === 'TRANSFER_NATIVE' || b.action === 'TRANSFER_ERC20') && (!b.recipient || !b.amount)) {
+              resolverFlags.add('MISSING_REQUIRED_SLOT');
+            } else if ((b.action === 'APPROVE' || b.action === 'GRANT_PERMISSION') && (!b.spender || !b.amount)) {
+              resolverFlags.add('MISSING_REQUIRED_SLOT');
+            }
+          }
+        }
+      } else if (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') {
         if (!resolvedRecipient || !resolvedAmount || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
@@ -1439,6 +1530,7 @@ export class DeterministicResolver {
       limit: resolvedLimit,
       expiry: resolvedExpiry,
       subject: resolvedSubject,
+      batch: resolvedBatch.length > 0 ? resolvedBatch : null,
     };
 
     const resolvedIntent: ResolvedIntent = {

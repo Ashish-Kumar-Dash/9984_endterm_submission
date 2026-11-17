@@ -18,6 +18,7 @@ export const IntentAction = z.enum([
   'REVOKE_PERMISSION',
   'EXPLAIN_TX',
   'EXPLAIN_SIGNATURE',
+  'BATCH',
   'NONE',
 ]);
 export type IntentAction = z.infer<typeof IntentAction>;
@@ -25,10 +26,10 @@ export type IntentAction = z.infer<typeof IntentAction>;
 const PARTY_HANDLE_RE = /^\$(contact|addr|ens)_[1-9]\d*$/;
 const AMT_HANDLE_RE = /^\$amt_[1-9]\d*$/;
 const SUBJECT_HANDLE_RE = /^\$(hash|doc)_[1-9]\d*$/;
-const DOC_PAYEE_ROLE_RE = /^\$doc_[1-9]\d*\.PAYEE$/;
-const DOC_AMT_ROLE_RE = /^\$doc_[1-9]\d*\.(AMOUNT_DUE|SUBTOTAL|TAX)$/;
-const DOC_TOKEN_ROLE_RE = /^\$doc_[1-9]\d*\.TOKEN$/;
-const DOC_ANY_ROLE_RE = /^\$doc_[1-9]\d*\.(PAYEE|AMOUNT_DUE|SUBTOTAL|TAX|TOKEN|CHAIN|VENDOR_NAME)$/;
+const DOC_PAYEE_ROLE_RE = /^\$doc_[1-9]\d*\.(PAYEE|LINE_[1-9]\d*\.PAYEE)$/;
+const DOC_AMT_ROLE_RE = /^\$doc_[1-9]\d*\.(AMOUNT_DUE|SUBTOTAL|TAX|LINE_[1-9]\d*\.(AMOUNT_DUE|AMOUNT))$/;
+const DOC_TOKEN_ROLE_RE = /^\$doc_[1-9]\d*\.(TOKEN|LINE_[1-9]\d*\.TOKEN)$/;
+const DOC_ANY_ROLE_RE = /^\$doc_[1-9]\d*\.(PAYEE|AMOUNT_DUE|SUBTOTAL|TAX|TOKEN|CHAIN|VENDOR_NAME|LINE_[1-9]\d*\.(PAYEE|AMOUNT_DUE|AMOUNT|TOKEN|CHAIN))$/;
 const WORD_LITERAL_RE = /^[a-zA-Z][a-zA-Z\s-]*$/;
 const SYMBOL_RE = /^[A-Za-z0-9]{2,12}$/;
 
@@ -104,6 +105,15 @@ export const LimitSlot = z.strictObject({
 });
 export type LimitSlot = z.infer<typeof LimitSlot>;
 
+export const IntentBatchItem = z.strictObject({
+  action: IntentAction,
+  recipient: RecipientSlot.nullable().optional(),
+  amount: AmountSlot.nullable().optional(),
+  asset: AssetSlot.nullable().optional(),
+  spender: SpenderSlot.nullable().optional(),
+});
+export type IntentBatchItem = z.infer<typeof IntentBatchItem>;
+
 export const IntentSlots = z.strictObject({
   recipient: RecipientSlot.nullable().optional(),
   amount: AmountSlot.nullable().optional(),
@@ -113,6 +123,7 @@ export const IntentSlots = z.strictObject({
   limit: LimitSlot.nullable().optional(),
   expiry: z.string().nullable().optional(),
   subject: SubjectSlot.nullable().optional(),
+  batch: z.array(IntentBatchItem).max(16).nullable().optional(),
 });
 export type IntentSlots = z.infer<typeof IntentSlots>;
 

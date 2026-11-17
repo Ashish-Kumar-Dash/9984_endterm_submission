@@ -138,6 +138,117 @@ export function compileAndBuildAction(input: BuilderInput) {
   };
 }
 
+export interface BatchActionItem {
+  action: 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL';
+  tokenAddress: Address;
+  recipientOrSpender: Address;
+  amountBaseUnits: bigint;
+}
+
+export interface BatchBuilderInput {
+  user: Address;
+  chainId?: number;
+  assertionContractAddress: Address;
+  registryTokens: Address[];
+  knownSpenders: Address[];
+  atomicSupported: boolean;
+  expectedUserCodeHash: Hex;
+  ethGasBudgetWei: bigint;
+  items: BatchActionItem[];
+  simulationMode?: boolean;
+}
+
+export function compileAndBuildBatch(input: BatchBuilderInput) {
+  const watchedAllowances: Array<{ token: Address; spender: Address }> = [];
+  for (const token of input.registryTokens) {
+    for (const spender of input.knownSpenders) {
+      watchedAllowances.push({ token, spender });
+    }
+  }
+
+  const calls: CallObject[] = [];
+  const specs: any[] = [];
+
+  for (const item of input.items) {
+    const isApproveOrRevoke =
+      item.action === 'APPROVE' || item.action === 'REVOKE_APPROVAL';
+    const effectiveAmount =
+      item.action === 'REVOKE_APPROVAL' ? 0n : item.amountBaseUnits;
+
+    const assertionSpec = {
+      taskKind: isApproveOrRevoke ? 2 : 1,
+      user: input.user,
+      token: item.tokenAddress,
+      recipientOrSpender: item.recipientOrSpender,
+      expectedAmount: effectiveAmount,
+      ethGasBudgetWei: item.action === 'TRANSFER_NATIVE' ? input.ethGasBudgetWei : 0n,
+      expectedUserCodeHash: input.expectedUserCodeHash,
+      watchedAllowances: isApproveOrRevoke ? [] : watchedAllowances,
+    };
+    specs.push(assertionSpec);
+
+    let actionCall: CallObject;
+    if (item.action === 'TRANSFER_NATIVE') {
+      actionCall = {
+        to: item.recipientOrSpender,
+        value: effectiveAmount,
+        data: '0x',
+      };
+    } else if (item.action === 'TRANSFER_ERC20') {
+      actionCall = {
+        to: item.tokenAddress,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: ERC20_ABI,
+          functionName: 'transfer',
+          args: [item.recipientOrSpender, effectiveAmount],
+        }),
+      };
+    } else {
+      actionCall = {
+        to: item.tokenAddress,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: ERC20_ABI,
+          functionName: 'approve',
+          args: [item.recipientOrSpender, effectiveAmount],
+        }),
+      };
+    }
+
+    if (!input.atomicSupported) {
+      calls.push(actionCall);
+    } else {
+      const preCall: CallObject = {
+        to: input.assertionContractAddress,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: OUTCOME_ASSERTIONS_ABI,
+          functionName: 'assertPre',
+          args: [assertionSpec],
+        }),
+      };
+      const postCall: CallObject = {
+        to: input.assertionContractAddress,
+        value: 0n,
+        data: encodeFunctionData({
+          abi: OUTCOME_ASSERTIONS_ABI,
+          functionName: 'assertPost',
+          args: [assertionSpec],
+        }),
+      };
+      calls.push(preCall, actionCall, postCall);
+    }
+  }
+
+  return {
+    calls,
+    assertionSpecs: specs,
+    atomicRequired: input.atomicSupported,
+    simulationMode: !input.atomicSupported,
+  };
+}
+
 /**
  * Checks wallet capabilities and builds dispatch payload (§5.9.5, v2.1 M5).
  * - Supported/Ready: EIP-5792 wallet_sendCalls with atomicRequired: true

@@ -17,7 +17,7 @@ import {
   type DocBlock,
   type Candidate,
   type ResolvedIntent,
-  type Role,
+  Role,
   QuarantinedExtraction,
   type RuleFired,
   isSelectable,
@@ -248,12 +248,15 @@ export async function runAccessLayer(
   const inspectSlot = (slot: { kind: string; value: string } | null | undefined) => {
     if (!slot || slot.kind !== 'doc_role') return;
     const parts = slot.value.split('.');
-    if (parts.length === 2) {
-      const [docHandle, roleStr] = parts as [string, string];
+    if (parts.length >= 2) {
+      const docHandle = parts[0]!;
+      const baseRole = parts[parts.length - 1] as Role;
       if (!docRolesMap.has(docHandle)) {
         docRolesMap.set(docHandle, new Set());
       }
-      docRolesMap.get(docHandle)!.add(roleStr as Role);
+      if (Role.options.includes(baseRole)) {
+        docRolesMap.get(docHandle)!.add(baseRole);
+      }
     }
   };
 
@@ -262,6 +265,14 @@ export async function runAccessLayer(
   inspectSlot(intent.slots.asset);
   inspectSlot(intent.slots.spender);
   inspectSlot(intent.slots.subject);
+  if (intent.slots.batch) {
+    for (const item of intent.slots.batch) {
+      inspectSlot(item.recipient);
+      inspectSlot(item.amount);
+      inspectSlot(item.asset);
+      inspectSlot(item.spender);
+    }
+  }
 
   // 3b. Payee cross-check (E6/E11, business email compromise). In "pay the attached invoice from Acme" the user names
   // the payee and the document names one too, and they must agree, whichever of them the planner used:
