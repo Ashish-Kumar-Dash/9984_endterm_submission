@@ -175,13 +175,20 @@ export function createSocksAgent(
 
   return new AgentClass({
     createConnection(options: any, callback: (err: Error | null, socket?: net.Socket | tls.TLSSocket) => void) {
+      let called = false;
+      const done = (err: Error | null, socket?: net.Socket | tls.TLSSocket) => {
+        if (called) return;
+        called = true;
+        callback(err, socket);
+      };
+
       const targetHost = options.host || options.hostname || '127.0.0.1';
       const targetPort = options.port || (isHttps ? 443 : 80);
 
       connectViaSocks5(proxyHost, proxyPort, targetHost, targetPort, auth, proxyConfig.timeoutMs)
         .then((sock) => {
           if (!isHttps) {
-            callback(null, sock);
+            done(null, sock);
             return;
           }
           const secureSocket = tls.connect(
@@ -191,12 +198,12 @@ export function createSocksAgent(
               checkServerIdentity: options.checkServerIdentity,
             },
             () => {
-              callback(null, secureSocket);
+              done(null, secureSocket);
             }
           );
-          secureSocket.on('error', (err) => callback(err));
+          secureSocket.on('error', (err) => done(err));
         })
-        .catch((err) => callback(err));
+        .catch((err) => done(err));
     },
   } as any);
 }
