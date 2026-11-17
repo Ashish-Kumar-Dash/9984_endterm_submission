@@ -165,6 +165,43 @@ const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
   ['R4', 'This amount is over your limit. Please lower it or change your limit in settings.'],
 ];
 
+/** What R8 asks about, in fixed words, from the resolver's conflict fields and flags and the missing slots. */
+const R8_PARTS: Readonly<Record<string, string>> = {
+  'CONFLICTING_VALUES:token': 'which token you mean (more than one matches that name)',
+  'CONFLICTING_VALUES:token_action': 'the token, which does not fit the kind of transfer',
+  'CONFLICTING_VALUES:recipient': 'who to pay: your message names more than one recipient',
+  'CONFLICTING_VALUES:fx': 'the amount in tokens, since no fresh USD price is available',
+  'CONFLICTING_VALUES:amount_unit': 'the amount, whose unit is not the token being sent',
+  'CONFLICTING_VALUES:amount_document': 'the amount, which differs from the document',
+  'CONFLICTING_VALUES:amount': 'the amount, which cannot be sent exactly in that token',
+  'CONFLICTING_VALUES:limit': 'the spending limit amount',
+  'CONFLICTING_VALUES:period': 'the time period',
+  INSUFFICIENT_BALANCE: 'the amount, which is more than your balance',
+  AMBIGUOUS_NUMBER: 'the exact amount, since its format is ambiguous',
+  CONTACT_AMBIGUOUS: 'which contact you mean, since more than one matches',
+  CONTACT_NOT_FOUND: 'the recipient: no saved contact has that name',
+  ENS_NOT_FOUND: 'the recipient: that ENS name does not resolve',
+  MISSING_REQUIRED_SLOT: '',
+};
+const SLOT_PARTS: Readonly<Record<string, string>> = { recipient: 'who to pay', spender: 'the spender', amount: 'how much', approval: 'the approval amount', permission: 'the permission' };
+
+export function r8Question(pi: PolicyInput): string {
+  const parts: string[] = [];
+  const req = requiresFor(pi.action);
+  if (req) {
+    for (const s of req.slots) if (pi[s] === null) parts.push(SLOT_PARTS[s] ?? s);
+    if (req.amount && pi.amount === null) parts.push(SLOT_PARTS['amount']!);
+    if (req.approval && pi.approval === null) parts.push(SLOT_PARTS['approval']!);
+    if (req.permission && pi.permission_change === null) parts.push(SLOT_PARTS['permission']!);
+  }
+  for (const f of [...pi.conflict_flags, ...pi.ambiguity_flags]) {
+    const text = R8_PARTS[f];
+    if (text) parts.push(text);
+  }
+  const unique = [...new Set(parts)];
+  return unique.length ? `Please check ${unique.join('; ')}.` : 'Some details are missing or conflicting. Please provide them.';
+}
+
 /**
  * The policy verdict (I4) for a resolved request. Throws on a schema-invalid input, so a malformed request can never
  * produce a verdict.
@@ -176,7 +213,8 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
   const deciding = outcomes.filter((o) => o.status === status);
   const reason = deciding.length ? deciding.map((o) => `${o.rule_id} ${TITLE.get(o.rule_id)}${o.detail ? `: ${o.detail}` : ''}`).join('; ').slice(0, 500) : 'No rule escalated; normal confirmation.';
   const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
-  const question = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[1] : undefined;
+  const asked = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[0] : undefined;
+  const question = asked === 'R8' ? r8Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
   return {
     version: 'I4.v2',
     request_id: pi.request_id,
