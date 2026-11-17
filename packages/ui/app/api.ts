@@ -102,7 +102,7 @@ export interface View {
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
   pending_clarification: {
-    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain';
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;
     options: Array<{ candidate_id: string; label: string; kind: string }>;
   } | null;
@@ -246,7 +246,7 @@ export function api(token: string) {
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
     answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
     /** Trusted UI click on a clarification candidate button. */
-    answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidate_id: string) =>
+    answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidate_id: string) =>
       post<{ request_id: string }>('answer-clarification', { request_id, slot, candidate_id }),
     /** Dismisses an open clarifying question so the next typed message starts a fresh request. */
     cancelClarification: (request_id: string) => post<{ ok: true }>('cancel-clarification', { request_id }),

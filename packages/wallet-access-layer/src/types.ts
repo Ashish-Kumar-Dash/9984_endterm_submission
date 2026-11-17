@@ -94,8 +94,23 @@ export {
 
 export type Corroboration = z.infer<typeof Corroboration>;
 
+export const ClarificationSlot = z.enum([
+  'recipient',
+  'amount',
+  'asset',
+  'spender',
+  'chain',
+  'limit',
+  'period',
+  'expiry',
+]);
+export type ClarificationSlot = z.infer<typeof ClarificationSlot>;
+
+export const ClarificationRole = z.union([Role, z.enum(['LIMIT', 'PERIOD', 'EXPIRY'])]);
+export type ClarificationRole = z.infer<typeof ClarificationRole>;
+
 export const ClarificationAnswer = z.strictObject({
-  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  slot: ClarificationSlot,
   candidate_id: z.string(),
 });
 export type ClarificationAnswer = z.infer<typeof ClarificationAnswer>;
@@ -282,7 +297,7 @@ export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
  * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
  */
 /** What a CONFLICTING_VALUES flag is about. Fixed names: policy turns them into fixed question text. */
-export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period'] as const;
+export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period', 'expiry'] as const;
 export const ConflictField = z.enum(CONFLICT_FIELDS);
 export type ConflictField = z.infer<typeof ConflictField>;
 
@@ -294,8 +309,8 @@ export const PendingClarificationOption = z.strictObject({
 export type PendingClarificationOption = z.infer<typeof PendingClarificationOption>;
 
 export const PendingClarificationInfo = z.strictObject({
-  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
-  role: Role,
+  slot: ClarificationSlot,
+  role: ClarificationRole,
   options: z.array(PendingClarificationOption),
 });
 export type PendingClarificationInfo = z.infer<typeof PendingClarificationInfo>;
