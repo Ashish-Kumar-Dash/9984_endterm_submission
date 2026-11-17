@@ -136,12 +136,17 @@ describe('granting a permission (typed data, as on Anvil)', () => {
     expect(reasonOf(s)).toBe(reason);
   });
 
-  it('a second grant while one is live is refused: revoke first', async () => {
-    const { o, run } = rig();
+  it('a second grant for the same token and recipient is refused, while a different token (ETH) is allowed', async () => {
+    const { o, run, vault } = rig();
     await o.confirm(await run(grant()), signTyped);
     const again = await run(grant());
     expect(again.state).toBe('DENIED');
     expect(reasonOf(again)).toBe('PERMISSION_ALREADY_ACTIVE');
+
+    const ethGrant = await run(grant({ asset: { symbol: 'ETH' }, limit: { amount: 500_000_000_000_000_000n, period_seconds: DAY } }));
+    expect(ethGrant.state).toBe('AWAITING_CONFIRM');
+    await o.confirm(ethGrant, signTyped);
+    expect(vault.permissions.activeAll(31337, user.address, NOW)).toHaveLength(2);
   });
 
   it('a limit read from a document is blocked (R6)', async () => {
@@ -211,6 +216,26 @@ describe('revoking', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.intake.text).toBe('');
     expect(s.pending?.payload).toMatchObject({ kind: 'TX', from: user.address, calls: [{ to: DELEGATION_FRAMEWORK.contracts.DelegationManager }] });
+  });
+
+  it('the Revoke button can target a specific permission_id when multiple are live', async () => {
+    const { o, run, vault } = rig();
+    await o.confirm(await run(grant()), signTyped);
+    await o.confirm(await run(grant({ asset: { symbol: 'ETH' }, limit: { amount: 500_000_000_000_000_000n, period_seconds: DAY } })), signTyped);
+    const active = vault.permissions.activeAll(31337, user.address, NOW);
+    expect(active).toHaveLength(2);
+    const usdc = active.find((r) => r.scope.token !== 'ETH')!;
+    const eth = active.find((r) => r.scope.token === 'ETH')!;
+
+    const revUsdc = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'REVOKE_PERMISSION', permission_id: usdc.id });
+    expect(revUsdc.state).toBe('AWAITING_CONFIRM');
+    expect(revUsdc.permission_record?.id).toBe(usdc.id);
+    expect(fields(revUsdc)).toMatchObject({ action: 'revoke_permission', period_cap: '20 USDC (20000000 base units)' });
+
+    const revEth = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'REVOKE_PERMISSION', permission_id: eth.id });
+    expect(revEth.state).toBe('AWAITING_CONFIRM');
+    expect(revEth.permission_record?.id).toBe(eth.id);
+    expect(fields(revEth)).toMatchObject({ action: 'revoke_permission', period_cap: '500000000000000000 base units' });
   });
 
   it('the Fund button sends ETH from the account to the session key, confirmed like any transfer (Decision 5)', async () => {

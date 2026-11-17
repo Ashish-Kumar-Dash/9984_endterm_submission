@@ -24,7 +24,7 @@ export interface SessionPermissions {
   grantVia: 'TYPED_DATA' | 'ERC7715';
   /** The user's account is an EIP-7702 account delegated to EIP7702StatelessDeleGatorImpl (the #94 check, narrowed). */
   delegatorReady(): boolean;
-  store: Pick<PermissionStore, 'active' | 'add' | 'markRevoked'>;
+  store: Pick<PermissionStore, 'active' | 'add' | 'markRevoked'> & Partial<Pick<PermissionStore, 'activeAll'>>;
   /** Unix seconds. */
   now?(): number;
   defaultExpirySeconds?: number;
@@ -83,14 +83,47 @@ export function grantJustification(scope: PermissionScope, asset: { symbol: stri
   return `Automatic payments of up to ${amount} per ${periodWords(scope.period_seconds)}${scope.recipient ? ` to ${scope.recipient}` : ''}, until ${dateOf(scope.expiry)}.`;
 }
 
+const sameToken = (a: PermissionScope['token'], b: PermissionScope['token']): boolean =>
+  a === 'ETH' || b === 'ETH' ? a === b : isAddressEqual(a, b);
+const sameRecipient = (a: PermissionScope['recipient'], b: PermissionScope['recipient']): boolean =>
+  a === null || b === null ? a === b : isAddressEqual(a, b);
+
 /** Why a permission action cannot be built here, or null. Codes go to the screen as the reason. */
-export function permissionPrecheck(action: string, perms: SessionPermissions | undefined, active: PermissionRecord | null): string | null {
+export function permissionPrecheck(
+  action: string,
+  perms: SessionPermissions | undefined,
+  active: PermissionRecord | readonly PermissionRecord[] | null,
+  newScope?: PermissionScope | null,
+): string | null {
   if (action !== 'GRANT_PERMISSION' && action !== 'REVOKE_PERMISSION') return null;
   if (!perms) return 'PERMISSIONS_UNAVAILABLE';
-  if (action === 'REVOKE_PERMISSION') return active ? null : 'NO_ACTIVE_PERMISSION';
+  const list = active === null ? [] : Array.isArray(active) ? active : [active];
+  if (action === 'REVOKE_PERMISSION') return list.length > 0 ? null : 'NO_ACTIVE_PERMISSION';
   if (!perms.sessionAddress()) return 'NO_SESSION_KEY';
   if (!perms.delegatorReady()) return 'NOT_A_SMART_ACCOUNT';
-  return active ? 'PERMISSION_ALREADY_ACTIVE' : null;
+  if (newScope) {
+    const conflict = list.some((r) => sameToken(r.scope.token, newScope.token) && sameRecipient(r.scope.recipient, newScope.recipient));
+    return conflict ? 'PERMISSION_ALREADY_ACTIVE' : null;
+  }
+  return list.length > 0 ? 'PERMISSION_ALREADY_ACTIVE' : null;
+}
+
+/**
+ * Matches a transfer against all live delegations (recipient-specific before open-recipient).
+ * Returns `{ within: null, matched: null }` when no live delegations exist.
+ */
+export async function matchingDelegationScope(
+  resolved: Resolved,
+  activeList: readonly PermissionRecord[],
+  perms: SessionPermissions | undefined,
+): Promise<{ within: boolean | null; matched: PermissionRecord | null }> {
+  if (!perms || activeList.length === 0) return { within: null, matched: null };
+  if (resolved.action !== 'TRANSFER_ERC20' && resolved.action !== 'TRANSFER_NATIVE') return { within: false, matched: null };
+  const ordered = [...activeList].sort((a, b) => Number(b.scope.recipient !== null) - Number(a.scope.recipient !== null));
+  for (const rec of ordered) {
+    if (await withinDelegationScope(resolved, rec, perms)) return { within: true, matched: rec };
+  }
+  return { within: false, matched: null };
 }
 
 /**

@@ -8,7 +8,7 @@
  */
 import type { Db } from 'better-sqlite3-multiple-ciphers';
 import { delegationHash, type Delegation, type PermissionScope } from '@acl/builder';
-import { getAddress, type Address, type Hex } from 'viem';
+import { getAddress, isAddressEqual, type Address, type Hex } from 'viem';
 
 /** ACTIVE: granted and not revoked. EXPIRED: past its expiry (computed on read). REVOKED: disableDelegation mined. */
 export type PermissionStatus = 'ACTIVE' | 'EXPIRED' | 'REVOKED';
@@ -37,6 +37,10 @@ type Row = { id: string; chain_id: number; account: string; via: string; scope: 
 
 const toJson = (v: unknown) => JSON.stringify(v, (_, x) => (typeof x === 'bigint' ? { $big: x.toString() } : x));
 const fromJson = <T>(s: string): T => JSON.parse(s, (_, x) => (x && typeof x === 'object' && typeof x.$big === 'string' ? BigInt(x.$big) : x)) as T;
+const sameToken = (a: PermissionScope['token'], b: PermissionScope['token']): boolean =>
+  a === 'ETH' || b === 'ETH' ? a === b : isAddressEqual(a, b);
+const sameRecipient = (a: PermissionScope['recipient'], b: PermissionScope['recipient']): boolean =>
+  a === null || b === null ? a === b : isAddressEqual(a, b);
 
 export class PermissionStore {
   private readonly db: Db;
@@ -72,9 +76,14 @@ export class PermissionStore {
     return rows.map((r) => this.toRecord(r, nowSec));
   }
 
-  /** The live permission for this account and chain, or null. */
+  /** All live permissions for this account and chain (newest first). */
+  activeAll(chain_id: number, account: string, nowSec: number): PermissionRecord[] {
+    return this.list(chain_id, account, nowSec).filter((r) => r.status === 'ACTIVE');
+  }
+
+  /** The newest live permission for this account and chain, or null. */
   active(chain_id: number, account: string, nowSec: number): PermissionRecord | null {
-    return this.list(chain_id, account, nowSec).find((r) => r.status === 'ACTIVE') ?? null;
+    return this.activeAll(chain_id, account, nowSec)[0] ?? null;
   }
 
   get(id: string, nowSec: number): PermissionRecord | null {
@@ -84,7 +93,10 @@ export class PermissionStore {
 
   add(rec: Omit<PermissionRecord, 'id' | 'status' | 'granted_at'>): PermissionRecord {
     const nowSec = Math.floor(this.now().getTime() / 1000);
-    if (this.active(rec.chain_id, rec.account, Math.min(nowSec, rec.scope.start))) throw new Error('a permission is already live for this account; revoke it first');
+    const live = this.activeAll(rec.chain_id, rec.account, Math.min(nowSec, rec.scope.start));
+    if (live.some((r) => sameToken(r.scope.token, rec.scope.token) && sameRecipient(r.scope.recipient, rec.scope.recipient))) {
+      throw new Error('a permission for this token and recipient is already live; revoke it first');
+    }
     const id = delegationHash(rec.delegation).toLowerCase();
     const granted_at = this.now().toISOString();
     this.db.prepare('INSERT INTO permissions (id, chain_id, account, via, scope, delegation, recipient_onchain, asset, request_id, status, granted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
