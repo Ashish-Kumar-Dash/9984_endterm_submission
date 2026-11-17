@@ -145,8 +145,9 @@ account, so no MetaMask is needed; the contacts start with Alice and Bob. Then r
 
 **On-chain assertions locally.** After `anvil:setup`, run `forge build` and
 `node packages/ui/scripts/anvil-smart-account.ts` (or pass `--smart-account` to `pnpm --filter @acl/ui app anvil`).
-It writes `OutcomeAssertions` and a test batch executor on Anvil and delegates the test account to it with a real
-EIP-7702 authorisation, as a MetaMask smart account does on Sepolia. The server then logs "smart account, on-chain
+It writes `OutcomeAssertions` and MetaMask's Delegation Framework v1.3.0 (bytecode copied from Sepolia) on Anvil and
+delegates the test account to MetaMask's smart-account contract with a real EIP-7702 authorisation, as a MetaMask smart
+account does on Sepolia. Session permissions need this too. The server then logs "smart account, on-chain
 assertions on", and every request goes out as one `[assertPre, action, assertPost]` transaction. Without it, Anvil stays
 simulation-only. `packages/orchestrator/test/anvil-backstop.test.ts` shows the chain reverting a batch whose transfer
 differs from its assertions.
@@ -246,9 +247,12 @@ works and what does not; "verified" notes say how it was checked for this README
   screen, not an AI explanation.
 - [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
   and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
-- [ ] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Not reachable yet.
-  Policy R6 and R9, an ERC-7710 delegation typed-data builder and a session-key signer adapter exist, but the pipeline has
-  no builder for `GRANT_PERMISSION` (it is denied), and the automatic-signing presets are disabled in Settings.
+- [x] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Ask in the chat
+  ("let the session spend up to 20 USDC a day for 30 days", optionally "... to 0x…"): code builds the scope, the
+  confirmation screen shows delegate, token, limit, period and expiry, and MetaMask's Delegation Framework v1.3.0
+  enforces them on chain. With **Sign automatically** in Settings, payments inside the limit are signed by the session
+  key with no wallet prompt (R9), and anything over it asks you. Revoke from Settings, Permissions. Works on Anvil;
+  on Sepolia it goes through MetaMask's ERC-7715 permissions. See [`docs/session-permissions.md`](docs/session-permissions.md).
 - [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
   re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
 - [ ] **Pre-sign simulation of state changes.** Not in the app. The verifier decodes the calldata twice (K1) and binds
@@ -299,11 +303,11 @@ label or point:
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
-| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
+| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke; session permission grant, revoke and redemption |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
 | [10] state machine | `orchestrator` | Yes |
-| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
+| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
 | [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway and three-tier RPC backend. Tor is not wired |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
@@ -544,8 +548,9 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
 - **Signers:** the MetaMask adapter refuses another chain or account and hides wallet error text; the Anvil test signer
-  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; a session-key adapter talks to a
-  separate signer process (not wired into the app yet).
+  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; the session key lives in a
+  separate signer process [S] (key file protected with DPAPI on Windows), which signs only a redemption to the
+  DelegationManager whose approval digest it recomputes itself, under an ALLOW_AUTO snapshot.
 
 ### Egress gateway [13] and the Sepolia layer
 
@@ -575,7 +580,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 ### Settings
 
 `@acl/settings` and the Settings panel: three presets (confirm everything, the default; confirm above a limit; session
-auto-sign within a delegation), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
+auto-sign within a delegation; the last two are offered only while a session permission is live), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
 0.5 per day) and privacy. Only you change settings: the orchestrator gets a frozen view, saving is refused while a
 request runs, raising a limit needs a second confirmation, and an invalid file refuses every request until fixed.
 See [`docs/user-settings.md`](docs/user-settings.md).
@@ -607,17 +612,21 @@ requests fail or ask.
 
 1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
    gets a question.
-2. **Session permissions and automatic signing are not reachable** from the app. The ERC-7710 delegation builder,
-   policy R6/R9 and a session-key signer exist, but nothing builds `GRANT_PERMISSION`, and the automatic-signing presets
-   are disabled in Settings.
-3. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+2. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+   The session key file uses the same protection.
+3. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
+   stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
+   to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
+   allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
 K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
 (`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
 timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
-blocked); and no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input).
+blocked); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); and session
+permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
+[`docs/session-permissions.md`](docs/session-permissions.md)).
 
 ---
 
