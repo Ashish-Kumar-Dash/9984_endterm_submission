@@ -17,6 +17,7 @@
     "typecheck:app": "tsc -p tsconfig.app.json"
   },
   "dependencies": {
+    "@acl/builder": "workspace:*",
     "@acl/config": "workspace:*",
     "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
