@@ -251,6 +251,9 @@ export function createReal(opts: RealOptions): Components {
     if (payload.kind === 'TYPED_DATA') return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
+    // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
+    // inner calls sent to any other contract would run with that contract, not the user, as the caller.
+    if (payload.kind === 'BATCH' && mined.to?.toLowerCase() !== payload.from.toLowerCase()) return false;
     return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls)).k6Pass;
   };
 

@@ -338,6 +338,26 @@ describe('T1 up to the confirmation screen', () => {
     expect(k6).toBe(false);
   });
 
+  it('a batch is checked once the wallet names the transaction it landed in', async () => {
+    const hash = `0x${'56'.repeat(32)}` as Hex;
+    const rpc: Eip1193 = { request: async () => ({ status: '0x1', blockNumber: '0x1' }) };
+    let checked: Hex | undefined;
+    const { orchestrator } = setup(SETTINGS, WORLD, rpc, { postVerify: async (_p, h) => ((checked = h), true) });
+    const done = await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'CALLS', calls_id: 'bundle-1', tx_hash: hash }) });
+    expect(done.state).toBe('POST_VERIFIED');
+    expect(checked).toBe(hash);
+    expect(done.tx_hash).toBe(hash);
+  });
+
+  it('a batch the chain reverted (an assertion failed) fails the request and keeps its hash', async () => {
+    const hash = `0x${'78'.repeat(32)}` as Hex;
+    const rpc: Eip1193 = { request: async () => ({ status: '0x0', blockNumber: '0x1' }) };
+    const { orchestrator } = setup(SETTINGS, WORLD, rpc);
+    const done = await orchestrator.confirm(await go(orchestrator, 'Send 0.05 ETH to Alice'), { kind: 'MetaMask', sign: async () => ({ status: 'SUBMITTED', kind: 'CALLS', calls_id: 'bundle-1', tx_hash: hash }) });
+    expect(done.state).toBe('FAILED');
+    expect(done.tx_hash).toBe(hash);
+  });
+
   it('a signer that throws fails the request', async () => {
     const { orchestrator } = setup();
     const signer: SignerAdapter = { kind: 'MetaMask', sign: async () => { throw new Error('boom'); } };
