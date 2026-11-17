@@ -48,6 +48,7 @@ import { SettingsApi } from './settings-api.ts';
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
+import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
@@ -295,6 +296,23 @@ const config: ComponentConfig = {
   postVerify: 'real',
 };
 
+/** Builds a local ENS lookup table so names like "alice.eth" resolve in the app. */
+function buildEnsRegistry(book: readonly { label: string; address: string }[], _chainId?: number): Record<string, string> {
+  const reg: Record<string, string> = {
+    'alice.eth': ADDR.alice,
+    'bob.eth': ADDR.vendor,
+  };
+  for (const c of book) {
+    const raw = c.label.toLowerCase().trim();
+    if (raw.endsWith('.eth')) {
+      reg[raw] = c.address;
+    } else {
+      reg[`${raw.replace(/\s+/g, '')}.eth`] = c.address;
+    }
+  }
+  return reg;
+}
+
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
@@ -324,7 +342,14 @@ function orchestratorFor(from: string): Orchestrator {
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
     sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(network) },
+    resolverEnv: {
+      addressBook: BOOK,
+      userAddresses: [from],
+      userAddress: from,
+      pastCounterparties: [],
+      tokenRegistry: tokenRegistryFromNetwork(network),
+      ensRegistry: buildEnsRegistry(BOOK, network.chainId),
+    },
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
@@ -683,6 +708,22 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { wei: wei.toString(), tokens, today } };
     } catch (e) {
       console.error('[ui-server] balance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
+  // The connected account's active token allowances for known spenders, read from the chain.
+  if (path === '/api/allowances') {
+    if (!account) return { status: 200, body: { allowances: [] } };
+    if (!(await onConfiguredChain())) return wrongChain;
+    const owner = account as Hex;
+    const registry = Object.values(network.registryTokens);
+    const spenders = Object.values(network.allowlistedSpenders);
+    try {
+      const allowances = await fetchAllowances(client, owner, registry, spenders);
+      return { status: 200, body: { allowances } };
+    } catch (e) {
+      console.error('[ui-server] allowance read failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };
     }
   }
