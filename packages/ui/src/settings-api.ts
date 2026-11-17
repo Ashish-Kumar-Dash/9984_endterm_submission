@@ -110,7 +110,9 @@ export class SettingsApi {
     this.opts = opts;
     this.state = this.read();
     // Nothing sent yet, and the caller's log may not exist yet; `beginRequest` reads spentToday before every request.
+    // Nor does the caller know the account yet, so this first snapshot has no live delegation (confirm everything).
     this.refresh(new Map());
+    this.started = true;
   }
 
   private read(): State {
@@ -143,13 +145,29 @@ export class SettingsApi {
     });
   }
 
+  /** Set once the constructor is done: the first snapshot is taken before the caller can answer `delegation`. */
+  private started = false;
+
+  /** Fails closed: not live while starting, or when the caller cannot answer. */
   private delegationLive(): boolean {
-    return this.opts.delegation?.().live === true;
+    if (!this.started) return false;
+    try {
+      return this.opts.delegation?.().live === true;
+    } catch {
+      return false;
+    }
   }
 
   /** NOT_AVAILABLE, with the automatic presets offered while a delegation is live. */
   private notAvailable() {
-    const d = this.opts.delegation?.() ?? { live: false, reason: null };
+    let d: { live: boolean; reason: string | null } = { live: false, reason: null };
+    if (this.started) {
+      try {
+        d = this.opts.delegation?.() ?? d;
+      } catch {
+        // fails closed, as delegationLive
+      }
+    }
     const reason = d.reason ?? NO_DELEGATION;
     return { ...NOT_AVAILABLE, permission: d.live ? {} : { CONFIRM_ABOVE_LIMIT: reason, SESSION_AUTO: reason } } as typeof NOT_AVAILABLE;
   }
