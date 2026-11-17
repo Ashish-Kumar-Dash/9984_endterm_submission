@@ -354,7 +354,8 @@ export async function runAccessLayer(
 
   if (allAnswers.length > 0) {
     for (const clarif of allAnswers) {
-      const cand = candidates.find((c) => c.id === clarif.candidate_id)!;
+      const cand = candidates.find((c) => c.id === clarif.candidate_id);
+      if (!cand || !isSelectable(cand)) continue;
       const expectedRole = answeredRoles.get(clarif.slot) ?? SLOT_TO_ROLE[clarif.slot] ?? 'PAYEE';
       const doc = docOfCandidate(cand) ?? docs[0];
       // The document's real handle: "$doc_<id>" would break on a doc_id with a dot, and on the I2 grammar.
