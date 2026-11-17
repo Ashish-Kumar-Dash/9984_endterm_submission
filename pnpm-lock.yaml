@@ -462,6 +462,9 @@ importers:
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
+      '@acl/verifier':
+        specifier: workspace:*
+        version: link:../verifier
       '@acl/wallet-access-layer':
         specifier: workspace:*
         version: link:../wallet-access-layer
