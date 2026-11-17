@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { editDistance, findLookalike, skeleton, type KnownAddress } from '@acl/lookalike';
+import { editDistance, findLookalike, normaliseHost, skeleton, type KnownAddress } from '@acl/lookalike';
 import type { ContactEntry } from '@acl/sanitizer';
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import { z } from 'zod';
@@ -44,6 +44,8 @@ export const Contact = z.strictObject({
   label: z.string().min(1).max(NAME_MAX),
   address: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
   provenance: z.enum(['ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL']),
+  /** The vendor's site or email domain. An invoice that uses it (or a look-alike) but pays another address is blocked (P5). */
+  domain: z.string().max(253).optional(),
   added_at: z.iso.datetime(),
 });
 export type Contact = z.infer<typeof Contact>;
@@ -71,6 +73,7 @@ export const CONTACT_ERRORS = {
   ADDRESS_CHECKSUM: 'The address has a capitalisation (checksum) error, so a character may be wrong. Copy it again from the source.',
   ADDRESS_ZERO: 'The zero address burns funds and cannot be a contact.',
   ADDRESS_OWN: 'That is your own account, not a contact.',
+  DOMAIN_FORMAT: 'A domain is a site name such as acme.com, without https://, a path or an email name.',
   NOT_FOUND: 'No such contact.',
 } as const;
 export type ContactError = keyof typeof CONTACT_ERRORS;
@@ -95,6 +98,8 @@ export interface SavePreview {
   /** The checksummed address in groups of four, for reading it against the source. */
   groups: string[];
   provenance: Provenance;
+  /** Normalised (lowercase, no "www."), when one was given. */
+  domain?: string;
   warnings: SaveWarning[];
 }
 
@@ -139,7 +144,17 @@ export function checkAddress(raw: string): string {
   return checksummed;
 }
 
-export const addressGroups = (address: string): string[] => ['0x', ...(address.slice(2).match(/.{4}/g) ?? [])];
+/** A bare host name ("acme.com", "billing.acme.co.uk"). Returns it normalised; empty input means no domain. */
+export function checkDomainName(raw: string): string | undefined {
+  const d = raw.trim();
+  if (!d) return undefined;
+  if (/[\s/:@?#]/.test(d)) throw new ContactRefused('DOMAIN_FORMAT');
+  const host = normaliseHost(d);
+  if (!host || !/^[\p{L}\p{N}.-]+$/u.test(host) || !/\.\p{L}{2,}$/u.test(host)) throw new ContactRefused('DOMAIN_FORMAT');
+  return host;
+}
+
+export const addressGroups =(address: string): string[] => ['0x', ...(address.slice(2).match(/.{4}/g) ?? [])];
 
 export interface ContactBookOptions {
   path: string;
@@ -156,7 +171,7 @@ export class ContactBook {
    * The live list for this chain. Hand this exact array to the sanitiser, the resolver and the stubs; it is changed in
    * place, never replaced.
    */
-  readonly entries: ContactEntry[] = [];
+  readonly entries: Array<ContactEntry & { domain?: string }> = [];
   readonly #opts: ContactBookOptions;
   #file: ContactsFile;
   #meta = new Map<string, string>();
@@ -185,9 +200,10 @@ export class ContactBook {
   }
 
   /** Every check without saving. Throws ContactRefused; warnings are for the user to read before confirming. */
-  preview(input: { label: string; address: string; pasted: boolean }): SavePreview {
+  preview(input: { label: string; address: string; pasted: boolean; domain?: string }): SavePreview {
     const label = this.#checkLabel(input.label);
     const address = checkAddress(input.address);
+    const domain = checkDomainName(input.domain ?? '');
     const own = this.#opts.ownAddresses?.() ?? [];
     if (own.some((a) => a.toLowerCase() === address.toLowerCase())) throw new ContactRefused('ADDRESS_OWN');
     const provenance: Provenance = input.pasted ? 'ADDRESS_BOOK_FROM_EXTERNAL' : 'ADDRESS_BOOK';
@@ -205,13 +221,13 @@ export class ContactBook {
     if (provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
       warnings.push({ code: 'FROM_EXTERNAL', message: 'The address was pasted, so the contact is marked "pasted". Payments to it will ask you to check it again.' });
     }
-    return { label, address, groups: addressGroups(address), provenance, warnings };
+    return { label, address, groups: addressGroups(address), provenance, ...(domain ? { domain } : {}), warnings };
   }
 
   /** Saves after the user confirmed the preview. Runs every check again. */
-  add(input: { label: string; address: string; pasted: boolean }): Contact {
+  add(input: { label: string; address: string; pasted: boolean; domain?: string }): Contact {
     const p = this.preview(input);
-    const contact: Contact = { contact_id: newContactId(), label: p.label, address: p.address, provenance: p.provenance, added_at: this.#now() };
+    const contact: Contact = { contact_id: newContactId(), label: p.label, address: p.address, provenance: p.provenance, ...(p.domain ? { domain: p.domain } : {}), added_at: this.#now() };
     this.#push(contact);
     this.#persist();
     return contact;
@@ -243,7 +259,7 @@ export class ContactBook {
   }
 
   #push(c: Contact): void {
-    this.entries.push({ contact_id: c.contact_id, label: c.label, address: c.address, provenance: c.provenance });
+    this.entries.push({ contact_id: c.contact_id, label: c.label, address: c.address, provenance: c.provenance, ...(c.domain ? { domain: c.domain } : {}) });
     this.#meta.set(c.contact_id, c.added_at);
   }
 
@@ -287,7 +303,7 @@ export function writeContacts(path: string, file: ContactsFile): void {
 // ---- HTTP routes (behind the launch-token check in startApiServer) ------------------------------------------------
 
 const Label = z.string().max(200);
-const SaveBody = z.strictObject({ label: Label, address: z.string().max(200), pasted: z.boolean(), confirm: z.boolean() });
+const SaveBody = z.strictObject({ label: Label, address: z.string().max(200), pasted: z.boolean(), confirm: z.boolean(), domain: z.string().max(300).optional() });
 const RenameBody = z.strictObject({ contact_id: z.string().max(64), label: Label });
 const DeleteBody = z.strictObject({ contact_id: z.string().max(64) });
 
