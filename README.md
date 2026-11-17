@@ -292,7 +292,7 @@ label or point:
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
 | [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
-| [8] assertions | `assertions` | Built; compiled only when an assertion contract and an atomic-batch wallet exist, which the default app has neither of |
+| [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
@@ -527,7 +527,11 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   is fixed per action, so nothing extra can ride along (R10).
 - **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
   The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
-  otherwise the screen says "Simulation-only".
+  otherwise the screen says "Simulation-only". In the UI that wallet is a MetaMask account already switched to a smart
+  account (MetaMask: account details, "Switch to smart account"; EIP-5792 atomic `supported`). Its requests go out as
+  one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
+  account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks
+  MetaMask for the EIP-7702 upgrade inside a payment.
 - **Verifier:** K1 decodes the calldata with viem and again with Foundry `cast` in a subprocess, and compares both with the
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.

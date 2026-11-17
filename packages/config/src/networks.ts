@@ -141,7 +141,10 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
-  outcomeAssertionsAddress: '0x6d91041Fc0418b997F16938Dd899432C7f3321Fc', // Verified CREATE2 address from sepolia-layer deployment manifest
+  // Where `forge script packages/assertions/script/DeployOutcomeAssertions.s.sol` puts the current bytecode (CREATE2,
+  // EIP-2470 factory). It moves whenever the contract changes. The previous value was never deployed on Sepolia. The UI
+  // server batches only when it finds code here.
+  outcomeAssertionsAddress: '0x1495188052DeeF78c8772e438173419c7534bD21',
   registryTokens: {
     USDC: {
       address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', // Official Sepolia USDC (Circle)
