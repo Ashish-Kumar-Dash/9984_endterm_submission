@@ -380,6 +380,7 @@ export class Orchestrator {
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
     out.intent = intent;
+    out.resolved = resolved;
     if (intent.mode === 'CLARIFY') {
       flow.clarify('MODEL_ASKED');
       return { ...out, state: flow.state };
