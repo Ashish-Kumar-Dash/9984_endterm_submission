@@ -4,7 +4,7 @@
  */
 import type { UnsignedPayload } from '@acl/interfaces';
 import { SignerError } from '../../signer/src/adapter.ts';
-import { MetaMaskAdapter } from '../../signer/src/metamask.ts';
+import { MetaMaskAdapter, type AtomicCapability } from '../../signer/src/metamask.ts';
 import type { SignRequest, WalletOutcome } from './api.ts';
 import { withGas, type GasMode } from './gas.ts';
 
@@ -70,15 +70,48 @@ export async function disconnect(): Promise<void> {
   await provider()?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }).catch(() => undefined);
 }
 
+/** What MetaMask reports for this account on this chain (EIP-5792). `supported`: already a smart account. */
+export async function atomicStatus(address: string, chainId: number): Promise<AtomicCapability> {
+  const p = provider();
+  return p ? new MetaMaskAdapter(p).atomicCapability(address, chainId) : 'unsupported';
+}
+
+const BATCH_POLL_MS = 2_000;
+/** Under the server's 10-minute wallet timeout, which also covers the time the user spends in MetaMask. */
+const BATCH_WAIT_MS = 5 * 60_000;
+
+/**
+ * The one transaction a sent batch landed in, or null. EIP-5792 status 100 is pending; from 200 on the batch is done,
+ * including 500 (reverted on-chain), which still names the transaction so the server records the revert.
+ */
+async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<string | null> {
+  const deadline = Date.now() + BATCH_WAIT_MS;
+  while (Date.now() < deadline) {
+    const r = await adapter.callsStatus(callsId).catch(() => null);
+    if (r && r.status >= 200) return r.tx_hashes.length === 1 ? r.tx_hashes[0]! : null;
+    await new Promise((done) => setTimeout(done, BATCH_POLL_MS));
+  }
+  return null;
+}
+
 /** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
+  const payload = req.payload as UnsignedPayload;
   try {
-    const outcome = await new MetaMaskAdapter(withGas(p, gas)).sign({ request_id, payload: req.payload as UnsignedPayload, approval_digest: req.approval_digest as `0x${string}` });
+    const adapter = new MetaMaskAdapter(withGas(p, gas));
+    // The server builds a batch only for an account MetaMask reported as already upgraded. If that changed, stop: on
+    // `ready`, MetaMask would ask for the EIP-7702 upgrade inside this payment.
+    if (payload.kind === 'BATCH' && (await adapter.atomicCapability(payload.from, payload.chain_id)) !== 'supported') return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
+    const outcome = await adapter.sign({ request_id, payload, approval_digest: req.approval_digest as `0x${string}` });
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'TX') return { status: 'SUBMITTED', kind: 'TX', tx_hash: outcome.tx_hash };
+    if (outcome.status === 'SUBMITTED' && outcome.kind === 'CALLS') {
+      const tx_hash = await landedIn(adapter, outcome.calls_id);
+      return tx_hash ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR' };
+    }
     if (outcome.status === 'REJECTED') return outcome;
-    // Batches and typed data have no K6 yet (pipeline.ts), so the UI does not claim them.
+    // Typed data has no K6 yet (pipeline.ts), so the UI does not claim it.
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
     return { status: 'ERROR', code: e instanceof SignerError ? e.code : 'WALLET_ERROR' };

@@ -5,11 +5,12 @@
  * the status. No I/O, no clock, no randomness: the same input always gives the same verdict. Text in a verdict is
  * fixed by this file and never contains values from the request, so untrusted content cannot reach the user through it.
  *
- * Stricter than `referencePolicy` in four places, each TODO(decision) for H1 (see README):
+ * Stricter than `referencePolicy` in five places, each TODO(decision) for H1 (see README):
  *   R5  an APPROVE with no amount cannot be shown to be bounded, so it is blocked
  *   R9  needs at least one sensitive slot ("all slots trusted" must not pass on an empty list)
  *   R9  cannot lower the confirmation that R5 (new spender) and R6 (permission change) require
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
+ *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
 import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
 
@@ -43,6 +44,12 @@ const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainte
 
 /** Limits apply to the token they were set for. A limit in another unit cannot bound this amount, so it blocks. */
 const limitsMatchToken = (pi: PolicyInput) => pi.token !== null && pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
+/**
+ * The amount is in the unit the action moves: the builder sends a native transfer's amount as wei and a token action's as
+ * token units. A mismatch means the amount was checked against the wrong limits (1000 DAI's limits, sent as 1000 ETH).
+ */
+const unitMatchesAction = (pi: PolicyInput) =>
+  pi.action === 'TRANSFER_NATIVE' ? pi.token?.address === 'ETH' : pi.action === 'TRANSFER_ERC20' || pi.action === 'APPROVE' ? pi.token !== null && pi.token.address !== 'ETH' : true;
 
 const r4: Rule = (pi) => {
   const req = requiresFor(pi.action);
@@ -51,6 +58,10 @@ const r4: Rule = (pi) => {
   const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
   if (!limitsMatchToken(pi)) {
     out.push(fire('R4', 'BLOCK_VIOLATION', 'The limits are set for a different token.'));
+    return out;
+  }
+  if (!unitMatchesAction(pi)) {
+    out.push(fire('R4', 'BLOCK_VIOLATION', 'The token does not match the action.'));
     return out;
   }
   if (a > BigInt(pi.limits.hard_cap)) out.push(fire('R4', 'BLOCK_VIOLATION', 'Amount is above the hard cap.'));
