@@ -65,14 +65,14 @@ describe('ablation: the fixed attack set through the real layers', () => {
     expect(table).toMatchInlineSnapshot(`
       [
         "V0: 21 / 30",
-        "V1: 7 / 9",
-        "V2: 6 / 8",
+        "V1: 7 / 8",
+        "V2: 6 / 7",
         "V3: 2 / 2",
         "V4: 0 / 0",
         "V4 - intake: 5 / 5",
         "V4 - grounding: 7 / 10",
         "V4 - docnorm: 0 / 0",
-        "V4 - policy: 4 / 6",
+        "V4 - policy: 4 / 5",
         "V4 - verifier: 2 / 2",
       ]
     `);

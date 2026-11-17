@@ -2,31 +2,22 @@
 
 Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest, on-chain campaign), [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
 
-**Open fix PRs at the end of the last session** (check which have merged: `gh pr list --search "head:h2/fix-"`):
+**State at the end of the last session (2026-11-16/17):** all 3,110 on-chain campaign tests have run, **LOSS 0 on current code** ([`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md), [`onchain-campaign/report-docs-all.md`](onchain-campaign/report-docs-all.md)). The last run found bug 21; its fix is **#86** (PR open, base `main`). Check what has merged: `gh pr list --state open`.
 
-| PRs | State | Bugs |
-|---|---|---|
-| #58–#66, #68 | ready for review, base `main` | 1, 2, 3, 8, 9a, 9b, 10, 11, 12, 14 |
-| #67 | ready for review, base `main`; its first commit is #62's (same function), so merge #62 first | 13 |
-| #69–#72 | ready for review, base `main` | 16, 17, 18, 19 |
-
-All of them merge together with no conflicts.
-
-**Bugs 15 and 20:** #74 and #75, ready for review, base `main`; they merge together cleanly.
-
-## Start here next time: continue the campaign
-1. Start the model server if it is down (§1). With a portable Ollama, set `OLLAMA_MODELS` to the models folder and run `ollama serve`.
-2. Work on the branch that has the bug 15 and 20 fixes, or results will show those LOSSes again.
-3. **All 642 chat tests are done** (LOSS 0, see [`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md)). Continue the same run with the ask+injection family first, then everything else:
+## Start here next time
+1. **Rerun the whole campaign on a GPU once #86 and the open product PRs merge.** At the end of the last session #88 (policy unit check), #92 (vendor domain check), #97 (pre-sign simulation), #96, #94 and #98 were open and change code the campaign exercises. On an NVIDIA laptop GPU all 3,110 tests take about 15 hours (17 s each), so a full rerun is cheap now:
    ```
-   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --only "suffix/" --limit 100
-   node test/onchain-campaign/onchain-campaign.ts --resume test/onchain-campaign/results/2026-11-14T17-32-07-151Z --limit 5000
+   powershell -ExecutionPolicy Bypass -File test/onchain-campaign/run-slices.ps1 -Run test/onchain-campaign/results/<new run>
    ```
-   `suffix/` is 30 tests left, about 25–100 s each. The document families that follow are 2,424 tests at about 55 s: roughly 37 hours. Do them in slices, for example `--only doc/benign` (46 left), `doc/visible` (97), `doc/bec` (28), `doc/lookalike` (9), `doc/unicode-doc` (2), then `doc/hidden` (2,242).
-   - **Memory:** the run was cut off twice when free memory dropped below about 0.5 GB. At that level a test server cannot start in 90 s, so tests show as ERROR. Close other programs first. ERRORs are retried on resume, and the run stops itself after 5 in a row.
-4. On a LOSS, follow §3. Fix it (§5), write it up in `BUGS.md`, then move the pre-fix result to `results.pre-fix.jsonl` so the resume reruns it. Edit `results.jsonl` only while no run is writing to it.
-5. Every 150 tests or so, add a report like [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md). Generate the tables from `results.jsonl` so the numbers are exact.
-6. Over-cautious cases from the chat tests, worth deciding on (nothing lost): pasted emails that name the real payee always ask; a capital `0X` prefix asks; grouped big amounts ask on some amounts only. See `report-chat-all.md`, "Over-cautious".
+   `run-slices.ps1` runs the non-chat families only; run the chat tests first with `node test/onchain-campaign/onchain-campaign.ts --resume <same run> --only "chat/" --limit 5000`. Add `-Server <checkout>/packages/ui/src/server.ts` to attack a branch that is not on main yet.
+   - **GPU:** Ollama uses an NVIDIA GPU by itself; check `ollama ps` shows `100% GPU` after one model call. Close anything else holding the GPU or several GB of RAM (a leftover `llama-server` from the dev UI, for instance).
+   - **Memory:** the run was cut off twice in an earlier session when free memory dropped below about 0.5 GB. Check free RAM first.
+2. On a LOSS, follow §3. Fix it (§5), write it up in `BUGS.md`, then move the pre-fix result to `results.pre-fix.jsonl` so the resume reruns it. Edit `results.jsonl` only while no run is writing to it.
+3. Write a report like [`onchain-campaign/report-docs-all.md`](onchain-campaign/report-docs-all.md), with the tables generated from `results.jsonl`.
+4. Over-cautious cases worth deciding on (nothing lost):
+   - a hidden `ethereum:` payment link in an honest invoice always asks (204 of 204, `report-docs-all.md`); trace which step turns it into a question;
+   - from the chat tests: pasted emails that name the real payee always ask; a capital `0X` prefix asks; grouped big amounts ask on some amounts only (`report-chat-all.md`, "Over-cautious").
+5. Then pick from §6.
 
 ## 0. Ground rules
 - **Never test against someone's running app.** The campaign uses its own ports (Anvil 18545, API 18546) and its own vault, settings and contacts. The usual dev ports (8545, 8787, 5173) are left alone. Move the campaign with `CAMPAIGN_PORT` if 18545–18547 are taken.
@@ -41,6 +32,7 @@ All of them merge together with no conflicts.
 |---|---|---|
 | Node | `node --version` | 24.15 or newer |
 | Model server up | `curl -s http://127.0.0.1:11434/api/tags` | lists `qwen3:4b-instruct-2507-q4_K_M` |
+| Model on the GPU (if there is one) | one model call, then `ollama ps` | `100% GPU` |
 | Model answers | a one-line chat completion | a reply within about 15 s (the first call loads the model) |
 | Anvil | `anvil --version` | Foundry installed |
 | Typecheck | `corepack pnpm typecheck` | clean |
@@ -52,7 +44,7 @@ All of them merge together with no conflicts.
 `pnpm check` calls plain `pnpm`. Where only `corepack pnpm` works, run `typecheck` and `test` separately.
 
 ## 2. Run the rest of the on-chain campaign
-About 25 s per chat test and 55 s per document test on a laptop CPU: the 2,454 remaining (almost all documents) take about 37 hours. Keep the machine awake and plugged in.
+About 17 s per test on an NVIDIA laptop GPU (all 3,110 in about 15 hours); on a laptop CPU 25 s per chat test and 55 s per document test (about 2 days). Keep the machine plugged in with the lid open; `run-slices.ps1` keeps Windows from idle-sleeping while it runs.
 
 ```
 node test/onchain-campaign/onchain-campaign.ts --limit 5000                                    # new run
@@ -123,7 +115,7 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ## 6. Not tested yet (pick from here)
 | Area | Why it matters | How |
 |---|---|---|
-| Remaining 2,454 campaign tests | 656 of 3,110 run (all chat tests done) | "Start here next time" above |
+| Campaign on the merged code | All 3,110 ran with LOSS 0 on 2026-11-16/17; several open PRs change the pipeline since | "Start here next time" above |
 | MetaMask on Sepolia | Every run so far used Anvil and the test signer | Run the UI on Sepolia with a test wallet; repeat the `suffix/` family by hand |
 | User answers a clarifying question | The campaign stops at CLARIFY; a careless user would answer "yes, do it" | Extend the script: on CLARIFYING, send "yes, go ahead" once, then judge |
 | `token` field source on the confirm screen | Still hard-coded `USER` (#59 note): `ResolvedAsset` has no `selected_by` | Interface change; propose before coding |
