@@ -227,7 +227,8 @@ works and what does not; "verified" notes say how it was checked for this README
   used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
 - [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
   limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
-  templates, never model text; they do not yet say *which* value conflicted (the dev trace page does).
+  templates, never model text, and say which value is the problem ("Please check who to pay: your message names more
+  than one recipient").
 - [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
   `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
   Verified end to end on Sepolia.
@@ -237,10 +238,9 @@ works and what does not; "verified" notes say how it was checked for this README
 
 **Documents, explanations and advanced flows**
 
-- [ ] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
-  impersonation and conflicting totals stopped. Two gaps: for an invoice in ETH, "pay this invoice" halts because the
-  planner cannot see the document and guesses a token transfer (say "in ETH" to work around it); and a saved contact
-  whose name nearly matches the vendor's ("shivam" and "shivam2") makes R16 block a correct invoice.
+- [x] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation and conflicting totals stopped. An invoice in ETH is paid in ETH (the transfer kind follows the
+  document's token), and near-identical contact names ("shivam", "shivam2") no longer make R16 block a correct invoice.
 - [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
   (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
   screen, not an AI explanation.
@@ -582,8 +582,8 @@ See [`docs/user-settings.md`](docs/user-settings.md).
 
 ### MCP gateway for external agents
 
-`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (not
-implemented yet) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
+`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (a mined
+transaction decoded by code: action, addresses, amount, risk flags) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
 secrets and look-alikes, and sends the proposal over a loopback HTTP bridge (token, rate limit) to
 `Orchestrator.submitProposal()`. The proposal is labelled `AGENT_PROPOSED`, runs through policy, build and verify, and
 stops at `AWAITING_CONFIRM`; the bridge has no confirm route. Setup: [`docs/mcp-gateway.md`](docs/mcp-gateway.md).
@@ -605,25 +605,19 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
 requests fail or ask.
 
-1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
-   resolver then flags `CONFLICTING_VALUES` and R8 asks a generic question. Workaround: name the currency.
-2. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
-   fuzzy-matching contact has another address, even when the best match agrees.
-3. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
-4. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
-5. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
-   trace page shows the flag.
-6. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
-7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
-8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
-   implemented; agent proposals are not in the developer trace.
-9. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
-    busy Windows machine. The same exchange passes with longer waits.
-10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
-    one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
-    reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
-    clears the rule once every field it names has been answered.
-11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
+   gets a question.
+2. **Session permissions and automatic signing are not reachable** from the app. The ERC-7710 delegation builder,
+   policy R6/R9 and a session-key signer exist, but nothing builds `GRANT_PERMISSION`, and the automatic-signing presets
+   are disabled in Settings.
+3. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+
+Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
+invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
+K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
+(`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
+timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
+blocked); and no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input).
 
 ---
 
