@@ -37,7 +37,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 - **Change.** `UnsignedPayload` gains `{ kind: 'PERMISSION_REQUEST', chain_id, from, request, recipient }`. `request`
   is the ERC-7715 request (`PermissionRequest`: periodic ERC-20 or native only, `isAdjustmentAllowed: false`, one expiry
   rule, chain and account equal to the payload's). `recipient` is a recurring allowance's payee, which ERC-7715 cannot
-  express; [S] and policy bind it off chain. The approval digest's core for this kind is
+  express; this app binds it off chain (the within-scope check before R9). The approval digest's core for this kind is
   `canonical(chainId, from, permissionRequest, recipient)`. `SignOutcome` gains
   `{ status: 'GRANTED', kind: 'PERMISSION', context, delegation_manager }`; K6 decodes `context` and requires it to be
   inside the approved scope. `hasCalls(payload)` narrows to TX and BATCH for the code that reads `calls`.
