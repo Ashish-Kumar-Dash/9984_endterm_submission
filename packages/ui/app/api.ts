@@ -139,7 +139,7 @@ export interface PermissionItem {
 }
 export interface PermissionsView {
   session_address: string | null; session_balance_wei: string | null; grant_via: 'TYPED_DATA' | 'ERC7715'; delegator_ready: boolean;
-  account: string | null; chain_id: number; available_this_period: string | null; permissions: PermissionItem[];
+  account: string | null; chain_id: number; available_this_period: string | null; available_by_id?: Record<string, string | null>; permissions: PermissionItem[];
 }
 
 export interface Poll {
@@ -253,8 +253,8 @@ export function api(token: string) {
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
-    /** Starts a revoke of the live permission; follow the returned request like any other. */
-    revokePermission: () => post<{ request_id: string }>('permissions/revoke'),
+    /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
+    revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */
     fundSession: (eth: string) => post<{ request_id: string }>('permissions/fund', { eth }),
   };

@@ -20,7 +20,7 @@ import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved
 import { unsignedDelegation, type Delegation, type PermissionScope } from '@acl/builder';
 import type { PermissionRecord } from './permission-store.ts';
 import {
-  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
+  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
   type SessionPermissions,
 } from './permissions.ts';
 
@@ -326,9 +326,18 @@ export class Orchestrator {
     return this.permissions?.now?.() ?? Math.floor(Date.now() / 1000);
   }
 
-  /** The live permission for the account in settings, or null. */
+  /** Live permissions for the account in settings (newest first). */
+  private activePermissions(): PermissionRecord[] {
+    if (!this.permissions) return [];
+    const now = this.nowSec();
+    if (this.permissions.store.activeAll) return this.permissions.store.activeAll(this.settings.chain_id, this.settings.from, now);
+    const single = this.permissions.store.active(this.settings.chain_id, this.settings.from, now);
+    return single ? [single] : [];
+  }
+
+  /** The newest live permission for the account in settings, or null. */
   private activePermission(): PermissionRecord | null {
-    return this.permissions?.store.active(this.settings.chain_id, this.settings.from, this.nowSec()) ?? null;
+    return this.activePermissions()[0] ?? null;
   }
 
   private ethCall = async (to: string, data: Hex): Promise<Hex | null> => {
@@ -434,7 +443,7 @@ export class Orchestrator {
    * the session key with ETH for gas (docs/session-permissions.md, Decision 5). No text and no model; the resolved
    * intent is built here from code values, and from [5] on it is the same path as `submit`, waiting for the user.
    */
-  async submitAppRequest(r: { request_id: string; kind: 'REVOKE_PERMISSION' } | { request_id: string; kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): Promise<Submission> {
+  async submitAppRequest(r: { request_id: string; kind: 'REVOKE_PERMISSION'; permission_id?: Hex } | { request_id: string; kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): Promise<Submission> {
     const session = this.permissions?.sessionAddress() ?? null;
     if (r.kind === 'FUND_SESSION_KEY' && (!session || r.amount_wei <= 0n)) throw new Error('there is no session key to fund');
     const { request_id } = r;
@@ -443,6 +452,14 @@ export class Orchestrator {
     this.log.append({ request_id, event: 'request.received', data: { source: 'APP_BUTTON', kind: r.kind } });
     flow.sanitised();
     const out: Submission = { request_id, flow, state: flow.state, intake };
+    if (r.kind === 'REVOKE_PERMISSION' && r.permission_id) {
+      const target = this.activePermissions().find((p) => p.id.toLowerCase() === r.permission_id!.toLowerCase());
+      if (!target) {
+        flow.deny('NO_ACTIVE_PERMISSION');
+        return { ...out, state: flow.state };
+      }
+      out.permission_record = target;
+    }
     // The user pressed the button; the address is the app's own session key, from [S].
     const slot = { selected_by: null, pasted: false, provenance: 'USER' as const };
     const resolved: Resolved = r.kind === 'REVOKE_PERMISSION'
@@ -481,9 +498,9 @@ export class Orchestrator {
     this.hiddenOnly.set(request_id, hidden);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
-    // Session permissions: the live delegation, and whether this transfer is inside it (R9 reads it).
-    const active = this.activePermission();
-    const within = await withinDelegationScope(resolved, active, this.permissions);
+    // Session permissions: all live delegations, and whether this transfer is inside one (R9 reads it).
+    const activeList = this.activePermissions();
+    const { within, matched } = await matchingDelegationScope(resolved, activeList, this.permissions);
     this.within.set(request_id, within);
     let verdict: PolicyVerdict;
     try {
@@ -543,16 +560,24 @@ export class Orchestrator {
     }
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
 
-    const refusal = permissionPrecheck(resolved.action, this.permissions, active);
+    const newScope = resolved.action === 'GRANT_PERMISSION' ? grantScope(resolved, this.buildContext()) : null;
+    const revokeTarget = resolved.action === 'REVOKE_PERMISSION' ? (out.permission_record ?? activeList[0] ?? null) : null;
+    const refusal = permissionPrecheck(
+      resolved.action,
+      this.permissions,
+      resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : activeList,
+      newScope,
+    );
     if (refusal) {
       devStep('builder', () => ({ note: `Permission request refused before the build: ${refusal}.` }));
       flow.deny(refusal);
       return { ...out, state: flow.state };
     }
     // A transfer the policy would sign automatically is built as a redemption by the session key.
-    const redeem = verdict.status === 'ALLOW_AUTO' && within === true && active !== null;
-    const buildCtx = this.buildContext({ redeem, active });
-    if (active && (resolved.action === 'REVOKE_PERMISSION' || redeem)) out.permission_record = active;
+    const redeem = verdict.status === 'ALLOW_AUTO' && within === true && matched !== null;
+    const activeForBuild = resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : matched;
+    const buildCtx = this.buildContext({ redeem, active: activeForBuild });
+    if (activeForBuild && (resolved.action === 'REVOKE_PERMISSION' || redeem)) out.permission_record = activeForBuild;
     if (resolved.action === 'GRANT_PERMISSION') {
       const scope = grantScope(resolved, buildCtx);
       if (scope) out.permission = { scope, salt: grantSalt(request_id) };
