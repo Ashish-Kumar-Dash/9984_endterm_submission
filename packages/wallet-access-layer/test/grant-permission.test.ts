@@ -62,6 +62,18 @@ describe('GRANT_PERMISSION in the resolver', () => {
     expect(r.slots.expiry).toBe(7 * 86_400);
   });
 
+  it('what Qwen3-4B emitted on Anvil: no asset and no expiry slot; code takes both from the handles of the user\'s words', () => {
+    const r = run(limitText, limitHandles, { asset: null, limit: { amount: '$amt_1', period: 'day' }, expiry: null });
+    expect(r.status).toBe('RESOLVED');
+    expect(r.slots.asset?.symbol).toBe('USDC');
+    expect(r.slots.expiry).toBe(30 * 86_400);
+  });
+
+  it('two durations in the message: which one is the expiry is not guessed', () => {
+    const r = run('let it spend $amt_1 a day for $amt_2 or $amt_3', [...limitHandles, amt('$amt_3', '2 weeks', '2', 'WEEKS')], { asset: null, limit: { amount: '$amt_1', period: 'day' }, expiry: null });
+    expect(r.slots.expiry ?? null).toBeNull();
+  });
+
   it.each([
     ['a period the user did not say', { limit: { amount: '$amt_1', period: 'week' }, expiry: '$amt_2' }, 'PERMISSION_DETAIL_UNCORROBORATED'],
     ['an expiry with digits the model wrote', { limit: { amount: '$amt_1', period: 'day' }, expiry: '365 days' }, 'PERMISSION_DETAIL_UNCORROBORATED'],
