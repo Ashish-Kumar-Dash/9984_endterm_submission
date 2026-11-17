@@ -15,6 +15,11 @@ import type { EgressRecord } from './types.ts';
 export * from './internal-port.ts';
 export * from './types.ts';
 export * from './circuitBreaker.ts';
+export * from './socksTransport.ts';
+export * from './roleSplitManager.ts';
+export * from './jitter.ts';
+export * from './centralEgress.ts';
+export * from './canaryDetector.ts';
 export {
   RpcBackendManager,
   redactUrl,
@@ -182,7 +187,14 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       for (const item of requests) {
         if (typeof item?.method === 'string' && FORBIDDEN_BROWSER_METHODS.test(item.method)) {
           res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}` }));
+          res.end(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: item?.id ?? null,
+              error: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
+              message: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
+            })
+          );
           return;
         }
       }
@@ -200,14 +212,24 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
               res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
               res.end(
                 JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: item?.id ?? null,
                   error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
+                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
                 })
               );
               return;
             }
           } catch (err: any) {
             res.writeHead(400, { ...corsHeaders, 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: `RAW_TX_DECODE_FAILED: ${err.message}` }));
+            res.end(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: item?.id ?? null,
+                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
+                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
+              })
+            );
             return;
           }
         }

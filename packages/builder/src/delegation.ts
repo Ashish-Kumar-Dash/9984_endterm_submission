@@ -158,7 +158,7 @@ export function buildT4MerchantDelegationCaveats(input: T4MerchantDelegationInpu
 
   // 2. OutcomeAssertions Hook Caveat: ICaveatEnforcer
   const assertionSpec = {
-    taskKind: 1, // TRANSFER
+    taskKind: 3, // TRANSFER_UPTO (Session bounded transfer limit)
     user: input.delegator,
     token: input.tokenAddress,
     recipientOrSpender: input.merchantRecipient,
