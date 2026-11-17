@@ -634,7 +634,7 @@ function startRequest(
   confirmed: string[] = [],
   confirmFxConversion = false,
   opts?: {
-    clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain'; candidate_id: string }>;
+    clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry'; candidate_id: string }>;
     continueJob?: Job;
   },
 ): string {
@@ -749,7 +749,7 @@ const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).de
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const AnswerClarification = z.strictObject({
   request_id: z.uuid(),
-  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain', 'limit', 'period', 'expiry']),
   candidate_id: z.string().min(1).max(128),
 });
 const CancelClarification = z.strictObject({ request_id: z.uuid() });
