@@ -924,7 +924,8 @@ Most of this is tooling and evidence; the app uses the registry and the configur
 **Tools:**
 - `list_capabilities`: public chains, tokens and allowed actions; never limits, balances or contacts.
 - `prepare_transfer`.
-- `explain_tx`: returns `NOT_IMPLEMENTED`.
+- `explain_tx`: the app decodes the mined transaction with the verifier's `decodeActionFields` and `computeRiskFlags`
+  (no model); the gateway passes on only addresses, numbers and the action label.
 - `get_request_status`.
 
 Stdout carries only JSON-RPC frames; diagnostics go to stderr.
@@ -980,7 +981,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Port 8545 already taken | The server uses the existing endpoint without a checking listener (Anvil case) | `server.ts` |
 | Settings file invalid | Every request refused (HTTP 423) until fixed or reset | `settings-api.ts` |
 | Vault key unreadable | The server stops; the key is never replaced | `vault-key.ts` |
-| Agent proposal with no wallet connected | Refused (the agent sees `SUBMIT_FAILED`) | `mcp-gateway`, `server.ts` |
+| Agent proposal with no wallet connected | Refused (the agent sees `WALLET_NOT_CONNECTED`) | `mcp-gateway`, `server.ts` |
 
 ## 11. Limitations
 
@@ -992,7 +993,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
    `resolver-bridge/src/query-hygiene.ts` has CCIP-Read-free viem parameters but is unused at runtime).
 3. **No simulation:** K2 and K3 see empty diffs; on-chain assertions are inactive (no atomic batching with a MetaMask EOA).
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
-   `explain_tx` over MCP is not implemented.
+   over MCP, `explain_tx` returns the code-decoded fields only.
 5. **Session permissions and automatic signing are not reachable:** no builder for `GRANT_PERMISSION` /
    `REVOKE_PERMISSION`, no delegation set up, presets disabled.
 6. **No balance or allowance queries by chat;** `INSUFFICIENT_BALANCE` never fires (no balances injected).
