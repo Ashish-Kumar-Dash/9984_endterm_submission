@@ -177,7 +177,8 @@ export class UserSimulator {
           method: 'eth_sendRawTransaction',
           realAddress: user.address,
           params: [
-            `0x02f870820aa36a7...sender_${user.address.slice(2, 10)}...`,
+            // Stand-in for a signed transaction: the observer reads the sender back out, as ecrecover would.
+            `0x02f870820aa36a7...sender_${user.address.slice(2)}...`,
           ],
           groundTruth: {
             requestId: reqId,
