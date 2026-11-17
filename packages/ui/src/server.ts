@@ -23,9 +23,9 @@
  */
 import type http from 'node:http';
 import net from 'node:net';
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL } from '@acl/interfaces';
@@ -49,6 +49,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
+import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
@@ -201,10 +202,25 @@ if (llm) {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }
 
-const dir = join(process.cwd(), '.demo');
-mkdirSync(dir, { recursive: true });
-rmSync(join(dir, 'ui-audit.db'), { force: true });
-const logOptions = { path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') };
+/**
+ * The audit log is kept across restarts (§5.13, §9.2): its key lives in a file the operating system protects for this
+ * user, exactly as the vault key does, and old rows are removed by retention rather than by deleting the file. A user
+ * who wants to see what the system did last week can read it; `AuditLog.prune()` re-anchors the hash chain to the last
+ * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
+ *
+ * Privacy is unchanged: redaction runs at write time and transcripts stay OFF by default, so the log holds an HMAC of
+ * the request text rather than the text itself.
+ */
+const AUDIT_DB = auditDbPath();
+mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
+const logOptions = (() => {
+  try {
+    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)) };
+  } catch (e) {
+    console.error(`[ui-server] cannot open the audit log: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
 
 /**
  * The user's vault (vault.ts in @acl/orchestrator): stored documents and transaction history, encrypted, kept across
@@ -272,6 +288,18 @@ function beginRequest() {
 
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
+
+// Retention, once per start: old rows go, the rest still verifies (prune re-anchors the chain to the last removed row).
+(() => {
+  const days = auditRetentionDays();
+  const before = auditPruneBefore(days);
+  if (!before) {
+    console.log(`[ui-server] [12] audit log ${AUDIT_DB} (retention: keep everything)`);
+    return;
+  }
+  const removed = log.prune(before);
+  console.log(`[ui-server] [12] audit log ${AUDIT_DB} (retention ${days}d, ${removed} row(s) pruned)`);
+})();
 
 // With [13] in front, network.rpcUrl is the gateway, and the gateway treats a request with no Origin as the
 // orchestrator only if it carries the launch token - so the server's own reads must send it. A public RPC never sees

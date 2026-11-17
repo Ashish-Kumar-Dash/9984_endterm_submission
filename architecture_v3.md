@@ -784,8 +784,14 @@ One `SignerAdapter` interface; no adapter holds a key.
 - **Ledger:** four columns per request, built from the events: proposed, authorised, signed, disclosed. It is evidence
   for people, never ground truth for an oracle.
 - **CLI:** `orchestrator/src/audit-cli.ts` (`verify`, `export`, `report`; the key comes from `AUDIT_DB_KEY`).
-- **In the app:** the UI server opens `.demo/ui-audit.db` with a fresh random key on every start and deletes the old file,
-  so the log lives for one server run.
+- **In the app:** the UI server opens `.demo/ui-audit.db` (override with `ACL_AUDIT_DB`) and keeps it across restarts.
+  The key lives in `<db>.key`, created once and protected the way the vault key is — DPAPI for the current Windows user,
+  an owner-only file elsewhere (`ui/src/audit-key.ts`); an unreadable key stops the server rather than silently starting
+  a new log. Retention runs once at start: `ACL_AUDIT_RETENTION_DAYS` (default 30, `0` keeps everything) sets the
+  cut-off handed to `prune()`, which re-anchors the chain so the remaining rows still verify.
+  - Earlier builds deleted the file and minted a throw-away key on every start, so the log lived for one server run and
+    the honeytoken was regenerated each time. That was a deviation from this section, not a privacy measure: redaction
+    at write time and transcripts-off are what keep raw text out of the log, and both still apply.
 
 ### 9.3 Vault (`vault.ts`, `history-store.ts`, `ui/src/vault-key.ts`)
 
@@ -1011,7 +1017,8 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 12. **Tor broadcast and remote models are disabled.** The RPC node and MetaMask's provider see the user's IP and the
     addresses read.
 13. **Without Helios, RPC answers are unverified** (marked `UNVERIFIED`).
-14. **The audit log lives for one server run** (fresh key each start). The vault keeps documents and history.
+14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
+    separately keeps documents and history.
 15. **PDF optional-content layers, text under images and clipping paths** are not detected as hidden (the viewer still
     shows them).
 16. **A seed phrase over 3+ turns with chance list words at several joins** is redacted, not blocked.
@@ -1049,7 +1056,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 18 | §5.9 | Assertions in every signed batch | Compiled only with an assertion contract and an atomic-batch wallet; the MetaMask EOA path is simulation-only and says so |
 | 19 | §5.10 | Fork simulation feeds K2/K3 | No simulation is wired; K2/K3 run on empty input |
 | 20 | §5.12 | Session key for T4 | Built, not wired; presets disabled |
-| 21 | §5.13 | One audit log | Audit log per server run plus a separate vault (documents, history) |
+| 21 | §5.13 | One audit log | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime |
 | 22 | §5.14 | Helios behind the egress gateway | Three-tier backend: Helios when available, else public nodes marked `UNVERIFIED`, else local; Tor not wired |
 | 23 | §5.15 | — | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority) |
 | 24 | §5.6 | — | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check |
