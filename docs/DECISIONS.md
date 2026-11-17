@@ -252,5 +252,36 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   - Downstream consumers receive a typed status object: `{ tier, mode, trust, urlRedacted, healthy, chainId, lastSwitchReason }`.
   - ChainId 31337 ensures Sepolia transactions (chainId 11155111) can never execute against Tier 3 silently.
 
+## D-030 Audit log persists with retention, superseding the per-run log (2026-11-17)
+- **Context.** The UI server deleted `.demo/ui-audit.db` and minted a throw-away key on every start, so the log lived
+  for one server run (`server.ts`, before this entry). The problem-statement rubric scores "users should be able to
+  run, **inspect**, and **keep using** the core system", and a log that cannot be read after a restart gives up the
+  inspect and keep-using halves of that for nothing: §9.2 already specified retention ("Retention can remove old rows,
+  after which the rest still verifies"), `AuditLog.prune()` already implemented it, and `audit-cli.ts` already read a
+  log back. The per-run behaviour was a deviation (deviation row 21), not a privacy design.
+- **Options.** (a) Keep deleting: nothing on disk to steal, but nothing to inspect either, and the per-install
+  honeytoken is regenerated every start, which weakens it. (b) Persist the log and the key, prune by retention: the
+  log is readable later, exactly as the vault already is. (c) Persist the log, keep the key ephemeral: a file that can
+  never be read is strictly worse than deleting it.
+- **Decision.** Option (b), in `ui/src/audit-key.ts`. The key is created once in `<db>.key` and protected by the
+  operating system the way the vault key is — DPAPI for the current Windows user, `0600` in a `0700` directory
+  elsewhere — and reuses `vault-key.ts`'s `defaultProtector` rather than a second scheme. An unreadable key stops the
+  server with a message instead of silently starting a fresh log. `ACL_AUDIT_RETENTION_DAYS` (default 30, `0` keeps
+  everything) sets the `prune()` cut-off at start; `prune()` re-anchors the chain to the last removed row, so the
+  remaining rows still verify. `ACL_AUDIT_DB` overrides the path.
+- **Consequences.**
+  - The privacy trade-off is real and bounded: events now sit on disk until the retention window expires. What keeps
+    raw text out of them is unchanged — redaction at write time, transcripts OFF by default (so the log holds an HMAC
+    of the request text), and the registered-secret scrub — and the file is still SQLCipher-encrypted under a key the
+    OS protects for one user. The vault has had exactly this shape since §9.3, so this adds no new class of at-rest
+    data, only a longer life for the audit events.
+  - The honeytoken is now stable per install rather than per run, which is what §9.2 intended.
+  - `AUDIT_DB_KEY=<64 hex> node packages/orchestrator/src/audit-cli.ts verify|export|report <db>` is usable against a
+    real session's log for the first time.
+  - **Not affected: the R4 daily limit.** It is computed from the vault's history store
+    (`history-store.ts::spentToday`, wired at `server.ts`), which already persisted and already counts PENDING and
+    UNVERIFIED sends. `ui/src/spent-today.ts` is the audit-log equivalent used only by `settings-api.test.ts`; its
+    header previously implied the app's limit reset on restart, which was never true. Corrected in that file.
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
