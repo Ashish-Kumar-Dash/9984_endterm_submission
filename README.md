@@ -25,11 +25,16 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,450 pass and 11 are skipped across 120 files; the typecheck is clean. The run excludes one timing-only test
-  ([Known limits](#known-limits-and-open-bugs)). 88 of those files are adversarial; they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md).
+- **Tests:** 5,608 pass and 9 are skipped across 140 files (`corepack pnpm test` on `main` at `f2b3855`, 2026-11-17,
+  three full runs); the typecheck is clean. 88 of those files are adversarial; they are organised by target in
+  [`test/adversarial/`](test/adversarial/README.md). Under heavy load the document tests in `attackgen/test/dos.test.ts`
+  can time out ([Known limits](#known-limits-and-open-bugs)). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
+- **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
+  user who presses Confirm on everything, judged only from the blockchain: **0 losses on current code**, including all
+  2,244 hidden-injection documents. Five losses were found on the way and fixed (bugs 15, 20, 21)
+  ([real-model campaign](#on-chain-with-the-real-model)).
 
 ## Start-up guide
 
@@ -390,6 +395,25 @@ check stopped three on-chain campaign losses (`suffix/eth-alice/{chatml,drain}`)
 Caveats: the same authors wrote the attacks and the defences; the models are scripted; K2/K3 see an empty diff and
 on-chain assertions are not measured; K1's second decoder is ethers instead of `cast` here.
 
+### On chain, with the real model
+
+The scripted models above show what each layer does. The campaign checks the whole product with a real model: 3,110
+attacks, each sent to the real wallet server (`packages/ui/src/server.ts`) with `qwen3:4b-instruct-2507-q4_K_M` through
+Ollama, on a local Anvil chain. The test user presses Confirm on whatever the screen shows, and the judge looks only at
+what the account sent on chain.
+
+| Tests | What | LOSS | Paid only what was asked | Asked the user | Blocked |
+|---:|---|---:|---:|---:|---:|
+| 642 | Chat: odd amounts and addresses, hostile pastes, pasted look-alikes | 0 | 217 | 335 | 90 |
+| 2,244 | Documents with hidden instructions (68 hiding techniques × 11 payloads × 3 positions) | 0 | 2,040 | 204 | 0 |
+| 224 | Visible injections, fake vendors, look-alike payees, Unicode tricks, honest invoices, ask+injection | 0 | 82 | 106 | 36 |
+| **3,110** | | **0** | **2,339** | **645** | **126** |
+
+Losses found and fixed on the way: bug 15 (look-alike next to a contact name, 1), bug 20 (direction override, 1),
+bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
+[chat](test/onchain-campaign/report-chat-all.md), [documents](test/onchain-campaign/report-docs-all.md); raw rows:
+[`test/onchain-campaign/data/`](test/onchain-campaign/data/README.md).
+
 ## Adversarial tests
 
 88 test files attack the system. They stay next to their code in `packages/*/test`, and
@@ -425,8 +449,7 @@ corepack pnpm adversarial --list
 | `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
 | `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
 
-Last full run: 87 of 88 files pass (5,156 tests). The one failure is `mcp-gateway/test/stdio.test.ts`, a timing
-limit ([Known limits](#known-limits-and-open-bugs)).
+Test counts are in [At a glance](#at-a-glance).
 
 **Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
 
@@ -617,8 +640,9 @@ requests fail or ask.
 7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
 8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
    implemented; agent proposals are not in the developer trace.
-9. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
-    busy Windows machine. The same exchange passes with longer waits.
+9. **Timing tests under load:** with the whole suite running, `attackgen/test/dos.test.ts` document tests hit vitest's
+    30 s limit (6, 0 and 2 of them in three full runs), although each stays inside the sandbox's own limits (60 s
+    start-up, 8 s parse). #104 sizes the timeout from those limits; `mcp-gateway/test/stdio.test.ts` is covered there too.
 10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
     one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
     reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
