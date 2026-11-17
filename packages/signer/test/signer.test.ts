@@ -227,11 +227,12 @@ describe('AnvilTestSigner guards', () => {
     expect(w.sent()).toEqual([]);
   });
 
-  it('never sends a batch one call at a time', async () => {
+  it('never sends a batch from a plain account, one call at a time or otherwise', async () => {
     const w = node();
     const batch: UnsignedPayload = { kind: 'BATCH', chain_id: 31337, from: ANVIL_0, atomic_required: true, calls: [{ to: ADDR.alice, value: '1', data: '0x' }] };
     await refuses(new AnvilTestSigner(w.provider).sign(request(batch)), 'UNSUPPORTED_KIND');
-    expect(w.sent()).toEqual([]);
+    // It may read the account's code (to see whether it is a smart account); it sends nothing.
+    expect(w.sent().filter((r) => r.method !== 'eth_getCode')).toEqual([]);
   });
 
   it('signs typed data for a test account', async () => {
