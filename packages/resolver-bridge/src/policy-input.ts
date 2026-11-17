@@ -35,6 +35,8 @@ export interface ResolvedIntentLike {
   };
   fired_reader_rules: readonly string[];
   resolver_flags: readonly string[];
+  /** What each CONFLICTING_VALUES is about; forwarded as `CONFLICTING_VALUES:<field>` so R8 can name it. */
+  conflict_fields?: readonly string[] | undefined;
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
@@ -155,6 +157,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
 
   const ambiguity_flags = [...flags].filter((f) => !HANDLED_FLAGS.has(f) && !CONFLICT_FLAGS.has(f));
   const conflict_flags = [...flags].filter((f) => CONFLICT_FLAGS.has(f));
+  if (flags.has('CONFLICTING_VALUES')) conflict_flags.push(...(r.conflict_fields ?? []).map((f) => `CONFLICTING_VALUES:${f}`));
   const reader_rules_fired = r.fired_reader_rules.filter((x) => KNOWN_READER_RULES.has(x)) as PolicyInput['reader_rules_fired'];
   ambiguity_flags.push(...r.fired_reader_rules.filter((x) => !KNOWN_READER_RULES.has(x)));
   if (r.status === 'HALT_CLARIFY') ambiguity_flags.push('RESOLVER_HALT');
