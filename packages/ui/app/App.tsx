@@ -38,6 +38,7 @@ export interface Turn {
   fxAnswer?: 'yes' | 'no';
   /** Label of the clarification option clicked by the user. */
   clarificationAnswer?: string;
+  clarificationCancelled?: boolean;
 }
 
 /** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
@@ -273,6 +274,19 @@ export function App() {
       return false;
     }
   }, [client, follow, patch]);
+
+  const cancelClarification = useCallback(async (turn: Turn) => {
+    if (!client) return false;
+    try {
+      await client.cancelClarification(turn.id);
+      patch(turn.id, (t) => ({ ...t, clarificationCancelled: true }));
+      setNotice(null);
+      return true;
+    } catch {
+      setNotice('Could not reach the local server.');
+      return false;
+    }
+  }, [client, patch]);
 
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
@@ -638,7 +652,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           <Composer
