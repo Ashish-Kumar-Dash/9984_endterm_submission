@@ -4,6 +4,7 @@
 import {
   joinLabels,
   plannerView,
+  type ClarificationRole,
   type FxQuote,
   type Handle,
   type HandleKind,
@@ -11,7 +12,6 @@ import {
   type Label,
   type PlannerHandle,
   type PlannerView,
-  type Role,
   type SanitizedIntake,
 } from './types.ts';
 import { parseWordsToNumber } from './words.ts';
@@ -63,17 +63,19 @@ export interface FixedSlotRecord {
 export interface AnsweredClarification {
   request_id: string;
   slot: string;
-  role: Role;
+  role: ClarificationRole;
   candidate_id: string;
   /** Replayed only while the candidate still has this value, so renumbering cannot redirect an old answer. */
   normalized: string;
 }
 
 export interface PendingClarification {
-  role: Role;
+  role: ClarificationRole;
   options: string[];
   turn: number;
   request_id?: string;
+  /** For non-document (e.g. GRANT_PERMISSION) clarifications: maps candidate_id -> canonical value. */
+  optionValues?: Record<string, string>;
 }
 
 export class HandleTable {
@@ -328,9 +330,22 @@ export class HandleTable {
     });
   }
 
-  setPendingClarification(slot: string, role: Role, options: string[], turn?: number, request_id?: string): void {
+  setPendingClarification(
+    slot: string,
+    role: ClarificationRole,
+    options: string[],
+    turn?: number,
+    request_id?: string,
+    optionValues?: Record<string, string>,
+  ): void {
     const t = turn ?? (this.currentTurn > 0 ? this.currentTurn : 1);
-    this.pendingClarifications.set(slot, { role, options: [...options], turn: t, request_id });
+    this.pendingClarifications.set(slot, {
+      role,
+      options: [...options],
+      turn: t,
+      request_id,
+      ...(optionValues ? { optionValues: { ...optionValues } } : {}),
+    });
   }
 
   getPendingClarification(slot: string): PendingClarification | undefined {

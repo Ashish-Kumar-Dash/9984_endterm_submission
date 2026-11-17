@@ -256,7 +256,7 @@ export function App() {
 
   const answerClarification = useCallback(async (
     turn: Turn,
-    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain',
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry',
     candidateId: string,
     label: string,
   ) => {
