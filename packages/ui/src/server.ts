@@ -28,16 +28,16 @@ import { dirname, join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
-import { ADDR } from '@acl/interfaces';
+import { ADDR, PREFERENCE_DETAIL } from '@acl/interfaces';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer } from '@acl/sanitizer';
+import { Sanitizer, containsSecret } from '@acl/sanitizer';
 import { auditLogOptions, settingsPath, tokenChoices } from '@acl/settings';
-import { createModelClients } from '@acl/wallet-access-layer';
+import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -45,6 +45,8 @@ import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, 
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
+import { PreferencesApi, preferencesPath } from './preferences-api.ts';
+
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
@@ -244,6 +246,29 @@ const userSettings = new SettingsApi({
     turn = 0;
   },
 });
+/**
+ * The user's preferences (preferences-api.ts): sentences compiled once by the local model into rules the policy
+ * engine enforces (R18). The compile step has its own client, so it shares no record/replay state with [3] or [4];
+ * with no model, existing rules still apply and only adding a new one waits.
+ */
+const prefsModel = useStubs ? undefined : new HardenedLLMClient(llmConfigFromEnv(process.env, profileId ? { profileId } : {}));
+const preferences = new PreferencesApi({
+  path: preferencesPath(),
+  tokens: () => tokenChoices(network),
+  contacts: () => BOOK,
+  isBusy: () => busy,
+  model: prefsModel
+    ? async ({ messages, schema, sensitiveTerms }) => (await prefsModel.complete({ messages, schema, schemaName: 'preferences', channel: 'PREFERENCES_COMPILER', sensitiveTerms, temperature: 0 })).data
+    : undefined,
+  containsSecret: (text) => containsSecret(text, { knownAddresses: account ? [account] : [] }),
+});
+console.log(`[ui-server] preferences: ${preferences.describe()}`);
+
+/** Before any request: settings and preferences must both be readable, or nothing starts. */
+function beginRequest() {
+  return userSettings.beginRequest() ?? preferences.beginRequest();
+}
+
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 
@@ -328,7 +353,7 @@ function orchestratorFor(from: string): Orchestrator {
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
-  });
+  }, { preferences: () => preferences.enforced() });
   const getTransaction = transactionFor(from);
   const stubs = createStubs({
     chain_id: network.chainId,
@@ -471,6 +496,15 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
 }
 
 /** What the screen needs from a submission. Everything else stays on the server. */
+/** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
+function firedPreferences(v: NonNullable<Submission['verdict']>) {
+  return v.outcomes.flatMap((o) => {
+    const id = o.rule_id === 'R18' && o.detail ? PREFERENCE_DETAIL.exec(o.detail)?.[1] : undefined;
+    const rule = id ? preferences.describeRule(id) : null;
+    return rule ? [{ ...rule, effect: o.status === 'BLOCK_VIOLATION' ? ('BLOCK' as const) : ('CONFIRM_TWICE' as const) }] : [];
+  });
+}
+
 function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
@@ -481,7 +515,7 @@ function view(job: Job) {
     state,
     blocked: s?.intake.blocked ?? null,
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: s.intent.clarification_question } : null,
-    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: s.verdict.clarification_question ?? null } : null,
+    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
@@ -628,6 +662,8 @@ const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
   if (settingsReply) return settingsReply;
+  const preferencesReply = await preferences.handle(path, body);
+  if (preferencesReply) return preferencesReply;
   const computeReply = computeRoute(path, body);
   if (computeReply) return computeReply;
   const contactReply = contactRoute(path, body);
@@ -803,7 +839,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     const o = orchestrator;
     if (busy || !o) return conflict;
     if (!(await onConfiguredChain())) return wrongChain;
-    const refused = userSettings.beginRequest();
+    const refused = beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };
   }
@@ -821,7 +857,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    const refused = userSettings.beginRequest();
+    const refused = beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs) } };
   }
@@ -838,7 +874,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input.confirm) return { status: 200, body: { request_id: null } };
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    const refused = userSettings.beginRequest();
+    const refused = beginRequest();
     if (refused) return refused;
     return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true) } };
   }
@@ -864,7 +900,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
     // As for a new request: re-verification must run on the configured chain, with the current settings snapshot.
     if (!(await onConfiguredChain())) return wrongChain;
-    const refused = userSettings.beginRequest();
+    const refused = beginRequest();
     if (refused) return refused;
     runInBackground(job, input.request_id, 'resume', () => o.resume(s));
     return { status: 200, body: { ok: true } };
@@ -886,7 +922,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
-    const refused = userSettings.beginRequest();
+    const refused = beginRequest();
     if (refused) return refused;
     if (wallet === 'metamask') job.wallet = new BrowserWallet();
     // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
@@ -956,6 +992,8 @@ await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxB
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
     if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
+    // The user's blocks are unknown while the preferences file is unreadable: refuse rather than skip them.
+    if (!preferences.usable()) throw new Error('PREFERENCES_INVALID');
     const res = await proposalSink.submit(proposal);
     const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) jobs.set(res.request_id, { o: orchestrator, submission: queued.submission as Submission, running: false });

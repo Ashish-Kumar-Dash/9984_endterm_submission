@@ -165,13 +165,16 @@ export class SettingsApi {
    * Settings for the orchestrator with `path`, `act_mode`, `limits` and `privacy` read from the current snapshot. The
    * object is frozen and those four are getters only: assigning to them throws.
    */
-  liveSettings(base: Omit<Settings, 'path' | 'act_mode' | 'limits' | 'privacy'>): Settings {
+  liveSettings(base: Omit<Settings, 'path' | 'act_mode' | 'limits' | 'privacy' | 'preferences'>, live: { preferences?: () => NonNullable<Settings['preferences']> } = {}): Settings {
     const view = { ...base };
     Object.defineProperties(view, {
       path: { get: () => this.snap.path, enumerable: true },
       act_mode: { get: () => this.snap.act_mode, enumerable: true },
       limits: { get: () => this.snap.limits, enumerable: true },
       privacy: { get: () => this.snap.privacy, enumerable: true },
+      // The user's preferences (preferences-api.ts), read on every policy check: one added while a payment waits on
+      // the confirmation screen applies when Sign is pressed.
+      ...(live.preferences ? { preferences: { get: live.preferences, enumerable: true } } : {}),
     });
     return Object.freeze(view) as Settings;
   }

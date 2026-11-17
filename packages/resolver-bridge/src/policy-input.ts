@@ -8,7 +8,7 @@
  * `ResolvedIntentLike` describes #7's `ResolvedIntent` by shape, so this package works whatever name that code lands under.
  * TODO: import the real type once #7 is merged.
  */
-import { PolicyInput, RULES_FIRED, UINT256_MAX } from '@acl/interfaces';
+import { PolicyInput, RULES_FIRED, UINT256_MAX, type UserPreference } from '@acl/interfaces';
 
 interface SelectedByLike {
   source: string;
@@ -64,6 +64,8 @@ export interface PolicyContext {
   spenderSeenBefore: (address: string) => boolean;
   /** R14: lower-cased values found only in hidden document blocks (`hiddenOnlyValues`). */
   hidden_only_values?: ReadonlySet<string>;
+  /** R18: the user's own preferences, from settings (never from the request). */
+  user_preferences?: readonly UserPreference[];
 }
 
 /** Stands in for a chain the resolver could not identify, so R2 blocks it. No real chain uses this id. */
@@ -227,5 +229,6 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,
+    ...(ctx.user_preferences?.length ? { user_preferences: [...ctx.user_preferences] } : {}),
   });
 }

@@ -47,6 +47,15 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
     if (pi.lookalike_domain) add('R17', 'BLOCK_VIOLATION');
+    // R18: a preference fires when every part it sets matches a value-moving action; revocations are never stopped.
+    const moves = ['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'INCREASE_ALLOWANCE', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL'].includes(pi.action);
+    for (const p of moves ? pi.user_preferences ?? [] : []) {
+      const who = [pi.recipient?.value, pi.spender?.value].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+      if (p.counterparties && !p.counterparties.some((c) => who.includes(c.toLowerCase()))) continue;
+      if (p.token && pi.token?.address.toLowerCase() !== p.token.toLowerCase()) continue;
+      if (p.above && !(pi.amount && BigInt(pi.amount.value) > BigInt(p.above))) continue;
+      add('R18', p.effect === 'BLOCK' ? 'BLOCK_VIOLATION' : 'REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    }
     if (pi.path === 'SESSION') {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
         && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted)
