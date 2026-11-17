@@ -21,6 +21,7 @@
     "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
     "@acl/interfaces": "workspace:*",
+    "@acl/verifier": "workspace:*",
     "@acl/lookalike": "workspace:*",
     "@acl/mcp-gateway": "workspace:*",
     "@acl/orchestrator": "workspace:*",
