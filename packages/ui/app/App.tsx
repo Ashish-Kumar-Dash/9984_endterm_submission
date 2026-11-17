@@ -19,7 +19,7 @@ import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, useLocalGateway as walletUseLocalGateway } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -97,6 +97,12 @@ export function App() {
     try { localStorage.setItem('acl.sessionName', sessionName); } catch { /* not critical */ }
   }, [sessionName]);
   const [notice, setNotice] = useState<string | null>(null);
+  /**
+   * Offer to move MetaMask onto the local checking gateway. Shown when this app did not add the network itself, which
+   * is the common case for a chain the wallet already knows (Sepolia ships preconfigured). EIP-1193 cannot report which
+   * RPC a wallet is using, so this is an offer, never a claim about where MetaMask's traffic goes.
+   */
+  const [gatewayOffer, setGatewayOffer] = useState(false);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -320,8 +326,20 @@ export function App() {
     if (!session) return;
     const r = await walletConnect(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
-    else await switchAccount(r.address);
+    else {
+      // We only know the wallet is on the gateway when this call is what put it there.
+      setGatewayOffer(session.wallet === 'metamask' && !r.gatewayAdded);
+      await switchAccount(r.address);
+    }
   }, [session, switchAccount]);
+
+  /** The user accepted the offer: ask MetaMask to use the gateway for this chain. Declining leaves everything as it was. */
+  const useGateway = useCallback(async () => {
+    if (!session) return;
+    const r = await walletUseLocalGateway(session.chain_id, session.rpc_url);
+    if ('error' in r) setNotice(r.error);
+    else setGatewayOffer(false);
+  }, [session]);
 
   /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
   const disconnectWallet = useCallback(async () => {
@@ -610,6 +628,13 @@ export function App() {
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
+          {gatewayOffer && session && (
+            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
+              <span>MetaMask may be using its own RPC provider. Its balance reads and your broadcast would go there instead of through this machine's checking gateway.</span>
+              <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
+              <button type="button" className="underline" onClick={() => setGatewayOffer(false)}>Keep MetaMask's</button>
+            </p>
+          )}
           <Composer
             disabled={!session?.from || busy}
             onSend={send}
