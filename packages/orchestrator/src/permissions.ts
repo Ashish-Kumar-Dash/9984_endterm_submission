@@ -1,0 +1,156 @@
+/**
+ * Session permissions in the pipeline (docs/session-permissions.md): what code decides around a grant, a revoke and an
+ * automatic payment. Nothing here reads model text: the scope is built from resolved slots and settings, the delegate
+ * is the session key's address from [S], and "within the delegation" is the live delegation compared with the
+ * resolved transfer and the period enforcer's own figure for what is left.
+ */
+import {
+  DELEGATION_FRAMEWORK, DELEGATION_MANAGER_V13_ABI, decodePermissionContext, delegationHash, delegationTypedData, scopeFromDelegation, scopeWithin,
+  type Delegation, type PermissionScope,
+} from '@acl/builder';
+import { encodeFunctionData, formatUnits, getAddress, hashTypedData, isAddressEqual, keccak256, parseAbi, toBytes, type Address, type Hex } from 'viem';
+import type { PermissionRecord, PermissionStore } from './permission-store.ts';
+import type { Resolved } from './registry.ts';
+
+export const DEFAULT_PERMISSION_EXPIRY_SECONDS = 30 * 86_400;
+/** A permission longer than this is refused: the user can grant a new one when it ends. */
+export const MAX_PERMISSION_EXPIRY_SECONDS = 365 * 86_400;
+
+/** What the app supplies to the pipeline for session permissions. Read-only from the pipeline's side. */
+export interface SessionPermissions {
+  /** The session key's address, from the signer process [S]. Null: no session key (grants are refused). */
+  sessionAddress(): Address | null;
+  /** Our typed data signed by the wallet (Anvil, a wallet that signs delegations), or ERC-7715 (MetaMask). */
+  grantVia: 'TYPED_DATA' | 'ERC7715';
+  /** The user's account is an EIP-7702 account delegated to EIP7702StatelessDeleGatorImpl (the #94 check, narrowed). */
+  delegatorReady(): boolean;
+  store: Pick<PermissionStore, 'active' | 'add' | 'markRevoked'>;
+  /** Unix seconds. */
+  now?(): number;
+  defaultExpirySeconds?: number;
+  /** What the period enforcer says is left this period (`getAvailableAmount`), or null when it cannot be read. */
+  available?(record: PermissionRecord): Promise<bigint | null>;
+}
+
+/** What [7]/[9] get about session permissions in BuildContext. */
+export interface PermissionBuildContext {
+  session_address: Address | null;
+  grant_via: 'TYPED_DATA' | 'ERC7715';
+  now: number;
+  default_expiry_seconds: number;
+  active: PermissionRecord | null;
+  /** Build the transfer as a redemption by the session key: the pre-build verdict was ALLOW_AUTO (R9). */
+  redeem: boolean;
+}
+
+/** The request's salt: tells apart two grants with the same scope, and is the same when [9] rebuilds it. */
+export const grantSalt = (request_id: string): bigint => BigInt(keccak256(toBytes(`acl/permission-salt/${request_id}`)));
+
+/** The scope for a GRANT_PERMISSION, from resolved slots and settings only. Null when it cannot be built. */
+export function grantScope(resolved: Resolved, ctx: { from: string; chain_id: number; permission?: PermissionBuildContext | undefined }): PermissionScope | null {
+  const p = ctx.permission;
+  if (resolved.action !== 'GRANT_PERMISSION' || !p?.session_address) return null;
+  const slots = resolved.slots as Resolved['slots'] & { limit?: { amount?: bigint; period_seconds?: number } | null; expiry?: number | null };
+  const asset = slots.asset as { symbol: string; contractAddress?: string } | null | undefined;
+  const amount = slots.limit?.amount;
+  const period = slots.limit?.period_seconds;
+  if (!asset || amount === undefined || period === undefined) return null;
+  const native = asset.symbol.toUpperCase() === 'ETH' && !asset.contractAddress;
+  if (!native && !asset.contractAddress) return null;
+  const length = slots.expiry ?? p.default_expiry_seconds;
+  if (!Number.isSafeInteger(length) || length <= 0 || length > MAX_PERMISSION_EXPIRY_SECONDS) return null;
+  const recipient = slots.recipient?.value ? getAddress(slots.recipient.value) : null;
+  return {
+    chain_id: slots.chain?.chainId ?? ctx.chain_id,
+    delegator: getAddress(ctx.from),
+    delegate: p.session_address,
+    token: native ? 'ETH' : getAddress(asset.contractAddress!),
+    period_amount: amount,
+    period_seconds: period,
+    start: p.now,
+    expiry: p.now + length,
+    recipient,
+  };
+}
+
+const PERIOD_WORDS: Record<number, string> = { 3600: 'hour', 86_400: 'day', 604_800: 'week', 2_592_000: '30 days' };
+export const periodWords = (s: number) => PERIOD_WORDS[s] ?? (s % 86_400 === 0 ? `${s / 86_400} days` : `${s} seconds`);
+const dateOf = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 10);
+
+/** The text MetaMask shows beside an ERC-7715 request. Code-built, from the scope. */
+export function grantJustification(scope: PermissionScope, asset: { symbol: string; decimals?: number }): string {
+  const amount = typeof asset.decimals === 'number' ? `${formatUnits(scope.period_amount, asset.decimals)} ${asset.symbol}` : `${scope.period_amount} base units of ${asset.symbol}`;
+  return `Automatic payments of up to ${amount} per ${periodWords(scope.period_seconds)}${scope.recipient ? ` to ${scope.recipient}` : ''}, until ${dateOf(scope.expiry)}.`;
+}
+
+/** Why a permission action cannot be built here, or null. Codes go to the screen as the reason. */
+export function permissionPrecheck(action: string, perms: SessionPermissions | undefined, active: PermissionRecord | null): string | null {
+  if (action !== 'GRANT_PERMISSION' && action !== 'REVOKE_PERMISSION') return null;
+  if (!perms) return 'PERMISSIONS_UNAVAILABLE';
+  if (action === 'REVOKE_PERMISSION') return active ? null : 'NO_ACTIVE_PERMISSION';
+  if (!perms.sessionAddress()) return 'NO_SESSION_KEY';
+  if (!perms.delegatorReady()) return 'NOT_A_SMART_ACCOUNT';
+  return active ? 'PERMISSION_ALREADY_ACTIVE' : null;
+}
+
+/**
+ * Is this transfer inside the live delegation? Null when there is no live delegation (R9 then has nothing to allow).
+ * Token, recipient (when bound) and amount against what the period enforcer says is left; unreadable counts as no.
+ */
+export async function withinDelegationScope(resolved: Resolved, active: PermissionRecord | null, perms: SessionPermissions | undefined): Promise<boolean | null> {
+  if (!active || !perms) return null;
+  if (resolved.action !== 'TRANSFER_ERC20' && resolved.action !== 'TRANSFER_NATIVE') return false;
+  if (!perms.sessionAddress() || !isAddressEqual(perms.sessionAddress()!, active.scope.delegate)) return false;
+  const { recipient, amount, asset } = resolved.slots;
+  if (!recipient || !amount || !asset) return false;
+  const s = active.scope;
+  const token = resolved.action === 'TRANSFER_NATIVE' ? 'ETH' : asset.contractAddress ? getAddress(asset.contractAddress) : null;
+  if (token === null || (s.token === 'ETH' ? token !== 'ETH' : token === 'ETH' || !isAddressEqual(token, s.token))) return false;
+  if (s.recipient && !isAddressEqual(getAddress(recipient.value), s.recipient)) return false;
+  if (amount.value <= 0n || amount.value > s.period_amount) return false;
+  const left = perms.available ? await perms.available(active).catch(() => null) : null;
+  return left !== null && amount.value <= left;
+}
+
+const ERC1271 = parseAbi(['function isValidSignature(bytes32 hash, bytes signature) view returns (bytes4)']);
+const ERC1271_MAGIC = '0x1626ba7e';
+
+/**
+ * K6 for an ERC-7715 grant: the wallet built the delegation, so decode it and require it inside what the user
+ * approved, from our DelegationManager, to our session key; then ask the user's account whether the signature is its
+ * own (ERC-1271), as the DelegationManager will at the first redemption.
+ */
+export async function verifyGrantedContext(input: {
+  context: Hex; delegation_manager: Hex; approved: PermissionScope;
+  call: (to: Address, data: Hex) => Promise<Hex | null>;
+}): Promise<{ ok: true; delegation: Delegation; recipient_onchain: boolean } | { ok: false; reason: string }> {
+  const no = (reason: string) => ({ ok: false as const, reason });
+  if (!isAddressEqual(input.delegation_manager, DELEGATION_FRAMEWORK.contracts.DelegationManager)) return no('delegation manager');
+  let chain: Delegation[];
+  try {
+    chain = decodePermissionContext(input.context);
+  } catch {
+    return no('context');
+  }
+  if (chain.length !== 1) return no('a delegation chain, not one root delegation');
+  const d = chain[0]!;
+  let decoded;
+  try {
+    decoded = scopeFromDelegation(d, input.approved.chain_id);
+  } catch (e) {
+    return no(e instanceof Error ? e.message : 'decode');
+  }
+  const within = scopeWithin(decoded, input.approved, { allowOffchainRecipient: true });
+  if (!within.ok) return no(within.reason);
+  const digest = hashTypedData(delegationTypedData(d, input.approved.chain_id) as Parameters<typeof hashTypedData>[0]);
+  const answer = await input.call(input.approved.delegator, encodeFunctionData({ abi: ERC1271, functionName: 'isValidSignature', args: [digest, d.signature] })).catch(() => null);
+  if (!answer || answer.slice(0, 10).toLowerCase() !== ERC1271_MAGIC) return no('signature');
+  return { ok: true, delegation: d, recipient_onchain: within.recipient_onchain };
+}
+
+/** After a revoke is mined: does the DelegationManager now say the delegation is disabled? */
+export async function isDisabledOnChain(d: Delegation, call: (to: Address, data: Hex) => Promise<Hex | null>): Promise<boolean> {
+  const data = encodeFunctionData({ abi: DELEGATION_MANAGER_V13_ABI, functionName: 'disabledDelegations', args: [delegationHash(d)] });
+  const r = await call(DELEGATION_FRAMEWORK.contracts.DelegationManager, data).catch(() => null);
+  return r !== null && r !== '0x' && BigInt(r) === 1n;
+}

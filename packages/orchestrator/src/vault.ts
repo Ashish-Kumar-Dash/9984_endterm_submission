@@ -3,6 +3,7 @@
  *
  *   documents  attached files, encrypted at rest (document-store.ts); every use re-reads them as UNTRUSTED_EXTERNAL
  *   history    the transactions this app sent (history-store.ts)
+ *   permissions the session permissions the user granted (permission-store.ts)
  *
  * It is separate from the audit log on purpose: the audit log is per server run and append-only, while the vault is
  * the user's own data, which they can list and delete. The key comes from the caller (the UI server keeps it in a key
@@ -11,6 +12,7 @@
 import Database, { type Db } from 'better-sqlite3-multiple-ciphers';
 import { DocumentStore } from './document-store.ts';
 import { HistoryStore } from './history-store.ts';
+import { PermissionStore } from './permission-store.ts';
 
 export interface VaultOptions {
   path: string;
@@ -25,6 +27,8 @@ export class Vault {
   private readonly db: Db;
   readonly documents: DocumentStore;
   readonly history: HistoryStore;
+  /** Session permissions the user granted (permission-store.ts). */
+  readonly permissions: PermissionStore;
 
   constructor(opts: VaultOptions) {
     if (!/^[0-9a-fA-F]{64}$/.test(opts.keyHex)) throw new Error('keyHex must be 64 hex characters');
@@ -42,6 +46,7 @@ export class Vault {
       }
       this.documents = new DocumentStore(this.db, now);
       this.history = new HistoryStore(this.db, now);
+      this.permissions = new PermissionStore(this.db, now);
     } catch (e) {
       this.db.close(); // a wrong key must not leave the file open
       throw e;

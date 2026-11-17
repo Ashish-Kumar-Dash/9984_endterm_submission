@@ -5,6 +5,7 @@
 import type { AssertionSpec, IntentIR, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
 import type { ResolvedIntentLike } from '@acl/resolver-bridge';
 import type { Hex } from 'viem';
+import type { PermissionBuildContext } from './permissions.ts';
 
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
 export type Resolved = ResolvedIntentLike & {
@@ -113,6 +114,8 @@ export interface BuildContext {
   expected_user_code_hash: Hex;
   registry_tokens: readonly string[];
   known_spenders: readonly string[];
+  /** Session permissions (docs/session-permissions.md). Absent: the app has none, and permission actions are refused. */
+  permission?: PermissionBuildContext | undefined;
 }
 
 export interface ExplainInput {
