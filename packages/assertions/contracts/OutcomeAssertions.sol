@@ -62,6 +62,7 @@ contract OutcomeAssertions is ICaveatEnforcer {
     error RecipientDeltaMismatch(uint256 expected, uint256 actual);
     error UserDeltaMismatch(uint256 minExpected, uint256 maxExpected, uint256 actualDecrease);
     error AllowancePostconditionFailed(address token, address spender, uint256 expected, uint256 actual);
+    error UnknownTaskKind();
 
     function _deriveBaseSlot(address caller, bytes32 specHash) internal pure returns (uint256) {
         return uint256(keccak256(abi.encode(caller, specHash)));
@@ -194,6 +195,9 @@ contract OutcomeAssertions is ICaveatEnforcer {
                     postAllowance
                 );
             }
+        } else {
+            // Fail closed: a spec with no postcondition must never pass.
+            revert UnknownTaskKind();
         }
     }
 
