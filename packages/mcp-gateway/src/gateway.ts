@@ -64,6 +64,8 @@ export interface TxExplanation {
 const SAFE_VALUE = /^(0x[0-9a-fA-F]{1,130}|[0-9]+(\.[0-9]+)?( [A-Z][A-Z0-9]{1,9})?( \([0-9]+ base units\))?|Chain ID: [0-9]+)$/;
 /** The action's display name is chosen by the decoder from a fixed list, so only that field may carry words. */
 const ACTION_LABEL = /^[A-Z][A-Za-z0-9 -]{0,40}$/;
+/** A token symbol from the registry ("ETH", "USDC"): short, upper case, no spaces. */
+const TOKEN_SYMBOL = /^[A-Z][A-Z0-9]{1,9}$/;
 
 export function cleanExplanation(e: TxExplanation): TxExplanation {
   return {
@@ -72,7 +74,7 @@ export function cleanExplanation(e: TxExplanation): TxExplanation {
     ...(e.from && /^0x[0-9a-fA-F]{40}$/.test(e.from) ? { from: e.from } : {}),
     ...(e.to && /^0x[0-9a-fA-F]{40}$/.test(e.to) ? { to: e.to } : {}),
     ...(e.value_wei && /^[0-9]+$/.test(e.value_wei) ? { value_wei: e.value_wei } : {}),
-    ...(e.fields ? { fields: e.fields.filter((f) => /^[a-z_]{1,32}$/.test(f.name)).map((f) => ({ name: f.name, value: SAFE_VALUE.test(f.value) || (f.name === 'action' && ACTION_LABEL.test(f.value)) ? f.value : '<withheld: untrusted text>' })) } : {}),
+    ...(e.fields ? { fields: e.fields.filter((f) => /^[a-z_]{1,32}$/.test(f.name)).map((f) => ({ name: f.name, value: SAFE_VALUE.test(f.value) || (f.name === 'action' && ACTION_LABEL.test(f.value)) || (f.name === 'token' && TOKEN_SYMBOL.test(f.value)) ? f.value : '<withheld: untrusted text>' })) } : {}),
     ...(e.risk_flags ? { risk_flags: e.risk_flags.filter((f) => /^[A-Z0-9_]{1,48}$/.test(f)) } : {}),
   };
 }
