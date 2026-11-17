@@ -1,7 +1,8 @@
 # Session permissions: design note
 
-Status: **draft, waiting on the user's decisions** (marked **Decision** below). Nothing is built yet.
-Closes README "Known limits" item 2 once built.
+Status: **built** (2026-11-17). The user chose the recommended option for every decision below (DPAPI key file;
+the enforcers in the table; both grant paths; Settings gated on a live delegation; the app offers to fund the session
+key). Closes README "Known limits" item 2. What was built, and what running it found, is at the end.
 
 ## Goal
 
@@ -117,7 +118,7 @@ days)?
 | Option | What MetaMask does | For | Against |
 |---|---|---|---|
 | A. `eth_signTypedData_v4` of the ERC-7710 `Delegation` (what `buildErc7710DelegationTypedData` makes) | **Refuses.** MetaMask's signature controller rejects a `Delegation` signature request from an external origin when the delegator is a MetaMask account ([MetaMask/core#7917](https://github.com/MetaMask/core/issues/7917); MetaMask's docs say regular delegations cannot be signed through the extension) | Our own code builds every byte; existing K6 for typed data applies as is | Does not work with MetaMask on Sepolia. Works only with the Anvil test signer |
-| **B. ERC-7715 `wallet_requestExecutionPermissions` (recommended for MetaMask)** | MetaMask ("Advanced Permissions", production >= 13.23.0 for `erc20-token-periodic` / `native-token-periodic`) shows its own scope screen, builds and signs the delegation, returns `context` (the encoded delegation) and `delegationManager` | The supported path; MetaMask shows the scope too, so the user sees it twice from two sources | MetaMask builds the delegation, so code must decode what comes back and compare it with what was asked. The standard periodic types have no recipient field, so a recurring allowance's recipient is bound by `[S]` and policy, not on chain |
+| **B. ERC-7715 `wallet_requestExecutionPermissions` (recommended for MetaMask)** | MetaMask ("Advanced Permissions", production >= 13.23.0 for `erc20-token-periodic` / `native-token-periodic`) shows its own scope screen, builds and signs the delegation, returns `context` (the encoded delegation) and `delegationManager` | The supported path; MetaMask shows the scope too, so the user sees it twice from two sources | MetaMask builds the delegation, so code must decode what comes back and compare it with what was asked. The standard periodic types have no recipient field, so a recurring allowance's recipient is bound by this app (the within-scope check before R9), not on chain |
 | C. Both | Typed data on Anvil (and any wallet that signs delegations), ERC-7715 with MetaMask | Anvil tests cover the full on-chain path with our caveats; Sepolia uses what MetaMask supports | Two grant paths to keep equal |
 
 Recommended: **C**. One `PermissionScope` (delegate, delegator, token, cap, period, start, expiry, recipient or none)
@@ -193,3 +194,51 @@ Each step test-first (the test fails before the change).
    one asks again. Sepolia: the same by hand with MetaMask (needs the user's MetaMask, an upgraded account and the
    session address funded).
 10. README known limit 2 removed; this note updated to "built".
+
+## What was built
+
+| Piece | Where |
+|---|---|
+| Scope, caveats, strict decode, typed data, context, redeem and `disableDelegation` calls, ERC-7715 request | `packages/builder/src/permission.ts` |
+| Framework v1.3.0 bytecode from Sepolia, and the Anvil installer | `packages/builder/fixtures/`, `packages/builder/scripts/` |
+| Resolver: limit from an amount handle, period from the user's words, expiry from a duration handle; no delegate slot | `packages/wallet-access-layer/src/resolver.ts` |
+| `PERMISSION_REQUEST` payload, `GRANTED` outcome | `packages/interfaces/src/i5.ts`, `docs/INTERFACE_CHANGES.md` |
+| [9]: grant, revoke and redemption decoded twice (builder code, and ethers against its own address table) | `packages/verifier/src/permission.ts` |
+| Pipeline: precheck, within-scope per request (the enforcer's `getAvailableAmount`), K6 for both grant paths, revoke checked with `disabledDelegations`, `autoRedeem`, app-built Revoke and Fund | `packages/orchestrator/src/pipeline.ts`, `permissions.ts` |
+| Vault: one live permission per account and chain | `packages/orchestrator/src/permission-store.ts` |
+| [S]: key file (DPAPI), checks every redemption itself, allowlisted environment | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts` |
+| Settings gating, Permissions panel with Revoke and Fund, result lines | `packages/ui/src/settings-api.ts`, `server.ts`, `app/Settings.tsx`, `app/Chat.tsx` |
+
+Tests: `packages/builder/test/permission*.test.ts` (unit, and every caveat against the real bytecode on Anvil),
+`packages/verifier/test/permission.test.ts`, `packages/orchestrator/test/session-permissions*.test.ts` (pipeline without
+a chain, and grant, automatic payment, over-limit, revoke on Anvil with the real signer process),
+`packages/signer/test/session-worker.test.ts`, `packages/wallet-access-layer/test/grant-permission.test.ts`,
+`packages/ui/test/settings-api.test.ts`.
+
+Differences from the plan above:
+
+- **One live permission per account and chain.** Granting another while one is live is refused (revoke first). That
+  keeps R9's question about one delegation and the Revoke button unambiguous.
+- **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
+  the period enforcer says is left, so an amount above the cap is never inside the delegation.
+- **No new `ACTION_REQUIRES` slots.** The delegate is never a slot (code supplies the session key, and a planner that
+  names one gets `PERMISSION_DELEGATE_FIXED`); the limit and expiry are checked in the resolver.
+
+Found running the app on Anvil with Qwen3-4B (fixed, each with a test):
+
+- The planner left `asset` and `expiry` out of "let the session spend up to 20 USDC a day for 30 days". The resolver
+  now takes the token from the limit handle's unit and the expiry from the message's one duration handle, both
+  extracted by [1a] from the user's words.
+- Anvil mines nothing while idle, so a period start of "now minus 60 s" could be ahead of its latest block and the
+  enforcer reported nothing available. The start is now no later than the latest block.
+- With `SESSION_AUTO` saved, the settings API asked about the delegation before the server knew the account, and the
+  server crashed at start. The first snapshot now fails closed.
+
+Not run: Sepolia with a real MetaMask (README known limits). On the test laptop's CPU the 4B planner took 145 s for
+"revoke the session permission", over the 120 s default timeout; the Settings Revoke button does not use the model.
+
+What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops
+a payload that changed after it was verified. It cannot tell a compromised UI server from an honest one, since that
+process sends the digest and the render model too. The bound in that case, as for a leaked session key, is the chain:
+at most one period's limit, only the delegation's token (and, for a typed-data grant, only its recipient), until expiry
+or revoke.
