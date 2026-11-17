@@ -18,6 +18,8 @@ export const AUDIT_EVENTS = [
   'request.received', 'sanitised', 'secret.blocked', 'paste.quarantined', 'doc.normalised', 'reader.labels', 'reader.rule',
   'intent.proposed', 'resolved', 'policy.verdict', 'built', 'verified', 'explain.summary_dropped', 'approved',
   'sent_to_wallet', 'signed', 'on_chain', 'post_verified', 'egress',
+  // Session permissions (docs/session-permissions.md): a grant kept in the vault after K6, a revoke the chain confirmed.
+  'permission.granted', 'permission.revoked',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',
 ] as const;
 const isEvent = (s: string) => (AUDIT_EVENTS as readonly string[]).includes(s) || /^clarify\.[a-z_]+$/.test(s);
