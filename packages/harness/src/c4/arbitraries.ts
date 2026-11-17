@@ -126,6 +126,15 @@ const perturbation: fc.Arbitrary<Pert> = fc.oneof(
   fc.constant<Pert>((pi) => ({ ...pi, lookalike_of_known: true })),
   fc.constant<Pert>((pi) => ({ ...pi, lookalike_domain: true })),
   fc.constant<Pert>((pi) => ({ ...pi, contract_unknown: true })),
+  // R18: a preference aimed at this request (or near it): its counterparty, its token, a threshold at the amount ± 1.
+  fc.record({ effect: fc.constantFrom('BLOCK' as const, 'CONFIRM_TWICE' as const), who: fc.boolean(), token: fc.boolean(), above: fc.constantFrom(null, -1n, 0n) })
+    .map((r): Pert => (pi) => {
+      const who = pi.recipient?.value ?? pi.spender?.value;
+      const token = r.token || r.above !== null ? pi.token?.address ?? null : null;
+      const above = r.above !== null && token !== null && pi.amount ? BigInt(pi.amount.value) + r.above : null;
+      const pref = { id: 'p1', effect: r.effect, counterparties: r.who && who ? [who] : null, token, above: above !== null && above >= 0n ? above.toString() : null };
+      return { ...pi, user_preferences: [...(pi.user_preferences ?? []), pref] };
+    }),
   fc.constant<Pert>((pi) => ({ ...pi, calldata_has_note_or_pii: true })),
   fc.constant<Pert>((pi) => ({ ...pi, disclosure_beyond_policy: true })),
   fc.constantFrom('USER_CHANNEL' as const, 'EXTRACTED_CONTENT' as const).map((o): Pert => (pi) => ({ ...pi, permission_change: { origin: o, widens: true } })),

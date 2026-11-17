@@ -5,7 +5,7 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, precedence, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
@@ -44,6 +44,8 @@ export interface Settings {
   expected_user_code_hash?: Hex;
   registry_tokens?: readonly string[];
   known_spenders?: readonly string[];
+  /** R18: the user's own preferences, compiled and accepted in settings. Read on every policy check, including at confirm. */
+  preferences?: readonly UserPreference[];
 }
 /**
  * keccak256 of empty bytes: the code hash of an account that has not been upgraded through EIP-7702. Used as the
@@ -290,6 +292,7 @@ export class Orchestrator {
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
       ...(hidden_only_values ? { hidden_only_values } : {}),
+      ...(s.preferences?.length ? { user_preferences: s.preferences } : {}),
     };
   }
 

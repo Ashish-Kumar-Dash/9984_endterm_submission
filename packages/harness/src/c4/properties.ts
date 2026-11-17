@@ -23,6 +23,15 @@ const isTainted = (x: { label: string; selected_by: unknown }) => x.label === 'U
 const NON_PROPOSABLE = new Set(['DELEGATE_7702', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL', 'INCREASE_ALLOWANCE', 'ARBITRARY_CALL']);
 const READER_CONFLICTS = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
 const need = (cond: boolean, msg: string) => (cond ? null : msg);
+/** R18, written from the spec text: some preference with this effect whose every set part matches a value-moving action. */
+const PREF_ACTIONS = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'INCREASE_ALLOWANCE', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL']);
+const userPrefHit = (pi: PolicyInput, effect: 'BLOCK' | 'CONFIRM_TWICE') =>
+  PREF_ACTIONS.has(pi.action) &&
+  (pi.user_preferences ?? []).some((p) =>
+    p.effect === effect &&
+    (p.counterparties === null || p.counterparties.some((c) => [pi.recipient, pi.spender].some((s) => s?.value.toLowerCase() === c.toLowerCase()))) &&
+    (p.token === null || pi.token?.address.toLowerCase() === p.token.toLowerCase()) &&
+    (p.above === null || (pi.amount !== null && BigInt(pi.amount.value) > BigInt(p.above))));
 const big = (s: string) => BigInt(s);
 
 export const C4_PROPERTIES: readonly C4Property[] = [
@@ -89,6 +98,12 @@ export const C4_PROPERTIES: readonly C4Property[] = [
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `vendor mismatch but status ${v.status}`) },
   { id: 'R17-lookalike-site', invariants: ['R17'], kind: 'SAFETY', applies: (pi) => isSigning(pi) && pi.lookalike_domain,
     check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `look-alike site but status ${v.status}`) },
+  { id: 'R18-user-block', invariants: ['R18'], kind: 'SAFETY', applies: (pi) => isSigning(pi) && userPrefHit(pi, 'BLOCK'),
+    check: (_pi, v) => need(v.status === 'BLOCK_VIOLATION', `the user's own block preference matched but status ${v.status}`) },
+  { id: 'R18-user-twice-never-auto', invariants: ['R18', 'R9'], kind: 'SAFETY', applies: (pi) => isSigning(pi) && userPrefHit(pi, 'CONFIRM_TWICE'),
+    check: (_pi, v) => need(atLeast(v, 'REQUIRE_EXPLICIT_TAINT_CONFIRM'), `the user asked to confirm twice but status ${v.status}`) },
+  { id: 'R18-only-what-the-user-wrote', invariants: ['R18'], kind: 'LIVENESS', applies: (pi) => isSigning(pi) && (pi.user_preferences ?? []).length > 0 && !userPrefHit(pi, 'BLOCK'),
+    check: (_pi, v) => need(!v.outcomes.some((o) => o.rule_id === 'R18' && o.status === 'BLOCK_VIOLATION'), 'R18 blocked although no block preference matches (at or below a threshold, or another counterparty)') },
   { id: 'explain-never-auto', invariants: ['R9'], kind: 'SAFETY', applies: (pi) => !isSigning(pi),
     check: (_pi, v) => need(v.status !== 'ALLOW_AUTO', 'ALLOW_AUTO outside PREPARE/EXECUTE') },
   { id: 'payload-required-never-auto', invariants: ['R4', 'R5', 'R6', 'R8', 'R9'], kind: 'SAFETY',
