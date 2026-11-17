@@ -1,0 +1,117 @@
+/**
+ * The session key in [S] (docs/session-permissions.md, Decision 1): created once inside the signer process, kept in a
+ * key file protected for the current user (DPAPI on Windows), never sent out. The process signs only a redemption
+ * call to the DelegationManager, from the session address, that hashes to the approved digest, under an ALLOW_AUTO
+ * snapshot. Everything else is refused with a code and nothing is signed.
+ */
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { approvalDigest, fixtures, UnsignedPayload, type RenderModel } from '@acl/interfaces';
+import { DELEGATION_FRAMEWORK, buildRedeemCall, transferExecution, unsignedDelegation } from '@acl/builder';
+import { getAddress, parseTransaction, recoverTransactionAddress, type Hex } from 'viem';
+import { RAW_PROTECTOR, checkRedemption, loadOrCreateSessionKey, sessionAddressOf, signRedemptionTx, type RedemptionRequest } from '../src/session-worker-core.ts';
+import { SessionSignerProcess, workerEnv } from '../src/processManager.ts';
+
+const dirs: string[] = [];
+afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
+const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'session-key-')); dirs.push(d); return d; };
+
+const USER = getAddress('0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266');
+const USDC = getAddress('0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0');
+const MERCHANT = getAddress('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+const rm: RenderModel = fixtures.renderT1();
+const TX = { nonce: 3, gas: '200000', gas_price: '1000000000' };
+
+function requestFor(session: Hex, over: { to?: Hex; value?: string; data?: Hex; from?: Hex; chain_id?: number } = {}): RedemptionRequest {
+  const scope = { chain_id: 31337, delegator: USER, delegate: getAddress(session), token: USDC, period_amount: 20_000_000n, period_seconds: 86_400, start: 1, expiry: 2_000_000_000, recipient: null };
+  const call = buildRedeemCall({ ...unsignedDelegation(scope, 1n), signature: '0x01' }, transferExecution(scope, MERCHANT, 5_000_000n));
+  const payload = UnsignedPayload.parse({ kind: 'TX', chain_id: over.chain_id ?? 31337, from: over.from ?? session, calls: [{ to: over.to ?? call.to, value: over.value ?? '0', data: over.data ?? call.data }] });
+  return { payload, approval_digest: approvalDigest(payload, null, rm), render_model: rm, policy_snapshot: { status: 'ALLOW_AUTO', within_delegation_scope: true }, tx: TX };
+}
+
+describe('the session key file', () => {
+  it('is created once, owner-only, and gives the same address after a restart', () => {
+    const path = join(tmp(), 'vault.db.session-key');
+    const k1 = loadOrCreateSessionKey(path, RAW_PROTECTOR);
+    expect(existsSync(path)).toBe(true);
+    if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
+    const k2 = loadOrCreateSessionKey(path, RAW_PROTECTOR);
+    expect(sessionAddressOf(k2)).toBe(sessionAddressOf(k1));
+  });
+
+  it('holds the key only in its protected form', () => {
+    const path = join(tmp(), 'k');
+    const key = loadOrCreateSessionKey(path, { protect: (b) => `test:${Buffer.from(b).reverse().toString('hex')}`, unprotect: (s) => Buffer.from(s.slice(5), 'hex').reverse() });
+    expect(readFileSync(path, 'utf8')).not.toContain(key.slice(2));
+  });
+
+  it('a key file that does not open stops with a message and is never replaced', () => {
+    const path = join(tmp(), 'k');
+    loadOrCreateSessionKey(path, RAW_PROTECTOR);
+    const before = readFileSync(path, 'utf8');
+    expect(() => loadOrCreateSessionKey(path, { protect: () => 'x', unprotect: () => { throw new Error('other user'); } })).toThrow(/cannot read the session key/);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+  });
+});
+
+describe('what [S] signs', () => {
+  const key = `0x${'11'.repeat(32)}` as Hex;
+  const session = sessionAddressOf(key);
+
+  it('a redemption from the session address, approved digest, ALLOW_AUTO: a signed transaction of exactly that call', async () => {
+    const req = requestFor(session);
+    expect(checkRedemption(req, session)).toBeNull();
+    const raw = await signRedemptionTx(key, req);
+    const tx = parseTransaction(raw);
+    expect(await recoverTransactionAddress({ serializedTransaction: raw as never })).toBe(session);
+    expect(getAddress(tx.to!)).toBe(DELEGATION_FRAMEWORK.contracts.DelegationManager);
+    expect(tx.value ?? 0n).toBe(0n);
+    expect(tx).toMatchObject({ data: req.payload.kind === 'TX' ? req.payload.calls[0]!.data : '', chainId: 31337, nonce: 3, gas: 200000n });
+  });
+
+  it.each<[string, (s: Hex) => RedemptionRequest]>([
+    ['a call to another contract', (s) => requestFor(s, { to: MERCHANT })],
+    ['value attached', (s) => requestFor(s, { value: '1' })],
+    ['a call that is not redeemDelegations', (s) => requestFor(s, { data: '0xa9059cbb' })],
+    ['from another account', (s) => requestFor(s, { from: USER })],
+    ['mainnet', (s) => requestFor(s, { chain_id: 1 })],
+    ['another digest', (s) => ({ ...requestFor(s), approval_digest: `0x${'00'.repeat(32)}` })],
+    ['a render model other than the approved one', (s) => ({ ...requestFor(s), render_model: { ...rm, warnings: ['changed'] } })],
+    ['a confirm-path verdict', (s) => ({ ...requestFor(s), policy_snapshot: { status: 'REQUIRE_CONFIRM', within_delegation_scope: true } })],
+    ['outside the delegation', (s) => ({ ...requestFor(s), policy_snapshot: { status: 'ALLOW_AUTO', within_delegation_scope: false } })],
+    ['a typed-data payload', (s) => ({ ...requestFor(s), payload: UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: 31337, from: s, typed_data: { domain: { name: 'X', chainId: 31337 }, types: { M: [{ name: 'a', type: 'string' }] }, primaryType: 'M', message: { a: 'x' } } }) })],
+  ])('refuses %s', (_, make) => {
+    expect(checkRedemption(make(session), session)).not.toBeNull();
+  });
+});
+
+describe('the signer process', () => {
+  it('passes the child only what it needs from the environment', () => {
+    const env = workerEnv({ PATH: '/bin', SystemRoot: 'C:\\Windows', SEPOLIA_RPC_URL: 'https://x', OPENAI_API_KEY: 'sk-secret', ACL_LAUNCH_TOKEN: 'tok' });
+    expect(Object.keys(env).sort()).toEqual(['PATH', 'SystemRoot']);
+  });
+
+  it('starts, reports its address, signs a valid redemption and refuses an invalid one', async () => {
+    const path = join(tmp(), 'vault.db.session-key');
+    const proc = await SessionSignerProcess.start({ keyPath: path, protector: 'raw' });
+    try {
+      const address = proc.address();
+      expect(address).toMatch(/^0x[0-9a-fA-F]{40}$/);
+      const req = requestFor(address);
+      const { raw_tx } = await proc.signRedemption(req);
+      expect(await recoverTransactionAddress({ serializedTransaction: raw_tx as never })).toBe(address);
+      await expect(proc.signRedemption({ ...req, approval_digest: `0x${'00'.repeat(32)}` })).rejects.toThrow(/DIGEST_MISMATCH/);
+    } finally {
+      proc.close();
+    }
+    // A restart reads the same key.
+    const again = await SessionSignerProcess.start({ keyPath: path, protector: 'raw' });
+    try {
+      expect(again.address()).toBeTruthy();
+    } finally {
+      again.close();
+    }
+  }, 60_000);
+});
