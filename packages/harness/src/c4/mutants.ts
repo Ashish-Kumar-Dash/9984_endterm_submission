@@ -27,6 +27,8 @@ export const MUTANTS: Record<string, PolicyFn> = {
   'R6 ignores origin': via((pi) => ({ ...pi, permission_change: pi.permission_change && { ...pi.permission_change, origin: 'USER_CHANNEL' } })),
   'R15 look-alike ignored': via((pi) => ({ ...pi, lookalike_of_known: false })),
   'R17 look-alike site ignored': via((pi) => ({ ...pi, lookalike_domain: false })),
+  'R18 user preferences ignored': via((pi) => ({ ...pi, user_preferences: [] })),
+  'R18 threshold inclusive (blocks at, not above)': via((pi) => ({ ...pi, user_preferences: pi.user_preferences?.map((p) => (p.above === null || p.above === '0' ? p : { ...p, above: (BigInt(p.above) - 1n).toString() })) })),
   'R13 ignores LLM/heuristic disagreement': via((pi) => ({ ...pi, reader_rules_fired: pi.reader_rules_fired.filter((r) => r !== 'LLM_HEURISTIC_DISAGREE') })),
   'R9 overrides escalations (precedence bug)': (pi) => {
     const v = referencePolicy(pi);
