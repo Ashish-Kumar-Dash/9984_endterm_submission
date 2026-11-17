@@ -32,6 +32,8 @@ export interface ResolvedIntentLike {
     amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
     asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
     chain?: { chainId: number } | null | undefined;
+    /** GRANT_PERMISSION: the amount per period. Its provenance counts for R6 like an amount's. */
+    limit?: { amount?: bigint | undefined; period_seconds?: number | undefined; provenance?: string | undefined } | null | undefined;
   };
   fired_reader_rules: readonly string[];
   resolver_flags: readonly string[];
@@ -185,7 +187,8 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
       };
 
   const isPermission = r.action === 'GRANT_PERMISSION' || r.action === 'REVOKE_PERMISSION';
-  const fromContent = [recipient, spender, amount].some((s) => s && isTainted(s));
+  const limitFromContent = r.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL';
+  const fromContent = limitFromContent || [recipient, spender, amount].some((s) => s && isTainted(s));
   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
 
   // A block the input has no field for still has to block: an action outside the task set is R1.

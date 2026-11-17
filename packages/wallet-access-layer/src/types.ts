@@ -206,6 +206,7 @@ export const ResolvedSlots = z.strictObject({
   chain: ResolvedChain.nullable().optional(),
   spender: ResolvedSpender.nullable().optional(),
   limit: ResolvedLimit.nullable().optional(),
+  /** GRANT_PERMISSION: how long the permission lasts, in seconds from when it is built. Null: the app default. */
   expiry: z.number().nullable().optional(),
   subject: ResolvedSubject.nullable().optional(),
 });
@@ -235,6 +236,10 @@ export const ResolverFlag = z.enum([
   'FX_QUOTE_UNAVAILABLE',
   'FX_SLIPPAGE_EXCEEDED',
   'FX_DEPEG_WARNING',
+  /** GRANT_PERMISSION: a period or expiry that is not in the user's own words (the model may not invent a bound). */
+  'PERMISSION_DETAIL_UNCORROBORATED',
+  /** GRANT_PERMISSION named a delegate. The delegate is always the app's session key, supplied by code. */
+  'PERMISSION_DELEGATE_FIXED',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 
