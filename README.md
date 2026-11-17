@@ -126,6 +126,28 @@ Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaM
 Nothing else may hold port 8545 (stop Anvil first). `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise public
 endpoints are used.
 
+**Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
+gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
+
+*Verified chain state (Tier 1).* Without the Helios light client the gateway falls back to public Sepolia nodes and
+marks their answers `UNVERIFIED`: they are keyless and there are five of them with automatic failover, but nothing
+proves what they return. Helios verifies state against consensus proofs. The repo ships it:
+
+```bash
+docker compose --profile helios up -d
+```
+
+Or install the binary (`cargo install --git https://github.com/a16z/helios helios`, or `heliosup`) and put it on
+`PATH` or in `~/.helios/bin/`. The server logs the tier it reached at start, and the header shows it.
+
+*MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
+MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
+detect this — after you connect it offers **Use the local gateway**, which asks MetaMask to add chain `11155111` with
+RPC `http://127.0.0.1:8545`. You can also add it by hand (MetaMask → Settings → Networks → Add a network manually),
+and while you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
+MetaMask's own services regardless of the RPC.
+
 ### 5. Run on a local Anvil chain
 
 ```bash
@@ -179,6 +201,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `corepack` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file |
 | `Port 8545 already in use` | Anvil is running while you start Sepolia | Stop Anvil |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `corepack pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
@@ -326,7 +349,7 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
-| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. A new random key each run, never stored, so the log is unreadable after the server stops | `orchestrator/src/audit.ts`, `audit-store.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Kept across restarts so you can look back at what the system did; its key is stored the way the vault key is (DPAPI on Windows, owner-only elsewhere), and rows older than the retention window (`ACL_AUDIT_RETENTION_DAYS`, default 30) are pruned at start | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
 | **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
@@ -523,7 +546,10 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 - **Component registry:** each component is real or a stub by one config line; stub events are marked in the log.
 - **Prepare now, sign later:** a prepared request is rebuilt and re-verified when resumed.
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
-  events in §5.13. The UI server gives it a fresh random key each run.
+  events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
+  system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
+  chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
+  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -617,8 +643,10 @@ requests fail or ask.
 7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
 8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
    implemented; agent proposals are not in the developer trace.
-9. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive:** it allows the gateway 1.4 s to start, which takes about 6 s on a
-    busy Windows machine. The same exchange passes with longer waits.
+9. **Fixed (was: `mcp-gateway/test/stdio.test.ts` is timing-sensitive).** It slept a fixed 600 ms + 800 ms under
+    vitest's 5 s default, so it passed or failed on machine speed; `npx tsx` takes about 6 s to start on a busy Windows
+    machine. It now waits for the responses themselves, with a 90 s ceiling, and reports what did arrive when it gives
+    up.
 10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
     one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
     reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
