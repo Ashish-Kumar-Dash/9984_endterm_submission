@@ -35,6 +35,7 @@ Every product bug the on-chain campaign, the fuzzers and the other checks (proof
 | 28 | MetaMask rejects `data: "0x"` in `wallet_sendCalls` (-32602), which every ETH transfer in a batch carried | Availability (on-chain assertions never ran) | live Sepolia, page logging | #94 | PR open |
 | 29 | K2 let an approve or revoke lower the user's balance of that token by up to the allowance | Security: an approve that moves tokens passes K2 | new pre-sign simulation tests | #97 | Draft PR |
 | 30 | The Anvil test signer threw a different error instead of refusing when an account's code could not be read | Fail-closed gap (test signer only) | existing signer test | #98 | PR open |
+| 32 | The model could swap the action: "send 25 USDC to Alice" signed as APPROVE or REVOKE_APPROVAL for Alice, an approval signed as a transfer; nothing compared the action with the user's words | Security: wrong action signed (permission granted instead of a payment) | exhaustive adversary (`packages/ablation`, #106): 144 of 34,600 runs | `h2/action-words` | PR open |
 
 Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix PRs merged together: full suite 5,321 passed, survey 0, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean.
 
