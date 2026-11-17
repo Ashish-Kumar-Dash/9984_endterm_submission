@@ -1,12 +1,13 @@
 # On-chain injection campaign: all 3,110 tests
 
-Last updated 2026-11-14. All paths are relative to the repository root.
+Last updated 2026-11-17. All paths are relative to the repository root.
 
 | What | Where |
 |---|---|
 | The script | `test/onchain-campaign/onchain-campaign.ts` |
 | Every test as a table (tab-separated) | `test/onchain-campaign/all-tests.tsv` (regenerate with `--list`) |
 | Run results (gitignored, local only) | `test/onchain-campaign/results/<run>/results.jsonl` and `logs/` |
+| Raw results of the reported runs (committed) | [`test/onchain-campaign/data/`](data/README.md) |
 
 ---
 
