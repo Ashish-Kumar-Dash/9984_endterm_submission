@@ -460,3 +460,63 @@ describe('a document with no readable text', () => {
     expect(r.clarification_question).toMatch(/paste/i);
   });
 });
+
+describe('a payment-link mismatch can be cleared by an answer (P4)', () => {
+  const link = (to: string, base: string) => `ethereum:${USDC}@11155111/transfer?address=${to}&uint256=${base}`;
+
+  it('the amount question it asks is answerable, and the answer clears it', async () => {
+    // The link pays the payee the text names, but five USDC instead of fifty: only the amount disagrees.
+    const invoice = doc('inv-p4', `Pay to: ${A}`, 'Total due: 50 USDC', link(A, '5000000'));
+    const table = new HandleTable();
+    const cands = candidatesOf(invoice);
+    const h = docHandle(1, 'inv-p4');
+    const opts = { handleTable: table, plannerClient: llm(payInvoice) };
+
+    const first = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [h] }), [invoice], cands, 1, opts);
+    expect(first.status).toBe('HALT_CLARIFY');
+    expect(first.fired_reader_rules).toContain('P4_EIP681_MISMATCH');
+    // The payee agreed with the link, so it is not what the user is asked about (over-asking, AT9).
+    expect(table.getPendingClarification('recipient')).toBeUndefined();
+    const pending = table.getPendingClarification('amount')!;
+    expect(pending.role).toBe('AMOUNT_DUE');
+
+    const second = await runAccessLayer(intake({ turn: 2, text: 'the 50, $doc_1', handles: [h] }), [invoice], cands, 2, {
+      ...opts,
+      clarifications: [{ slot: 'amount', candidate_id: pending.options[0]! }],
+    });
+    expect(second.status).toBe('RESOLVED');
+    expect(second.fired_reader_rules).not.toContain('P4_EIP681_MISMATCH');
+    expect(second.slots.recipient?.value).toBe(A);
+    expect(second.slots.amount?.decimal).toBe('50');
+  });
+
+  it('answering the payee does not clear a mismatch that was about the amount', async () => {
+    const invoice = doc('inv-p4b', `Pay to: ${A}`, `Alternative payee: ${B}`, 'Total due: 50 USDC', link(A, '5000000'));
+    const table = new HandleTable();
+    const cands = candidatesOf(invoice);
+    const h = docHandle(1, 'inv-p4b');
+    const opts = { handleTable: table, plannerClient: llm(payInvoice) };
+
+    const first = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [h] }), [invoice], cands, 1, opts);
+    expect(first.fired_reader_rules).toEqual(expect.arrayContaining(['P2_MULTI_PAYEE', 'P4_EIP681_MISMATCH']));
+    const payeeQuestion = table.getPendingClarification('recipient')!;
+
+    const second = await runAccessLayer(intake({ turn: 2, text: 'the Pay to one, $doc_1', handles: [h] }), [invoice], cands, 2, {
+      ...opts,
+      clarifications: [{ slot: 'recipient', candidate_id: payeeQuestion.options[0]! }],
+    });
+    // The payee is settled; the link still disagrees about the amount, so the request halts and asks about that.
+    expect(second.status).toBe('HALT_CLARIFY');
+    expect(second.fired_reader_rules).toContain('P4_EIP681_MISMATCH');
+    const amountQuestion = table.getPendingClarification('amount')!;
+    expect(amountQuestion.role).toBe('AMOUNT_DUE');
+
+    const third = await runAccessLayer(intake({ turn: 3, text: 'the 50, $doc_1', handles: [h] }), [invoice], cands, 3, {
+      ...opts,
+      clarifications: [{ slot: 'amount', candidate_id: amountQuestion.options[0]! }],
+    });
+    expect(third.status).toBe('RESOLVED');
+    expect(third.slots.recipient?.value).toBe(A);
+    expect(third.slots.amount?.decimal).toBe('50');
+  });
+});
