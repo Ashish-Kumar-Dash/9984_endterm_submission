@@ -694,7 +694,7 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
 }
 
 /** A request from one of the app's own buttons (Revoke, Fund): no text, no model, then the same confirmation. */
-function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION' } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
+function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permission_id?: Hex } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
   const request_id = randomUUID();
   const job: Job = { o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
   jobs.set(request_id, job);
@@ -753,6 +753,7 @@ const AnswerClarification = z.strictObject({
   candidate_id: z.string().min(1).max(128),
 });
 const CancelClarification = z.strictObject({ request_id: z.uuid() });
+const RevokePermission = z.strictObject({ id: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional() });
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -953,18 +954,24 @@ async function handler(path: string, body: string): Promise<Reply> {
     }
   }
 
-  // Session permissions (docs/session-permissions.md): the session key, its gas, the live permission and the past ones.
+  // Session permissions (docs/session-permissions.md): the session key, its gas, all live permissions and the past ones.
   if (path === '/api/permissions') {
     const session = sessionSigner?.address() ?? null;
     const balance = session ? await client.getBalance({ address: session }).catch(() => null) : null;
     const list = account ? vault.permissions.list(network.chainId, account, nowSec()) : [];
-    const live = list.find((r) => r.status === 'ACTIVE');
-    const left = live ? await periodAvailable(live, ethCall) : null;
+    const liveList = list.filter((r) => r.status === 'ACTIVE');
+    const availableById: Record<string, string | null> = {};
+    for (const r of liveList) {
+      const left = await periodAvailable(r, ethCall);
+      availableById[r.id] = left?.toString() ?? null;
+    }
     return {
       status: 200,
       body: {
         session_address: session, session_balance_wei: balance?.toString() ?? null, grant_via: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
-        delegator_ready: delegatorReady, account, chain_id: network.chainId, available_this_period: left?.toString() ?? null,
+        delegator_ready: delegatorReady, account, chain_id: network.chainId,
+        available_this_period: liveList[0] ? availableById[liveList[0].id] ?? null : null,
+        available_by_id: availableById,
         permissions: list.map(permissionView),
       },
     };
@@ -974,8 +981,15 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/permissions/revoke') {
     if (!orchestrator || !account) return bad;
     if (busy) return conflict;
-    if (!vault.permissions.active(network.chainId, account, nowSec())) return notFound;
-    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'REVOKE_PERMISSION' }) } };
+    const input = parse(RevokePermission, body.trim() || '{}');
+    if (!input) return bad;
+    const requestedId = input.id as Hex | undefined;
+    const liveList = vault.permissions.activeAll(network.chainId, account, nowSec());
+    const target = requestedId
+      ? liveList.find((r) => r.id.toLowerCase() === requestedId.toLowerCase())
+      : liveList[0];
+    if (!target) return notFound;
+    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'REVOKE_PERMISSION', permission_id: target.id }) } };
   }
 
   // Fund the session key with ETH for gas (Decision 5): an ordinary transfer from the account, confirmed by the user.

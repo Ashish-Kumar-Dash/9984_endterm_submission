@@ -57,10 +57,18 @@ describe('permission store', () => {
     expect(v.permissions.active(31337, SESSION, START)).toBeNull();
   });
 
-  it('refuses a second live permission for the same account and chain', () => {
+  it('refuses a second live permission for the same token and recipient, but allows different tokens or recipients', () => {
     const { v } = vaultAt();
-    v.permissions.add(record());
+    const first = v.permissions.add(record());
     expect(() => v.permissions.add(record({ delegation: { ...unsignedDelegation(scope, 2n), signature: '0x01' } }))).toThrow(/already/);
+
+    const ethScope: PermissionScope = { ...scope, token: 'ETH', period_amount: 1_000_000_000_000_000_000n };
+    const second = v.permissions.add(record({ scope: ethScope, delegation: { ...unsignedDelegation(ethScope, 3n), signature: '0x01' }, request_id: 'req-2' }));
+
+    const merchantScope: PermissionScope = { ...scope, recipient: getAddress('0x70997970C51812dc3A010C7d01b50e0d17dc79C8') };
+    const third = v.permissions.add(record({ scope: merchantScope, delegation: { ...unsignedDelegation(merchantScope, 4n), signature: '0x01' }, request_id: 'req-3' }));
+
+    expect(v.permissions.activeAll(31337, ME, START + 10).map((r) => r.id)).toEqual([third.id, second.id, first.id]);
   });
 
   it('a revoked permission is no longer live and records the transaction', () => {
