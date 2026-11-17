@@ -82,6 +82,8 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_QUOTE_UNAVAILABLE: 'CLARIFY',
   FX_SLIPPAGE_EXCEEDED: 'CLARIFY',
   FX_DEPEG_WARNING: 'CLARIFY',
+  PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
+  PERMISSION_DELEGATE_FIXED: 'CLARIFY',
 };
 
 /**
@@ -226,7 +228,7 @@ import {
  * Validates against duration bounds in architecture_v2 (§5.5b line 540, Task T4: max 30 days = 2,592,000s).
  */
 export function parsePeriodToSeconds(periodStr: string): number | null {
-  const clean = periodStr.trim().toLowerCase().replace(/^for\s+/, '').replace(/^per\s+/, '');
+  const clean = periodStr.trim().toLowerCase().replace(/^for\s+/, '').replace(/^(per|a|an|every|each|one)\s+/, '');
   if (clean === 'day' || clean === 'daily' || clean === '1 day') return 86400;
   if (clean === 'week' || clean === 'weekly' || clean === '1 week') return 604800;
   if (clean === 'month' || clean === 'monthly' || clean === '1 month' || clean === '30 days') return 2592000;
@@ -246,6 +248,30 @@ export function parsePeriodToSeconds(periodStr: string): number | null {
   if (unit.startsWith('w')) return count * 604800;
   if (unit.startsWith('mo')) return count * 2592000;
   return null;
+}
+
+/** Seconds per duration unit, as [1a] names them on an AMOUNT handle ("30 days" -> unit DAYS). */
+export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 3600, DAYS: 86_400, WEEKS: 604_800, MONTHS: 2_592_000 };
+
+/** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
+function durationOfHandle(entry: { unit?: string | undefined; decimal?: string | undefined; value: string }): number | null {
+  const per = entry.unit ? DURATION_UNIT_SECONDS[entry.unit] : undefined;
+  const n = entry.decimal ?? entry.value;
+  if (per === undefined || !/^[1-9]\d{0,4}$/.test(n)) return null;
+  return Number(n) * per;
+}
+
+/**
+ * Whether a period or duration phrase ("day", "a week", "per month") is the user's own: it has no digits (a number
+ * the user typed is a handle, never text) and its unit word appears in the message.
+ */
+export function durationWordsInText(phrase: string, text: string): boolean {
+  if (/\d/.test(phrase)) return false;
+  const found = /(hour|day|dai|week|month)/i.exec(phrase)?.[1]?.toLowerCase();
+  if (!found) return false;
+  const unit = found === 'dai' ? 'day' : found; // "daily"
+  const adverb = unit === 'day' ? 'daily' : `${unit}ly`;
+  return new RegExp(`\\b(${unit}|${unit}s|${adverb})\\b`, 'i').test(text);
 }
 
 function escapeRegExp(s: string): string {
@@ -465,11 +491,18 @@ function clarificationTemplate(
   if (clarifying('PAYEE')) return 'Multiple recipient candidates were found in the document. Please select the intended payee.';
   if (clarifying('AMOUNT_DUE')) return 'Multiple amount candidates were found in the document. Please select the intended amount.';
   if (clarifying('TOKEN')) return 'Multiple token candidates were found in the document. Please select the intended token.';
+  if (flags.has('PERMISSION_DELEGATE_FIXED')) {
+    return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
+  }
+  if (flags.has('PERMISSION_DETAIL_UNCORROBORATED')) {
+    return 'How much may it spend, how often, and for how long? Please say it in your message, for example "20 USDC a day for 30 days".';
+  }
   if (flags.has('MISSING_REQUIRED_SLOT')) {
     if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
     if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
     if (!resolved.asset) return 'Please specify the asset or token symbol for this transaction.';
-    if ((intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') && !resolved.spender) {
+    if (intent.action === 'GRANT_PERMISSION') return 'How much may it spend, and per day, week or month? For example "20 USDC a day for 30 days".';
+    if (intent.action === 'APPROVE' && !resolved.spender) {
       return 'Please specify the spender address or contact for this permission.';
     }
     return 'Missing required slot for transaction. Please provide the missing details.';
@@ -1158,6 +1191,7 @@ export class DeterministicResolver {
     }
 
     // 6. Resolve Limit, Expiry, Subject (T3 / T4)
+    const isGrant = intent.action === 'GRANT_PERMISSION';
     let resolvedLimit: ResolvedLimit | null = null;
     if (intent.slots.limit) {
       const lim = intent.slots.limit;
@@ -1168,7 +1202,10 @@ export class DeterministicResolver {
       if (lim.amount) {
         if (lim.amount.startsWith('$amt_')) {
           const entry = entryOf(lim.amount);
-          if (entry) {
+          if (entry && isGrant && entry.unit && DURATION_UNIT_SECONDS[entry.unit] !== undefined) {
+            // "30 days" is how long, not how much.
+            conflict('limit');
+          } else if (entry) {
             limDec = entry.decimal ?? entry.value;
             limProv = entry.provenance;
             try {
@@ -1177,6 +1214,9 @@ export class DeterministicResolver {
               conflict('limit');
             }
           }
+        } else if (lim.amount.toLowerCase() === 'unlimited' && isGrant) {
+          // A session permission is a bounded allowance by definition; an unlimited one is never offered.
+          resolverFlags.add('INVALID_SLOT_VALUE');
         } else if (lim.amount.toLowerCase() === 'unlimited') {
           limBig = 2n ** 256n - 1n;
           limDec = limBig.toString(10);
@@ -1197,7 +1237,12 @@ export class DeterministicResolver {
 
       let parsedPeriodSecs: number | undefined;
       if (lim.period) {
-        const secs = parsePeriodToSeconds(lim.period);
+        const periodEntry = lim.period.startsWith('$amt_') ? entryOf(lim.period) : undefined;
+        const secs = periodEntry ? durationOfHandle(periodEntry) : parsePeriodToSeconds(lim.period);
+        // A grant's period is a bound on chain: it must be the user's own words (or a duration handle from them).
+        if (isGrant && secs !== null && !periodEntry && !durationWordsInText(lim.period, intake.text)) {
+          resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
+        }
         // Architecture_v2: 30 days (2,592,000s) is a Task T4 example and Explainer risk flag (LONG_DEADLINE).
         // TODO: Duration and spend limits are enforced by Policy Engine [6] (R4/R5) and on-chain caveat enforcers.
         // Resolver parses period to seconds without failing.
@@ -1221,7 +1266,15 @@ export class DeterministicResolver {
     }
 
     let resolvedExpiry: number | null = null;
-    if (intent.slots.expiry) {
+    if (intent.slots.expiry && isGrant) {
+      // How long the permission lasts, in seconds. A duration handle ("30 days", extracted by [1a]) or words the user
+      // typed ("a week"); never digits the model wrote.
+      const exp = intent.slots.expiry.trim();
+      const expEntry = exp.startsWith('$amt_') ? entryOf(exp) : undefined;
+      const secs = expEntry ? durationOfHandle(expEntry) : durationWordsInText(exp, intake.text) ? parsePeriodToSeconds(exp) : null;
+      if (secs === null) resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
+      else resolvedExpiry = secs;
+    } else if (intent.slots.expiry) {
       const expNum = Number(intent.slots.expiry);
       resolvedExpiry = Number.isFinite(expNum) ? expNum : null;
     }
@@ -1308,7 +1361,13 @@ export class DeterministicResolver {
         if (!resolvedRecipient || !resolvedAmount || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
-      } else if (intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') {
+      } else if (intent.action === 'GRANT_PERMISSION') {
+        // The delegate is the app's session key, supplied by code; a grant never names one.
+        if (intent.slots.spender) resolverFlags.add('PERMISSION_DELEGATE_FIXED');
+        if (!resolvedAsset || resolvedLimit?.amount === undefined || resolvedLimit.period_seconds === undefined) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (intent.action === 'APPROVE') {
         if (!resolvedSpender || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
@@ -1388,6 +1447,8 @@ export class DeterministicResolver {
           blockReasons.push(lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)');
         } else if (flag === 'LOOKALIKE_DOMAIN') {
           blockReasons.push(domainLookalike?.message ?? 'Blocked: a link looks like a known site but is a different one (R17)');
+        } else if (flag === 'INVALID_SLOT_VALUE' && intent.action === 'GRANT_PERMISSION') {
+          blockReasons.push('Refused: a spending permission needs a limit per period; an unlimited one is never offered.');
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
