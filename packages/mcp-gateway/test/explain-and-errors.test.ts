@@ -38,6 +38,7 @@ const OK: TxExplanation = {
   value_wei: '50000000000000000',
   fields: [
     { name: 'action', value: 'Native ETH Transfer' },
+    { name: 'token', value: 'ETH' },
     { name: 'recipient', value: VENDOR },
     { name: 'amount', value: '0.05 ETH (50000000000000000 base units)' },
   ],
