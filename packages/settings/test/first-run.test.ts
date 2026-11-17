@@ -141,7 +141,15 @@ describe('settings file', () => {
 describe('token choices', () => {
   it('lists ETH and every registry token of the network with its decimals', () => {
     const t = tokenChoices(ANVIL_CONFIG);
-    expect(t.map((x) => [x.symbol, x.decimals])).toEqual([['ETH', 18], ['USDC', 6], ['WETH', 18]]);
+    expect(t.map((x) => [x.symbol, x.decimals])).toEqual([
+      ['ETH', 18],
+      ['USDC', 6],
+      ['WETH', 18],
+      ['USDT', 6],
+      ['DAI', 18],
+      ['LINK', 18],
+      ['UNI', 18],
+    ]);
     expect(t.every((x) => toBaseUnits(x.default_per_tx, x.decimals) !== null)).toBe(true);
   });
 });

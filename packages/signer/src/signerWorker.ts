@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:
 import fs from 'node:fs';
 import type { Hex, Address } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { approvalDigest as canonicalApprovalDigest } from '@acl/interfaces';
 import { computeK5ApprovalDigest } from '../../verifier/src/verifier.ts';
 
 export interface SignRedemptionRequest {
@@ -148,6 +149,7 @@ process.on('message', async (msg: SignRedemptionRequest) => {
     }
 
     // 2. Re-verify Approval Digest (TOCTOU guard inside [S])
+    let digestMatches = false;
     const recomputedDigest = computeK5ApprovalDigest(
       msg.chainId,
       msg.sessionAddress,
@@ -155,7 +157,28 @@ process.on('message', async (msg: SignRedemptionRequest) => {
       msg.assertionSpecJson,
       msg.renderModelJson
     );
-    if (recomputedDigest.toLowerCase() !== msg.approvalDigest.toLowerCase()) {
+
+    if (recomputedDigest.toLowerCase() === msg.approvalDigest.toLowerCase()) {
+      digestMatches = true;
+    } else {
+      try {
+        const payload = {
+          kind: 'TX' as const,
+          chain_id: msg.chainId,
+          from: msg.sessionAddress,
+          calls: [{ to: msg.redemptionCall.to, value: msg.redemptionCall.value, data: msg.redemptionCall.data }],
+        };
+        const spec = msg.assertionSpecJson ? JSON.parse(msg.assertionSpecJson) : null;
+        const rm = msg.renderModelJson ? JSON.parse(msg.renderModelJson) : null;
+        if (rm && canonicalApprovalDigest(payload, spec, rm).toLowerCase() === msg.approvalDigest.toLowerCase()) {
+          digestMatches = true;
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    if (!digestMatches) {
       throw new Error('SIGNER_DIGEST_MISMATCH: Payload does not match approved digest');
     }
 

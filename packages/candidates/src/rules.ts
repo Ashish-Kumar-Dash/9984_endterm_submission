@@ -229,31 +229,54 @@ export function decide(
   }
 
   // P4: EIP-681 corroborates or contradicts.
+  //
+  // Which field the link disagrees about is recorded in `rule_fields` and decides what is asked. A link that pays the
+  // right payee the wrong amount is an amount question: asking which payee to pay instead is over-asking, and an
+  // answer to it could never clear the rule, which left the request halted for good.
+  const p4Fields = new Set<Role>();
+  /**
+   * The question for one disagreeing field. The link is what the question is about, never an answer to it: outside
+   * the chain slot nothing downstream can read a value out of a URI, so a URI picked as the payee or the amount
+   * would bind the URI text itself as the value. It is offered only when the document holds nothing else that could
+   * fill the role, so that the question still has an answer and the rule never leaves the request with no way out.
+   */
+  const clarifyP4 = (role: 'PAYEE' | 'AMOUNT_DUE', uri: Candidate) => {
+    p4Fields.add(role);
+    const r = resolved[role];
+    const answerable = r
+      ? sel.filter((c) => c.id === r.candidate_id)
+      : role === 'PAYEE'
+        ? payees
+        : distinctAmounts(amounts);
+    clarify(role, answerable.length > 0 ? answerable : [uri]);
+  };
   for (const [id, d] of en.eip681) {
     const uri = en.candidates.find((c) => c.id === id)!;
     if (!isSelectable(uri)) continue;
     const payee = resolved.PAYEE;
-    let mismatch = false;
+    let payeeMismatch = false;
+    let amountMismatch = false;
     let agrees = false;
     if (d.recipient && payee && payee.value.toLowerCase().startsWith('0x')) {
       if (d.recipient.toLowerCase() === payee.value.toLowerCase()) agrees = true;
-      else mismatch = true;
+      else payeeMismatch = true;
     }
-    if (d.amountBase === 'invalid') mismatch = true;
+    if (d.amountBase === 'invalid') amountMismatch = true;
     if (due) {
       const a = amountOf(due)!;
       const tok = opts.registry.find((t) => t.chainId === opts.chainId && t.symbol.toUpperCase() === a.unit);
-      if (!uriAssetMatches(d, a.unit, tok)) mismatch = true;
+      if (!uriAssetMatches(d, a.unit, tok)) amountMismatch = true;
       if (typeof d.amountBase === 'bigint') {
         const decimals = a.unit === NATIVE_SYMBOL ? NATIVE_DECIMALS : tok?.decimals;
         const base = decimals === undefined ? null : toScaled(a.decimal, decimals);
         if (base !== null && base === d.amountBase) agrees = true;
-        else mismatch = true;
+        else amountMismatch = true;
       }
     }
-    if (mismatch) {
+    if (payeeMismatch || amountMismatch) {
       rules.add('P4_EIP681_MISMATCH');
-      clarify(payee ? 'PAYEE' : 'AMOUNT_DUE', [uri, ...[payee, resolved.AMOUNT_DUE].filter(Boolean).map((r) => sel.find((c) => c.id === r!.candidate_id)!)]);
+      if (payeeMismatch) clarifyP4('PAYEE', uri);
+      if (amountMismatch) clarifyP4('AMOUNT_DUE', uri);
     } else if (agrees) {
       resolved.PAYEE?.corroboration.push('EIP681');
       resolved.AMOUNT_DUE?.corroboration.push('EIP681');
@@ -323,6 +346,7 @@ export function decide(
     llm: llm ? { called: true, labels: llm.labels, none_found: llm.none_found } : { called: false, labels: [], none_found: [] },
     resolved,
     rules_fired: [...rules],
+    ...(rules.has('P4_EIP681_MISMATCH') && p4Fields.size > 0 ? { rule_fields: { P4_EIP681_MISMATCH: [...p4Fields] } } : {}),
     status,
     ...(status === 'CLARIFY' ? { clarify: { role: clarifyRole!, options: [...new Set(clarifies.get(clarifyRole!)!)] } } : {}),
     doc_flags: [...docFlags],

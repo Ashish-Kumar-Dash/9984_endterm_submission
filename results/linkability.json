@@ -1,0 +1,419 @@
+{
+  "timestamp": "2026-11-16T18:13:50.337Z",
+  "seedsRun": 10,
+  "userCount": 20,
+  "sessionsPerUser": 5,
+  "actionsPerSession": 10,
+  "conditions": [
+    {
+      "conditionId": "A",
+      "conditionName": "Keyed + Stable IP",
+      "adversary": "weak",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "A",
+      "conditionName": "Keyed + Stable IP",
+      "adversary": "strong",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "B",
+      "conditionName": "Keyless + Stable IP",
+      "adversary": "weak",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "B",
+      "conditionName": "Keyless + Stable IP",
+      "adversary": "strong",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "C",
+      "conditionName": "Keyless + Tor",
+      "adversary": "weak",
+      "precision": {
+        "mean": 0.1573,
+        "stdDev": 0.0092
+      },
+      "recall": {
+        "mean": 0.2253,
+        "stdDev": 0.0106
+      },
+      "f1": {
+        "mean": 0.1852,
+        "stdDev": 0.0095
+      },
+      "ari": {
+        "mean": 0.1353,
+        "stdDev": 0.0104
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "C",
+      "conditionName": "Keyless + Tor",
+      "adversary": "strong",
+      "precision": {
+        "mean": 0.049,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 0.0935,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "D",
+      "conditionName": "Role-Split + Tor",
+      "adversary": "strong",
+      "precision": {
+        "mean": 0.0484,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 0.0924,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 0.6,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "D",
+      "conditionName": "Role-Split + Tor",
+      "adversary": "collusion",
+      "precision": {
+        "mean": 0.049,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 0.0935,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E",
+      "conditionName": "Role-Split + Decoys + Jitter",
+      "adversary": "strong",
+      "precision": {
+        "mean": 0.1561,
+        "stdDev": 0.007
+      },
+      "recall": {
+        "mean": 0.2233,
+        "stdDev": 0.0094
+      },
+      "f1": {
+        "mean": 0.1837,
+        "stdDev": 0.0072
+      },
+      "ari": {
+        "mean": 0.1344,
+        "stdDev": 0.0078
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 0.6,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E",
+      "conditionName": "Role-Split + Decoys + Jitter",
+      "adversary": "collusion",
+      "precision": {
+        "mean": 0.1642,
+        "stdDev": 0.0071
+      },
+      "recall": {
+        "mean": 0.2339,
+        "stdDev": 0.0093
+      },
+      "f1": {
+        "mean": 0.1928,
+        "stdDev": 0.0072
+      },
+      "ari": {
+        "mean": 0.1435,
+        "stdDev": 0.0078
+      },
+      "top1GuessRate": {
+        "mean": 0.0001,
+        "stdDev": 0.0004
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    }
+  ]
+}

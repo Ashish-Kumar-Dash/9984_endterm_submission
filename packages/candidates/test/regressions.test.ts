@@ -206,3 +206,30 @@ describe('NO_TEXT_LAYER never resolves', () => {
     expect(r.resolved).toEqual({});
   });
 });
+
+describe('a link mismatch says which field disagrees (P4 can be answered)', () => {
+  const link = (v: string) => `ethereum:${USDC}@${SEPOLIA}/transfer?address=${PAYEE}&uint256=${v}`;
+  const amountOnly = `Pay to: ${PAYEE}\nTotal due: 50 USDC\n${link('4.5e7')}`;
+
+  it('a link that pays the right payee the wrong amount is an amount question, not a payee one', async () => {
+    const { x } = await extract(amountOnly);
+    expect(x.rules_fired).toContain('P4_EIP681_MISMATCH');
+    expect(x.rule_fields).toEqual({ P4_EIP681_MISMATCH: ['AMOUNT_DUE'] });
+    expect(x.clarify!.role).toBe('AMOUNT_DUE');
+    // The payee never disagreed with the link, so the user is not asked to pick one again.
+    expect(x.resolved.PAYEE!.value).toBe(PAYEE);
+  });
+
+  it('the link is what the question is about, never an option in it', async () => {
+    const { x } = await extract(amountOnly);
+    // Only the chain slot can read a value out of a URI: a URI picked as the amount would bind the URI text.
+    expect(x.clarify!.options.map((id) => x.candidates.find((c) => c.id === id)!.kind)).toEqual(['AMOUNT']);
+  });
+
+  it('a link that agrees still corroborates and names no field', async () => {
+    const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\n${link('5e7')}`);
+    expect(x.status).toBe('OK');
+    expect(x.rule_fields).toBeUndefined();
+    expect(x.resolved.AMOUNT_DUE!.corroboration).toContain('EIP681');
+  });
+});
