@@ -275,6 +275,7 @@ const userSettings = new SettingsApi({
     // Agent proposals queued on the old orchestrator are dropped with its requests.
     proposalSink = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
     jobs.clear();
+    lastJobId = null;
     turn = 0;
   },
 });
@@ -516,6 +517,11 @@ let proposalSink: OrchestratorProposalSink | null = orchestrator ? new Orchestra
 interface Job {
   /** The orchestrator the request started on, for resume. */
   o: Orchestrator;
+  /** Shared request id across clarification turns so HandleTable preserves state. */
+  logicalRequestId: string;
+  eventOffset: number;
+  segments: Segment[];
+  documents: string[];
   submission?: Submission;
   error?: string;
   /** The exception behind `error`, for the page's "More info". Local, token-gated API: the reader is the user. */
@@ -536,6 +542,7 @@ interface Job {
 type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
+let lastJobId: string | null = null;
 let busy = false;
 let turn = 0;
 
@@ -560,11 +567,12 @@ function view(job: Job) {
   if (!s && !sign) return null;
   // The flow's live state, not the snapshot: a confirm that threw part-way has already moved the flow on.
   const state = sign ? 'SENT_TO_WALLET' : s?.flow.state ?? null;
+  const clarifiedQuestion = s?.resolved?.clarification_question ?? null;
   return {
     state,
     blocked: s?.intake.blocked ?? null,
-    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: s.intent.clarification_question } : null,
-    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: s.verdict.clarification_question ?? null } : null,
+    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.intent.clarification_question } : null,
+    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
@@ -579,7 +587,19 @@ function view(job: Job) {
     hash_question: job.hashQuestion !== undefined,
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
+    pending_clarification: s?.resolved?.pending_clarification ?? null,
   };
+}
+
+function currentLogOffset(logicalRequestId: string): number {
+  let offset = 0;
+  let page = log.eventsAfter(logicalRequestId, offset, POLL_PAGE);
+  while (page.length > 0) {
+    offset = page[page.length - 1]!.seq;
+    if (page.length < POLL_PAGE) break;
+    page = log.eventsAfter(logicalRequestId, offset, POLL_PAGE);
+  }
+  return offset;
 }
 
 /**
@@ -593,24 +613,33 @@ function startRequest(
   attachments: Attachment[],
   confirmed: string[] = [],
   confirmFxConversion = false,
+  opts?: {
+    clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain'; candidate_id: string }>;
+    continueJob?: Job;
+  },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
   for (const j of jobs.values()) {
     delete j.hashQuestion;
     delete j.fxQuestion;
   }
-  const request_id = randomUUID();
-  const job: Job = { o, running: false };
-  jobs.set(request_id, job);
+  const continueJob = opts?.continueJob;
+  const jobId = randomUUID();
+  const logicalRequestId = continueJob?.logicalRequestId ?? jobId;
+  const eventOffset = continueJob ? currentLogOffset(logicalRequestId) : 0;
+  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false };
+  jobs.set(jobId, job);
+  lastJobId = jobId;
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
-  runInBackground(job, request_id, 'submit', async () => {
+  runInBackground(job, logicalRequestId, 'submit', async () => {
     await refreshChainTime();
     const s = await o.submit({
-      request_id, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
+      ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
     // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
     if (s.flow.state === 'AUTO_REDEEM') return runAutomatic(o, s);
@@ -625,7 +654,7 @@ function startRequest(
     }
     return s;
   });
-  return request_id;
+  return jobId;
 }
 
 /** An automatic payment: signed by [S], mined, K6-checked, and recorded in the history like any other send. */
@@ -647,7 +676,7 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
 /** A request from one of the app's own buttons (Revoke, Fund): no text, no model, then the same confirmation. */
 function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION' } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
   const request_id = randomUUID();
-  const job: Job = { o, running: false };
+  const job: Job = { o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
   jobs.set(request_id, job);
   turn += 1;
   runInBackground(job, request_id, 'submit', async () => {
@@ -669,8 +698,12 @@ function permissionView(r: PermissionRecord) {
 }
 
 /** Stored events for one request after `after`, one page at a time (indexed query in AuditLog). */
-const eventsFor = (request_id: string, after: number) =>
-  log.eventsAfter(request_id, after, POLL_PAGE).map(({ seq, event: e }) => ({ seq, event: e.event, ts: e.ts, stub: e.stub === true, data: e.data }));
+const eventsFor = (request_id: string, after: number) => {
+  const job = jobs.get(request_id);
+  const logId = job?.logicalRequestId ?? request_id;
+  const minSeq = Math.max(after, job?.eventOffset ?? 0);
+  return log.eventsAfter(logId, minSeq, POLL_PAGE).map(({ seq, event: e }) => ({ seq, event: e.event, ts: e.ts, stub: e.stub === true, data: e.data }));
+};
 
 /** The stub sanitiser reads pasted character ranges rather than segments (registry.ts), so both are sent. */
 function pastedSpans(segments: ReadonlyArray<{ text: string; pasted: boolean }>): Array<[number, number]> {
@@ -694,6 +727,11 @@ const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) }
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
+const AnswerClarification = z.strictObject({
+  request_id: z.uuid(),
+  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  candidate_id: z.string().min(1).max(128),
+});
 const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
@@ -935,6 +973,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     orchestrator = null;
     proposalSink = null;
     jobs.clear();
+    lastJobId = null;
     turn = 0;
     return { status: 200, body: { from: null } };
   }
@@ -949,6 +988,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     orchestrator = orchestratorFor(account);
     proposalSink = new OrchestratorProposalSink({ orchestrator, trace: agentTrace });
     jobs.clear();
+    lastJobId = null;
     turn = 0;
     return { status: 200, body: { from: account } };
   }
@@ -969,14 +1009,22 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
-    const attachments = attachmentsFor(vault.documents, input.documents ?? []);
+    const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
+    const continueJob =
+      prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion
+        ? prevJob
+        : undefined;
+    const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
+    const attachments = attachmentsFor(vault.documents, docIds);
     if (!attachments) return notFound;
     const o = orchestrator;
     if (busy || !o) return conflict;
+    // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
+    const segments = continueJob && continueJob.segments.length && text.length <= 120 ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     if (!(await onConfiguredChain())) return wrongChain;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, input.segments, input.documents ?? [], attachments) } };
+    return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } };
   }
 
   if (path === '/api/answer-hash') {
@@ -994,7 +1042,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs) } };
+    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } };
   }
 
   if (path === '/api/answer-fx') {
@@ -1011,7 +1059,30 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const refused = userSettings.beginRequest();
     if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true) } };
+    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } };
+  }
+
+  if (path === '/api/answer-clarification') {
+    const input = parse(AnswerClarification, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const o = orchestrator;
+    if (busy || !o || job.submission?.flow.state !== 'CLARIFYING') return conflict;
+    if (!(await onConfiguredChain())) return wrongChain;
+    const attachments = attachmentsFor(vault.documents, job.documents);
+    if (!attachments) return notFound;
+    const refused = userSettings.beginRequest();
+    if (refused) return refused;
+    return {
+      status: 200,
+      body: {
+        request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
+          clarifications: [{ slot: input.slot, candidate_id: input.candidate_id }],
+          continueJob: job,
+        }),
+      },
+    };
   }
 
   if (path === '/api/poll') {
@@ -1063,7 +1134,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
     const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
     const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
-    runInBackground(job, input.request_id, 'confirm', async () => {
+    runInBackground(job, job.logicalRequestId, 'confirm', async () => {
       // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
       // step, so `busy` is already set and a second click cannot slip in while it is fetched.
       if (job.wallet) job.minBlock = await client.getBlockNumber();
@@ -1139,7 +1210,17 @@ const bridgeSink: ProposalSink = {
     if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
     const res = await proposalSink.submit(proposal);
     const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
-    if (queued && orchestrator) jobs.set(res.request_id, { o: orchestrator, submission: queued.submission as Submission, running: false });
+    if (queued && orchestrator) {
+      jobs.set(res.request_id, {
+        o: orchestrator,
+        logicalRequestId: res.request_id,
+        eventOffset: 0,
+        segments: [],
+        documents: [],
+        submission: queued.submission as Submission,
+        running: false,
+      });
+    }
     return res;
   },
   async status(requestId: string) {

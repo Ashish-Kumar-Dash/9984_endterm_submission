@@ -13,7 +13,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -21,6 +21,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidateId: string, label: string) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
@@ -102,7 +103,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
             </motion.div>
           </li>
         ))}
@@ -130,12 +131,13 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddresses, onSaveContact, approval }: {
+function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, busy, savedAddresses, onSaveContact, approval }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidateId: string, label: string) => void;
   busy: boolean;
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
@@ -155,8 +157,32 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddr
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
-      // falls through to the planner's own question
-      return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
+      if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
+      {
+        const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
+        const pc = v.pending_clarification;
+        if (pc && pc.options.length > 0) {
+          return (
+            <div className="space-y-3">
+              <Note tone="warn">{question}</Note>
+              <div className="flex flex-wrap gap-2">
+                {pc.options.map((opt) => (
+                  <button
+                    key={opt.candidate_id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
+                    className="inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        return <Note tone="warn">{question}</Note>;
+      }
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;

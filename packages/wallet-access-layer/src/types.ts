@@ -8,6 +8,7 @@ import {
   AddressHex,
   Bytes32Hex,
   Label,
+  Role,
   Sha256Hex,
   type SanitizedIntake,
   type IntentIR,
@@ -285,6 +286,20 @@ export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amo
 export const ConflictField = z.enum(CONFLICT_FIELDS);
 export type ConflictField = z.infer<typeof ConflictField>;
 
+export const PendingClarificationOption = z.strictObject({
+  candidate_id: z.string(),
+  label: z.string(),
+  kind: z.string(),
+});
+export type PendingClarificationOption = z.infer<typeof PendingClarificationOption>;
+
+export const PendingClarificationInfo = z.strictObject({
+  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  role: Role,
+  options: z.array(PendingClarificationOption),
+});
+export type PendingClarificationInfo = z.infer<typeof PendingClarificationInfo>;
+
 export const ResolvedIntent = z.strictObject({
   request_id: z.string(),
   turn: z.number().int().nonnegative(),
@@ -300,6 +315,7 @@ export const ResolvedIntent = z.strictObject({
   status: ResolvedIntentStatus,
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),
+  pending_clarification: PendingClarificationInfo.optional(),
 });
 export type ResolvedIntent = z.infer<typeof ResolvedIntent>;
 
