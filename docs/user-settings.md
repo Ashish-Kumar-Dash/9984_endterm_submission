@@ -61,6 +61,63 @@ to set a limit in settings.
 **Not done yet:** the RPC transport that dials through the SOCKS proxy. The setting, its validation and the fail-closed
 route exist, but no Tor client is wired in. Until it is, the `TOR` setting should not be offered in a demo.
 
+## Your preferences (R18)
+
+Rules in the user's own words, for example "never pay Shivam 2 any ETH", "alice gets no ETH, ever" or "ask me twice
+for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.json` next to the settings file
+(`packages/ui/src/preferences-api.ts`). The rule logic is in `packages/settings/src/preferences.ts`.
+
+**How a sentence becomes a rule.** The model compiles it once, the user confirms the result, and code enforces the
+stored rule.
+
+1. **Code finds the values.** It finds every address and every amount written in the sentence. A contact's name is
+   taken out first, so the 2 in "Shivam 2" is never read as an amount. Amounts must be written in digits.
+2. **The local model reads the sentence once.** Its output grammar is built for that sentence, and every field is an
+   enum of options code made:
+   - who: anyone, a contact by option id, or an address found in step 1;
+   - token: one of this network's tokens, or any;
+   - threshold: none, or an amount found in step 1;
+   - effect: block or ask twice.
+
+   The model sees contact names, never contact addresses. It cannot write an address, a number or a name. A seed
+   phrase or private key in the sentence is refused before any model call.
+3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
+   ETH to Shivam 2 (0x90F7…b906).") and warns when:
+   - the sentence does not name the contact or token that was picked;
+   - a name or amount in the sentence is used by no rule;
+   - the rule blocks every payment.
+
+   An amount with no token, or with more decimals than the token has, is dropped, not guessed. Nothing is enforced yet.
+4. **The user turns it on.** The server stores exactly the draft it showed, by its id; the page cannot send a different
+   rule. The stored rule, not the sentence, is what the engine reads. The model is never asked again, so it is not in
+   the signing path, and existing rules keep working when no model is running.
+
+**What it enforces.** R18 runs inside the policy engine on every request: typed requests, pasted invoices and MCP-agent
+proposals. It runs before the build, after verification, and again when Sign is pressed.
+
+- **Changes apply at once.** A rule added while a payment waits on the confirmation screen stops that payment at Sign.
+- **"Never…"** blocks. It covers transfers and approvals to that counterparty, but never a revocation.
+- **"Ask twice…"** raises the confirmation to explicit. That rules out automatic signing, and the Sign screen asks
+  again, quoting the sentence.
+- **A contact rule** covers the address accepted and the contact's current address. Re-pointing or deleting a contact
+  never drops the block.
+- **A rule that names a token this network does not have** is listed as not active here.
+
+**Loosening needs the user.** Removing a rule asks first, is refused while a request runs, and the API requires
+`confirm: true`. Nothing in a request or a document can add, change or remove a rule. Only `/api/preferences/*` can,
+behind the launch token.
+
+**Fails closed.** An unreadable preferences file refuses every request, and every agent proposal, until it is fixed.
+The blocks it holds are unknown.
+
+**Limits.**
+- Amounts must be in digits ("0.5", not "half").
+- The rule shapes are who × token × "above an amount" × block or ask-twice. There are no time windows ("per day") and no
+  "only pay…" allow-lists, because a preference can only add restrictions.
+- ENS names in a sentence are not resolved; save the name as a contact first.
+- A model can still misread a sentence. The plain-words check before "Turn on" is the safeguard, and the warnings point
+  at the likely misreads.
+
 ## Using it from code
 
 ```ts

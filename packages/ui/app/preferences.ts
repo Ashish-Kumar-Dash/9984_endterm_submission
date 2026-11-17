@@ -1,53 +1,68 @@
 /**
- * The user's own preferences, written as plain sentences in Settings. Read by this fixed parser only, never by the
- * model: a preference only adds friction for the user, and no text can loosen a limit or a check. Kept in this browser.
- *
- * Understood today: "ask twice for payments above 1 ETH" (twice / double / again / two times; above / over /
- * more than / greater than / >; a token in the user's limits). Anything else is listed back as ignored.
+ * The user's preferences, as the page sees them. The page never decides anything here: the server compiles a sentence
+ * with the local model, shows the result back in fixed plain words, stores it only when the user accepts, and the
+ * policy engine enforces the stored rule on every transaction (R18; src/preferences-api.ts). This file is the client.
  */
-import { parseUnits } from 'viem';
 
-export interface DoubleCheck {
-  /** The threshold as written, a decimal string ("1", "0.5"). */
-  above: string;
-  /** Upper case, as in the user's limits ("ETH", "USDC"). */
-  symbol: string;
-  /** The sentence it came from. */
+export interface PreferenceItem {
+  id: string;
+  /** The sentence the user wrote. */
   text: string;
+  /** What the rule does, in fixed words written by the server. */
+  plain: string;
+  effect: 'BLOCK' | 'CONFIRM_TWICE';
+  /** False when the rule names a token this network does not have. */
+  active: boolean;
+  added_at: string;
 }
 
-const AGAIN = /\b(?:twice|double|again|two times)\b/i;
-const OVER = /(?:\b(?:above|over|more than|greater than)\b|>)\s*([0-9]+(?:\.[0-9]+)?)\s*([a-z]{2,10})\b/i;
+export type PreferencesView =
+  | { status: 'ok'; path: string; model_available: boolean; rules: PreferenceItem[] }
+  | { status: 'invalid'; path: string; error: string; model_available: boolean };
 
-export function parsePreferences(text: string): { rules: DoubleCheck[]; ignored: string[] } {
-  const rules: DoubleCheck[] = [];
-  const ignored: string[] = [];
-  // One preference per line or sentence. A decimal point between digits is not a sentence end.
-  for (const raw of text.split(/\n|;|\.(?!\d)/)) {
-    const line = raw.trim();
-    if (!line) continue;
-    const over = OVER.exec(line);
-    if (AGAIN.test(line) && over) rules.push({ above: over[1]!, symbol: over[2]!.toUpperCase(), text: line });
-    else ignored.push(line);
-  }
-  return { rules, ignored };
+export interface CompiledDraft {
+  /** Null when nothing usable came out; then `problems` says why. */
+  draft_id: string | null;
+  text: string;
+  rules: Array<{ plain: string; effect: 'BLOCK' | 'CONFIRM_TWICE'; warnings: string[] }>;
+  problems: string[];
 }
 
-/** The base units of a decimal amount ("1.5" with 18 decimals); extra decimals are rounded. */
-export const toBase = (amount: string, decimals: number): bigint => parseUnits(amount, decimals);
-
-/** The first rule a payment of `amount` base units of `symbol` is above, if any. */
-export function doubleCheckFor(rules: readonly DoubleCheck[], symbol: string, decimals: number, amount: bigint): DoubleCheck | null {
-  return rules.find((r) => {
-    if (r.symbol !== symbol.toUpperCase()) return false;
-    return amount > toBase(r.above, decimals);
-  }) ?? null;
+/** A preference that fired on a request, as the chat and the Sign screen show it. */
+export interface FiredPreference {
+  id: string;
+  text: string;
+  plain: string;
+  effect: 'BLOCK' | 'CONFIRM_TWICE';
 }
 
-const KEY = 'acl.preferences';
-export function loadPreferences(): string {
-  try { return localStorage.getItem(KEY) ?? ''; } catch { return ''; }
+type Reply<T> = { ok: true; body: T } | { ok: false; status: number; error: string; message: string | null };
+
+async function call<T>(token: string, route: string, body: unknown, timeoutMs = 15_000): Promise<Reply<T>> {
+  const res = await fetch(`/api/preferences/${route}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-ef-token': token },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (res.ok) return { ok: true, body: json as T };
+  return { ok: false, status: res.status, error: typeof json.error === 'string' ? json.error : 'error', message: typeof json.message === 'string' ? json.message : null };
 }
-export function savePreferences(text: string): void {
-  try { localStorage.setItem(KEY, text); } catch { /* storage blocked: kept for this page only */ }
+
+export const preferencesApi = (token: string) => ({
+  get: () => call<PreferencesView>(token, 'get', {}),
+  /** The model runs on this computer's CPU or GPU; a 4B model can take a while on a laptop. */
+  compile: (text: string) => call<CompiledDraft>(token, 'compile', { text }, 180_000),
+  accept: (draft_id: string) => call<PreferencesView>(token, 'accept', { draft_id }),
+  remove: (id: string) => call<PreferencesView>(token, 'remove', { id, confirm: true }),
+});
+
+/** Sentences an earlier version of this page kept in this browser only, never enforced by the server. */
+const LEGACY_KEY = 'acl.preferences';
+export function legacyPreferences(): string {
+  try { return localStorage.getItem(LEGACY_KEY)?.trim() ?? ''; } catch { return ''; }
+}
+export function forgetLegacyPreferences(): void {
+  try { localStorage.removeItem(LEGACY_KEY); } catch { /* storage blocked */ }
 }

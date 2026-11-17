@@ -12,7 +12,8 @@
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
  *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
-import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';
+import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
+export { PREFERENCE_DETAIL } from '@acl/interfaces';
 
 type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
 type Rule = (pi: PolicyInput) => Outcome[];
@@ -144,7 +145,34 @@ const r16: Rule = (pi) => (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH') 
 /** The resolver's message names the real site; this text stays fixed, like every verdict text here. */
 const r17: Rule = (pi) => (pi.lookalike_domain ? [fire('R17', 'BLOCK_VIOLATION', 'A link looks like a known site but is a different one. If you trust it, add it to your trusted sites in settings.')] : []);
 
-const SIGNING_RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r7, r8, r9, r10, r12, r13, r14, r15, r16, r17];
+/**
+ * Actions that move value to a counterparty. Revoking an approval only lowers exposure, so no preference ever stops it
+ * ("never pay Alice" must not keep an old allowance to Alice alive).
+ */
+const PREFERENCE_ACTIONS: ReadonlySet<string> = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'INCREASE_ALLOWANCE', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL']);
+
+/** True when every part of the preference that is set matches this request (see `UserPreference`). */
+export function preferenceMatches(p: UserPreference, pi: PolicyInput): boolean {
+  if (!PREFERENCE_ACTIONS.has(pi.action)) return false;
+  if (p.counterparties !== null) {
+    const listed = new Set(p.counterparties.map((a) => a.toLowerCase()));
+    if (![pi.recipient, pi.spender].some((s) => s !== null && listed.has(s.value.toLowerCase()))) return false;
+  }
+  if (p.token !== null && (pi.token === null || pi.token.address.toLowerCase() !== p.token.toLowerCase())) return false;
+  if (p.above !== null && (pi.amount === null || BigInt(pi.amount.value) <= BigInt(p.above))) return false;
+  return true;
+}
+
+const r18: Rule = (pi) =>
+  (pi.user_preferences ?? []).flatMap((p) =>
+    !preferenceMatches(p, pi)
+      ? []
+      : p.effect === 'BLOCK'
+        ? [fire('R18', 'BLOCK_VIOLATION', `Preference ${p.id}: one of your preferences blocks this.`)]
+        : [fire('R18', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', `Preference ${p.id}: you asked to confirm this twice.`)],
+  );
+
+const SIGNING_RULES: readonly Rule[] = [r1, r2, r3, r4, r5, r7, r8, r9, r10, r12, r13, r14, r15, r16, r17, r18];
 
 function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
   if (!isSigning(pi)) return [];

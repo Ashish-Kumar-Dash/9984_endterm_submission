@@ -26,6 +26,36 @@ export const Labelled = <T extends z.ZodType>(value: T) => z.strictObject({
 
 export const APPROVAL_KINDS = ['APPROVE', 'INCREASE_ALLOWANCE', 'PERMIT', 'PERMIT2', 'SET_APPROVAL_FOR_ALL'] as const;
 
+export const PREFERENCE_EFFECTS = ['BLOCK', 'CONFIRM_TWICE'] as const;
+
+/**
+ * R18: one of the user's own preferences, in the form the engine enforces. The sentence the user wrote was compiled into
+ * this once, when it was saved, and the user accepted the result in plain words; nothing here is read by a model at
+ * transaction time. A preference can only add a step or a block: there is no effect that allows anything.
+ *
+ * It matches a value-moving action (transfer or approval) when every part that is set matches:
+ *   counterparties  the recipient or spender is one of these addresses (null: anyone)
+ *   token           the asset moved ('ETH' or the token contract; null: any asset)
+ *   above           the amount, in that token's base units, is strictly above this (null: any amount, including none)
+ */
+export const UserPreference = z
+  .strictObject({
+    /** Assigned by the settings store, never by a model; the UI uses it to show which sentence fired. */
+    id: z.string().regex(/^[a-z0-9-]{1,24}$/),
+    effect: z.enum(PREFERENCE_EFFECTS),
+    counterparties: z.array(Address).min(1).max(16).nullable(),
+    token: z.union([Address, z.literal('ETH')]).nullable(),
+    above: Uint256Str.nullable(),
+  })
+  .superRefine((p, ctx) => {
+    // An amount means nothing without its unit: "above 100" of what?
+    if (p.above !== null && p.token === null) ctx.addIssue({ code: 'custom', path: ['above'], message: 'an amount threshold needs a token' });
+  });
+export type UserPreference = z.infer<typeof UserPreference>;
+
+/** How an R18 outcome names the preference that fired: `Preference <id>: …`. The id is the settings store's, never request text. */
+export const PREFERENCE_DETAIL = /^Preference ([a-z0-9-]{1,24}):/;
+
 export const PolicyInput = z.strictObject({
   version: z.literal('PI.v1'),
   request_id: z.string().min(1),
@@ -77,5 +107,7 @@ export const PolicyInput = z.strictObject({
   /** R10: disclosure policy. */
   calldata_has_note_or_pii: z.boolean(),
   disclosure_beyond_policy: z.boolean(),
+  /** R18: the user's own preferences, from settings only (never from the request). Absent = none. */
+  user_preferences: z.array(UserPreference).max(64).optional(),
 });
 export type PolicyInput = z.infer<typeof PolicyInput>;
