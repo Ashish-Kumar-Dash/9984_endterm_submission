@@ -1,0 +1,64 @@
+/**
+ * Where the audit log lives, how its key is kept, and how long its rows are kept (§5.12, §5.13, §9.2).
+ *
+ *   $ACL_AUDIT_DB, else <cwd>/.demo/ui-audit.db    the encrypted, hash-chained audit log
+ *   <db>.key                                       its 32-byte key
+ *   $ACL_AUDIT_RETENTION_DAYS, else 30             rows older than this are pruned at start; 0 keeps everything
+ *
+ * The key is protected exactly as the vault key is (`vault-key.ts`): DPAPI for the current Windows user, or an
+ * owner-only file (0600 in a 0700 directory) elsewhere. It is created once and never rewritten, because a new key
+ * would make the existing log unreadable.
+ *
+ * Why this file exists: the UI server used to delete the log and mint a throw-away key on every start, so the log
+ * lived for one server run. Two things depended on that being wrong — a user could not inspect what the system did
+ * before the last restart, and `spent-today.ts` reads the log to enforce the R4 daily limit, so restarting the
+ * server handed back the full daily allowance. Architecture §9.2 always specified retention ("Retention can remove
+ * old rows, after which the rest still verifies"); `AuditLog.prune()` implements it and re-anchors the hash chain to
+ * the last removed row, so a pruned log still verifies end to end.
+ *
+ * Privacy is unchanged: redaction still happens at write time and transcripts are still OFF by default, so the log
+ * holds an HMAC of the request text rather than the text itself.
+ */
+import { randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { defaultProtector, type KeyProtector } from './vault-key.ts';
+
+export function auditDbPath(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
+  return env.ACL_AUDIT_DB ?? join(cwd, '.demo', 'ui-audit.db');
+}
+
+export const auditKeyPathFor = (db: string) => `${db}.key`;
+
+/** Days of audit history to keep. 0 (or a negative or unparseable value) means keep everything. */
+export function auditRetentionDays(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.ACL_AUDIT_RETENTION_DAYS;
+  if (raw === undefined || raw.trim() === '') return 30;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** The cut-off `AuditLog.prune()` takes, or null when nothing should be pruned. */
+export function auditPruneBefore(days: number, now: Date = new Date()): Date | null {
+  if (days <= 0) return null;
+  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+}
+
+/** The audit log's key as 64 hex characters: read from the key file, or created there on first start. */
+export function loadOrCreateAuditKey(keyPath: string, protector: KeyProtector = defaultProtector()): string {
+  if (existsSync(keyPath)) {
+    let key: Buffer;
+    try {
+      key = protector.unprotect(readFileSync(keyPath, 'utf8').trim());
+    } catch (e) {
+      throw new Error(`cannot read the audit log key at ${keyPath} (${e instanceof Error ? e.message : String(e)}). It only opens for the Windows user who created it. Delete the key file and the audit log beside it to start a new log; nothing was changed.`);
+    }
+    if (key.length !== 32) throw new Error(`the audit log key at ${keyPath} is not 32 bytes. Nothing was changed.`);
+    return key.toString('hex');
+  }
+  const key = randomBytes(32);
+  mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
+  writeFileSync(keyPath, `${protector.protect(key)}\n`, { mode: 0o600, flag: 'wx' });
+  try { chmodSync(keyPath, 0o600); } catch { /* Windows: the user profile's ACL applies */ }
+  return key.toString('hex');
+}
