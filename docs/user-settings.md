@@ -57,6 +57,7 @@ to set a limit in settings.
 | Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
 | Broadcast | `DIRECT` (default), `TOR` | `broadcastRoute(settings)` gives the SOCKS proxy (`socks5h://127.0.0.1:9050` by default). Tor without a proxy fails closed; it never falls back to direct. The audit log records `via` on every broadcast. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
+| Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `eth_simulateV1` runs only when the active upstream tier is local (Anvil / local fallback). On public or Helios tiers, simulation is skipped so transaction details are not sent to external nodes before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
 **Not done yet:** the RPC transport that dials through the SOCKS proxy. The setting, its validation and the fail-closed
 route exist, but no Tor client is wired in. Until it is, the `TOR` setting should not be offered in a demo.
