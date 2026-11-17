@@ -275,6 +275,11 @@ export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
  * Every non-RESOLVED status carries the rule ids (fired_reader_rules, resolver_flags) that triggered it.
  * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
  */
+/** What a CONFLICTING_VALUES flag is about. Fixed names: policy turns them into fixed question text. */
+export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period'] as const;
+export const ConflictField = z.enum(CONFLICT_FIELDS);
+export type ConflictField = z.infer<typeof ConflictField>;
+
 export const ResolvedIntent = z.strictObject({
   request_id: z.string(),
   turn: z.number().int().nonnegative(),
@@ -284,6 +289,7 @@ export const ResolvedIntent = z.strictObject({
   slots: ResolvedSlots,
   fired_reader_rules: z.array(z.string()),
   resolver_flags: z.array(ResolverFlag),
+  conflict_fields: z.array(ConflictField).optional(),
   lookalike_details: LookalikeDetails.optional(),
   domain_lookalike_details: DomainLookalikeDetails.optional(),
   status: ResolvedIntentStatus,
