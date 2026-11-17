@@ -41,7 +41,7 @@ import { createModelClients } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, erc20Abi, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
@@ -303,8 +303,10 @@ function orchestratorFor(from: string): Orchestrator {
     chain_id: network.chainId,
     within_delegation_scope: null,
     assertion_contract: network.outcomeAssertionsAddress,
-    // Plain EOAs in MetaMask cannot batch atomically, so requests run simulation-only and the screen says so.
-    atomic_supported: false,
+    // A plain EOA cannot batch atomically, so its requests run simulation-only and the screen says so. A MetaMask smart
+    // account sends [assertPre, action, assertPost] as one batch, and the chain reverts an outcome the user did not approve.
+    atomic_supported: batchAccount !== null,
+    ...(batchAccount ? { expected_user_code_hash: batchAccount.code_hash } : {}),
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
@@ -367,6 +369,27 @@ class BrowserWallet implements SignerAdapter {
       this.pending = { request, settle };
     });
   }
+}
+
+/**
+ * Set at connect when MetaMask reports the account as an already-upgraded smart account (EIP-5792 atomic `supported`)
+ * and the chain shows it has code. `code_hash` is what assertPost requires the account's code to still be.
+ * Never on `ready`: that status means MetaMask would ask for the EIP-7702 upgrade inside a payment, and the user makes
+ * that choice in MetaMask's own settings, not here.
+ */
+let batchAccount: { code_hash: Hex } | null = null;
+async function batchAccountFor(address: Hex, atomic: string | undefined): Promise<{ code_hash: Hex } | null> {
+  if (atomic !== 'supported') return null;
+  // A call to an address with no code succeeds, so without the contract every assertion would pass unchecked.
+  const [code, assertions] = await Promise.all([
+    client.getCode({ address }).catch(() => undefined),
+    client.getCode({ address: network.outcomeAssertionsAddress }).catch(() => undefined),
+  ]);
+  if (!assertions || assertions === '0x') {
+    console.warn(`[ui-server] no OutcomeAssertions contract at ${network.outcomeAssertionsAddress}: requests run simulation-only`);
+    return null;
+  }
+  return code && code !== '0x' ? { code_hash: keccak256(code) } : null;
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
@@ -507,11 +530,13 @@ const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) }
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
-const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
+const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
     z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('TX'), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
+    // A batch, once MetaMask reports the one transaction it landed in.
+    z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('CALLS'), calls_id: z.string().min(1).max(256), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
     z.strictObject({ status: z.literal('REJECTED') }),
     z.strictObject({ status: z.literal('ERROR'), code: z.enum(SIGNER_ERRORS) }),
   ]),
@@ -686,6 +711,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
+    batchAccount = null;
     orchestrator = null;
     proposalSink = null;
     jobs.clear();
@@ -698,6 +724,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = getAddress(input.address);
+    batchAccount = await batchAccountFor(account as Hex, input.atomic);
     orchestrator = orchestratorFor(account);
     proposalSink = new OrchestratorProposalSink({ orchestrator });
     jobs.clear();

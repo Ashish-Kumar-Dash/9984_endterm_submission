@@ -522,23 +522,25 @@ export class Orchestrator {
       return { ...s, state: s.flow.state };
     }
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
-    // TODO: batches and typed data are out but have no K6 yet (BC1, BC2), so they stay in SENT_TO_WALLET rather than claim a result.
-    if (outcome.status !== 'SUBMITTED' || outcome.kind !== 'TX') return { ...s, state: s.flow.state };
-    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash: outcome.tx_hash } });
+    // A batch is checked once the wallet names the transaction it landed in. Without that (or for typed data, which has
+    // no K6 yet) the request stays in SENT_TO_WALLET rather than claim a result.
+    const tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
+    if (!tx_hash) return { ...s, state: s.flow.state };
+    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
 
-    const receipt = await this.waitForReceipt(outcome.tx_hash);
+    const receipt = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
     if (receipt?.status !== '0x1') {
       // No receipt is not a revert: the transaction may still be pending, so say which one it was.
       s.flow.fail(receipt ? 'REVERTED' : 'RECEIPT_TIMEOUT');
-      return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash };
+      return { ...s, state: s.flow.state, tx_hash };
     }
-    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash: outcome.tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
 
-    const post_verified = await this.registry.components.postVerify(toSign, outcome.tx_hash).catch(() => false);
+    const post_verified = await this.registry.components.postVerify(toSign, tx_hash).catch(() => false);
     if (post_verified) s.flow.postVerified();
     else s.flow.fail('K6_MISMATCH');
-    return { ...s, state: s.flow.state, tx_hash: outcome.tx_hash, post_verified };
+    return { ...s, state: s.flow.state, tx_hash, post_verified };
   }
 
   private async waitForReceipt(hash: Hex): Promise<{ status: string; blockNumber: string } | null> {
