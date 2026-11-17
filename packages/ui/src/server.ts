@@ -30,7 +30,7 @@ import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
-import { createDocumentStage } from '@acl/orchestrator';
+import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -41,13 +41,14 @@ import { createModelClients } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, erc20Abi, getAddress, http as viemHttp, parseEther, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
+import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
@@ -295,6 +296,23 @@ const config: ComponentConfig = {
   postVerify: 'real',
 };
 
+/** Builds a local ENS lookup table so names like "alice.eth" resolve in the app. */
+function buildEnsRegistry(book: readonly { label: string; address: string }[], _chainId?: number): Record<string, string> {
+  const reg: Record<string, string> = {
+    'alice.eth': ADDR.alice,
+    'bob.eth': ADDR.vendor,
+  };
+  for (const c of book) {
+    const raw = c.label.toLowerCase().trim();
+    if (raw.endsWith('.eth')) {
+      reg[raw] = c.address;
+    } else {
+      reg[`${raw.replace(/\s+/g, '')}.eth`] = c.address;
+    }
+  }
+  return reg;
+}
+
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
@@ -303,8 +321,10 @@ function orchestratorFor(from: string): Orchestrator {
     chain_id: network.chainId,
     within_delegation_scope: null,
     assertion_contract: network.outcomeAssertionsAddress,
-    // Plain EOAs in MetaMask cannot batch atomically, so requests run simulation-only and the screen says so.
-    atomic_supported: false,
+    // A plain EOA cannot batch atomically, so its requests run simulation-only and the screen says so. A MetaMask smart
+    // account sends [assertPre, action, assertPost] as one batch, and the chain reverts an outcome the user did not approve.
+    atomic_supported: batchAccount !== null,
+    ...(batchAccount ? { expected_user_code_hash: batchAccount.code_hash } : {}),
     eth_gas_budget_wei: parseEther('0.01'),
     registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
     known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
@@ -322,10 +342,19 @@ function orchestratorFor(from: string): Orchestrator {
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
     sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(network) },
+    resolverEnv: {
+      addressBook: BOOK,
+      userAddresses: [from],
+      userAddress: from,
+      pastCounterparties: [],
+      tokenRegistry: tokenRegistryFromNetwork(network),
+      ensRegistry: buildEnsRegistry(BOOK, network.chainId),
+    },
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
+    // [9] simulates the exact payload on the node before the confirmation screen (K2 balance changes, K3 events).
+    simulate: (payload) => simulatePayload((args) => rpc.request(args), payload),
     fxClient: client,
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
@@ -367,6 +396,34 @@ class BrowserWallet implements SignerAdapter {
       this.pending = { request, settle };
     });
   }
+}
+
+/**
+ * Set at connect when MetaMask reports the account as an already-upgraded smart account (EIP-5792 atomic `supported`)
+ * and the chain shows it has code. `code_hash` is what assertPost requires the account's code to still be.
+ * Never on `ready`: that status means MetaMask would ask for the EIP-7702 upgrade inside a payment, and the user makes
+ * that choice in MetaMask's own settings, not here.
+ */
+let batchAccount: { code_hash: Hex } | null = null;
+async function batchAccountFor(address: Hex, atomic: string | undefined): Promise<{ code_hash: Hex } | null> {
+  if (atomic !== 'supported') return null;
+  // A call to an address with no code succeeds, so without the contract every assertion would pass unchecked.
+  const [code, assertions] = await Promise.all([
+    client.getCode({ address }).catch(() => undefined),
+    client.getCode({ address: network.outcomeAssertionsAddress }).catch(() => undefined),
+  ]);
+  if (!assertions || assertions === '0x') {
+    console.warn(`[ui-server] no OutcomeAssertions contract at ${network.outcomeAssertionsAddress}: requests run simulation-only`);
+    return null;
+  }
+  return code && code !== '0x' ? { code_hash: keccak256(code) } : null;
+}
+
+// Anvil: the test user counts as a smart account once scripts/anvil-smart-account.ts delegated it (EIP-7702 code).
+if (wallet === 'anvil-test') {
+  const code = await client.getCode({ address: ADDR.user as Hex }).catch(() => undefined);
+  batchAccount = await batchAccountFor(ADDR.user as Hex, code?.toLowerCase().startsWith('0xef0100') ? 'supported' : undefined);
+  console.log(`[ui-server] Anvil test user: ${batchAccount ? 'smart account, on-chain assertions on' : 'plain account, simulation-only'}`);
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
@@ -507,11 +564,13 @@ const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) }
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
 const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
-const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/) });
+const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
     z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('TX'), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
+    // A batch, once MetaMask reports the one transaction it landed in.
+    z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('CALLS'), calls_id: z.string().min(1).max(256), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
     z.strictObject({ status: z.literal('REJECTED') }),
     z.strictObject({ status: z.literal('ERROR'), code: z.enum(SIGNER_ERRORS) }),
   ]),
@@ -655,6 +714,22 @@ async function handler(path: string, body: string): Promise<Reply> {
     }
   }
 
+  // The connected account's active token allowances for known spenders, read from the chain.
+  if (path === '/api/allowances') {
+    if (!account) return { status: 200, body: { allowances: [] } };
+    if (!(await onConfiguredChain())) return wrongChain;
+    const owner = account as Hex;
+    const registry = Object.values(network.registryTokens);
+    const spenders = Object.values(network.allowlistedSpenders);
+    try {
+      const allowances = await fetchAllowances(client, owner, registry, spenders);
+      return { status: 200, body: { allowances } };
+    } catch (e) {
+      console.error('[ui-server] allowance read failed:', e);
+      return { status: 502, body: { error: 'rpc_unavailable' } };
+    }
+  }
+
   // The network fee for a request waiting for approval, at a gas speed: gas units estimated per call against the node in
   // use, priced from the last blocks' fees (gas.ts). Shown before signing; fees are not part of what the user approves.
   // `likely` is the next base fee plus the tip; `max` is the most the transaction can cost. The Anvil test signer sends
@@ -686,6 +761,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
+    batchAccount = null;
     orchestrator = null;
     proposalSink = null;
     jobs.clear();
@@ -698,6 +774,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = getAddress(input.address);
+    batchAccount = await batchAccountFor(account as Hex, input.atomic);
     orchestrator = orchestratorFor(account);
     proposalSink = new OrchestratorProposalSink({ orchestrator });
     jobs.clear();

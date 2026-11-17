@@ -189,6 +189,24 @@ describe('addresses', () => {
   });
 });
 
+describe('vendor domain', () => {
+  it('stores the domain normalised, hands it to the live array, and keeps it through a reload', () => {
+    const path = tmp();
+    const book = new ContactBook({ path, chainId: 1 });
+    book.add({ label: 'Acme', address: CAROL, pasted: false, domain: ' WWW.AcmeCo.com ' });
+    expect(book.entries[0]).toMatchObject({ label: 'Acme', domain: 'acmeco.com' });
+    expect(new ContactBook({ path, chainId: 1 }).entries[0]!.domain).toBe('acmeco.com');
+  });
+
+  it('is optional, and refuses a URL, an email or a word', () => {
+    const book = new ContactBook({ path: tmp(), chainId: 1 });
+    expect(book.preview({ label: 'Acme', address: CAROL, pasted: false, domain: '' }).domain).toBeUndefined();
+    for (const bad of ['https://acmeco.com', 'acmeco.com/pay', 'billing@acmeco.com', 'acmeco', 'acme co.com', 'acmeco.123']) {
+      expect(refusal(() => book.preview({ label: 'Acme', address: CAROL, pasted: false, domain: bad })), bad).toBe('DOMAIN_FORMAT');
+    }
+  });
+});
+
 describe('/api/contacts routes', () => {
   const setup = (busy = false) => {
     const book = new ContactBook({ path: tmp(), chainId: 31337, seed: SEED });
