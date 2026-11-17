@@ -64,7 +64,18 @@ export class MetaMaskAdapter implements SignerAdapter {
       if ((await this.atomicCapability(p.from, p.chain_id)) === 'unsupported') return { status: 'ATOMIC_UNSUPPORTED', capability: 'unsupported' };
       const r = (await this.provider.request({
         method: 'wallet_sendCalls',
-        params: [{ version: '2.0.0', from: p.from, chainId: chainHex(p.chain_id), atomicRequired: true, calls: p.calls.map(rpcCall) }],
+        params: [
+          {
+            version: '2.0.0',
+            from: p.from,
+            chainId: chainHex(p.chain_id),
+            atomicRequired: true,
+            capabilities: {
+              atomicRequired: true,
+            },
+            calls: p.calls.map(rpcCall),
+          },
+        ],
       })) as { id?: unknown } | null;
       if (typeof r?.id !== 'string' || r.id === '') throw new SignerError('WALLET_ERROR');
       return { status: 'SUBMITTED', kind: 'CALLS', calls_id: r.id };
