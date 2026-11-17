@@ -99,6 +99,11 @@ export interface View {
   hash_question: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
+  pending_clarification: {
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain';
+    role: string;
+    options: Array<{ candidate_id: string; label: string; kind: string }>;
+  } | null;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
@@ -238,6 +243,9 @@ export function api(token: string) {
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
     answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
+    /** Trusted UI click on a clarification candidate button. */
+    answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidate_id: string) =>
+      post<{ request_id: string }>('answer-clarification', { request_id, slot, candidate_id }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),

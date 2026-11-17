@@ -590,11 +590,13 @@ export async function runAccessLayer(
     }
   }
   if (resolved.status === 'HALT_CLARIFY') {
-    const clarifyRole = Object.values(extractions).find((e) => e.clarify)?.clarify?.role;
+    const clarifyExt = Object.values(extractions).find((e) => e.clarify);
+    const clarifyRole = clarifyExt?.clarify?.role;
     const flags = resolved.resolver_flags;
     const rules = resolved.fired_reader_rules;
+    const spenderOnly = Boolean(intent.slots.spender) && !intent.slots.recipient;
     const clarifySlot =
-      slotForRole(clarifyRole) ??
+      slotForRole(clarifyRole, spenderOnly) ??
       (flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS')) || rules.some((r) => r.includes('PAYEE'))
         ? 'recipient'
         : flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS')) || rules.some((r) => r.includes('AMOUNT'))
@@ -606,6 +608,27 @@ export async function runAccessLayer(
         : 'unknown');
     const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
     table.recordClarificationEvent(clarifySlot, reasonCode);
+
+    if (clarifyExt?.clarify) {
+      const clSlot = slotForRole(clarifyExt.clarify.role, spenderOnly);
+      if (clSlot === 'recipient' || clSlot === 'amount' || clSlot === 'asset' || clSlot === 'spender' || clSlot === 'chain') {
+        const allowedKinds = ROLE_KINDS[clarifyExt.clarify.role];
+        const opts = clarifyExt.clarify.options
+          .map((id) => clarifyExt.candidates.find((c) => c.id === id))
+          .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
+          .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
+        if (opts.length > 0) {
+          resolved = {
+            ...resolved,
+            pending_clarification: {
+              slot: clSlot,
+              role: clarifyExt.clarify.role,
+              options: opts,
+            },
+          };
+        }
+      }
+    }
   }
   devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
