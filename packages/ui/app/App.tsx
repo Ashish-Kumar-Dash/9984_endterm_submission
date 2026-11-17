@@ -288,6 +288,14 @@ export function App() {
     }
   }, [client, follow, commands, docs, turns, answerHash]);
 
+  /** A request one of the app's own buttons started (Settings, Permissions): shown and followed like a typed one. */
+  const startedByApp = useCallback((request_id: string, label: string) => {
+    setTurns((ts) => [...ts, { id: request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: true, error: null }]);
+    setSelected(request_id);
+    setNotice(null);
+    void follow(request_id, 0);
+  }, [follow]);
+
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
@@ -641,7 +649,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
-      {token && <Settings preferences={prefs} onPreferences={setPrefs} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
+      {token && <Settings preferences={prefs} onPreferences={setPrefs} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }
