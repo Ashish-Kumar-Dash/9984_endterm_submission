@@ -151,6 +151,8 @@ export async function runAccessLayer(
   // 3. the candidate is not selectable (hidden, BAD_CHECKSUM, AMBIGUOUS_NUMBER);
   // 4. the candidate kind does not fit the role.
   const answeredRoles = new Map<string, Role>();
+  /** Requests whose pending question this turn answers: the resolver lets this turn use their handles. */
+  const continuedRequests = new Set<string>();
   if (options?.clarifications && options.clarifications.length > 0) {
     for (const clarif of options.clarifications) {
       const expectedRole = SLOT_TO_ROLE[clarif.slot];
@@ -230,6 +232,7 @@ export async function runAccessLayer(
         );
       }
       answeredRoles.set(clarif.slot, pending.role);
+      if (pending.request_id) continuedRequests.add(pending.request_id);
     }
   }
 
@@ -550,7 +553,7 @@ export async function runAccessLayer(
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
   };
   const resolver = new DeterministicResolver(resolverEnv);
-  let resolved = resolver.resolve(intent, currentIntake, table, extractions);
+  let resolved = resolver.resolve(intent, currentIntake, table, extractions, [...continuedRequests]);
   devStep('resolver', () => ({ input_extractions: Object.fromEntries(Object.entries(extractions).filter(([k]) => k.startsWith('$'))), resolved: structuredClone(resolved) }));
   if (resolved.status === 'HALT_CLARIFY' && resolved.slots.amount?.fx_quote && resolved.slots.amount.source_amount) {
     const src = resolved.slots.amount.source_amount;
