@@ -6,8 +6,12 @@
  * read from the `signed` payload, the same bytes K6 compared with the mined transaction. Native transfers and ERC-20
  * `transfer` calls count; approvals move no funds and are not counted.
  *
- * The UI server opens a new audit log on every start (new key, new file), so "today" means "today, since this server
- * started". A restart forgets earlier sends.
+ * NOT the app's daily limit. The server enforces R4 from the vault's history store
+ * (`vault.history.spentToday()` in `history-store.ts`, wired at `server.ts`), which is kept across restarts and counts
+ * PENDING and UNVERIFIED sends as well as CONFIRMED ones, so a slow receipt cannot free up allowance. This function is
+ * the audit-log-derived equivalent, used by `settings-api.test.ts` to check the same arithmetic against the log's own
+ * record of what was signed and mined. The audit log is now kept across restarts too (`audit-key.ts`), so "today" here
+ * means the calendar day rather than the life of one server run.
  */
 
 /** Spent today in base units, keyed by `'eth'` for native ETH or the lower-cased token address. */
