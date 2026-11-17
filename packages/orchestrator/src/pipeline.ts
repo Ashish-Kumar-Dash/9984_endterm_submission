@@ -7,6 +7,7 @@
  */
 import { approvalDigest, precedence, SanitizedIntake, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
+import { verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
@@ -522,8 +523,16 @@ export class Orchestrator {
       return { ...s, state: s.flow.state };
     }
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
-    // A batch is checked once the wallet names the transaction it landed in. Without that (or for typed data, which has
-    // no K6 yet) the request stays in SENT_TO_WALLET rather than claim a result.
+    // Typed data never lands on chain: K6 is the signature itself, recovered over exactly the approved typed data.
+    if (outcome.status === 'SIGNED') {
+      const post_verified = await verifyK6TypedDataSignature(toSign, outcome.signature);
+      devStep('k6', () => ({ kind: 'TYPED_DATA', post_verified }));
+      if (post_verified) s.flow.postVerified();
+      else s.flow.fail('K6_MISMATCH');
+      return { ...s, state: s.flow.state, post_verified };
+    }
+    // A batch is checked once the wallet names the transaction it landed in. Without that the request stays in
+    // SENT_TO_WALLET rather than claim a result.
     const tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
     if (!tx_hash) return { ...s, state: s.flow.state };
     this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });

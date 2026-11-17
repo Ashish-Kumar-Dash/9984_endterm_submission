@@ -115,6 +115,7 @@ export interface HistoryEntry {
 export type WalletOutcome =
   | { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string }
   | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash: string }
+  | { status: 'SIGNED'; kind: 'TYPED_DATA'; signature: string }
   | { status: 'REJECTED' }
   | { status: 'ERROR'; code: string };
 
