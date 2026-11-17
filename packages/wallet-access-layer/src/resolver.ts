@@ -646,6 +646,15 @@ export class DeterministicResolver {
       };
     }
 
+    // "Pay this invoice": the planner never sees the document, so when the token is the document's (a doc_role), its
+    // pick between TRANSFER_NATIVE and TRANSFER_ERC20 is a guess. Take the transfer kind from the document's token
+    // instead of asking about a conflict the user never made. A token the user named still conflicts below.
+    const isTransferAction = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
+    if (resolvedAsset && isTransferAction && intent.slots.asset?.kind === 'doc_role') {
+      const kind = resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+      if (kind !== intent.action) intent = { ...intent, action: kind };
+    }
+
     // Check action vs asset conflict (e.g. TRANSFER_NATIVE with USDC or TRANSFER_ERC20 with ETH)
     if (resolvedAsset) {
       if (intent.action === 'TRANSFER_NATIVE' && resolvedAsset.symbol !== 'ETH') {
