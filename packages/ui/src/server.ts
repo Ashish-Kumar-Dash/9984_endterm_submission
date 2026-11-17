@@ -30,7 +30,8 @@ import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR, UnsignedPayload } from '@acl/interfaces';
 import { computeRiskFlags, decodeActionFields } from '@acl/verifier';
-import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, startApiServer, type Attachment, type ComponentConfig, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
+import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
@@ -39,10 +40,10 @@ import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer } from '@acl/sanitizer';
 import { auditLogOptions, settingsPath, tokenChoices } from '@acl/settings';
 import { createModelClients } from '@acl/wallet-access-layer';
-import { SIGNER_ERRORS, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
+import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
@@ -224,6 +225,20 @@ const vault = (() => {
 })();
 
 /**
+ * The session key (docs/session-permissions.md, Decision 1): held only by the signer process [S], in
+ * <vault>.session-key, protected with DPAPI on Windows. This process only ever learns its address. Without it, granting
+ * permissions and automatic signing are off; everything else works as before.
+ */
+const sessionSigner = await SessionSignerProcess.start({ keyPath: `${VAULT}.session-key` }).catch((e: unknown) => {
+  console.warn(`[ui-server] no session key (${e instanceof Error ? e.message : String(e)}): session permissions are off`);
+  return null;
+});
+if (sessionSigner) console.log(`[ui-server] session key ${sessionSigner.address()} in the signer process [S]`);
+/** The user's account delegates (EIP-7702) to MetaMask's smart-account contract, which a delegation needs. Set at connect. */
+let delegatorReady = false;
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+/**
  * The user's settings (settings-api.ts): signing preset, per-token limits and privacy, from $ACL_SETTINGS or
  * ~/.acl/settings.json. Changed only from the Settings panel; each request runs with the values saved before it began.
  */
@@ -231,6 +246,12 @@ const userSettings = new SettingsApi({
   path: settingsPath(),
   tokens: tokenChoices(network),
   isBusy: () => busy,
+  // The automatic presets need a live session delegation for the connected account (Decision 4).
+  delegation: () => {
+    if (!sessionSigner) return { live: false, reason: 'There is no session key (the signer process did not start), so nothing can be signed automatically.' };
+    if (!account || !vault.permissions.active(network.chainId, account, nowSec())) return { live: false, reason: null };
+    return { live: true, reason: null };
+  },
   // From the vault's history, so the daily limit still counts earlier sends after a restart.
   spentToday: () => (account ? vault.history.spentToday(network.chainId, account) : new Map()),
   // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
@@ -282,6 +303,12 @@ const transactionFor = (from: string) => async (hash: Hex) => {
       if (attempt >= 4) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
+  }
+  // An automatic payment: sent by [S] from the session key, after this server asked for it.
+  const sessionBlock = sessionTxs.get(hash.toLowerCase());
+  if (sessionBlock !== undefined) {
+    if (t.blockNumber === null || t.blockNumber < sessionBlock || !sessionSigner || t.from.toLowerCase() !== sessionSigner.address().toLowerCase()) return null;
+    return { chainId: t.chainId ?? -1, to: t.to, value: t.value, input: t.input };
   }
   if (wallet === 'metamask') {
     const minBlock = reported.get(hash.toLowerCase());
@@ -377,7 +404,48 @@ function orchestratorFor(from: string): Orchestrator {
     rpc,
     documents,
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
+    permissions: permissionsFor(),
   });
+}
+
+const ethCall = async (to: Address, data: Hex): Promise<Hex | null> => ((await client.call({ to, data }).catch(() => null))?.data ?? null) as Hex | null;
+
+/** Session permissions for the pipeline (docs/session-permissions.md). */
+function permissionsFor(): SessionPermissions {
+  return {
+    sessionAddress: () => sessionSigner?.address() ?? null,
+    // MetaMask refuses delegation typed data from a dApp for its own accounts; ERC-7715 is the path it supports.
+    grantVia: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
+    delegatorReady: () => delegatorReady,
+    store: vault.permissions,
+    // A minute back: the period enforcer refuses a redemption in a block before the start.
+    now: () => nowSec() - 60,
+    available: (rec) => periodAvailable(rec, ethCall),
+  };
+}
+
+/** Does `address` delegate (EIP-7702) to MetaMask's smart-account contract (EIP7702StatelessDeleGatorImpl)? */
+async function isMetaMaskSmartAccount(address: Hex): Promise<boolean> {
+  const code = await client.getCode({ address }).catch(() => undefined);
+  return code?.toLowerCase() === `0xef0100${DELEGATION_FRAMEWORK.contracts.EIP7702StatelessDeleGatorImpl.slice(2).toLowerCase()}`;
+}
+
+/** Hashes of automatic payments [S] signed, with the block before they were sent, for K6 (see transactionFor). */
+const sessionTxs = new Map<string, bigint>();
+
+/** The session signer [S] behind the SessionKeyAdapter, recording what it sends so K6 accepts it as ours. */
+function automaticSigner(): SignerAdapter | null {
+  if (!sessionSigner) return null;
+  const adapter = new SessionKeyAdapter(sessionSigner, rpc);
+  return {
+    kind: 'SessionKey',
+    sign: async (req) => {
+      const minBlock = await client.getBlockNumber();
+      const out = await adapter.sign(req);
+      if (out.status === 'SUBMITTED' && out.tx_hash) sessionTxs.set(out.tx_hash.toLowerCase(), minBlock);
+      return out;
+    },
+  };
 }
 
 /**
@@ -428,6 +496,8 @@ if (wallet === 'anvil-test') {
   const code = await client.getCode({ address: ADDR.user as Hex }).catch(() => undefined);
   batchAccount = await batchAccountFor(ADDR.user as Hex, code?.toLowerCase().startsWith('0xef0100') ? 'supported' : undefined);
   console.log(`[ui-server] Anvil test user: ${batchAccount ? 'smart account, on-chain assertions on' : 'plain account, simulation-only'}`);
+  delegatorReady = await isMetaMaskSmartAccount(ADDR.user as Hex);
+  if (delegatorReady) console.log('[ui-server] Anvil test user is a MetaMask smart account: session permissions can be granted');
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
@@ -492,6 +562,10 @@ function view(job: Job) {
     sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest } : null,
     tx_hash: s?.tx_hash ?? null,
     post_verified: s?.post_verified ?? null,
+    /** Signed by the session key inside the live permission (R9), with no wallet prompt. */
+    automatic: s?.auto !== undefined,
+    /** What this request did to session permissions, for the result line. */
+    permission_action: s?.resolved?.action === 'GRANT_PERMISSION' || s?.resolved?.action === 'REVOKE_PERMISSION' ? s.resolved.action : null,
     /** The question is [1a]'s "is this a transaction hash?", answered with /api/answer-hash, not with a new message. */
     hash_question: job.hashQuestion !== undefined,
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
@@ -528,6 +602,8 @@ function startRequest(
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
     });
+    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
+    if (s.flow.state === 'AUTO_REDEEM') return runAutomatic(o, s);
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
     if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
@@ -540,6 +616,43 @@ function startRequest(
     return s;
   });
   return request_id;
+}
+
+/** An automatic payment: signed by [S], mined, K6-checked, and recorded in the history like any other send. */
+async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission> {
+  const signer = automaticSigner();
+  if (!signer || !s.auto) {
+    s.flow.fail('NO_SESSION_KEY');
+    return { ...s, state: s.flow.state };
+  }
+  const done = await o.autoRedeem(s, signer);
+  if (account) {
+    const shown = { ...s, pending: { payload: s.auto.payload, assertion_spec: null, render_model: s.auto.render_model, digest: s.auto.digest } };
+    const entry = await entryFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => null);
+    if (entry) vault.history.record(entry);
+  }
+  return done;
+}
+
+/** A request from one of the app's own buttons (Revoke, Fund): no text, no model, then the same confirmation. */
+function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION' } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
+  const request_id = randomUUID();
+  const job: Job = { o, running: false };
+  jobs.set(request_id, job);
+  turn += 1;
+  runInBackground(job, request_id, 'submit', () => o.submitAppRequest({ request_id, ...r }));
+  return request_id;
+}
+
+/** A permission as the panel lists it: the scope from the vault, amounts in base units. */
+function permissionView(r: PermissionRecord) {
+  const s = r.scope;
+  return {
+    id: r.id, status: r.status, via: r.via, granted_at: r.granted_at, revoked_at: r.revoked_at ?? null, revoke_tx: r.revoke_tx ?? null,
+    delegate: s.delegate, token: s.token, symbol: r.asset?.symbol ?? null, decimals: r.asset?.decimals ?? null,
+    period_amount: s.period_amount.toString(), period_seconds: s.period_seconds, start: s.start, expiry: s.expiry,
+    recipient: s.recipient, recipient_onchain: r.recipient_onchain,
+  };
 }
 
 /** Stored events for one request after `after`, one page at a time (indexed query in AuditLog). */
@@ -577,6 +690,8 @@ const Signed = z.strictObject({
     z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('CALLS'), calls_id: z.string().min(1).max(256), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
     // Typed data: the signature, which the pipeline checks itself (K6 for typed data) before claiming anything.
     z.strictObject({ status: z.literal('SIGNED'), kind: z.literal('TYPED_DATA'), signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/) }),
+    // ERC-7715: what MetaMask granted. K6 decodes it and checks it against the approved scope before anything is kept.
+    z.strictObject({ status: z.literal('GRANTED'), kind: z.literal('PERMISSION'), context: z.string().regex(/^0x([0-9a-fA-F]{2}){1,32768}$/), delegation_manager: z.string().regex(/^0x[0-9a-fA-F]{40}$/) }),
     z.strictObject({ status: z.literal('REJECTED') }),
     z.strictObject({ status: z.literal('ERROR'), code: z.enum(SIGNER_ERRORS) }),
   ]),
@@ -588,6 +703,8 @@ const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
 const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
+/** ETH for the session key's gas: at most 0.1, as typed ("0.005"). */
+const Fund = z.strictObject({ eth: z.string().regex(/^(0(\.\d{1,6})?|0?\.\d{1,6})$/).refine((v) => Number(v) > 0 && Number(v) <= 0.1) });
 
 function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
@@ -762,12 +879,46 @@ async function handler(path: string, body: string): Promise<Reply> {
     }
   }
 
+  // Session permissions (docs/session-permissions.md): the session key, its gas, the live permission and the past ones.
+  if (path === '/api/permissions') {
+    const session = sessionSigner?.address() ?? null;
+    const balance = session ? await client.getBalance({ address: session }).catch(() => null) : null;
+    const list = account ? vault.permissions.list(network.chainId, account, nowSec()) : [];
+    const live = list.find((r) => r.status === 'ACTIVE');
+    const left = live ? await periodAvailable(live, ethCall) : null;
+    return {
+      status: 200,
+      body: {
+        session_address: session, session_balance_wei: balance?.toString() ?? null, grant_via: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
+        delegator_ready: delegatorReady, account, chain_id: network.chainId, available_this_period: left?.toString() ?? null,
+        permissions: list.map(permissionView),
+      },
+    };
+  }
+
+  // Revoke: a disableDelegation transaction from the account, built by code and confirmed in the wallet like any other.
+  if (path === '/api/permissions/revoke') {
+    if (!orchestrator || !account) return bad;
+    if (busy) return conflict;
+    if (!vault.permissions.active(network.chainId, account, nowSec())) return notFound;
+    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'REVOKE_PERMISSION' }) } };
+  }
+
+  // Fund the session key with ETH for gas (Decision 5): an ordinary transfer from the account, confirmed by the user.
+  if (path === '/api/permissions/fund') {
+    const input = parse(Fund, body);
+    if (!input || !orchestrator || !sessionSigner) return bad;
+    if (busy) return conflict;
+    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'FUND_SESSION_KEY', amount_wei: parseEther(input.eth) }) } };
+  }
+
   // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
   if (path === '/api/disconnect') {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
     batchAccount = null;
+    delegatorReady = false;
     orchestrator = null;
     proposalSink = null;
     jobs.clear();
@@ -781,6 +932,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = getAddress(input.address);
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
+    delegatorReady = await isMetaMaskSmartAccount(account as Hex);
     orchestrator = orchestratorFor(account);
     proposalSink = new OrchestratorProposalSink({ orchestrator, trace: agentTrace });
     jobs.clear();
@@ -938,7 +1090,9 @@ async function handler(path: string, body: string): Promise<Reply> {
           ? outcome
           : outcome.status === 'SIGNED'
             ? { ...outcome, signature: outcome.signature as Hex }
-            : { ...outcome, tx_hash: outcome.tx_hash as Hex },
+            : outcome.status === 'GRANTED'
+              ? { ...outcome, context: outcome.context as Hex, delegation_manager: outcome.delegation_manager as Hex }
+              : { ...outcome, tx_hash: outcome.tx_hash as Hex },
     );
     return { status: 200, body: { ok: true } };
   }

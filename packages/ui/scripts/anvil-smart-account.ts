@@ -4,8 +4,10 @@
  *
  *   forge build && node packages/ui/scripts/anvil-smart-account.ts [http://127.0.0.1:8545]
  *
- * Writes OutcomeAssertions at `ANVIL_CONFIG.outcomeAssertionsAddress` and TestBatchExecutor at `EXECUTOR`, then
- * delegates the test user to the executor with a real EIP-7702 authorisation signed by Anvil's published test key.
+ * Writes OutcomeAssertions at `ANVIL_CONFIG.outcomeAssertionsAddress`, TestBatchExecutor at `EXECUTOR`, and MetaMask's
+ * Delegation Framework v1.3.0 at its Sepolia addresses (packages/builder/fixtures), then delegates the test user to
+ * EIP7702StatelessDeleGatorImpl, MetaMask's smart account, with a real EIP-7702 authorisation signed by Anvil's
+ * published test key. The DeleGator runs the same ERC-7579 batch as the executor, and session permissions need it.
  * Runs again safely. Refuses any chain other than 31337. The UI server sees the delegation at start and sends
  * [assertPre, action, assertPost] as one batch; a plain test user keeps the simulation-only path.
  */
@@ -16,6 +18,7 @@ import { ADDR } from '@acl/interfaces';
 import { createWalletClient, getAddress, http, publicActions, type Hex } from 'viem';
 import { mnemonicToAccount } from 'viem/accounts';
 import { anvil } from 'viem/chains';
+import { installDelegationFramework, makeMetaMaskSmartAccount } from '../../builder/scripts/anvil-framework.ts';
 
 /** Where the executor lives on Anvil. Any free address works; this one reads as "7702 executor". */
 const EXECUTOR = getAddress('0x0000000000000000000000000000000000007702');
@@ -47,18 +50,7 @@ if (chainId !== 31337) {
 await client.request({ method: 'anvil_setCode' as never, params: [ANVIL_CONFIG.outcomeAssertionsAddress, runtime('OutcomeAssertions.sol', 'OutcomeAssertions')] as never });
 await client.request({ method: 'anvil_setCode' as never, params: [EXECUTOR, runtime('TestBatchExecutor.sol', 'TestBatchExecutor')] as never });
 
-const designator = `0xef0100${EXECUTOR.slice(2).toLowerCase()}`;
-if ((await client.getCode({ address: user.address }))?.toLowerCase() !== designator) {
-  // `executor: 'self'`: the user sends the authorisation in its own transaction, so it signs for nonce + 1.
-  const authorization = await client.signAuthorization({ contractAddress: EXECUTOR, executor: 'self' });
-  const hash = await client.sendTransaction({ to: user.address, data: '0x', authorizationList: [authorization] });
-  const receipt = await client.waitForTransactionReceipt({ hash });
-  if (receipt.status !== 'success' || (await client.getCode({ address: user.address }))?.toLowerCase() !== designator) {
-    console.error('the EIP-7702 delegation did not take effect');
-    process.exit(1);
-  }
-  console.log(`delegated ${user.address} to TestBatchExecutor at ${EXECUTOR} (${hash})`);
-} else {
-  console.log(`${user.address} already delegates to TestBatchExecutor at ${EXECUTOR}`);
-}
+await installDelegationFramework(url);
+const result = await makeMetaMaskSmartAccount(url, user);
+console.log(`${user.address} ${result === 'already' ? 'already delegates' : 'now delegates'} to MetaMask's smart account (EIP7702StatelessDeleGatorImpl); Delegation Framework v1.3.0 installed`);
 console.log(`OutcomeAssertions at ${ANVIL_CONFIG.outcomeAssertionsAddress}. The test user is a smart account.`);
