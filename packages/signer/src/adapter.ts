@@ -8,7 +8,7 @@
  * The payload passed in must be the one `RequestFlow.sendToWallet` returned, so it has already been checked against the
  * approved digest. This file has no Node imports: the MetaMask path runs in the browser.
  */
-import type { PolicyStatus, UnsignedPayload } from '@acl/interfaces';
+import type { PolicyStatus, RenderModel, UnsignedPayload } from '@acl/interfaces';
 import { toHex, type Hex } from 'viem';
 
 /** EIP-1193: a wallet provider, or a JSON-RPC client with the same shape. */
@@ -28,6 +28,8 @@ export interface SignRequest {
   approval_digest: Hex;
   /** Required on the session path. */
   policy_snapshot?: PolicySnapshot;
+  /** The session path: what was verified and bound into the digest, so [S] can recompute it itself. */
+  render_model?: RenderModel;
 }
 
 export type SignOutcome =
