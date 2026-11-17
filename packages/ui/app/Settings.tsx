@@ -1,6 +1,6 @@
 import { ArrowRight, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { parsePreferences } from './preferences.ts';
+import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 
 /**
  * The Settings panel: how transactions are signed, limits per token, privacy (docs/user-settings.md). Reads and writes
@@ -68,7 +68,7 @@ function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
   return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation, preferences, onPreferences }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; preferences: string; onPreferences: (text: string) => void }) {
+export function Settings({ token, open, onClose, onNewConversation }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -237,7 +237,7 @@ export function Settings({ token, open, onClose, onNewConversation, preferences,
 
                 <ModelCompute token={token} />
 
-                <Preferences text={preferences} onChange={onPreferences} />
+                <Preferences token={token} open={open} />
               </div>
             )
           )}
@@ -330,31 +330,155 @@ function ModelCompute({ token }: { token: string }) {
 }
 
 /**
- * Plain-sentence preferences, read by a fixed parser (preferences.ts) and kept in this browser. Saved as you type, apart
- * from the Save button above, which is for the settings file. What the parser understood is listed back, and what it
- * did not is shown as ignored, so nothing is silently guessed.
+ * Preferences in the user's own words ("never pay Shivam 2 any ETH"). Checking a sentence runs the local model once; the
+ * server shows back what it understood in fixed words, with a warning wherever the sentence does not support it, and
+ * stores it only on "Turn on". From then on the policy engine enforces the stored rule on every transaction, including
+ * ones an outside agent proposes. This component only displays and forwards; the server decides.
  */
-function Preferences({ text, onChange }: { text: string; onChange: (text: string) => void }) {
-  const { rules, ignored } = parsePreferences(text);
+function Preferences({ token, open }: { token: string; open: boolean }) {
+  const [view, setView] = useState<PreferencesView | null>(null);
+  const [text, setText] = useState('');
+  const [draft, setDraft] = useState<CompiledDraft | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [legacy, setLegacy] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const r = await preferencesApi(token).get();
+      if (r.ok) setView(r.body);
+      else setError('Could not read your preferences.');
+    } catch {
+      setError('Could not reach the local server.');
+    }
+  }, [token]);
+  useEffect(() => {
+    if (!open) return;
+    setLegacy(legacyPreferences());
+    void load();
+  }, [open, load]);
+
+  const check = async () => {
+    setBusy('check');
+    setError(null);
+    setDraft(null);
+    try {
+      const r = await preferencesApi(token).compile(text.trim());
+      if (r.ok) setDraft(r.body);
+      else setError(r.message ?? 'That could not be checked.');
+    } catch {
+      setError('The model took too long. Try again, or a shorter sentence.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const accept = async () => {
+    if (!draft?.draft_id) return;
+    setBusy('accept');
+    setError(null);
+    try {
+      const r = await preferencesApi(token).accept(draft.draft_id);
+      if (r.ok) {
+        setView(r.body);
+        setDraft(null);
+        setText('');
+      } else setError(r.message ?? 'That could not be saved.');
+    } catch {
+      setError('Could not reach the local server.');
+    } finally {
+      setBusy(null);
+    }
+  };
+  const remove = async (id: string) => {
+    setBusy(id);
+    setError(null);
+    try {
+      const r = await preferencesApi(token).remove(id);
+      if (r.ok) setView(r.body);
+      else setError(r.error === 'busy' ? 'Wait for the current request to finish, then remove it.' : 'That could not be removed.');
+    } catch {
+      setError('Could not reach the local server.');
+    } finally {
+      setBusy(null);
+      setConfirmRemove(null);
+    }
+  };
+
+  const rules = view?.status === 'ok' ? view.rules : [];
   return (
-    <Section title="Your preferences" text="Write extra checks in your own words, one per line. They only add steps: nothing here can raise a limit or skip a check.">
-      <textarea
-        value={text}
-        onChange={(e) => onChange(e.target.value)}
-        rows={3}
-        maxLength={1000}
-        spellCheck={false}
-        aria-label="Your preferences"
-        placeholder="e.g. ask twice for payments above 1 ETH…"
-        className="w-full resize-y rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink placeholder:text-ink-3 focus:border-ink-3"
-      />
-      {(rules.length > 0 || ignored.length > 0) && (
-        <ul className="mt-2 flex flex-col gap-1 text-xs" aria-live="polite">
-          {rules.map((r) => <li key={r.text} className="text-ok">Understood: confirm twice for payments above {r.above} {r.symbol}.</li>)}
-          {ignored.map((l) => <li key={l} className="text-warn">Not understood, ignored: “{l}”.</li>)}
+    <Section title="Your preferences" text="Write a rule in your own words, for example “never pay Shivam 2 any ETH” or “ask me twice for anything over 0.5 ETH”. The local model reads it once and you check what it understood before it is turned on. After that it applies to every payment, without the model.">
+      {view?.status === 'invalid' && <p className="mb-3 text-sm text-bad">Your preferences file ({view.path}) could not be read, so every request is refused until it is fixed: {view.error}</p>}
+
+      {rules.length > 0 && (
+        <ul className="mb-4 flex flex-col gap-2" aria-label="Preferences in force">
+          {rules.map((r) => (
+            <li key={r.id} className="rounded-xl border border-line p-3">
+              <p className="text-sm text-ink">{r.plain}</p>
+              <p className="mt-1 text-xs text-ink-3">From “{r.text}”{r.active ? '' : ' · not active on this network (it names a token this network does not have)'}</p>
+              {confirmRemove === r.id ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-warn">Remove this? Payments it stops would be allowed again.</span>
+                  <button onClick={() => void remove(r.id)} disabled={busy !== null} className="min-h-9 rounded-lg border border-bad/50 px-3 text-bad hover:bg-raised disabled:opacity-40">Remove</button>
+                  <button onClick={() => setConfirmRemove(null)} className="min-h-9 rounded-lg px-3 text-ink-2 hover:bg-raised">Keep</button>
+                </div>
+              ) : (
+                <button onClick={() => setConfirmRemove(r.id)} className="mt-2 min-h-9 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink">Remove…</button>
+              )}
+            </li>
+          ))}
         </ul>
       )}
-      <p className="mt-2 text-xs text-ink-3">Understood today: “ask twice for payments above 1 ETH” (or USDC, WETH). Kept in this browser.</p>
+
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input
+          value={text}
+          onChange={(e) => { setText(e.target.value); setDraft(null); }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && text.trim() && busy === null) void check(); }}
+          maxLength={300}
+          spellCheck={false}
+          aria-label="New preference"
+          placeholder="e.g. never pay Shivam 2 any ETH"
+          className="min-h-10 flex-1 rounded-lg border border-line bg-bg px-3 text-sm text-ink placeholder:text-ink-3 focus:border-ink-3"
+        />
+        <button onClick={() => void check()} disabled={!text.trim() || busy !== null || view?.model_available === false} className="min-h-10 rounded-lg border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
+          {busy === 'check' ? 'Reading…' : 'Check'}
+        </button>
+      </div>
+      {view?.model_available === false && <p className="mt-2 text-xs text-ink-3">Adding a preference needs the local model, which is not running. The ones above still apply.</p>}
+
+      {draft && (
+        <div role="region" aria-label="What the model understood" className="mt-3 rounded-xl border border-ink-3/40 bg-raised/60 p-3">
+          {draft.rules.length > 0 && <p className="text-xs font-medium tracking-wide text-ink-3 uppercase">Understood as</p>}
+          <ul className="mt-1 flex flex-col gap-2">
+            {draft.rules.map((r) => (
+              <li key={r.plain}>
+                <p className="text-sm text-ink">{r.plain}</p>
+                {r.warnings.map((w) => <p key={w} className="flex gap-1.5 text-xs text-warn"><Warning size={14} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
+              </li>
+            ))}
+          </ul>
+          {draft.problems.map((p) => <p key={p} className="mt-2 text-xs text-warn">{p}</p>)}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {draft.draft_id && (
+              <button onClick={() => void accept()} disabled={busy !== null} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">
+                {draft.rules.length === 1 ? 'Turn this on' : `Turn these ${draft.rules.length} on`}
+              </button>
+            )}
+            <button onClick={() => setDraft(null)} className="min-h-10 rounded-lg px-4 text-sm text-ink-2 hover:bg-raised">{draft.draft_id ? 'Discard' : 'Close'}</button>
+          </div>
+          {draft.draft_id && <p className="mt-2 text-xs text-ink-3">Nothing is enforced until you turn it on. If this is not what you meant, discard it and say it differently.</p>}
+        </div>
+      )}
+      {error && <p className="mt-2 text-xs text-bad" role="alert">{error}</p>}
+
+      {legacy && (
+        <div className="mt-4 rounded-xl border border-warn/40 p-3 text-xs">
+          <p className="text-warn">An earlier version kept these lines in this browser only, and they were never applied to payments. Add each one above to turn it on:</p>
+          <pre className="mt-2 whitespace-pre-wrap font-mono text-ink-2">{legacy}</pre>
+          <button onClick={() => { forgetLegacyPreferences(); setLegacy(''); }} className="mt-2 min-h-9 rounded-lg px-2 text-ink-2 hover:bg-raised">Done, forget them</button>
+        </div>
+      )}
     </Section>
   );
 }

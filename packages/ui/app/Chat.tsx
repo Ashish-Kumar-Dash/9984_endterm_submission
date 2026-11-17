@@ -2,7 +2,7 @@ import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPum
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Action, FeeQuote, RenderField, Session, View } from './api.ts';
-import type { DoubleCheck } from './preferences.ts';
+import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
@@ -160,6 +160,9 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddr
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
+      // The user's own preference stopped it (R18): say which sentence, in the user's words.
+      const mine = v.verdict?.preferences.filter((p) => p.effect === 'BLOCK') ?? [];
+      if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
     }
@@ -398,7 +401,8 @@ export interface Approval {
   gas: string;
   estimating: boolean;
   quote: FeeQuote | null;
-  double: DoubleCheck | null;
+  /** The user's own ask-twice preferences that matched (R18, decided by the server). Empty: none. */
+  double: FiredPreference[];
   /** The newest waiting request, the one whose fee is fetched. */
   latest: boolean;
 }
@@ -454,8 +458,9 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
   const rm = pending.render_model;
   // The user's own "ask twice" preference: the first Sign press asks again instead of signing.
   const [again, setAgain] = useState(false);
-  const double = approval?.double ?? null;
-  const taint = rm.confirmation === 'TAINT_EXPLICIT';
+  const double = approval?.double.length ? approval.double : null;
+  // An ask-twice preference also raises the confirmation to explicit; the "came from pasted text" box is only for taint.
+  const taint = rm.confirmation === 'TAINT_EXPLICIT' && (!double || rm.fields.some((f) => f.untrusted));
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
   const ready = canSign && (!taint || ack) && !turn.running;
@@ -478,6 +483,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
       </dl>
 
       <div className="flex flex-col gap-2 border-t border-line px-5 py-4 text-sm">
+        {double?.map((p) => <p key={p.id} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />Your preference “{p.text}” asks you to confirm this twice.</p>)}
         {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
         {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
         <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
@@ -501,7 +507,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
       <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
         {double && again ? (
           <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
-            <p className="text-sm">You asked to confirm twice for payments above {double.above} {double.symbol}. Sign this one?</p>
+            <p className="text-sm">You asked: “{double[0]!.text}”. Sign this one?</p>
             <div className="flex flex-wrap gap-2">
               <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
                 Yes, sign <span className="font-mono">{groups[0]}</span>

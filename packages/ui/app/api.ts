@@ -1,5 +1,6 @@
 /** Client for the local API in src/server.ts. Every call is a POST with the launch token (local-surface.ts). */
 import type { GasMode } from './gas.ts';
+import type { FiredPreference } from './preferences.ts';
 
 /** /api/fee: the network fee for a request waiting for approval, in wei. */
 export interface FeeQuote {
@@ -82,7 +83,8 @@ export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
   intent: { mode: string; action: string; clarification_question: string | null } | null;
-  verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null } | null;
+  /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
+  verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
     render_model: { fields: RenderField[]; warnings: string[]; assertions_plain: string[]; public_disclosure: string[]; confirmation: 'NORMAL' | 'TAINT_EXPLICIT' };
     digest: string;
