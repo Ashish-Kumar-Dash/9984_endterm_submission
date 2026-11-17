@@ -575,6 +575,8 @@ const Signed = z.strictObject({
     z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('TX'), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
     // A batch, once MetaMask reports the one transaction it landed in.
     z.strictObject({ status: z.literal('SUBMITTED'), kind: z.literal('CALLS'), calls_id: z.string().min(1).max(256), tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/) }),
+    // Typed data: the signature, which the pipeline checks itself (K6 for typed data) before claiming anything.
+    z.strictObject({ status: z.literal('SIGNED'), kind: z.literal('TYPED_DATA'), signature: z.string().regex(/^0x[0-9a-fA-F]{130}$/) }),
     z.strictObject({ status: z.literal('REJECTED') }),
     z.strictObject({ status: z.literal('ERROR'), code: z.enum(SIGNER_ERRORS) }),
   ]),
@@ -929,7 +931,15 @@ async function handler(path: string, body: string): Promise<Reply> {
       }
       reported.set(key, job.minBlock);
     }
-    pending.settle(outcome.status === 'ERROR' ? new SignerError(outcome.code) : outcome.status === 'REJECTED' ? outcome : { ...outcome, tx_hash: outcome.tx_hash as Hex });
+    pending.settle(
+      outcome.status === 'ERROR'
+        ? new SignerError(outcome.code)
+        : outcome.status === 'REJECTED'
+          ? outcome
+          : outcome.status === 'SIGNED'
+            ? { ...outcome, signature: outcome.signature as Hex }
+            : { ...outcome, tx_hash: outcome.tx_hash as Hex },
+    );
     return { status: 200, body: { ok: true } };
   }
 
