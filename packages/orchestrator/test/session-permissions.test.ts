@@ -46,7 +46,10 @@ function rig(opts: { via?: 'TYPED_DATA' | 'ERC7715'; session?: Address | null; r
   closers.push(log, vault);
   const settings: Settings = {
     from: user.address, chain_id: 31337, path: 'PER_ACTION', act_mode: false, within_delegation_scope: null,
-    limits: [{ token: USDC.toLowerCase(), per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '0' }],
+    limits: [
+      { token: USDC.toLowerCase(), per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '0' },
+      { token: 'ETH', per_tx: (10n ** 17n).toString(), daily_remaining: (10n ** 17n).toString(), hard_cap: (10n ** 18n).toString(), approve_max: '0' },
+    ],
   };
   const real = createReal({
     sanitizer: new Sanitizer({ addressBook: [], knownAddresses: [user.address] }),
@@ -199,6 +202,27 @@ describe('revoking', () => {
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.pending?.payload).toMatchObject({ kind: 'TX', from: user.address, calls: [{ to: DELEGATION_FRAMEWORK.contracts.DelegationManager, value: '0' }] });
     expect(fields(s)).toMatchObject({ action: 'revoke_permission', period_cap: '20 USDC (20000000 base units)' });
+  });
+
+  it('the Revoke button builds the same request with no text and no model', async () => {
+    const { o, run } = rig();
+    await o.confirm(await run(grant()), signTyped);
+    const s = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'REVOKE_PERMISSION' });
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.intake.text).toBe('');
+    expect(s.pending?.payload).toMatchObject({ kind: 'TX', from: user.address, calls: [{ to: DELEGATION_FRAMEWORK.contracts.DelegationManager }] });
+  });
+
+  it('the Fund button sends ETH from the account to the session key, confirmed like any transfer (Decision 5)', async () => {
+    const { o } = rig();
+    const s = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'FUND_SESSION_KEY', amount_wei: 5n * 10n ** 15n });
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.pending?.payload).toMatchObject({ from: user.address, calls: [{ to: SESSION, value: '5000000000000000' }] });
+  });
+
+  it('there is no session key to fund without one', async () => {
+    const { o } = rig({ session: null });
+    await expect(o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'FUND_SESSION_KEY', amount_wei: 1n })).rejects.toThrow(/session key/);
   });
 
   it('with nothing live, there is nothing to revoke', async () => {
