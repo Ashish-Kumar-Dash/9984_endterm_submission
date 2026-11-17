@@ -1,0 +1,124 @@
+# Privacy: answering the zk-API hint
+
+The problem statement (§8) asks three questions, starting from zk-API's unlinkable payments
+([EF blog, Oct 2026](https://blog.ethereum.org/2026/10/01/introducing-zkapi)):
+
+1. Under what assumptions does that unlinkability hold?
+2. What could still link requests in practice?
+3. What else is needed for prompt content, identity and communication patterns?
+
+What each party receives today is in the README table "Privacy: who sees what". This page answers the three questions,
+for zk-API and then for this system. Each claim is marked **[measured]** (a command here reproduces it), **[code]** (read
+from the source, not captured from traffic), **[source]** (stated by the cited source) or **[inference]** (our
+reasoning, not stated by any source).
+
+## Our starting point: no prompt leaves the machine
+
+By default the model runs on `127.0.0.1` (llama-server or Ollama). `LOCAL_ONLY` refuses any provider that leaves the
+machine, and the Settings panel does not offer a remote model **[code]** (`settings.ts` `assertModelProviderAllowed`,
+`settings-api.ts` `NOT_AVAILABLE`). So in the default setup there is no model host to pay, and nothing for zk-API to
+hide. zk-API matters only for a remote model, which the model client supports but the app does not offer yet
+(`docs/model-providers.md`).
+
+The questions still apply to the parties we do talk to: the RPC node, MetaMask's provider and the public chain.
+
+## 1. When zk-API's unlinkability holds
+
+zk-API makes the *payment* unlinkable. One deposit funds a private note, and each session pays with a Groth16 proof
+that does not reveal which note paid **[source]**. The server learns that a valid payment exists and how much a session
+cost; the AI provider learns the prompts but not who pays **[source]**.
+
+That holds only if all of these are true:
+
+- **The proofs are sound and the setup is honest.** The checked-in trusted setup is single-party, with no MPC ceremony
+  yet **[source]** ([protocol docs](https://zkapi.openanonymity.ai/docs/protocol)). Today that is trust in whoever ran
+  the setup.
+- **Many notes are active at the same time.** A proof hides which leaf paid, among the notes that could have paid then.
+  Few active notes, or notes with distinctive deposit sizes or expiry dates, make the set small. No source gives its
+  size **[inference]**.
+- **The zk-API server and the AI provider do not share logs.** In direct mode the server knows proof → leased key and
+  the provider knows key → prompts; together they rebuild proof → prompts **[inference]**.
+- **The network hides the user.** The post says a stable IP lets the gateway correlate request patterns and recommends
+  Tor with a fresh circuit per session **[source]**. zk-API does not provide this.
+- **The prompts do not identify the user.** The post says shared prompt contents act as fingerprints **[source]**.
+- **Deposit and payout addresses are not otherwise tied to the user.** The deposit is an ordinary public transaction
+  **[source]**; a funding address from an exchange account names its owner **[inference]**.
+
+## 2. What still links requests
+
+### For zk-API
+
+- **IP and timing** at the zk-API server and the provider **[source]**.
+- **Prompt content:** names, places, writing style, reused context **[source]**. LLM-based matching re-identified 45%
+  of users at 99% precision from their text ([Lermen et al., 2026](https://arxiv.org/abs/2602.16800)) **[source]**.
+- **Everything under one leased key** is linked by the provider by construction **[inference]**.
+- **The next authorisation after a settlement.** The deployed design is one chain: state → nullifier → new signed
+  state. With few active notes, the next request after a settlement is probably the same user **[inference]**.
+- **Amounts at close.** The chain shows the deposit and the total spent; the server knows each session's charge. A set
+  of sessions whose charges add up to that total links a history to the payout address **[inference]**.
+- **Usage shape:** token counts, latency, model choice, time of day
+  ([ethresear.ch thread](https://ethresear.ch/t/zk-api-usage-credits-llms-and-beyond/24104)) **[source]**. Streamed
+  responses also leak the prompt's topic to anyone who sees the encrypted traffic, often above 98% AUPRC
+  ([Whisper Leak](https://arxiv.org/abs/2511.03675)) **[source]**.
+
+### For this system
+
+`pnpm experiment:linkability` simulates 20 users × 5 sessions against an RPC provider and reports how many same-user
+request pairs a linker recovers (F1; 100% means every session is re-linked). With the corrected adversary (#85):
+
+| Setup | Linker reads | F1 **[measured]** |
+|---|---|---|
+| Public RPC, stable home IP | IP | 100% |
+| Tor, new exit per session | IP only | 18.5% |
+| Tor, new exit per session | what the request says | 100% |
+| Separate read / verify / broadcast providers, plus Tor | the read provider's own log | 100% |
+| As above, plus 7 decoy addresses per read | the read provider's own log | 0% |
+| As above, providers share logs | all logs | 100% |
+
+What links, and why:
+
+- **The request names the account.** A balance or nonce read carries your address, so hiding the IP does not hide who
+  is asking **[measured]**.
+- **The broadcast names the sender.** Anyone relaying a signed transaction recovers its sender, and a gas estimate
+  names `from` **[measured]**.
+- **Decoys that never transact.** The simulated decoys never send a transaction, so a provider that sees broadcasts, or
+  anyone reading the chain, can tell them from the real address **[measured]**. The app itself sends no decoys
+  **[code]**.
+- **Receipt polling.** After a send, the orchestrator polls `eth_getTransactionReceipt` until it lands
+  (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
+  block time; that linked IP to address for over 95% of users
+  ([Time Tells All](https://arxiv.org/abs/2508.21440)) **[source]**. Not measured on our traffic.
+- **MetaMask's provider.** On Sepolia MetaMask broadcasts through its own RPC unless you point it at the gateway
+  (`docs/user-settings.md` §4) **[code]**.
+- **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
+  the same public contract every time. That separates our users from other wallets on chain **[inference]**. It is the
+  price of the on-chain backstop.
+- **The chain itself:** sender, recipient, amount, gas and time are public for every transaction **[code]**.
+
+## 3. What else is needed, and what we do
+
+| Channel | Protection | Status |
+|---|---|---|
+| Prompt content | Model on this machine by default; `LOCAL_ONLY` refuses a provider that leaves it | **[code]** |
+| Prompt content | The model never sees an address, amount or key, only handles (`$addr_1`, `$amt_1`); secrets block the request | **[code]**; secret leakage tested by `pnpm test:canary` |
+| Prompt content (remote model) | Values and contact labels become aliases (`<ADDR_1>`, `<NAME_1>`), and the user approves a preview of the exact body | **[code]** in the model client only; not offered by the app |
+| Identity on chain | Native transfers carry empty calldata; ERC-20 calldata has a fixed length; policy R10 blocks notes in calldata | **[code]** |
+| Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
+| Identity at rest | Audit log in SQLCipher with a fresh key each run; request text kept only as an HMAC unless transcripts are on | **[code]** |
+| Network: which account | Nothing yet. Tor and provider splitting do not hide it **[measured]**. It needs reads that do not name the account: a local node, private information retrieval, or decoys drawn from active accounts | Not built |
+| Network: IP | Tor broadcast exists in settings but is not wired; the panel shows it disabled | Not built |
+| Network: timing | Polling block headers on a jittered schedule instead of one receipt | Not built |
+| Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
+
+The two network rows that matter most are honest gaps: against an RPC provider, this system is linkable in every
+configuration we measured except a read provider that never sees broadcasts.
+
+## Reproduce
+
+```bash
+pnpm experiment:linkability   # writes results/linkability.md (10 seeds, about a minute)
+pnpm test:canary              # secrets across raw, hex, base64, URL-encoded and split encodings
+```
+
+The linkability run is a simulation: synthetic users, a mock chain, and a 16-exit Tor model. It shows which mechanism
+links a request, not how private a real user is on mainnet.
