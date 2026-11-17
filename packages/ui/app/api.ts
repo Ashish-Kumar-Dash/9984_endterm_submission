@@ -248,6 +248,8 @@ export function api(token: string) {
     /** Trusted UI click on a clarification candidate button. */
     answerClarification: (request_id: string, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain', candidate_id: string) =>
       post<{ request_id: string }>('answer-clarification', { request_id, slot, candidate_id }),
+    /** Dismisses an open clarifying question so the next typed message starts a fresh request. */
+    cancelClarification: (request_id: string) => post<{ ok: true }>('cancel-clarification', { request_id }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
