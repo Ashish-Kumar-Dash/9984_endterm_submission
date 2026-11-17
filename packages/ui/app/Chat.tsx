@@ -209,6 +209,8 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddr
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
+      if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
+      if (v.permission_action === 'REVOKE_PERMISSION') return <Note tone="neutral">Session permission revoked: the DelegationManager now refuses it on chain. {v.tx_hash ? <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /> : null}</Note>;
       return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
     case 'FAILED':
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
@@ -327,6 +329,11 @@ const DENIALS: Record<string, string> = {
   BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
+  NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
+  NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be a MetaMask smart account. Turn on the smart account in MetaMask\'s settings, reconnect, and ask again. Nothing was signed.',
+  PERMISSION_ALREADY_ACTIVE: 'A session permission is already live for this account. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
+  NO_ACTIVE_PERMISSION: 'There is no live session permission to revoke.',
+  PERMISSIONS_UNAVAILABLE: 'Session permissions are not set up in this app. Nothing was signed.',
 };
 
 const FAILURES: Record<string, string> = {
@@ -337,6 +344,8 @@ const FAILURES: Record<string, string> = {
   RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
   REVERTED: 'The transaction was mined but reverted.',
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
+  OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
+  POLICY_REFUSED: 'The session signer refused this payment, so nothing was sent.',
 };
 const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
@@ -374,7 +383,9 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   return (
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
-      <p className="mt-1 text-sm text-ink-2">The mined transaction matches the payload you approved (K6).</p>
+      <p className="mt-1 text-sm text-ink-2">{view.automatic
+        ? "Signed automatically by this app's session key, inside your session permission and its limit, with no wallet prompt. The mined transaction matches the verified payload (K6)."
+        : 'The mined transaction matches the payload you approved (K6).'}</p>
       {view.tx_hash && (
         <p className="mt-2 flex flex-wrap items-center gap-2">
           <TxLink hash={view.tx_hash} explorer={explorer} />
@@ -426,7 +437,11 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   );
 }
 
-const FIELD_LABEL: Record<string, string> = { chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset' };
+const FIELD_LABEL: Record<string, string> = {
+  chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset',
+  // Session permissions: the scope, all from code (docs/session-permissions.md).
+  delegate: 'Signs for you', period_cap: 'Limit', period: 'Period', expiry: 'Until', verifying_contract: 'Enforced by',
+};
 
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
 function source(f: RenderField): string {
@@ -435,6 +450,7 @@ function source(f: RenderField): string {
   if (s.kind === 'ADDRESS_BOOK_FROM_EXTERNAL') return `Contact "${s.contact_label ?? ''}", saved from a paste: check it`;
   if (s.kind === 'ADDRESS_BOOK') return f.untrusted ? `Contact "${s.contact_label ?? ''}", pasted: check it` : `Contact "${s.contact_label ?? ''}"`;
   if (s.kind === 'USER') return f.untrusted ? 'Pasted: check it' : 'From your request';
+  if (s.kind === 'COMPUTED') return 'Set by this app';
   return s.kind.toLowerCase().replace(/_/g, ' ');
 }
 

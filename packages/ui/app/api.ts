@@ -92,6 +92,9 @@ export interface View {
   sign_request: SignRequest | null;
   tx_hash: string | null;
   post_verified: boolean | null;
+  /** Signed by the session key inside the live permission (R9), with no wallet prompt. */
+  automatic?: boolean;
+  permission_action?: 'GRANT_PERMISSION' | 'REVOKE_PERMISSION' | null;
   /** The sanitiser asked whether a 32-byte value is a transaction hash: answer with answerHash, not a new message. */
   hash_question: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
@@ -116,8 +119,21 @@ export type WalletOutcome =
   | { status: 'SUBMITTED'; kind: 'TX'; tx_hash: string }
   | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash: string }
   | { status: 'SIGNED'; kind: 'TYPED_DATA'; signature: string }
+  /** ERC-7715: what MetaMask granted; the server's K6 decodes and checks it. */
+  | { status: 'GRANTED'; kind: 'PERMISSION'; context: string; delegation_manager: string }
   | { status: 'REJECTED' }
   | { status: 'ERROR'; code: string };
+
+/** A session permission as the Settings panel lists it (server: permissionView). */
+export interface PermissionItem {
+  id: string; status: 'ACTIVE' | 'EXPIRED' | 'REVOKED'; via: 'TYPED_DATA' | 'ERC7715'; granted_at: string; revoked_at: string | null; revoke_tx: string | null;
+  delegate: string; token: string; symbol: string | null; decimals: number | null; period_amount: string; period_seconds: number; start: number; expiry: number;
+  recipient: string | null; recipient_onchain: boolean;
+}
+export interface PermissionsView {
+  session_address: string | null; session_balance_wei: string | null; grant_via: 'TYPED_DATA' | 'ERC7715'; delegator_ready: boolean;
+  account: string | null; chain_id: number; available_this_period: string | null; permissions: PermissionItem[];
+}
 
 export interface Poll {
   events: TraceEvent[];
@@ -224,5 +240,10 @@ export function api(token: string) {
     answerFx: (request_id: string, confirm: boolean) => post<{ request_id: string | null }>('answer-fx', { request_id, confirm }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
+    permissions: () => post<PermissionsView>('permissions'),
+    /** Starts a revoke of the live permission; follow the returned request like any other. */
+    revokePermission: () => post<{ request_id: string }>('permissions/revoke'),
+    /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */
+    fundSession: (eth: string) => post<{ request_id: string }>('permissions/fund', { eth }),
   };
 }
