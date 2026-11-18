@@ -6,9 +6,9 @@
  * always real.
  */
 import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
-import { evaluatePolicy } from '@acl/policy';
-import { verifyK6TypedDataSignature } from '@acl/verifier';
-import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
+import { evaluatePolicies } from '@acl/policy';
+import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
+import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
 import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
@@ -111,7 +111,33 @@ function sanitizerRedacted(s: Sanitized): boolean {
   return s.intake.pending_questions.length > 0 || REDACTION_MARK.test(s.intake.text) || s.quarantine.some((q) => REDACTION_MARK.test(q.text));
 }
 
+/** The resolved batch item a decoded `item_N` field shows: [7] builds the items in the resolved order. */
+function batchSlotFor(key: string, resolved: Resolved): NonNullable<Resolved['slots']['batch']>[number] | null {
+  const m = /^item_(\d+)$/.exec(key);
+  return m ? resolved.slots.batch?.[Number(m[1]) - 1] ?? null : null;
+}
+
+/**
+ * A batch item in words: what it does, how much, to whom. Every value comes from [9]'s decoding of the calldata; the
+ * resolved item only lends its token's symbol and decimals, and only when the decoded call is on that same token.
+ */
+function batchItemWords(canonical: string, display: string, item: ReturnType<typeof batchSlotFor>): string {
+  const a = parseBatchItemCanonical(canonical);
+  if (!a || a.kind === 'unknown') return display;
+  const party = isAddress(a.counterparty, { strict: false }) ? getAddress(a.counterparty) : a.counterparty;
+  const asset = item?.asset as { symbol: string; contractAddress?: string; decimals?: number } | null | undefined;
+  const sameToken = !!asset && typeof asset.decimals === 'number' && (a.token === 'eth' ? !asset.contractAddress && asset.symbol.toUpperCase() === 'ETH' : asset.contractAddress?.toLowerCase() === a.token);
+  const base = BigInt(a.amount);
+  const amount = sameToken
+    ? `${formatUnits(base, asset!.decimals!)} ${asset!.symbol} (${a.amount} base units)`
+    : a.token === 'eth'
+      ? `${formatEther(base)} ETH (${a.amount} base units)`
+      : `${a.amount} base units of token ${isAddress(a.token, { strict: false }) ? getAddress(a.token) : a.token}`;
+  return a.kind === 'approve' ? `Allow ${party} to spend ${amount}` : `Send ${amount} to ${party}`;
+}
+
 function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
+  if (key.startsWith('item_')) return batchItemWords(canonical, display, batchSlotFor(key, resolved));
   // Session permissions: every value here is a decoded field from [9], put in words by code.
   if (key === 'delegate') return `This app's session key (${getAddress(canonical)})`;
   if (key === 'period' && /^\d+$/.test(canonical)) return `per ${periodWords(Number(canonical))}`;
@@ -212,6 +238,18 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   const agentProposed = resolved.slots.recipient?.provenance === 'AGENT_PROPOSED';
   const sourceOf = (key: string): { source: FieldSource; untrusted: boolean } => {
     if (agentProposed) return { source: { kind: 'AGENT_PROPOSED' }, untrusted: true };
+    // A batch item: where its counterparty came from, and untrusted if either the counterparty or the amount was not
+    // the user's own words (an item read from a document, a pasted address).
+    if (key.startsWith('item_')) {
+      const item = batchSlotFor(key, resolved);
+      const party = item?.recipient ?? item?.spender;
+      // No resolved item for a decoded action: nothing the user named, so it is shown as untrusted.
+      if (!item || !party) return { source: { kind: 'USER' }, untrusted: true };
+      const who = counterpartySource(party, null);
+      const howMuch = item.amount ? counterpartySource(item.amount, null) : null;
+      if (!who.untrusted && howMuch?.untrusted) return howMuch;
+      return { source: who.source, untrusted: who.untrusted || (howMuch?.untrusted ?? false) };
+    }
     // The amount slot carries the same provenance as an address; without it, an amount read from an invoice showed as
     // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
     const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
@@ -508,9 +546,10 @@ export class Orchestrator {
     this.within.set(request_id, within);
     let verdict: PolicyVerdict;
     try {
-      const pi = toPolicyInput(resolved, this.policyContext(true, hidden, within));
-      devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pi, hidden_only_values: [...hidden], within_delegation_scope: within }));
-      verdict = evaluatePolicy(pi);
+      // A batch is checked as a whole and item by item (toPolicyInputs); a single action is one input.
+      const pis = toPolicyInputs(resolved, this.policyContext(true, hidden, within));
+      devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pis.length === 1 ? pis[0] : pis, hidden_only_values: [...hidden], within_delegation_scope: within }));
+      verdict = evaluatePolicies(pis);
       devStep('policy.verdict', () => ({ at: 'before build', verdict }));
     } catch (e) {
       devStep('error', () => ({ at: 'policy (before build)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e), resolved }));
@@ -637,9 +676,9 @@ export class Orchestrator {
     }
     let finalVerdict: PolicyVerdict;
     try {
-      const pi = toPolicyInput(resolved, this.policyContext(bundle.verified, hidden, this.within.get(request_id) ?? null));
-      devStep('policy.input', () => ({ at: 'after verify', policy_input: pi }));
-      finalVerdict = evaluatePolicy(pi);
+      const pis = toPolicyInputs(resolved, this.policyContext(bundle.verified, hidden, this.within.get(request_id) ?? null));
+      devStep('policy.input', () => ({ at: 'after verify', policy_input: pis.length === 1 ? pis[0] : pis }));
+      finalVerdict = evaluatePolicies(pis);
       devStep('policy.verdict', () => ({ at: 'after verify', verdict: finalVerdict }));
     } catch (e) {
       devStep('error', () => ({ at: 'policy (after verify)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e) }));
@@ -671,7 +710,7 @@ export class Orchestrator {
     // The screen may have been open for a while: another request can have used up today's limit since, or a setting
     // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
     if (s.resolved && s.verdict) {
-      const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true, undefined, this.within.get(s.request_id) ?? null)));
+      const now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(true, this.hiddenOnly.get(s.request_id), this.within.get(s.request_id) ?? null)));
       devStep('policy.verdict', () => ({ at: 'confirm (re-checked with current settings)', verdict: now, shown_status: s.verdict?.status }));
       if (precedence(now.status) > precedence(s.verdict.status)) {
         this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });

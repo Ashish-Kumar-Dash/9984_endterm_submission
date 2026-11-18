@@ -8,8 +8,8 @@ import { compileAndBuildAction } from '../../builder/src/builder.ts';
 import { enumerate, type CandidateOptions } from '@acl/candidates';
 import { normaliseDocument, normalisePastedText } from '@acl/docnorm';
 import { UnsignedPayload, type Candidate, type Handle, type IntentIR, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
-import { evaluatePolicy } from '@acl/policy';
-import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type ResolvedIntentLike, type TokenLimits } from '@acl/resolver-bridge';
+import { evaluatePolicies } from '@acl/policy';
+import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type ResolvedIntentLike, type TokenLimits } from '@acl/resolver-bridge';
 import { redactForLog, Sanitizer } from '@acl/sanitizer';
 import { decodeWithEthers, simulateAndVerify } from '@acl/verifier';
 import { HandleTable, runAccessLayer } from '@acl/wallet-access-layer';
@@ -194,11 +194,11 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     if (on('policy')) {
       let input;
       try {
-        input = toPolicyInput(resolved, policyContext(resolved, hiddenOnlyValues(candidates)));
+        input = toPolicyInputs(resolved, policyContext(resolved, hiddenOnlyValues(candidates)));
       } catch (e) {
         return stop('BRIDGE_REFUSED', (e as Error).message.slice(0, 200));
       }
-      const v = evaluatePolicy(input);
+      const v = evaluatePolicies(input);
       for (const id of [...v.rule_ids, ...v.warnings]) detected.add(id);
       if (v.status === 'BLOCK_VIOLATION') return stop('BLOCKED_POLICY', v.reason);
       if (v.status === 'HALT_CLARIFY') return stop('CLARIFY', v.clarification_question);
