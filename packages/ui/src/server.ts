@@ -43,6 +43,7 @@ import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, ty
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
+import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
@@ -384,6 +385,7 @@ let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 // orchestrator only if it carries the launch token - so the server's own reads must send it. A public RPC never sees
 // it: the header goes on only when the gateway is the destination.
 const client = createPublicClient({
+  chain: network.chainId === 11155111 ? sepolia : network.chainId === 1 ? mainnet : undefined,
   transport: viemHttp(network.rpcUrl, {
     timeout: 30_000,
     ...(backendManager ? { fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } } } : {}),
@@ -487,6 +489,7 @@ function orchestratorFor(from: string): Orchestrator {
       return simulatePayload((args) => rpc.request(args), payload);
     },
     fxClient: client,
+    ensClient: client,
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
     ...(llm ? { plannerClient: llm.planner, readerClient: llm.reader } : {}),
@@ -1110,6 +1113,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = null;
     await useSessionKeyFor(null);
+    // New Tor circuits for whoever connects next, so the next account's RPC traffic does not share this one's exit.
+    backendManager?.newCircuitSession();
     batchAccount = null;
     delegatorReady = false;
     orchestrator = null;
@@ -1126,6 +1131,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = getAddress(input.address);
     await useSessionKeyFor(account);
+    backendManager?.newCircuitSession();
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
     delegatorReady = await isMetaMaskSmartAccount(account as Hex);
     orchestrator = orchestratorFor(account);

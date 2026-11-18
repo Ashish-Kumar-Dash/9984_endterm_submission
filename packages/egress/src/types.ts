@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 export type TierNumber = 1 | 2 | 3;
 export type ModeType = 'HELIOS' | 'PUBLIC_RPC' | 'LOCAL_MODE' | 'NONE';
-export type TrustType = 'VERIFIED' | 'UNVERIFIED' | 'LOCAL' | 'NONE';
+/** CROSS_CHECKED: Tier 2 answers agreed between two independent providers (crossCheck.ts); not a proof. */
+export type TrustType = 'VERIFIED' | 'CROSS_CHECKED' | 'UNVERIFIED' | 'LOCAL' | 'NONE';
 
 export const CircuitBreakerConfigSchema = z.object({
   failureThreshold: z.number().int().positive().default(3),
@@ -22,7 +23,9 @@ export const Tier1HeliosConfigSchema = z.object({
     'https://public.1rpc.io/sepolia',
     'https://ethereum-sepolia.blockpi.network/v1/rpc/public',
   ]),
-  consensusRpcUrl: z.string().url().default('https://ethereum-sepolia-beacon-api.publicnode.com'),
+  // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap, which publicnode's beacon API answers 404
+  // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it.
+  consensusRpcUrl: z.string().url().default('https://lodestar-sepolia.chainsafe.io'),
   weakSubjectivityCheckpoint: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional(),
   checkpointTimestamp: z.number().optional(), // Unix seconds or ms
 });
@@ -38,6 +41,8 @@ export const Tier2PublicRpcConfigSchema = z.object({
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
+  /** Ask a second provider every state read and receipt, fail closed on disagreement (crossCheck.ts). */
+  crossCheck: z.boolean().default(true),
   // `.default({})`, not `.prefault({})`: this package is on zod v3 (`^3.23.8`), where `.default()` already parses the
   // default through the inner schema - which is what we want, and what v4 renamed to `.prefault()`. `.prefault` does
   // not exist in v3, and using it degrades the inferred config type to `unknown`. Revisit only on a zod v4 upgrade.
