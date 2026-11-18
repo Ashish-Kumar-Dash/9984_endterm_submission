@@ -9,7 +9,8 @@
  * checked against the node the app already uses, when the list is opened.
  */
 import type { HistoryEntry, HistoryStatus, HistoryStore, Submission } from '@acl/orchestrator';
-import { getAddress, type Hex } from 'viem';
+import { batchActions } from '@acl/verifier';
+import { formatEther, formatUnits, getAddress, type Hex } from 'viem';
 
 type Reply = { status: number; body: unknown };
 type Field = { key: string; canonical: string; display: string; source: { kind: string; contact_label?: string } };
@@ -80,6 +81,53 @@ export async function entryFor(approved: Submission, done: Submission, ctx: { ch
     tx_hash,
     status,
   };
+}
+
+const BATCH_ACTION: Readonly<Record<string, string>> = { transfer_native: 'TRANSFER_NATIVE', transfer_erc20: 'TRANSFER_ERC20', approve: 'APPROVE' };
+
+/**
+ * Every history entry for a request that was broadcast. A single action is one entry (`entryFor`). A batch is one entry
+ * per action, `<request_id>:<n>` in call order, each with its own token and amount: the daily limit counts what each
+ * transfer moved (`spentToday` sums TRANSFER_* entries per token), so a batch uses up the limit as separate requests
+ * would. The actions are read from the signed payload (`batchActions`, as [9] decoded them for the screen).
+ */
+export async function entriesFor(approved: Submission, done: Submission, ctx: { chain_id: number; account: string; receipt: ReceiptCheck }): Promise<Array<NonNullable<Awaited<ReturnType<typeof entryFor>>>>> {
+  const pending = approved.pending;
+  if (pending?.payload.kind !== 'BATCH') {
+    const one = await entryFor(approved, done, ctx);
+    return one ? [one] : [];
+  }
+  const tx_hash = done.tx_hash;
+  if (!tx_hash) return [];
+  let status: HistoryStatus;
+  if (done.post_verified === true) status = 'CONFIRMED';
+  else {
+    const r = await ctx.receipt(tx_hash).catch(() => null);
+    status = r === 'reverted' ? 'FAILED' : r === 'success' ? 'UNVERIFIED' : 'PENDING';
+  }
+  const items = approved.resolved?.slots.batch ?? [];
+  return batchActions(pending.payload.calls).flatMap((a, i) => {
+    const action = BATCH_ACTION[a.kind];
+    if (!action) return [];
+    const asset = items[i]?.asset as { symbol: string; contractAddress?: string; decimals?: number } | null | undefined;
+    const sameToken = !!asset && typeof asset.decimals === 'number' && (a.token === 'eth' ? !asset.contractAddress : asset.contractAddress?.toLowerCase() === a.token);
+    const amount_display = a.token === 'eth'
+      ? `${formatEther(BigInt(a.amount))} ETH`
+      : sameToken ? `${formatUnits(BigInt(a.amount), asset!.decimals!)} ${asset!.symbol}` : `${a.amount} base units`;
+    return [{
+      request_id: `${approved.request_id}:${i + 1}`,
+      chain_id: ctx.chain_id,
+      account: ctx.account,
+      action,
+      token: a.token,
+      amount: a.amount,
+      amount_display,
+      counterparty: getAddress(a.counterparty),
+      counterparty_label: null,
+      tx_hash,
+      status,
+    }];
+  });
 }
 
 /** What the page sees of an entry. */
