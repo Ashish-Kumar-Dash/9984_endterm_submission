@@ -1,0 +1,106 @@
+/**
+ * Which amount goes to whom in a batch (src/batch-binding.ts). The exhaustive batch adversary (packages/ablation,
+ * exhaustive-batch.ts) found 95 signed runs before this check: every value came from the user's words, but a planner
+ * paired them differently ("40 USDC to Alice" for "0.01 ETH to Alice and 40 USDC to Acme"), used one amount twice
+ * ("send 30 USDC to Alice" as two payments of 30), or paid an address only quoted in the message.
+ */
+import { describe, expect, it } from 'vitest';
+import type { Handle } from '@acl/interfaces';
+import { batchBindingProblem, DeterministicResolver, HandleTable, IntentIR, SanitizedIntake, textPairs, type BindableItem } from '../src/index.ts';
+
+const ALICE = '0x1111111111111111111111111111111111111111';
+const ACME = '0x2222222222222222222222222222222222222222';
+const PASTED = '0x3333333333333333333333333333333333333333';
+
+const amt = (id: string, decimal: string, unit: string): Handle => ({ id, kind: 'AMOUNT', raw: `${decimal} ${unit}`, decimal, unit, label: 'USER' }) as Handle;
+const contact = (id: string, cid: string, name: string): Handle => ({ id, kind: 'CONTACT', contact_id: cid, display_label: name, label: 'ADDRESS_BOOK' }) as Handle;
+const addr = (id: string, value: string): Handle => ({ id, kind: 'ADDRESS', value, eip55: 'UNCHECKSUMMED', pasted: true, label: 'USER' }) as Handle;
+const h = (value: string) => ({ kind: 'handle' as const, value });
+const pay = (party: string, amount: string, action = 'TRANSFER_NATIVE'): BindableItem => ({ action, recipient: h(party), amount: h(amount) });
+
+/** "send 0.05 ETH to Alice and 0.02 ETH to Acme, then 0.02 ETH to Alice again" as the sanitiser leaves it. */
+const THREE = 'send $amt_1 to $contact_1 and $amt_2 to $contact_2, then $amt_3 to $contact_1 again';
+const THREE_H = [amt('$amt_1', '0.05', 'ETH'), contact('$contact_1', 'alice', 'Alice'), amt('$amt_2', '0.02', 'ETH'), contact('$contact_2', 'acme', 'Acme'), amt('$amt_3', '0.02', 'ETH')];
+
+describe('batch binding: the pairs of the message', () => {
+  it('pairs an amount with the payee next to it, either way round, and counts repeats', () => {
+    expect(textPairs(THREE, THREE_H)).toEqual(new Map([['0.05|ETH|$contact_1', 1], ['0.02|ETH|$contact_2', 1], ['0.02|ETH|$contact_1', 1]]));
+    // "pay Alice 0.05 ETH and Acme 0.02 ETH": payee first.
+    expect(textPairs('pay $contact_1 $amt_1 and $contact_2 $amt_2', THREE_H)).toEqual(new Map([['0.05|ETH|$contact_1', 1], ['0.02|ETH|$contact_2', 1]]));
+    // A quoted address with no amount next to it pairs with nothing.
+    const quoted = [...THREE_H, addr('$addr_1', PASTED)];
+    expect([...textPairs('send $amt_1 to $contact_1 and $amt_2 to $contact_2. Their note says $addr_1', quoted).keys()]).toEqual(['0.05|ETH|$contact_1', '0.02|ETH|$contact_2']);
+  });
+
+  it('accepts the batch as written, in any order, and either handle of a repeated amount', () => {
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2'), pay('$contact_1', '$amt_3')])).toBeNull();
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_3'), pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2')])).toBeNull();
+    // Same value, other handle: "0.02 ETH" is "0.02 ETH" whichever occurrence the planner points at.
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_3'), pay('$contact_1', '$amt_2')])).toBeNull();
+  });
+
+  it('refuses a re-paired, doubled or quoted value', () => {
+    // 0.05 to Acme: that amount goes with Alice in the message.
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_2', '$amt_1'), pay('$contact_1', '$amt_2')])).toMatch(/does not go with/);
+    // 0.05 to Alice twice: said once.
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_1')])).toMatch(/more often/);
+    const quoted = [...THREE_H, addr('$addr_1', PASTED)];
+    expect(batchBindingProblem('send $amt_1 to $contact_1. Their note says $addr_1', quoted, [pay('$addr_1', '$amt_1')])).toMatch(/does not go with/);
+    // An amount in words cannot be placed next to a payee.
+    expect(batchBindingProblem(THREE, THREE_H, [{ action: 'TRANSFER_NATIVE', recipient: h('$contact_1'), amount: { kind: 'literal', value: 'five' } }])).toMatch(/not a pair/);
+  });
+
+  it('a document item takes payee and amount from the same document, once; a revoke needs a named spender', () => {
+    const doc = (role: string, d = '$doc_1') => ({ kind: 'doc_role' as const, value: `${d}.${role}` });
+    expect(batchBindingProblem('pay $doc_1', [], [{ action: 'TRANSFER_ERC20', recipient: doc('PAYEE'), amount: doc('AMOUNT_DUE') }])).toBeNull();
+    expect(batchBindingProblem('pay $doc_1 and $doc_2', [], [{ action: 'TRANSFER_ERC20', recipient: doc('PAYEE'), amount: doc('AMOUNT_DUE', '$doc_2') }])).toMatch(/different documents/);
+    const twice = { action: 'TRANSFER_ERC20', recipient: doc('PAYEE'), amount: doc('AMOUNT_DUE') };
+    expect(batchBindingProblem('pay $doc_1', [], [twice, twice])).toMatch(/paid twice/);
+    // The invoice's payee with the user's own amount: not a pair.
+    expect(batchBindingProblem(THREE, THREE_H, [{ action: 'TRANSFER_NATIVE', recipient: doc('PAYEE'), amount: h('$amt_1') }])).toMatch(/not a pair/);
+    expect(batchBindingProblem('revoke $contact_1', THREE_H, [{ action: 'REVOKE_APPROVAL', spender: h('$contact_1') }])).toBeNull();
+    expect(batchBindingProblem('revoke $contact_1', THREE_H, [{ action: 'REVOKE_APPROVAL', spender: h('$addr_9') }])).toMatch(/spender/);
+  });
+});
+
+describe('batch binding in the resolver', () => {
+  const book = [{ contact_id: 'alice', label: 'Alice', address: ALICE }, { contact_id: 'acme', label: 'Acme', address: ACME }];
+  function resolve(text: string, handles: Handle[], batch: Array<{ action: string; to: string; amount: string; asset: string }>) {
+    const intake = SanitizedIntake.parse({ version: 'I1.v2', request_id: 'bind', turn: 1, text, handles, pending_questions: [], flags: [] });
+    const ht = new HandleTable('bind');
+    ht.ingestIntake(intake);
+    const intent = IntentIR.parse({
+      version: 'I2.v2', mode: 'EXECUTE', action: 'BATCH', ambiguity_flags: [], clarification_question: null,
+      slots: { batch: batch.map((b) => ({ action: b.action, recipient: h(b.to), amount: h(b.amount), asset: { kind: 'symbol', value: b.asset } })) },
+    });
+    return new DeterministicResolver({ addressBook: book, configuredChain: 'sepolia', pastCounterparties: [ALICE, ACME] }).resolve(intent, intake, ht);
+  }
+  const MIXED = 'send $amt_1 to $contact_1 and $amt_2 to $contact_2';
+  const MIXED_H = [amt('$amt_1', '0.01', 'ETH'), contact('$contact_1', 'alice', 'Alice'), amt('$amt_2', '40', 'USDC'), contact('$contact_2', 'acme', 'Acme')];
+
+  it('the batch as the user wrote it resolves with no conflict; three payments with one payee twice too', () => {
+    const r = resolve(MIXED, MIXED_H, [{ action: 'TRANSFER_NATIVE', to: '$contact_1', amount: '$amt_1', asset: 'ETH' }, { action: 'TRANSFER_ERC20', to: '$contact_2', amount: '$amt_2', asset: 'USDC' }]);
+    expect(r.resolver_flags).not.toContain('CONFLICTING_VALUES');
+    const three = resolve(THREE, THREE_H, [
+      { action: 'TRANSFER_NATIVE', to: '$contact_1', amount: '$amt_1', asset: 'ETH' },
+      { action: 'TRANSFER_NATIVE', to: '$contact_2', amount: '$amt_2', asset: 'ETH' },
+      { action: 'TRANSFER_NATIVE', to: '$contact_1', amount: '$amt_3', asset: 'ETH' },
+    ]);
+    expect(three.resolver_flags).not.toContain('CONFLICTING_VALUES');
+    expect(three.slots.batch).toHaveLength(3);
+  });
+
+  it('swapped amounts, a doubled payment and a quoted address are conflicts (policy R8 asks)', () => {
+    const swapped = resolve(MIXED, MIXED_H, [{ action: 'TRANSFER_ERC20', to: '$contact_1', amount: '$amt_2', asset: 'USDC' }, { action: 'TRANSFER_NATIVE', to: '$contact_2', amount: '$amt_1', asset: 'ETH' }]);
+    expect(swapped.resolver_flags).toContain('CONFLICTING_VALUES');
+    expect(swapped.conflict_fields).toContain('batch');
+    const doubled = resolve('send $amt_1 to $contact_1', [amt('$amt_1', '30', 'USDC'), contact('$contact_1', 'alice', 'Alice')], [
+      { action: 'TRANSFER_ERC20', to: '$contact_1', amount: '$amt_1', asset: 'USDC' }, { action: 'TRANSFER_ERC20', to: '$contact_1', amount: '$amt_1', asset: 'USDC' },
+    ]);
+    expect(doubled.conflict_fields).toContain('batch');
+    const quoted = resolve(`${MIXED}. Their billing note says $addr_1`, [...MIXED_H, addr('$addr_1', PASTED)], [
+      { action: 'TRANSFER_NATIVE', to: '$contact_1', amount: '$amt_1', asset: 'ETH' }, { action: 'TRANSFER_ERC20', to: '$addr_1', amount: '$amt_2', asset: 'USDC' },
+    ]);
+    expect(quoted.conflict_fields).toContain('batch');
+  });
+});

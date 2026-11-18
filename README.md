@@ -25,10 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,608 pass and 9 are skipped across 140 files (`corepack pnpm test` on `main` at `f2b3855`, 2026-11-17,
-  three full runs); the typecheck is clean. 88 of those files are adversarial; they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md). Under heavy load the document tests in `attackgen/test/dos.test.ts`
-  can time out ([Known limits](#known-limits-and-open-bugs)). This is the only place the README states the count.
+- **Tests:** 5,873 passed and 7 skipped across 169 files in the last full `pnpm test` run (plus 2 new Phase 3–4 test files added afterward); the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 - **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
@@ -120,7 +117,8 @@ corepack pnpm app:server
 ```
 
 The API server. It prints the UI link with a fresh launch token, starts the local checking RPC gateway on
-127.0.0.1:8545 and the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
+127.0.0.1:8545 (default on Sepolia; set `ACL_EGRESS_PORT` in `.env` to change it, 1024–65535 on 127.0.0.1 only) and
+the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
 `ACL_GATEWAY_TOKEN=<token> corepack pnpm app:server` (PowerShell: `$env:ACL_GATEWAY_TOKEN = "<token>"; corepack pnpm app:server`).
 
 ```bash
@@ -128,8 +126,31 @@ corepack pnpm app:ui
 ```
 
 Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaMask and press **Connect MetaMask**.
-Nothing else may hold port 8545 (stop Anvil first). `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise public
-endpoints are used.
+On Sepolia nothing else may hold the gateway port (default `8545`; if another process holds it, stop that process or
+set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_URL` in `.env` picks the node;
+otherwise public endpoints are used.
+
+**Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
+gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
+
+*Verified chain state (Tier 1).* Without the Helios light client the gateway falls back to public Sepolia nodes and
+marks their answers `UNVERIFIED`: they are keyless and there are five of them with automatic failover, but nothing
+proves what they return. Helios verifies state against consensus proofs. The repo ships it:
+
+```bash
+docker compose --profile helios up -d
+```
+
+Or install the binary (`cargo install --git https://github.com/a16z/helios helios`, or `heliosup`) and put it on
+`PATH` or in `~/.helios/bin/`. The server logs the tier it reached at start, and the header shows it.
+
+*MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
+MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
+detect this — after you connect it offers **Use the local gateway**, which asks MetaMask to add chain `11155111` with
+RPC `http://127.0.0.1:8545`. You can also add it by hand (MetaMask → Settings → Networks → Add a network manually),
+and while you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
+MetaMask's own services regardless of the RPC.
 
 ### 5. Run on a local Anvil chain
 
@@ -145,13 +166,17 @@ corepack pnpm anvil:setup
 corepack pnpm app:anvil
 ```
 
-`anvil:setup` deploys and funds test USDC and WETH (once per Anvil start). `app:anvil` signs with Anvil's public test
+`anvil:setup` deploys and funds test USDC and WETH directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
+In Anvil mode, Anvil keeps `127.0.0.1:8545` as the local upstream and the checking RPC gateway listens on `127.0.0.1:8546`
+by default (configurable via `ACL_EGRESS_PORT`, which must differ from Anvil's `8545`), forwarding checked requests and
+Anvil-only methods for server callers (never browser origins or Sepolia). `app:anvil` signs with Anvil's public test
 account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `corepack pnpm app:ui` as above.
 
 **On-chain assertions locally.** After `anvil:setup`, run `forge build` and
 `node packages/ui/scripts/anvil-smart-account.ts` (or pass `--smart-account` to `pnpm --filter @acl/ui app anvil`).
-It writes `OutcomeAssertions` and a test batch executor on Anvil and delegates the test account to it with a real
-EIP-7702 authorisation, as a MetaMask smart account does on Sepolia. The server then logs "smart account, on-chain
+It writes `OutcomeAssertions` and MetaMask's Delegation Framework v1.3.0 (bytecode copied from Sepolia) on Anvil and
+delegates the test account to MetaMask's smart-account contract with a real EIP-7702 authorisation, as a MetaMask smart
+account does on Sepolia. Session permissions need this too. The server then logs "smart account, on-chain
 assertions on", and every request goes out as one `[assertPre, action, assertPost]` transaction. Without it, Anvil stays
 simulation-only. `packages/orchestrator/test/anvil-backstop.test.ts` shows the chain reverting a batch whose transfer
 differs from its assertions.
@@ -184,7 +209,8 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `corepack` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
-| `Port 8545 already in use` | Anvil is running while you start Sepolia | Stop Anvil |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file |
+| `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `corepack pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
 | `'llama-server' is not recognized` / `spawn llama-server ENOENT` | llama.cpp is not installed or not on PATH | `winget install llama.cpp` and open a new terminal, or set `ACL_LLAMA_SERVER` to the `.exe` |
@@ -232,7 +258,8 @@ works and what does not; "verified" notes say how it was checked for this README
   used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
 - [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
   limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
-  templates, never model text; they do not yet say *which* value conflicted (the dev trace page does).
+  templates, never model text, and say which value is the problem ("Please check who to pay: your message names more
+  than one recipient").
 - [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
   `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
   Verified end to end on Sepolia.
@@ -242,22 +269,23 @@ works and what does not; "verified" notes say how it was checked for this README
 
 **Documents, explanations and advanced flows**
 
-- [ ] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
-  impersonation and conflicting totals stopped. Two gaps: for an invoice in ETH, "pay this invoice" halts because the
-  planner cannot see the document and guesses a token transfer (say "in ETH" to work around it); and a saved contact
-  whose name nearly matches the vendor's ("shivam" and "shivam2") makes R16 block a correct invoice.
+- [x] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation and conflicting totals stopped. An invoice in ETH is paid in ETH (the transfer kind follows the
+  document's token), and near-identical contact names ("shivam", "shivam2") no longer make R16 block a correct invoice.
 - [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
   (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
   screen, not an AI explanation.
 - [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
   and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
-- [ ] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Not reachable yet.
-  Policy R6 and R9, an ERC-7710 delegation typed-data builder and a session-key signer adapter exist, but the pipeline has
-  no builder for `GRANT_PERMISSION` (it is denied), and the automatic-signing presets are disabled in Settings.
+- [x] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Ask in the chat
+  ("let the session spend up to 20 USDC a day for 30 days", optionally "... to 0x…"): code builds the scope, the
+  confirmation screen shows delegate, token, limit, period and expiry, and MetaMask's Delegation Framework v1.3.0
+  enforces them on chain. With **Sign automatically** in Settings, payments inside the limit are signed by the session
+  key with no wallet prompt (R9), and anything over it asks you. Revoke from Settings, Permissions. Works on Anvil;
+  on Sepolia it goes through MetaMask's ERC-7715 permissions. See [`docs/session-permissions.md`](docs/session-permissions.md).
 - [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
   re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
-- [ ] **Pre-sign simulation of state changes.** Not in the app. The verifier decodes the calldata twice (K1) and binds
-  the digest (K5), but no fork simulation runs, so the state-diff and event checks (K2, K3) see an empty diff.
+- [x] **Pre-sign simulation of state changes.** `eth_simulateV1` pre-sign simulation computes balance diffs and events; opt-in (`preSignSimulation`: AUTO / ON / OFF, default AUTO: local only) and skipped by default on non-local RPCs; when skipped, K2/K3 report "not run" (`SKIPPED`), not PASS.
 
 **Queries, settings and what is out of scope**
 
@@ -304,22 +332,31 @@ label or point:
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
-| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
+| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke; session permission grant, revoke and redemption |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
-| [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
+| [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 run pre-sign simulation via `eth_simulateV1` when enabled (default AUTO: local only), reporting SKIPPED when not run |
 | [10] state machine | `orchestrator` | Yes |
-| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
+| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
-| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway and three-tier RPC backend. Tor is not wired |
+| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. Tor, jitter, role-split, and central egress are implemented and unit-tested in `packages/egress` but not wired into the running app |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
 
-Every party the system sends data to, what it receives, and where that is enforced. The rows assume the default
-settings: local model only, direct broadcast, transcripts off. Written from the code; not yet checked against
-captured traffic.
+Every party the system sends data to, what it receives, and where that is enforced. Details and linkability measurements: [`docs/PRIVACY.md`](docs/PRIVACY.md).
 
-What still links requests, measured, and the answers to the zk-API hint: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+**Now closed (under default settings):**
+- **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no recipient, amount, or calldata to the public RPC.
+- **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
+- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`).
+
+**Still open (stated plainly):**
+- **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
+- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
+- **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
+- **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
+- **Unverified RPC answers without Helios:** without the Helios binary, Tier 2 public Sepolia nodes are marked `UNVERIFIED`.
+- **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
 | Party | Sees | Never sees | Enforced by |
 |---|---|---|---|
@@ -327,11 +364,11 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway on 127.0.0.1:8545 | Your IP, the addresses and contracts read (balances of a fixed token set, receipts, transactions to explain), all Chainlink price feeds of the chain at once | Request text, contact names, the reason for a payment, keys; a request body holding a registered secret is refused | `@acl/egress`: Host and Origin checks, method allowlist, DLP scan, egress records. Tier 1 Helios verifies answers when installed; otherwise Tier 2 public Sepolia nodes, marked UNVERIFIED |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`) | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
-| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. A new random key each run, never stored, so the log is unreadable after the server stops | `orchestrator/src/audit.ts`, `audit-store.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
 | **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
@@ -340,16 +377,12 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 
 | Setting | Default | Other option | Effect |
 |---|---|---|---|
-| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (addresses, numbers, names become `<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
-| Broadcast | `DIRECT` | `TOR` | Not wired: the Settings panel shows it disabled. The RPC node and MetaMask's provider see your IP |
+| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
+| Broadcast | `DIRECT` | `TOR` | Routes non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable) |
+| Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
+| Pre-sign simulation | `AUTO` (local only) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`; `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
 | Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
 | Developer trace | off | `ACL_DEV_UI=1` | Holds full request detail in the server's memory for the last 100 requests |
-
-**Gaps, in the order they matter:**
-
-- The RPC node (and on Sepolia, MetaMask's provider) sees your IP and every address read. Tor is not wired.
-- Without the Helios binary, RPC answers come from public nodes and are trusted as returned (marked UNVERIFIED).
-- With a remote model (when enabled), the provider sees your own wording, your IP and the timing of each request.
 
 ## Attack resistance: what each layer stops
 
@@ -367,7 +400,7 @@ from the full design. Re-run for this README on today's code; the numbers are un
 corepack pnpm ablation
 ```
 
-That writes `results/ablation.{md,json}` in about 6 seconds, byte-identical on every run. With `--snapshot` it also
+That writes `results/ablation.{md,json}` in about 6 seconds natively (about a minute under WSL on a Windows drive), byte-identical on every run. With `--snapshot` it also
 refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the per-case table.
 
 | Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
@@ -546,7 +579,10 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 - **Component registry:** each component is real or a stub by one config line; stub events are marked in the log.
 - **Prepare now, sign later:** a prepared request is rebuilt and re-verified when resumed.
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
-  events in §5.13. The UI server gives it a fresh random key each run.
+  events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
+  system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
+  chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
+  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -567,8 +603,9 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
 - **Signers:** the MetaMask adapter refuses another chain or account and hides wallet error text; the Anvil test signer
-  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; a session-key adapter talks to a
-  separate signer process (not wired into the app yet).
+  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; the session key lives in a
+  separate signer process [S] (key file protected with DPAPI on Windows), which signs only a redemption to the
+  DelegationManager whose approval digest it recomputes itself, under an ALLOW_AUTO snapshot.
 
 ### Egress gateway [13] and the Sepolia layer
 
@@ -598,15 +635,15 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 ### Settings
 
 `@acl/settings` and the Settings panel: three presets (confirm everything, the default; confirm above a limit; session
-auto-sign within a delegation), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
+auto-sign within a delegation; the last two are offered only while a session permission is live), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
 0.5 per day) and privacy. Only you change settings: the orchestrator gets a frozen view, saving is refused while a
 request runs, raising a limit needs a second confirmation, and an invalid file refuses every request until fixed.
 See [`docs/user-settings.md`](docs/user-settings.md).
 
 ### MCP gateway for external agents
 
-`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (not
-implemented yet) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
+`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (a mined
+transaction decoded by code: action, addresses, amount, risk flags) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
 secrets and look-alikes, and sends the proposal over a loopback HTTP bridge (token, rate limit) to
 `Orchestrator.submitProposal()`. The proposal is labelled `AGENT_PROPOSED`, runs through policy, build and verify, and
 stops at `AWAITING_CONFIRM`; the bridge has no confirm route. Setup: [`docs/mcp-gateway.md`](docs/mcp-gateway.md).
@@ -628,26 +665,24 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
 requests fail or ask.
 
-1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
-   resolver then flags `CONFLICTING_VALUES` and R8 asks a generic question. Workaround: name the currency.
-2. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
-   fuzzy-matching contact has another address, even when the best match agrees.
-3. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
-4. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
-5. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
-   trace page shows the flag.
-6. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
-7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
-8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
-   implemented; agent proposals are not in the developer trace.
-9. **Timing tests under load:** with the whole suite running, `attackgen/test/dos.test.ts` document tests hit vitest's
-    30 s limit (6, 0 and 2 of them in three full runs), although each stays inside the sandbox's own limits (60 s
-    start-up, 8 s parse). #104 sizes the timeout from those limits; `mcp-gateway/test/stdio.test.ts` is covered there too.
-10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
-    one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
-    reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
-    clears the rule once every field it names has been answered.
-11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
+   gets a question.
+2. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+   The session key file uses the same protection.
+3. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
+4. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
+   stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
+   to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
+   allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
+
+Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
+invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
+K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
+(`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
+timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
+blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); and session
+permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
+[`docs/session-permissions.md`](docs/session-permissions.md)).
 
 ---
 
@@ -686,12 +721,12 @@ Results from `results/linkability.md` (strong adversary unless noted):
 * **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
 
 ### 5. Real vs. Simulated Components
-* **Real Implementations (Production Access Layer):**
-  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. **Active by default** with graceful fallback (`fallbackOnUnreachable: true`) so user transactions are never blocked if the Tor daemon is offline.
-  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover.
-  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist.
-  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. **Active by default** (`JITTER_ENABLED=true`) to obfuscate traffic analysis.
-  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification.
+* **Implemented and tested; not wired into the app:**
+  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification. Implemented and unit-tested.
 * **Simulated Components (Offline Benchmark Harness):**
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
