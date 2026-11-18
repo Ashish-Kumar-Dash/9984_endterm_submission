@@ -204,6 +204,8 @@ export interface ResolverEnvironment {
   userAddresses?: string[];
   userAddress?: string;
   ensRegistry?: Record<string, string>;
+  /** Addresses the user has paid in transfers they signed. Never incoming senders: address-poisoning dust would
+   *  then vouch for the attacker (a past counterparty counts as known, even for a contact saved from a paste). */
   pastCounterparties?: Array<{ label: string; address: string } | string>;
   /** Sites the user trusts (settings): never flagged by R17. */
   trustedDomains?: string[];
