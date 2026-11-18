@@ -87,7 +87,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function submit(understand: Components['understand'], text: string) {
+async function submit(understand: Components['understand'], text: string, over: Partial<Settings> = {}, build: Components['builder'] = builder) {
   const dir = mkdtempSync(join(tmpdir(), 'batch-limits-'));
   dirs.push(dir);
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'ab'.repeat(32) });
@@ -96,9 +96,13 @@ async function submit(understand: Components['understand'], text: string) {
   const registry = createRegistry(
     { sanitizer: 'stub', understand: 'real', assertions: 'stub', builder: 'real', verifier: 'real', postVerify: 'stub' },
     stubs,
-    { understand, builder, verifier },
+    { understand, builder: build, verifier },
   );
-  return new Orchestrator({ registry, log, settings: SETTINGS }).submit({ request_id: crypto.randomUUID(), turn: 1, text });
+  const request_id = crypto.randomUUID();
+  const s = await new Orchestrator({ registry, log, settings: { ...SETTINGS, ...over } }).submit({ request_id, turn: 1, text });
+  // The reason the screen shows (Chat.tsx DENIALS) is the one the DENIED transition logged.
+  const denied = log.eventsAfter(request_id, 0, 1000).map((e) => e.event.data as { to?: string; detail?: { reason?: string } }).find((d) => d.to === 'DENIED');
+  return { ...s, denied_reason: denied?.detail?.reason ?? null };
 }
 
 describe('batch through the orchestrator', () => {
@@ -150,5 +154,24 @@ describe('batch through the orchestrator', () => {
     );
     expect(s.verdict?.status).toBe('HALT_CLARIFY');
     expect(s.state).toBe('CLARIFYING');
+  });
+
+  it('on a plain account (no atomic batch) a batch is refused before the build with its own reason, never split up', async () => {
+    let built = false;
+    const twoPayments = () => understandAs('Send $amt_1 to $contact_2 and $amt_2 to $contact_1, then $amt_3 to $contact_2',
+      [amt('$amt_1', '0.05', 'ETH'), contact('$contact_2', 'bob', 'Bob'), amt('$amt_2', '0.02', 'ETH'), contact('$contact_1', 'alice', 'Alice'), amt('$amt_3', '0.02', 'ETH')],
+      [item('TRANSFER_NATIVE', '$contact_2', '$amt_1', 'ETH'), item('TRANSFER_NATIVE', '$contact_1', '$amt_2', 'ETH'), item('TRANSFER_NATIVE', '$contact_2', '$amt_3', 'ETH')]);
+    const spy: Components['builder'] = (r, c) => { built = true; return builder(r, c); };
+    for (const over of [{ atomic_supported: false }, { assertion_contract: null }] as Partial<Settings>[]) {
+      const s = await submit(twoPayments(), 'Send 0.05 ETH to Bob and 0.02 ETH to Alice, then 0.02 ETH to Bob', over, spy);
+      expect(s.state).toBe('DENIED');
+      expect(s.denied_reason).toBe('BATCH_NOT_ATOMIC');
+      expect(s.pending).toBeUndefined();
+    }
+    expect(built).toBe(false);
+    // The same words on a smart account: three items, Bob twice, 0.09 ETH in total (under 0.1 per transaction).
+    const ok = await submit(twoPayments(), 'Send 0.05 ETH to Bob and 0.02 ETH to Alice, then 0.02 ETH to Bob');
+    expect(ok.state).toBe('AWAITING_CONFIRM');
+    expect(ok.pending!.render_model.fields.map((f) => f.key)).toEqual(['chain_id', 'action', 'item_1', 'item_2', 'item_3']);
   });
 });
