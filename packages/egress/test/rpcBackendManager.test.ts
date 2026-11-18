@@ -361,4 +361,33 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
     const errMessage = `Failed to connect to ${redactUrl(fullUrl)}: connection timed out`;
     expect(errMessage).not.toContain(fullUrl);
   });
+
+  // =========================================================================
+  // 11. Strict Helios mode enforces Tier 1 and fails closed without Tier 2
+  // =========================================================================
+  it('11. Strict Helios mode enforces Tier 1 and fails closed without Tier 2 fallback', async () => {
+    // Both Tier 2 proxies are healthy
+    tier2ProxyA.setFault({ mode: 'healthy', chainId: SEPOLIA_CHAIN_ID, blockNumber: 1000000n });
+    tier2ProxyB.setFault({ mode: 'healthy', chainId: SEPOLIA_CHAIN_ID, blockNumber: 1000000n });
+
+    const manager = new RpcBackendManager({
+      tierOrder: [1, 2],
+      strictHelios: true,
+      tier1Helios: {
+        binaryPath: 'nonexistent/path/to/helios',
+      },
+      tier2PublicRpc: {
+        endpoints: [`http://127.0.0.1:${PORT_T2_A}`, `http://127.0.0.1:${PORT_T2_B}`],
+        timeoutMs: 1000,
+      },
+    });
+
+    await manager.start();
+    // Strict Helios mode must NOT degrade to Tier 2 even though Tier 2 is healthy
+    expect(manager.getStatus().healthy).toBe(false);
+    expect(manager.getStatus().tier).toBe(null);
+    expect(manager.getStatus().lastSwitchReason).toContain('Strict Helios mode');
+
+    await manager.stop();
+  });
 });
