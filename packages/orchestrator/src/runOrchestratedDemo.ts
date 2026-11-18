@@ -25,7 +25,7 @@ import { createReal, limitsFromNetwork } from './real.ts';
 import { createRegistry, type ComponentConfig } from './registry.ts';
 import { createStubs, type StubWorld } from './stubs.ts';
 // Test builds only: resolves to the real signer under `--conditions=acl-test-build`, and to the disabled stub otherwise.
-import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
+import { AnvilTestSigner } from '@acl/signer/anvil-test';
 
 const ALICE = ADDR.alice;
 /**
