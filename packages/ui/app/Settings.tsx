@@ -27,9 +27,9 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
-interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; limits: Record<string, { per_tx: string; daily: string }> }
+interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; limits: Record<string, { per_tx: string; daily: string }> }
 
 const PRESETS: ReadonlyArray<[Preset, string, string]> = [
   ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
@@ -66,7 +66,7 @@ async function post(token: string, route: string, body: unknown = {}): Promise<{
 }
 
 function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
-  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
+  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
 export function Settings({ token, open, onClose, onNewConversation, onAppRequest }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void }) {
@@ -114,7 +114,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
         .map((t) => ({ token: t.token, ...draft.limits[t.token]! }))
         // A token left empty keeps what the file has (or stays without a limit).
         .filter((l) => l.per_tx.trim() !== '' || l.daily.trim() !== '');
-      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, ...(confirmRaise ? { confirm_raise: true } : {}) });
+      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, trafficJitter: draft.trafficJitter, ...(confirmRaise ? { confirm_raise: true } : {}) });
       if (r.status === 200) {
         const transcriptsChanged = draft.privacy.transcripts !== loaded.privacy.transcripts;
         const next = r.body.settings as Loaded;
@@ -227,8 +227,12 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                     </Group>
                     <Group label="How transactions are sent">
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} disabled={loaded.privacy.broadcast !== 'TOR'} label="Through Tor" text="Your IP address would be hidden from the node by routing through Tor." unavailable={loaded.not_available.broadcast.TOR} onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
-                      {draft.privacy.broadcast === 'TOR' && <p className="text-xs text-bad">Your settings file asks for Tor, which is not built in yet, so requests are refused rather than sent directly. Choose direct to continue.</p>}
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Routes non-local RPC reads and broadcasts through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter. If Tor is unreachable, requests fail closed and never fall back to direct." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
+                    </Group>
+                    <Group label="Timing jitter on non-local RPCs">
+                      <Choice name="trafficJitter" checked={(draft.trafficJitter ?? 'OFF') === 'OFF'} label="Off for direct connections (default)" text="No added delay on direct connections. Automatically enabled when Tor is selected." onSelect={() => setDraft({ ...draft, trafficJitter: 'OFF' })} />
+                      <Choice name="trafficJitter" checked={draft.trafficJitter === 'ON'} label="Always add bounded timing jitter" text="Adds bounded pre-read (20–150 ms) and pre-broadcast (100–600 ms) delays on non-local tiers." onSelect={() => setDraft({ ...draft, trafficJitter: 'ON' })} />
                     </Group>
                     <Group label="Request text in the audit log">
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />

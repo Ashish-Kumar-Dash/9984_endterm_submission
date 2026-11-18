@@ -197,7 +197,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
-      const mine = v.verdict?.preferences.filter((p) => p.effect === 'BLOCK') ?? [];
+      const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
@@ -468,7 +468,13 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   return (
     <p className="flex gap-2 text-ink-2" aria-live="polite">
       <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
-      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : q.is_upper_bound ? (
+        <span>
+          Network fee at <span className="capitalize">{fee.gas}</span> speed: up to <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
+          {q.max_wei !== q.likely_wei && <> (at most <span className="font-mono">{eth(q.max_wei)} ETH</span>)</>}
+          <span className="text-ink-3"> (up to {BigInt(q.gas_units).toLocaleString()} gas; exact estimate runs after Confirm). Not part of what you approve.</span>
+        </span>
+      ) : (
         <span>
           Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
           {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}

@@ -220,7 +220,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
         within_delegation_scope: null,
       };
 
-      const stubs = createStubs(WORLD);
+      const stubs = createStubs({ ...WORLD, chain_id: 11155111 });
       const components: Components = {
         ...stubs,
         verifier: async (payload, spec, resolved) => {

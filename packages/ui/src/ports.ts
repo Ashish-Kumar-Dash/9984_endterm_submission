@@ -1,0 +1,268 @@
+import type http from 'node:http';
+import net from 'node:net';
+import { ANVIL_CONFIG } from '@acl/config';
+import {
+  RpcBackendManager,
+  roleSplitFromEnv,
+  startCheckingRpcListener,
+  type EgressRecord,
+  type RpcInputConfig,
+} from '@acl/egress';
+import type { UnsignedPayload } from '@acl/interfaces';
+
+/**
+ * Egress gateway port configuration, validation (`ACL_EGRESS_PORT`), and lifecycle.
+ *
+ * Defaults:
+ * - Sepolia: 8545 (so MetaMask can connect to 127.0.0.1:8545)
+ * - Anvil:   8546 (so Anvil keeps 127.0.0.1:8545 as the Tier 3 local upstream and the checking gateway listens on 8546)
+ */
+export const ANVIL_DEFAULT_PORT = 8545;
+export const SEPOLIA_DEFAULT_EGRESS_PORT = 8545;
+export const ANVIL_DEFAULT_EGRESS_PORT = 8546;
+
+export interface ParseEgressPortOptions {
+  isAnvil: boolean;
+  anvilPort?: number;
+}
+
+/**
+ * Parses and validates `ACL_EGRESS_PORT`.
+ * - Must be an integer in 1024..65535 when provided.
+ * - Defaults to 8546 in Anvil mode and 8545 in Sepolia mode when unset or empty.
+ * - Refuses if the chosen egress port equals the Anvil port in Anvil mode.
+ */
+export function parseEgressPort(raw: string | undefined, opts: ParseEgressPortOptions): number {
+  const anvilPort = opts.anvilPort ?? ANVIL_DEFAULT_PORT;
+  const trimmed = raw?.trim();
+  let port: number;
+
+  if (!trimmed) {
+    port = opts.isAnvil ? ANVIL_DEFAULT_EGRESS_PORT : SEPOLIA_DEFAULT_EGRESS_PORT;
+  } else {
+    if (!/^\d+$/.test(trimmed)) {
+      throw new Error(
+        `Invalid ACL_EGRESS_PORT="${raw}": must be an integer between 1024 and 65535 (loopback 127.0.0.1 only).`
+      );
+    }
+    port = Number(trimmed);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      throw new Error(
+        `Invalid ACL_EGRESS_PORT=${raw}: must be an unprivileged port between 1024 and 65535.`
+      );
+    }
+  }
+
+  if (opts.isAnvil && port === anvilPort) {
+    throw new Error(
+      `Invalid ACL_EGRESS_PORT=${port}: egress port cannot equal the Anvil port (${anvilPort}) in Anvil mode. Set ACL_EGRESS_PORT to a different port (default ${ANVIL_DEFAULT_EGRESS_PORT}).`
+    );
+  }
+
+  return port;
+}
+
+/** Checks whether `127.0.0.1:<port>` is free to bind. */
+export async function isPortFree(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = net.createServer()
+      .once('error', () => resolve(false))
+      .once('listening', () => s.close(() => resolve(true)))
+      .listen(port, '127.0.0.1');
+  });
+}
+
+export interface StartEgressGatewayOptions {
+  isAnvil: boolean;
+  egressPort: number;
+  anvilPort?: number;
+  uiOrigin: string;
+  metamaskOrigin?: string;
+  launchToken: string;
+  internalSecret: string;
+  secretsToBlock?: string[];
+  onEgressRecord: (rec: EgressRecord) => void;
+  /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
+  backendConfig?: Partial<RpcInputConfig>;
+}
+
+export interface StartedEgressGateway {
+  backendManager: RpcBackendManager;
+  egressServer: http.Server;
+  listenPort: number;
+  stop: () => Promise<void>;
+}
+
+/**
+ * Starts the per-network checking RPC gateway on `127.0.0.1:<egressPort>` and its `RpcBackendManager`.
+ * Refuses to start (without touching any remote/upstream node) if `egressPort` is busy or collides with `anvilPort`.
+ */
+export async function startEgressGateway(opts: StartEgressGatewayOptions): Promise<StartedEgressGateway> {
+  const anvilPort = opts.anvilPort ?? ANVIL_DEFAULT_PORT;
+  const metamaskOrigin = opts.metamaskOrigin ?? 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn';
+
+  if (opts.isAnvil && opts.egressPort === anvilPort) {
+    throw new Error(
+      `Invalid ACL_EGRESS_PORT=${opts.egressPort}: egress port cannot equal the Anvil port (${anvilPort}) in Anvil mode.`
+    );
+  }
+
+  if (!(await isPortFree(opts.egressPort))) {
+    throw new Error(
+      `Port ${opts.egressPort} in use; stop the other process or set ACL_EGRESS_PORT to an available port (1024-65535) to run securely.`
+    );
+  }
+
+  const roleSplit = !opts.isAnvil ? roleSplitFromEnv(process.env) : null;
+
+  const managerConfig: RpcInputConfig = opts.isAnvil
+    ? {
+        tierOrder: [3],
+        exposedPort: opts.egressPort,
+        tier3LocalAnvil: {
+          internalPort: anvilPort,
+          chainId: ANVIL_CONFIG.chainId,
+        },
+        uiOrigin: opts.uiOrigin,
+        metamaskOrigin,
+        ...opts.backendConfig,
+      }
+    : {
+        tierOrder: [1, 2],
+        exposedPort: opts.egressPort,
+        uiOrigin: opts.uiOrigin,
+        metamaskOrigin,
+        ...(roleSplit ? { roleSplit } : {}),
+        ...opts.backendConfig,
+      };
+
+  const backendManager = new RpcBackendManager(managerConfig);
+  await backendManager.start();
+
+  const egressServer = startCheckingRpcListener({
+    listenPort: opts.egressPort,
+    uiOrigin: opts.uiOrigin,
+    metamaskOrigin,
+    launchToken: opts.launchToken,
+    internalSecret: opts.internalSecret,
+    secretsToBlock: opts.secretsToBlock ?? [],
+    onEgressRecord: opts.onEgressRecord,
+    backendManager,
+    allowAnvilMethods: opts.isAnvil,
+  });
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      if (egressServer.listening) return resolve();
+      egressServer.once('listening', () => resolve());
+      egressServer.once('error', reject);
+    });
+  } catch (err) {
+    await backendManager.stop().catch(() => {});
+    throw err;
+  }
+
+  const stop = async () => {
+    egressServer.closeAllConnections?.();
+    await new Promise<void>((r) => egressServer.close(() => r()));
+    await backendManager.stop();
+  };
+
+  return {
+    backendManager,
+    egressServer,
+    listenPort: opts.egressPort,
+    stop,
+  };
+}
+
+export interface BootEgressGatewayOptions extends Omit<StartEgressGatewayOptions, 'egressPort'> {
+  rawEgressPort: string | undefined;
+  logError?: (msg: string) => void;
+  exit?: (code: number) => never | void;
+}
+
+/**
+ * Validates `ACL_EGRESS_PORT` and starts the checking egress gateway for `server.ts`.
+ * On invalid port, port collision with Anvil, or port already in use, logs `[ui-server] ...` and calls `exit(1)`
+ * without falling back to a public RPC or connecting to any upstream.
+ */
+export async function bootEgressGateway(
+  opts: BootEgressGatewayOptions
+): Promise<(StartedEgressGateway & { egressPort: number }) | null> {
+  const logError = opts.logError ?? ((msg: string) => console.error(msg));
+  const exit = opts.exit ?? ((code: number) => process.exit(code));
+  let egressPort: number;
+  try {
+    egressPort = parseEgressPort(opts.rawEgressPort, { isAnvil: opts.isAnvil, anvilPort: opts.anvilPort });
+  } catch (err) {
+    logError(`[ui-server] ${err instanceof Error ? err.message : String(err)}`);
+    exit(1);
+    return null;
+  }
+
+  try {
+    const gw = await startEgressGateway({ ...opts, egressPort });
+    return { ...gw, egressPort };
+  } catch (err: any) {
+    logError(`[ui-server] ${err?.message ?? String(err)}. Exiting.`);
+    exit(1);
+    return null;
+  }
+}
+
+/**
+ * Static gas-unit upper bounds per action kind for non-local RPC tiers before user confirmation (Phase 4a).
+ * Used only for display ("up to ...") so rejected requests never send from/to/value/data to eth_estimateGas.
+ * After the user confirms, the wallet/signer still runs real eth_estimateGas before signing.
+ *
+ * Sources:
+ * - TRANSFER_NATIVE: 21,000 EVM intrinsic gas + safety margin = 25,000 (builder.ts:74-79, data: '0x')
+ * - TRANSFER_ERC20: ~50k-65k standard ERC-20 transfer + proxy/storage safety margin = 100,000 (builder.ts:80-89)
+ * - APPROVE: ~45k-55k ERC-20 approve + margin = 80,000 (builder.ts:91-100)
+ * - REVOKE_APPROVAL: ERC-20 approve(spender, 0) SSTORE zeroing + margin = 65,000 (builder.ts:91-100)
+ * - REVOKE_PERMISSION: DelegationManager.disableDelegation + margin = 100,000
+ * - BATCH (EIP-7702 + OutcomeAssertions [assertPre, action, assertPost]): +180,000 assertion/execute overhead (builder.ts:114-138)
+ */
+export const STATIC_GAS_UPPER_BOUNDS = {
+  TRANSFER_NATIVE: 25_000n,
+  TRANSFER_ERC20: 100_000n,
+  APPROVE: 80_000n,
+  REVOKE_APPROVAL: 65_000n,
+  REVOKE_PERMISSION: 100_000n,
+  BATCH_OVERHEAD: 180_000n,
+  DEFAULT_PER_CALL: 100_000n,
+} as const;
+
+export function staticGasUpperBound(payload: UnsignedPayload, action?: string): bigint {
+  if (!('calls' in payload)) return 0n;
+  let base: bigint;
+  switch (action) {
+    case 'TRANSFER_NATIVE':
+      base = STATIC_GAS_UPPER_BOUNDS.TRANSFER_NATIVE;
+      break;
+    case 'TRANSFER_ERC20':
+      base = STATIC_GAS_UPPER_BOUNDS.TRANSFER_ERC20;
+      break;
+    case 'APPROVE':
+      base = STATIC_GAS_UPPER_BOUNDS.APPROVE;
+      break;
+    case 'REVOKE_APPROVAL':
+      base = STATIC_GAS_UPPER_BOUNDS.REVOKE_APPROVAL;
+      break;
+    case 'REVOKE_PERMISSION':
+      base = STATIC_GAS_UPPER_BOUNDS.REVOKE_PERMISSION;
+      break;
+    default: {
+      base = payload.calls.reduce((sum, c) => {
+        if (!c.data || c.data === '0x') return sum + STATIC_GAS_UPPER_BOUNDS.TRANSFER_NATIVE;
+        if (c.data.toLowerCase().startsWith('0x095ea7b3')) {
+          return sum + (BigInt(`0x${c.data.slice(-64)}`) === 0n ? STATIC_GAS_UPPER_BOUNDS.REVOKE_APPROVAL : STATIC_GAS_UPPER_BOUNDS.APPROVE);
+        }
+        return sum + STATIC_GAS_UPPER_BOUNDS.DEFAULT_PER_CALL;
+      }, 0n);
+      break;
+    }
+  }
+  return payload.kind === 'BATCH' ? base + STATIC_GAS_UPPER_BOUNDS.BATCH_OVERHEAD : base;
+}
