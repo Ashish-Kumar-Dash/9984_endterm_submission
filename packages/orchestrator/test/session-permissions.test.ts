@@ -243,6 +243,7 @@ describe('revoking', () => {
     const s = await o.submitAppRequest({ request_id: crypto.randomUUID(), kind: 'FUND_SESSION_KEY', amount_wei: 5n * 10n ** 15n });
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.pending?.payload).toMatchObject({ from: user.address, calls: [{ to: SESSION, value: '5000000000000000' }] });
+    expect(fields(s).amount).toBe('0.005 ETH (5000000000000000 base units)');
   });
 
   it('there is no session key to fund without one', async () => {
