@@ -175,7 +175,6 @@ describe('saving', () => {
       { permission: 'CONFIRM_ABOVE_LIMIT' },
       { permission: 'SESSION_AUTO' },
       { privacy: { ...DEFAULT_PRIVACY, model: 'REMOTE_WITH_PREVIEW' } },
-      { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } },
     ]) {
       const r = call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, over));
       expect(r.status).toBe(400);
@@ -238,13 +237,14 @@ describe('saving', () => {
     });
   });
 
-  it('fails closed on a Tor setting from the file: requests are refused, never sent directly', () => {
+  it('allows Tor broadcast setting and defaults tor_proxy when saved via UI', () => {
     const path = join(tmp(), 'settings.json');
     writeFileSync(path, JSON.stringify({ ...defaultSettings(TOKENS), privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' }, tor_proxy: 'socks5h://127.0.0.1:9050' }));
     const api = apiAt(path);
-    expect(api.beginRequest()).toEqual({ status: 423, body: { error: 'tor_unavailable' } });
-    expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' })).status).toBe(200);
     expect(api.beginRequest()).toBeNull();
+    expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } })).status).toBe(200);
+    expect(api.current()!.privacy.broadcast).toBe('TOR');
+    expect(api.current()!.tor_proxy).toBe('socks5h://127.0.0.1:9050');
   });
 });
 
