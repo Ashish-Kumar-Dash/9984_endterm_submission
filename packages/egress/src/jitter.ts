@@ -42,6 +42,14 @@ export class JitterManager {
     this.prng = prng;
   }
 
+  setEnabled(enabled: boolean): void {
+    this.config.enabled = enabled;
+  }
+
+  isEnabled(): boolean {
+    return this.config.enabled;
+  }
+
   async applyJitter(role: 'read' | 'verify' | 'broadcast'): Promise<number> {
     if (!this.config.enabled) return 0;
 

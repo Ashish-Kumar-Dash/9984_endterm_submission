@@ -64,7 +64,7 @@ const limits = { timeoutMs: 8000, memoryMb: 256 };
  * the full suite starved start-up, although the product stayed inside its limits. The checks that matter are the
  * relative `ms` bounds and the fail-closed flags below, which do not depend on load.
  */
-const DOC_TEST_TIMEOUT_MS = 2 * (60_000 + limits.timeoutMs) + 10_000;
+const DOC_TEST_TIMEOUT_MS = 2 * (120_000 + limits.timeoutMs) + 10_000;
 
 /**
  * As for the sanitiser bombs: pass under the absolute bound, or within 3x the benign document run just before it. On

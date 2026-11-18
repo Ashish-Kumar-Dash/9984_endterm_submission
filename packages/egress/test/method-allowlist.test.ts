@@ -3,7 +3,11 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALLOWED_RPC_METHODS,
+  ANVIL_CHAIN_ID,
+  ANVIL_ONLY_RPC_METHODS,
   LAUNCH_TOKEN_HEADER,
+  SEPOLIA_CHAIN_ID,
+  isLocalTier,
   newInternalSecret,
   startCheckingRpcListener,
   type RpcBackendManager,
@@ -205,5 +209,141 @@ describe('Step 1: Default-Deny Method Allowlist in Checking Listener', () => {
     );
     expect(res.status).toBe(403);
     expect(dispatchSpy).toHaveBeenCalledTimes(0);
+  });
+});
+
+describe('Phase 1c: Anvil-only RPC methods allowlist', () => {
+  const SECRET = newInternalSecret();
+  const TOKEN = 'c'.repeat(64);
+  const UI_ORIGIN = 'http://127.0.0.1:5173';
+  const EXTENSION_ORIGIN = 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn';
+
+  it('allows ANVIL_ONLY_RPC_METHODS without Origin ONLY when Anvil tier is active on chain 31337, and rejects browser Origins', async () => {
+    const dispatchSpy = vi.fn().mockResolvedValue({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1' }),
+    });
+    const anvilManager = {
+      attachEgressRecorder: vi.fn(),
+      dispatch: dispatchSpy,
+      getActiveTier: () => 3,
+      getStatus: () => ({ tier: 3, mode: 'LOCAL_MODE', trust: 'LOCAL', urlRedacted: '127.0.0.1:8545', healthy: true, chainId: ANVIL_CHAIN_ID }),
+    } as unknown as RpcBackendManager;
+
+    const listener = startCheckingRpcListener({
+      listenPort: 0,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: EXTENSION_ORIGIN,
+      launchToken: TOKEN,
+      internalSecret: SECRET,
+      secretsToBlock: [],
+      onEgressRecord: () => {},
+      backendManager: anvilManager,
+      allowAnvilMethods: true,
+    });
+    const port = await listening(listener);
+    const hostHeader = `127.0.0.1:${port}`;
+
+    try {
+      for (const method of ANVIL_ONLY_RPC_METHODS) {
+        dispatchSpy.mockClear();
+        const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: [] });
+
+        // Token-holding server caller (no Origin): permitted in Anvil mode
+        const serverRes = await send(
+          port,
+          { host: hostHeader, 'content-type': 'application/json', [LAUNCH_TOKEN_HEADER]: TOKEN },
+          body
+        );
+        expect(serverRes.status).toBe(200);
+        expect(dispatchSpy).toHaveBeenCalledTimes(1);
+
+        // Browser Origin (UI or MetaMask extension): rejected even in Anvil mode
+        for (const origin of [UI_ORIGIN, EXTENSION_ORIGIN]) {
+          dispatchSpy.mockClear();
+          const browserRes = await send(
+            port,
+            { host: hostHeader, origin, 'content-type': 'application/json' },
+            body
+          );
+          expect(browserRes.status).toBe(403);
+          expect(JSON.parse(browserRes.body).error).toContain('FORBIDDEN_METHOD_FROM_BROWSER');
+          expect(dispatchSpy).not.toHaveBeenCalled();
+        }
+      }
+
+      // Methods outside both allowlists remain denied in Anvil mode
+      for (const forbidden of ['debug_traceCall', 'wallet_addEthereumChain', 'eth_sign']) {
+        dispatchSpy.mockClear();
+        const res = await send(
+          port,
+          { host: hostHeader, 'content-type': 'application/json', [LAUNCH_TOKEN_HEADER]: TOKEN },
+          JSON.stringify({ jsonrpc: '2.0', id: 1, method: forbidden, params: [] })
+        );
+        expect(res.status).toBe(403);
+        expect(dispatchSpy).not.toHaveBeenCalled();
+      }
+    } finally {
+      await closeServer(listener);
+    }
+  });
+
+  it('rejects all ANVIL_ONLY_RPC_METHODS on Sepolia even for a token-holding caller without Origin', async () => {
+    const dispatchSpy = vi.fn().mockResolvedValue({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1' }),
+    });
+    const sepoliaManager = {
+      attachEgressRecorder: vi.fn(),
+      dispatch: dispatchSpy,
+      getActiveTier: () => 2,
+      getStatus: () => ({ tier: 2, mode: 'PUBLIC_RPC', trust: 'UNVERIFIED', urlRedacted: 'https://eth***', healthy: true, chainId: SEPOLIA_CHAIN_ID }),
+    } as unknown as RpcBackendManager;
+
+    const listener = startCheckingRpcListener({
+      listenPort: 0,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: EXTENSION_ORIGIN,
+      launchToken: TOKEN,
+      internalSecret: SECRET,
+      secretsToBlock: [],
+      onEgressRecord: () => {},
+      backendManager: sepoliaManager,
+      allowAnvilMethods: false,
+    });
+    const port = await listening(listener);
+    const hostHeader = `127.0.0.1:${port}`;
+
+    try {
+      for (const method of ANVIL_ONLY_RPC_METHODS) {
+        dispatchSpy.mockClear();
+        const res = await send(
+          port,
+          { host: hostHeader, 'content-type': 'application/json', [LAUNCH_TOKEN_HEADER]: TOKEN },
+          JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: [] })
+        );
+        expect(res.status).toBe(403);
+        expect(dispatchSpy).not.toHaveBeenCalled();
+      }
+
+      // Standard methods still work on Sepolia and Sepolia allowlist was not widened
+      for (const method of ANVIL_ONLY_RPC_METHODS) {
+        expect(ALLOWED_RPC_METHODS.has(method)).toBe(false);
+      }
+    } finally {
+      await closeServer(listener);
+    }
+  });
+});
+
+describe('Phase 2a: isLocalTier classification (Helios vs local Anvil)', () => {
+  it('classifies Helios (Tier 1) and public RPC (Tier 2) as NON-local, and local Anvil (Tier 3) as local', () => {
+    expect(isLocalTier(1)).toBe(false);
+    expect(isLocalTier(2)).toBe(false);
+    expect(isLocalTier(3)).toBe(true);
+    expect(isLocalTier(null)).toBe(false);
+    expect(isLocalTier(undefined)).toBe(false);
   });
 });

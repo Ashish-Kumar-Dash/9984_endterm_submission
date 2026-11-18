@@ -246,6 +246,7 @@ import {
   parseWordsToNumber,
   WORD_NUMBERS,
 } from './words.ts';
+import { batchBindingProblem } from './batch-binding.ts';
 
 /**
  * Parses time period expressions (e.g. "daily", "for 30 days") into seconds.
@@ -1336,6 +1337,13 @@ export class DeterministicResolver {
 
     // A list under any other action is not that action: ask, never fold it into one transfer.
     if (resolvedBatch.length > 0 && intent.action !== 'BATCH') conflict('action');
+    // Which amount goes to whom: the items must be the amount-payee pairs of the user's words, each used once
+    // (batch-binding.ts). A single request asks on a second payee instead (below); a batch names several by design.
+    if (intent.action === 'BATCH' && intent.slots.batch?.length) {
+      const notPayees = new Set([...ownAddrs, ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address]))].map((a) => a.toLowerCase()));
+      const problem = batchBindingProblem(intake.text, intake.handles, intent.slots.batch, (h) => h.kind === 'ADDRESS' && notPayees.has(h.value.toLowerCase()));
+      if (problem) conflict('batch');
+    }
     if (intent.action === 'BATCH') {
       if (!resolvedRecipient && resolvedBatch.length > 0) {
         resolvedRecipient = resolvedBatch[0]?.recipient ?? null;
@@ -1343,7 +1351,12 @@ export class DeterministicResolver {
       if (!resolvedAsset && resolvedBatch.length > 0) {
         resolvedAsset = resolvedBatch[0]?.asset ?? null;
       }
-      if (!resolvedAmount && resolvedBatch.length > 0) {
+      // A total only exists in one token: base units of different tokens never add up to an amount of any of them
+      // (0.01 ETH + 5000 USDC read as 0.010000005 ETH). Policy checks each item and the per-token totals itself
+      // (toPolicyInputs in @acl/resolver-bridge); this summary is only for a batch of one asset.
+      const assetKey = (a: ResolvedAsset | null | undefined) => (a ? (a.contractAddress ?? a.symbol).toLowerCase() : null);
+      const oneAsset = resolvedBatch.length > 0 && resolvedBatch.every((b) => assetKey(b.asset) !== null && assetKey(b.asset) === assetKey(resolvedBatch[0]!.asset));
+      if (!resolvedAmount && resolvedBatch.length > 0 && oneAsset) {
         const allAmountsResolved = resolvedBatch.every((b) => b.amount !== null && b.amount !== undefined);
         if (allAmountsResolved) {
           const totalVal = resolvedBatch.reduce((sum, b) => sum + b.amount!.value, 0n);
@@ -1361,8 +1374,20 @@ export class DeterministicResolver {
       }
     }
 
-    // Constant-query-set balance check
-    if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
+    // Constant-query-set balance check. A batch is checked per token: what its items move of each token together.
+    if (resolvedBatch.length > 0 && this.env.accountBalances) {
+      const moved = new Map<string, { asset: ResolvedAsset; total: bigint }>();
+      for (const b of resolvedBatch) {
+        if (!b.asset || !b.amount || b.action === 'APPROVE' || b.action === 'REVOKE_APPROVAL') continue;
+        const k = (b.asset.contractAddress ?? b.asset.symbol).toLowerCase();
+        const m = moved.get(k);
+        moved.set(k, { asset: b.asset, total: (m?.total ?? 0n) + b.amount.value });
+      }
+      for (const { asset, total } of moved.values()) {
+        const bal = this.env.accountBalances[asset.symbol] ?? (asset.contractAddress ? this.env.accountBalances[asset.contractAddress] : undefined);
+        if (bal !== undefined && total > bal) resolverFlags.add('INSUFFICIENT_BALANCE');
+      }
+    } else if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
       const bal =
         this.env.accountBalances[resolvedAsset.symbol] ??
         (resolvedAsset.contractAddress ? this.env.accountBalances[resolvedAsset.contractAddress] : undefined);
