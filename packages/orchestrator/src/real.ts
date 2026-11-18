@@ -283,7 +283,7 @@ export function createReal(opts: RealOptions): Components {
     if (!slots) throw new Error('verifier called for an action the builder cannot build');
     const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
     return simulateAndVerify({
-      ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : {}),
+      ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
       requestId: resolved.request_id,
       payload,
       action: slots.action,

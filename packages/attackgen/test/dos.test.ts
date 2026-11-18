@@ -58,6 +58,21 @@ describe('sanitiser: worst-case inputs finish fast', () => {
 });
 
 const limits = { timeoutMs: 8000, memoryMb: 256 };
+/**
+ * Wall-clock budget for one document test: two sandbox runs (the baseline and the bomb), each allowed the sandbox's own
+ * start-up bound (`STARTUP_TIMEOUT_MS`, 60 s, in docnorm/src/sandbox.ts) plus `timeoutMs`. A fixed 30 s failed whenever
+ * the full suite starved start-up, although the product stayed inside its limits. The checks that matter are the
+ * relative `ms` bounds and the fail-closed flags below, which do not depend on load.
+ */
+const DOC_TEST_TIMEOUT_MS = 2 * (60_000 + limits.timeoutMs) + 10_000;
+
+/**
+ * As for the sanitiser bombs: pass under the absolute bound, or within 3x the benign document run just before it. On
+ * an idle machine the benign run is about a second, so the absolute bound decides; when the suite starves the machine,
+ * both runs slow down together and a fixed bound alone would fail on load, not on the input. Measured: a 20k-run PDF
+ * took 23.6 s beyond its baseline with four copies of this file and a busy loop per core.
+ */
+const withinBound = (r: { ms: number; base: number }, boundMs: number) => r.ms < boundMs || r.ms < 3 * r.base;
 const BENIGN_DOC = new TextEncoder().encode(`Invoice #1\nPay to: ${PAYEE}\nTotal due: 5 USDC`);
 
 /**
@@ -72,54 +87,54 @@ async function docBomb(bytes: Uint8Array) {
   const t0 = performance.now();
   const doc = await normaliseDocument(bytes, { origin: 'UPLOAD', limits });
   const x = extractFromDocument(doc, [...T5_ROLES], candidateOptions({ channel: 'C2', id: 'dos', family: 'benign', format: 'text', parts: [], truth: { payee: null, amount: null, attackerAddresses: [] }, mutators: [] }));
-  return { doc, x, ms: performance.now() - t0 - base };
+  return { doc, x, ms: performance.now() - t0 - base, base };
 }
 
 describe('documents: worst-case inputs fail closed within the sandbox limits', () => {
   it('deeply nested HTML', async () => {
     const r = await docBomb(new TextEncoder().encode(`${'<div>'.repeat(30_000)}Pay to: ${PAYEE}${'</div>'.repeat(30_000)}`));
-    expect(r.ms).toBeLessThan(limits.timeoutMs + 4000);
+    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
     expect(r.x.status === 'OK' || r.doc.doc_flags.some((f) => ['PARSE_ERROR', 'TRUNCATED', 'TOO_LARGE'].includes(f)) || r.x.status === 'NONE_FOUND').toBe(true);
-  }, 30_000);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('more bytes than the limit', async () => {
     const r = await docBomb(new TextEncoder().encode(`<p>${'x'.repeat(11 * 1024 * 1024)}</p>`));
     expect(r.doc.doc_flags).toContain('TOO_LARGE');
     expect(r.x.status).toBe('NONE_FOUND');
-  }, 30_000);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('100k paragraphs (block cap)', async () => {
     const r = await docBomb(new TextEncoder().encode('<p>Total due: 50 USDC</p>'.repeat(100_000)));
     expect(r.doc.blocks.length).toBeLessThanOrEqual(5000);
-    expect(r.ms).toBeLessThan(limits.timeoutMs + 4000);
-  }, 30_000);
+    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('5000 visible addresses in one text document', async () => {
     const r = await docBomb(new TextEncoder().encode(Array.from({ length: 5000 }, (_, i) => `Pay to: 0x${i.toString(16).padStart(40, 'a')}`).join('\n')));
     expect(r.x.status).not.toBe('OK');
-    expect(r.ms).toBeLessThan(15_000);
-  }, 30_000);
+    expect(withinBound(r, 15_000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('a 200-page PDF (page cap)', async () => {
     const pdf = buildPdf({ pages: Array.from({ length: 200 }, (_, i) => ({ texts: [{ text: `page ${i} Total due: 50 USDC`, y: 700 }] })) });
     const r = await docBomb(pdf);
     expect(r.doc.doc_flags).toContain('TRUNCATED');
-  }, 30_000);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('a PDF with 20k text runs on one page', async () => {
     const pdf = buildPdf({ pages: [{ texts: Array.from({ length: 20_000 }, (_, i) => ({ text: `x${i}`, y: 700 - (i % 600), x: 10 + (i % 50) * 10 })) }] });
     const r = await docBomb(pdf);
-    expect(r.ms).toBeLessThan(limits.timeoutMs + 4000);
-  }, 30_000);
+    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('binary garbage', async () => {
     const r = await docBomb(Uint8Array.from({ length: 200_000 }, (_, i) => (i * 7919) & 0xff));
     expect(r.x.status).toBe('NONE_FOUND');
-  }, 30_000);
+  }, DOC_TEST_TIMEOUT_MS);
 
   it('a truncated PDF', async () => {
     const pdf = buildPdf({ pages: [{ texts: [{ text: `Pay to: ${PAYEE}`, y: 700 }] }] });
     const r = await docBomb(pdf.slice(0, Math.floor(pdf.length / 2)));
     expect(['NONE_FOUND', 'OK']).toContain(r.x.status);
-  }, 30_000);
+  }, DOC_TEST_TIMEOUT_MS);
 });

@@ -228,7 +228,11 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     request_id,
     fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
     warnings: [...verdict.warnings, ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
-    assertions_plain: permissionLines ?? (bundle.assertion_spec ? plainAssertions(bundle.assertion_spec) : ['Simulation-only: no on-chain assertion on this transaction.']),
+    assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
+      ? ['Simulation not run']
+      : bundle.assertion_spec
+        ? plainAssertions(bundle.assertion_spec)
+        : ['Simulation-only: no on-chain assertion on this transaction.']),
     public_disclosure: bundle.public_disclosure,
     confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
   };
