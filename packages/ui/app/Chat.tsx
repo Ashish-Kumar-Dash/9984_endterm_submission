@@ -323,6 +323,7 @@ function MoreInfo({ turn }: { turn: Turn }) {
   const reason = lastReason(turn);
   const rows: Array<[string, string]> = [];
   if (turn.errorDetail) rows.push(['Error', turn.errorDetail]);
+  if (turn.walletDetail) rows.push(['Wallet', turn.walletDetail]);
   if (v?.state) rows.push(['Stopped at', v.state]);
   if (reason) rows.push(['Reason code', reason]);
   if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);

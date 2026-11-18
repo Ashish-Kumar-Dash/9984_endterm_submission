@@ -56,13 +56,18 @@ export const SIGNER_ERRORS = [
 ] as const;
 export type SignerErrorCode = (typeof SIGNER_ERRORS)[number];
 
-/** Carries a fixed code only: wallet error text is untrusted and may hold request data, so it is never passed on. */
+/**
+ * The message is the fixed code only. `detail` is the wallet's own code and text: untrusted, shown to the user under
+ * "More info" and nowhere else (never sent to the server or the model, never used in logic).
+ */
 export class SignerError extends Error {
   readonly code: SignerErrorCode;
+  readonly detail?: string;
 
-  constructor(code: SignerErrorCode) {
+  constructor(code: SignerErrorCode, detail?: string) {
     super(code);
     this.code = code;
+    this.detail = detail;
   }
 }
 
