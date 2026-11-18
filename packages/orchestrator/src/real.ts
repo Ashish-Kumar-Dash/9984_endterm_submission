@@ -17,8 +17,8 @@
  *     the balance changes and events of the exact payload, and a simulated revert fails K2. Without it, or when the
  *     node cannot simulate, K2 sees an empty diff: honest (nothing was simulated), not a fabricated pass.
  */
-import { compileAssertionSpec } from '@acl/assertions';
-import { buildDisableCall, buildRedeemCall, compileAndBuildAction, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type CallObject } from '@acl/builder';
+import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
+import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
@@ -116,6 +116,27 @@ function permissionPlan(resolved: Resolved, ctx: BuildContext): { payload: Unsig
     payload: tx(p.session_address, buildRedeemCall(p.active.delegation, exec)),
     check: { kind: 'REDEEM', delegation: p.active.delegation, scope: p.active.scope, transfer: { to, amount: amount.value } },
   };
+}
+
+function batchItems(resolved: Resolved, ctx: BuildContext): BatchActionItem[] | null {
+  const batch = resolved.slots.batch;
+  if (!batch || batch.length === 0) return null;
+  const items: BatchActionItem[] = [];
+  for (const b of batch) {
+    if (!BUILDABLE.has(b.action)) return null;
+    const counterparty = b.recipient ?? b.spender;
+    const revoke = b.action === 'REVOKE_APPROVAL';
+    if (!counterparty || (!b.amount && !revoke)) return null;
+    const isNative = b.action === 'TRANSFER_NATIVE';
+    if (!isNative && !b.asset?.contractAddress) return null;
+    items.push({
+      action: b.action as BuildableAction,
+      tokenAddress: isNative ? NATIVE_TOKEN : getAddress(b.asset!.contractAddress!),
+      recipientOrSpender: getAddress(counterparty.value),
+      amountBaseUnits: revoke ? 0n : b.amount!.value,
+    });
+  }
+  return items;
 }
 
 /** `calls` as the builder returns them (bigint) to I5 `Call` (base-unit decimal string). */
@@ -236,6 +257,23 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const assertions: Components['assertions'] = (resolved, ctx) => {
+    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
+    if (isBatch) {
+      const items = batchItems(resolved, ctx);
+      if (!items || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
+      const inputs = items.map((item) => ({
+        taskKind: (item.action === 'APPROVE' ? 'APPROVE' : item.action === 'REVOKE_APPROVAL' ? 'REVOKE' : 'TRANSFER') as any,
+        user: getAddress(ctx.from),
+        token: item.tokenAddress,
+        recipientOrSpender: item.recipientOrSpender,
+        amount: item.amountBaseUnits.toString(),
+        ethGasBudget: ctx.eth_gas_budget_wei.toString(),
+        expectedCodeHash: ctx.expected_user_code_hash,
+        registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
+        knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
+      }));
+      return compileBatchAssertionSpec(inputs);
+    }
     const slots = actionSlots(resolved, ctx);
     // A spec is only compiled when it can actually be enforced: it reaches the chain as [assertPre, action, assertPost]
     // in one atomic batch. Without an assertion contract, or on a wallet that cannot batch atomically, returning a spec
@@ -259,6 +297,30 @@ export function createReal(opts: RealOptions): Components {
     const plan = permissionPlan(resolved, ctx);
     if (plan) return plan.payload;
     if (resolved.action === 'GRANT_PERMISSION' || resolved.action === 'REVOKE_PERMISSION' || ctx.permission?.redeem) return null;
+    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
+    if (isBatch) {
+      const items = batchItems(resolved, ctx);
+      if (!items) return null;
+      const user = getAddress(ctx.from);
+      const chainId = resolved.slots.chain?.chainId ?? ctx.chain_id;
+      const built = compileAndBuildBatch({
+        user,
+        chainId,
+        assertionContractAddress: getAddress(ctx.assertion_contract ?? NATIVE_TOKEN),
+        registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
+        knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
+        atomicSupported: ctx.atomic_supported && ctx.assertion_contract !== null,
+        expectedUserCodeHash: ctx.expected_user_code_hash,
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+        items,
+      });
+      const calls = toPayloadCalls(built.calls);
+      return UnsignedPayload.parse(
+        built.atomicRequired
+          ? { kind: 'BATCH', chain_id: chainId, from: user, calls, atomic_required: true }
+          : { kind: 'BATCH', chain_id: chainId, from: user, calls },
+      );
+    }
     const slots = actionSlots(resolved, ctx);
     if (!slots) return null;
     const built = compileAndBuildAction(builderInput(slots, ctx));
@@ -279,6 +341,38 @@ export function createReal(opts: RealOptions): Components {
         ...(sim ? { simulation: { reverted: sim.reverted, state_diff: sim.state_diff, events: sim.events } } : {}),
       });
     }
+    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
+    if (isBatch) {
+      const items = batchItems(resolved, ctx);
+      if (!items) throw new Error('verifier called for a batch the builder cannot build');
+      const batchVerifierItems = items.map((it) => ({
+        action: it.action,
+        token: it.tokenAddress,
+        target: it.recipientOrSpender,
+        amount: it.amountBaseUnits,
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+      }));
+      const user = getAddress(ctx.from);
+      return simulateAndVerify({
+        requestId: resolved.request_id,
+        payload,
+        action: 'BATCH',
+        user,
+        token: items[0]?.tokenAddress ?? NATIVE_TOKEN,
+        target: items[0]?.recipientOrSpender ?? user,
+        amount: items.reduce((acc, it) => acc + it.amountBaseUnits, 0n),
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+        assertionSpec: spec,
+        ...(ctx.assertion_contract ? { assertionContractAddress: getAddress(ctx.assertion_contract) } : {}),
+        configuredChainId: ctx.chain_id,
+        knownContracts: opts.knownContracts.map((c) => getAddress(c)),
+        atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
+        renderModelJson: '',
+        publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+        batchItems: batchVerifierItems,
+        ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
+      });
+    }
     const slots = actionSlots(resolved, ctx);
     if (!slots) throw new Error('verifier called for an action the builder cannot build');
     const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
@@ -297,8 +391,6 @@ export function createReal(opts: RealOptions): Components {
       configuredChainId: ctx.chain_id,
       knownContracts: opts.knownContracts.map((c) => getAddress(c)),
       atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
-      // K5's own digest is computed over the decoded action, not over the render model the flow binds: the render
-      // model is built from this bundle, so it cannot be an input to it. See the note on the two digests in the README.
       renderModelJson: '',
       publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
       ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),

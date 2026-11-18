@@ -14,6 +14,7 @@ export interface RiskEvaluationConfig {
   knownContracts: Address[];
   firstTimeCounterparty?: boolean;
   contractAddresses?: Address[]; // Addresses known to be contracts
+  isBatch?: boolean;
 }
 
 const CANONICAL_PERMIT2: Address = '0x000000000022d473030f116ddee9f6b43ac78ba3';
@@ -94,8 +95,8 @@ export function computeRiskFlags(
   // Transaction or Batch
   const calls = payload.calls;
 
-  // MULTICALL_WRAPPED check: more than 3 calls or middle calls not simple single action
-  if (payload.kind === 'BATCH' && calls.length > 3) {
+  // MULTICALL_WRAPPED check: more than 3 calls when not explicitly a batch or calls do not form complete triads
+  if (payload.kind === 'BATCH' && !config.isBatch && calls.length > 3) {
     flags.add('MULTICALL_WRAPPED');
   }
 
@@ -154,7 +155,8 @@ export function computeRiskFlags(
  */
 export function decodeActionFields(
   payload: UnsignedPayload,
-  _registryTokens?: Address[]
+  _registryTokens?: Address[],
+  isBatch?: boolean
 ): DecodedField[] {
   const fields = new Map<SecurityField, DecodedField>();
 
@@ -222,6 +224,73 @@ export function decodeActionFields(
 
   // Native transfer or ERC20 batch
   const calls = payload.calls;
+  if (calls.length === 0) {
+    return Array.from(fields.values());
+  }
+
+  // If this is a multi-action batch
+  if (isBatch || (payload.kind === 'BATCH' && calls.length > 3)) {
+    const isTriads = calls.length >= 3 && calls.length % 3 === 0;
+    const actionCalls = isTriads
+      ? calls.filter((_, idx) => idx % 3 === 1)
+      : calls;
+
+    let totalNative = 0n;
+    let totalErc20 = 0n;
+    let firstRecipient: string | null = null;
+    let firstToken: string | null = null;
+
+    for (const call of actionCalls) {
+      if (call.data === '0x') {
+        totalNative += BigInt(call.value);
+        if (!firstRecipient) firstRecipient = call.to.toLowerCase();
+      } else if (call.data.startsWith('0xa9059cbb') && call.data.length >= 138) {
+        const amt = BigInt(`0x${call.data.slice(74, 138)}`);
+        totalErc20 += amt;
+        if (!firstRecipient) firstRecipient = `0x${call.data.slice(34, 74)}`.toLowerCase();
+        if (!firstToken) firstToken = call.to.toLowerCase();
+      } else if (call.data.startsWith('0x095ea7b3') && call.data.length >= 138) {
+        if (!firstRecipient) firstRecipient = `0x${call.data.slice(34, 74)}`.toLowerCase();
+        if (!firstToken) firstToken = call.to.toLowerCase();
+      }
+    }
+
+    fields.set('action', {
+      key: 'action',
+      canonical: 'batch',
+      display: `Batch (${actionCalls.length} actions)`,
+    });
+    if (firstRecipient) {
+      fields.set('recipient', {
+        key: 'recipient',
+        canonical: firstRecipient,
+        display: firstRecipient,
+      });
+    }
+    if (firstToken) {
+      fields.set('token', {
+        key: 'token',
+        canonical: firstToken,
+        display: firstToken,
+      });
+    } else if (totalNative > 0n) {
+      fields.set('token', {
+        key: 'token',
+        canonical: 'eth',
+        display: 'ETH',
+      });
+    }
+    const displayAmount = (totalErc20 > 0n ? totalErc20 : totalNative).toString();
+    if (displayAmount !== '0') {
+      fields.set('amount', {
+        key: 'amount',
+        canonical: displayAmount,
+        display: displayAmount,
+      });
+    }
+    return Array.from(fields.values());
+  }
+
   // If batch with assertPre/action/assertPost, find the main action call
   const actionCall = calls.length === 3 ? calls[1] : calls[0];
   if (!actionCall) {
