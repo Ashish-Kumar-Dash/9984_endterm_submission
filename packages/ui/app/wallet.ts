@@ -158,6 +158,7 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
     if (outcome.status === 'GRANTED') return { status: 'GRANTED', kind: 'PERMISSION', context: outcome.context, delegation_manager: outcome.delegation_manager };
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
-    return { status: 'ERROR', code: e instanceof SignerError ? e.code : 'WALLET_ERROR' };
+    if (!(e instanceof SignerError)) return { status: 'ERROR', code: 'WALLET_ERROR' };
+    return e.detail ? { status: 'ERROR', code: e.code, detail: e.detail } : { status: 'ERROR', code: e.code };
   }
 }
