@@ -49,7 +49,11 @@ export class MetaMaskAdapter implements SignerAdapter {
     } catch (e) {
       if (e instanceof SignerError) throw e;
       if (isUserRejection(e)) return { status: 'REJECTED' };
-      throw new SignerError('WALLET_ERROR');
+      // The wallet's code and message only: without them a wallet failure looks like a timeout (MetaMask 13.55's 4100
+      // on ERC-7715 grants did).
+      const code = (e as { code?: unknown } | null)?.code;
+      const text = String((e as Error | null)?.message ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      throw new SignerError('WALLET_ERROR', `${typeof code === 'number' ? code : '?'} — ${text || 'no message'}`);
     }
   }
 

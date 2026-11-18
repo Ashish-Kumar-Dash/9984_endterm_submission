@@ -111,7 +111,7 @@ describe.skipIf(!ready)('session permissions on the real Delegation Framework (A
       await advance(url, 2 * DAY);
       expect(await redeem(url, d, MERCHANT, 1n, USDC)).toBe('reverted');
     });
-  });
+  }, 180_000);
 
   it('a recurring allowance pays only its recipient, and only a plain transfer', async () => {
     await onAnvil(async (url) => {
@@ -124,7 +124,7 @@ describe.skipIf(!ready)('session permissions on the real Delegation Framework (A
       const approve = buildRedeemCall(d, { to: USDC, value: 0n, data: '0x095ea7b300000000000000000000000070997970c51812dc3a010c7d01b50e0d17dc79c80000000000000000000000000000000000000000000000000000000000000001' });
       await expect(clients(url).asSession.sendTransaction({ to: approve.to, data: approve.data })).rejects.toThrow();
     });
-  });
+  }, 180_000);
 
   it('an ETH spending limit: value up to the limit, and no calldata at all', async () => {
     await onAnvil(async (url) => {
@@ -141,7 +141,7 @@ describe.skipIf(!ready)('session permissions on the real Delegation Framework (A
       const sneak = buildRedeemCall(d, transferExecution({ token: USDC }, OTHER, 1_000_000n));
       await expect(clients(url).asSession.sendTransaction({ to: sneak.to, data: sneak.data })).rejects.toThrow();
     });
-  });
+  }, 180_000);
 
   it('an ETH recurring allowance pays only its recipient', async () => {
     await onAnvil(async (url) => {
@@ -150,7 +150,7 @@ describe.skipIf(!ready)('session permissions on the real Delegation Framework (A
       expect(await redeem(url, d, OTHER, 1n, 'ETH')).toBe('reverted');
       expect(await redeem(url, d, MERCHANT, 1n, 'ETH')).toBe('success');
     });
-  });
+  }, 180_000);
 
   it('revoke: the user disables the delegation and the session can no longer redeem; a tampered delegation never could', async () => {
     await onAnvil(async (url) => {
@@ -173,5 +173,5 @@ describe.skipIf(!ready)('session permissions on the real Delegation Framework (A
       expect(await pub.readContract({ address: DM, abi: DELEGATION_MANAGER_V13_ABI, functionName: 'disabledDelegations', args: [delegationHash(d)] })).toBe(true);
       expect(await redeem(url, d, MERCHANT, 1n, USDC)).toBe('reverted');
     });
-  });
+  }, 180_000);
 });

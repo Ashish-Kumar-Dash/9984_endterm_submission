@@ -21,13 +21,11 @@
  * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
  * each, never a shared one.
  */
-import type http from 'node:http';
-import net from 'node:net';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -39,7 +37,7 @@ import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, containsSecret } from '@acl/sanitizer';
-import { auditLogOptions, settingsPath, tokenChoices } from '@acl/settings';
+import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -50,7 +48,7 @@ import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
-import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
@@ -59,6 +57,7 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
@@ -67,8 +66,18 @@ const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> =
 loadRepoEnv();
 import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
+const argv = process.argv.slice(2);
+const isAnvil = argv.includes('anvil');
+const useStubs = argv.includes('--stub');
+const anvilPort = (() => {
+  try {
+    return Number(new URL(ANVIL_CONFIG.rpcUrl).port) || ANVIL_DEFAULT_PORT;
+  } catch {
+    return ANVIL_DEFAULT_PORT;
+  }
+})();
+
 const API_PORT = Number(process.env.ACL_API_PORT ?? 8787);
-const EGRESS_PORT = Number(process.env.ACL_EGRESS_PORT ?? 8545);
 const MCP_BRIDGE_PORT = Number(process.env.ACL_GATEWAY_PORT ?? 43123);
 const MCP_BRIDGE_TOKEN = process.env.ACL_GATEWAY_TOKEN?.trim() || undefined;
 const UI_ORIGIN = process.env.ACL_UI_ORIGIN ?? 'http://127.0.0.1:5173';
@@ -82,9 +91,6 @@ const MAX_TEXT = 4000;
 const WALLET_TIMEOUT_MS = 10 * 60_000;
 /** Most events one poll returns; the page asks again from the last seq it got. */
 const POLL_PAGE = 200;
-
-const argv = process.argv.slice(2);
-const useStubs = argv.includes('--stub');
 
 /**
  * `--profile <id>` picks the model profile: which `prompts/<role>/<id>.md` the planner and reader use, and the
@@ -132,57 +138,46 @@ async function modelInfo(): Promise<{ provider: string; name: string | null; rem
   return { provider: p.kind, name, remote: p.leavesDevice };
 }
 
-// Helper to check if port 8545 is free for the Egress Gateway
-async function isPortFree(port: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    const s = net.createServer()
-      .once('error', () => resolve(false))
-      .once('listening', () => s.close(() => resolve(true)))
-      .listen(port, '127.0.0.1');
-  });
-}
+const initialSettings = (() => {
+  try {
+    return loadSettings(settingsPath());
+  } catch {
+    return null;
+  }
+})();
+const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
+const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 
-// Sepolia unless `anvil` is asked for.
-const network: NetworkConfig = argv.includes('anvil')
-  ? ANVIL_CONFIG
+let gateway: StartedEgressGateway | null = await bootEgressGateway({
+  isAnvil,
+  rawEgressPort: process.env.ACL_EGRESS_PORT,
+  anvilPort,
+  uiOrigin: UI_ORIGIN,
+  launchToken: GATEWAY_TOKEN,
+  internalSecret: GATEWAY_INTERNAL_SECRET,
+  // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+  secretsToBlock: [],
+  onEgressRecord: recordEgress,
+  backendConfig: {
+    tor: {
+      enabled: initialTorEnabled,
+      proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
+      strictFailClosed: true,
+    },
+    jitter: { enabled: initialJitterEnabled || initialTorEnabled },
+  },
+});
+if (!gateway) process.exit(1);
+const EGRESS_PORT = gateway.listenPort;
+
+// Sepolia unless `anvil` is asked for. Both modes route through the checking Egress Gateway [13].
+const network: NetworkConfig = isAnvil
+  ? { ...ANVIL_CONFIG, rpcUrl: `http://127.0.0.1:${EGRESS_PORT}` }
   : { ...SEPOLIA_CONFIG, rpcUrl: `http://127.0.0.1:${EGRESS_PORT}` };
 
-let backendManager: RpcBackendManager | null = null;
-let egressServer: http.Server | null = null;
-
-// Anvil is local: no gateway, so its public tiers never take over and Anvil itself can own EGRESS_PORT.
-if (!network.isLocal) {
-  if (!(await isPortFree(EGRESS_PORT))) {
-    console.error(`[ui-server] Port ${EGRESS_PORT} in use; stop the other process to run securely.`);
-    process.exit(1);
-  }
-
-  try {
-    backendManager = new RpcBackendManager({
-      tierOrder: [1, 2, 3],
-      exposedPort: EGRESS_PORT,
-      uiOrigin: UI_ORIGIN,
-      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-    });
-    await backendManager.start();
-    egressServer = startCheckingRpcListener({
-      listenPort: EGRESS_PORT,
-      uiOrigin: UI_ORIGIN,
-      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-      launchToken: GATEWAY_TOKEN,
-      internalSecret: GATEWAY_INTERNAL_SECRET,
-      // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-      secretsToBlock: [],
-      onEgressRecord: recordEgress,
-      backendManager,
-    });
-    const st = backendManager.getStatus();
-    console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
-  } catch (err: any) {
-    console.error(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}: ${err.message}. Exiting.`);
-    process.exit(1);
-  }
-}
+let backendManager: RpcBackendManager | null = gateway.backendManager;
+const st = backendManager.getStatus();
+console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
 
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
@@ -291,6 +286,11 @@ const userSettings = new SettingsApi({
   // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
   // rather than confirmed later. Saving is refused while a request runs.
   onSaved: (next) => {
+    backendManager?.updatePrivacyTransport({
+      torEnabled: next.privacy.broadcast === 'TOR',
+      torProxyUrl: next.tor_proxy,
+      jitterEnabled: next.trafficJitter === 'ON',
+    });
     if (auditLogOptions(next.privacy).keepRawText === logKeepsText) return;
     log.close();
     logKeepsText = auditLogOptions(next.privacy).keepRawText;
@@ -455,8 +455,7 @@ function orchestratorFor(from: string): Orchestrator {
       if (mode === 'OFF') return null;
       if (mode === 'AUTO') {
         const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
-        const isLocal = activeTier === 3 || (!activeTier && network.isLocal);
-        if (!isLocal) return null;
+        if (!isLocalTier(activeTier)) return null;
       }
       return simulatePayload((args) => rpc.request(args), payload);
     },
@@ -739,8 +738,8 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
   const done = await o.autoRedeem(s, signer);
   if (account) {
     const shown = { ...s, pending: { payload: s.auto.payload, assertion_spec: null, render_model: s.auto.render_model, digest: s.auto.digest } };
-    const entry = await entryFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => null);
-    if (entry) vault.history.record(entry);
+    const entries = await entriesFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => []);
+    for (const entry of entries) vault.history.record(entry);
   }
   return done;
 }
@@ -868,7 +867,10 @@ async function onConfiguredChain(): Promise<boolean> {
   if (Date.now() - lastChainRetry < 30_000) return false;
   lastChainRetry = Date.now();
   backendManager.resetCircuitBreakers();
-  await backendManager.tryActivateTier(2, `not serving chain ${network.chainId}; retrying the public nodes`).catch(() => false);
+  const reason = isAnvil
+    ? `not serving chain ${network.chainId}; retrying local Anvil`
+    : `not serving chain ${network.chainId}; retrying the public nodes`;
+  await backendManager.tryActivateTier(isAnvil ? 3 : 2, reason).catch(() => false);
   return backendManager.getStatus().chainId === network.chainId;
 }
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
@@ -893,6 +895,7 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (devReply) return devReply;
 
   if (path === '/api/session') {
+    const torStatus = backendManager ? await backendManager.probeTorStatus() : 'off';
     const st = backendManager?.getStatus();
     return {
       status: 200,
@@ -905,6 +908,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         rpc_url: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl,
         rpc_tier: st?.tier ?? null,
         rpc_trust: st?.trust ?? null,
+        tor_status: torStatus,
+        role_split_active: st?.roleSplitActive ?? false,
         wallet,
         from: account,
         components: config,
@@ -928,6 +933,7 @@ async function handler(path: string, body: string): Promise<Reply> {
   }
 
   if (path === '/api/rpc/status') {
+    if (backendManager) await backendManager.probeTorStatus();
     return {
       status: 200,
       body: backendManager?.getStatus() ?? {
@@ -937,6 +943,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         urlRedacted: `http://127.0.0.1:${EGRESS_PORT}`,
         healthy: true,
         chainId: network.chainId,
+        torStatus: 'off',
+        roleSplitActive: false,
       },
     };
   }
@@ -987,19 +995,34 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/fee') {
     const input = parse(FeeQuery, body);
     if (!input) return bad;
-    const pending = jobs.get(input.request_id)?.submission?.pending;
+    const job = jobs.get(input.request_id);
+    const pending = job?.submission?.pending;
     if (!pending) return notFound;
     if (!(await onConfiguredChain())) return wrongChain;
     const { payload } = pending;
     // A typed-data signature is not a transaction: no gas.
-    if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0' } };
+    if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0', is_upper_bound: false } };
+    const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
+    const isLocal = isLocalTier(activeTier);
     try {
+      // On non-local tiers (Phase 4a), never send from/to/value/data to eth_estimateGas before Confirm:
+      // show a static upper bound priced against generic eth_feeHistory, and run real eth_estimateGas only at sign time.
       const [units, fees] = await Promise.all([
-        Promise.all(payload.calls.map((c) => client.estimateGas({ account: payload.from as Hex, to: c.to as Hex, value: BigInt(c.value), data: c.data as Hex }))).then((g) => g.reduce((a, b) => a + b, 0n)),
+        isLocal
+          ? Promise.all(payload.calls.map((c) => client.estimateGas({ account: payload.from as Hex, to: c.to as Hex, value: BigInt(c.value), data: c.data as Hex }))).then((g) => g.reduce((a, b) => a + b, 0n))
+          : Promise.resolve(staticGasUpperBound(payload, job?.submission?.resolved?.action)),
         feesFor((a) => rpc.request(a), input.gas),
       ]);
       const likelyPrice = wallet === 'anvil-test' ? fees.maxFeePerGas : fees.baseFeePerGas + fees.maxPriorityFeePerGas;
-      return { status: 200, body: { gas_units: units.toString(), likely_wei: (units * likelyPrice).toString(), max_wei: (units * fees.maxFeePerGas).toString() } };
+      return {
+        status: 200,
+        body: {
+          gas_units: units.toString(),
+          likely_wei: (units * likelyPrice).toString(),
+          max_wei: (units * fees.maxFeePerGas).toString(),
+          is_upper_bound: !isLocal,
+        },
+      };
     } catch (e) {
       console.error('[ui-server] fee estimate failed:', e);
       return { status: 502, body: { error: 'rpc_unavailable' } };
@@ -1228,8 +1251,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         const done = agent ? (agent as Submission) : await o.confirm(s!, signer);
       const sender = account;
       if (sender) {
-        const entry = await entryFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => null);
-        if (entry) vault.history.record(entry);
+        // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
+        const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
+        for (const entry of entries) vault.history.record(entry);
       }
       return done;
     });
@@ -1273,6 +1297,10 @@ async function handler(path: string, body: string): Promise<Reply> {
 const chainId = await client.getChainId().catch(() => null);
 if (chainId !== network.chainId) {
   console.error(chainId === null ? `no node answering at ${network.rpcUrl}${network.chainId === 31337 ? '; start one with: anvil --hardfork prague' : '; set SEPOLIA_RPC_URL'}` : `node at ${network.rpcUrl} reports chain ${chainId}, expected ${network.chainId}`);
+  if (gateway) await gateway.stop().catch(() => {});
+  sessionSigner?.close();
+  vault.close();
+  log.close();
   process.exit(1);
 }
 
@@ -1289,7 +1317,7 @@ console.log(`[ui-server] vault: ${VAULT}`);
 // Under the supervisor the token survives a network switch, so the open page keeps working.
 const supervisorToken = process.env.ACL_LAUNCH_TOKEN;
 const token = SUPERVISED && supervisorToken && /^[0-9a-f]{64}$/.test(supervisorToken) ? supervisorToken : newLaunchToken();
-await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
+const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_ORIGIN, handler, maxBodyBytes: uploadBodyLimit });
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
@@ -1360,9 +1388,15 @@ if (devUiOn()) console.log(`[ui-server] developer trace page (ACL_DEV_UI=1):
 
 const cleanup = async () => {
   if (proposalBridge) await proposalBridge.close();
+  await apiListener.close();
+  if (gateway) {
+    await gateway.stop();
+    gateway = null;
+    backendManager = null;
+  }
+  sessionSigner?.close();
   vault.close();
-  if (backendManager) await backendManager.stop();
-  if (egressServer) await new Promise<void>((r) => egressServer!.close(() => r()));
+  log.close();
 };
 process.once('SIGINT', async () => { await cleanup(); process.exit(0); });
 process.once('SIGTERM', async () => { await cleanup(); process.exit(0); });

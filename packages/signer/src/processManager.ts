@@ -10,7 +10,7 @@ import type { RedemptionRequest } from './session-worker-core.ts';
 import type { SignerProcessClient } from './session-key.ts';
 
 const WORKER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'signerWorker.ts');
-const START_TIMEOUT_MS = 60_000;
+const START_TIMEOUT_MS = 120_000;
 const SIGN_TIMEOUT_MS = 30_000;
 
 /**

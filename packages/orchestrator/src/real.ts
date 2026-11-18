@@ -301,26 +301,22 @@ export function createReal(opts: RealOptions): Components {
     if (resolved.action === 'GRANT_PERMISSION' || resolved.action === 'REVOKE_PERMISSION' || ctx.permission?.redeem) return null;
     if (isBatch(resolved)) {
       const items = batchItems(resolved, ctx);
-      if (!items) return null;
+      // A batch is only ever the atomic bundle with assertions (I5: atomic_required true); never a loose list of calls.
+      if (!items || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
       const user = getAddress(ctx.from);
       const chainId = resolved.slots.chain?.chainId ?? ctx.chain_id;
       const built = compileAndBuildBatch({
         user,
         chainId,
-        assertionContractAddress: getAddress(ctx.assertion_contract ?? NATIVE_TOKEN),
+        assertionContractAddress: getAddress(ctx.assertion_contract),
         registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
         knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
-        atomicSupported: ctx.atomic_supported && ctx.assertion_contract !== null,
+        atomicSupported: true,
         expectedUserCodeHash: ctx.expected_user_code_hash,
         ethGasBudgetWei: ctx.eth_gas_budget_wei,
         items,
       });
-      const calls = toPayloadCalls(built.calls);
-      return UnsignedPayload.parse(
-        built.atomicRequired
-          ? { kind: 'BATCH', chain_id: chainId, from: user, calls, atomic_required: true }
-          : { kind: 'BATCH', chain_id: chainId, from: user, calls },
-      );
+      return UnsignedPayload.parse({ kind: 'BATCH', chain_id: chainId, from: user, calls: toPayloadCalls(built.calls), atomic_required: true });
     }
     const slots = actionSlots(resolved, ctx);
     if (!slots) return null;
