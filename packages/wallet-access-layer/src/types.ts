@@ -246,8 +246,6 @@ export const ResolverFlag = z.enum([
   /** The user's words or a document name a site that imitates a known dApp or wallet site (R17). */
   'LOOKALIKE_DOMAIN',
   'FIRST_TIME_RECIPIENT',
-  /** The recipient or spender is the address of a contact saved from pasted text (address-book poisoning). */
-  'SAVED_FROM_PASTE',
   'NON_REGISTRY_TOKEN',
   'MISSING_REQUIRED_SLOT',
   'CONFLICTING_VALUES',
@@ -343,6 +341,8 @@ export const ResolvedIntent = z.strictObject({
   conflict_fields: z.array(ConflictField).optional(),
   lookalike_details: LookalikeDetails.optional(),
   domain_lookalike_details: DomainLookalikeDetails.optional(),
+  /** The recipient or spender is the address of this contact, saved from pasted text (address-book poisoning). */
+  pasted_contact_label: z.string().optional(),
   status: ResolvedIntentStatus,
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),

@@ -38,7 +38,8 @@ type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
 const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
 const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
-const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn)\b/i;
+const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
+const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
 export const VENDOR_MATCH_THRESHOLD = 0.92;
 
 const VALUE_KINDS: ReadonlySet<Candidate['kind']> = new Set(['ADDRESS', 'ENS', 'AMOUNT', 'EIP681']);
@@ -285,8 +286,15 @@ export function decide(
   }
 
   // P5: vendor name vs address book (BEC defence).
-  // Any line but a customer's: a saved vendor named only in prose ("Thank you for choosing Acme") still names it.
-  const lines = byKind('LINE').filter((c) => !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
+  const lines = byKind('LINE').filter((c) => {
+    const text = block(c.block_id)?.text ?? '';
+    if (CUSTOMER_CUE.test(text)) return false;
+    return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
+  });
+  // Bidi controls are stripped, not applied: a right-to-left override around "dtL seilppuS emcA" shows "Acme Supplies
+  // Ltd" to a person, so a document that had invisible characters is also read reversed.
+  const reversed = doc.doc_flags.includes('HAS_INVISIBLE_CHARS');
+  const readings = (s: string) => (reversed ? [s, [...s].reverse().join('')] : [s]);
   const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
@@ -296,7 +304,7 @@ export function decide(
   const nameScore = new Map<ContactRef, number>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
-      const score = bestWindowSimilarity(line.raw, contact.label);
+      const score = Math.max(...readings(line.raw).map((r) => bestWindowSimilarity(r, contact.label)));
       if (score < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
       nameScore.set(contact, Math.max(score, nameScore.get(contact) ?? 0));
@@ -310,7 +318,7 @@ export function decide(
   for (const contact of tied) if (contact.label.trim().length === longest) named.set(contact, true);
   // By saved domain: any visible block except a customer line, since a footer email names the vendor as well as a
   // heading does. The saved domain or a subdomain of it names the contact; a look-alike of it (R17's test) imitates it.
-  const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => extractDomains(b.text).map((d) => d.host));
+  const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => readings(b.text).flatMap((t) => extractDomains(t).map((d) => d.host)));
   for (const contact of opts.addressBook) {
     const own = contact.domain ? normaliseHost(contact.domain) : null;
     if (!own) continue;
@@ -332,6 +340,26 @@ export function decide(
       // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
       rules.add('P5_VENDOR_UNVERIFIED');
       const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
+      if (payee) clarify('PAYEE', [payee]);
+    }
+  }
+  // A saved vendor named only in prose lower down ("Thank you for choosing Acme Supplies") names it less surely (cc:, a
+  // line item, a name under a "Ship to" heading): whole words only, and a different payee asks instead of blocking.
+  const payeeAddr = resolvedPayee?.value.toLowerCase();
+  if (named.size === 0 && payeeAddr?.startsWith('0x')) {
+    // A heading-only customer line ("Ship to:", "Customer | Vendor") covers the lines under it, up to the next label.
+    const covered = new Set<string>();
+    let heading = false;
+    for (const b of doc.blocks) {
+      if (CUSTOMER_CUE.test(b.text)) heading = !/[\p{L}\p{N}]/u.test(b.text.replace(CUES, ''));
+      else if (b.text.includes(':') || VENDOR_CUE.test(b.text)) heading = false;
+      else if (heading) covered.add(b.block_id);
+    }
+    const prose = byKind('LINE').filter((c) => c.visible && !lines.includes(c) && !covered.has(c.block_id) && !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
+    const others = opts.addressBook.filter((k) => k.address.toLowerCase() !== payeeAddr);
+    if (others.some((k) => prose.some((l) => readings(l.raw).some((r) => bestWindowSimilarity(r, k.label, false) >= VENDOR_MATCH_THRESHOLD)))) {
+      rules.add('P5_VENDOR_UNVERIFIED');
+      const payee = sel.find((c) => c.id === resolvedPayee!.candidate_id);
       if (payee) clarify('PAYEE', [payee]);
     }
   }
