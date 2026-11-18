@@ -4,16 +4,30 @@
  * ("raw:<hex>", 0600). Used for the vault key (`@acl/ui` vault-key.ts) and the session key ([S], session-worker-core.ts).
  */
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export interface KeyProtector {
   protect(key: Buffer): string;
   unprotect(stored: string): Buffer;
 }
 
+/** powershell.exe by full path, so DPAPI still works when PATH is stripped (ENOENT otherwise). */
+function findPowerShell(): string {
+  if (process.platform !== 'win32') return 'powershell.exe';
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    join(systemRoot, 'System32', 'powershell.exe'),
+    join(systemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  ];
+  return candidates.find((c) => existsSync(c)) ?? 'powershell.exe';
+}
+
 /** DPAPI through Windows PowerShell; the secret goes through stdin, never the command line. */
 function dpapi(op: 'Protect' | 'Unprotect', base64: string): string {
   const script = `Add-Type -AssemblyName System.Security; $b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${op}($b, $null, 'CurrentUser'))`;
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input: base64, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
+  return execFileSync(findPowerShell(), ['-NoProfile', '-NonInteractive', '-Command', script], { input: base64, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
 }
 
 /** Hex in the file. The protection is the file's owner-only mode (and, on Windows, the user profile's ACL). */

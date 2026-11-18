@@ -215,6 +215,15 @@ export const ResolvedSubject = z.strictObject({
 });
 export type ResolvedSubject = z.infer<typeof ResolvedSubject>;
 
+export const ResolvedBatchItem = z.strictObject({
+  action: IntentAction,
+  recipient: ResolvedRecipient.nullable().optional(),
+  amount: ResolvedAmount.nullable().optional(),
+  asset: ResolvedAsset.nullable().optional(),
+  spender: ResolvedSpender.nullable().optional(),
+});
+export type ResolvedBatchItem = z.infer<typeof ResolvedBatchItem>;
+
 export const ResolvedSlots = z.strictObject({
   recipient: ResolvedRecipient.nullable().optional(),
   amount: ResolvedAmount.nullable().optional(),
@@ -225,6 +234,7 @@ export const ResolvedSlots = z.strictObject({
   /** GRANT_PERMISSION: how long the permission lasts, in seconds from when it is built. Null: the app default. */
   expiry: z.number().nullable().optional(),
   subject: ResolvedSubject.nullable().optional(),
+  batch: z.array(ResolvedBatchItem).nullable().optional(),
 });
 export type ResolvedSlots = z.infer<typeof ResolvedSlots>;
 

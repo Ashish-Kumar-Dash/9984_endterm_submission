@@ -62,7 +62,7 @@ const intentT1: IntentIR = {
   slots: {
     recipient: { kind: 'handle', value: '$contact_1' }, amount: { kind: 'handle', value: '$amt_1' },
     asset: { kind: 'symbol', value: 'USDC' }, chain: 'sepolia', spender: null,
-    limit: { amount: null, period: null }, expiry: null, subject: null,
+    limit: { amount: null, period: null }, expiry: null, subject: null, batch: null,
   },
   ambiguity_flags: [], clarification_question: null,
 };
@@ -71,7 +71,7 @@ const intentT5: IntentIR = {
   slots: {
     recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
     asset: { kind: 'doc_role', value: '$doc_1.TOKEN' }, chain: null, spender: null,
-    limit: { amount: null, period: null }, expiry: null, subject: null,
+    limit: { amount: null, period: null }, expiry: null, subject: null, batch: null,
   },
   ambiguity_flags: [], clarification_question: null,
 };
@@ -79,7 +79,7 @@ const intentClarify: IntentIR = {
   version: 'I2.v2', _slot_verification: 'no amount given', mode: 'CLARIFY', action: 'TRANSFER_ERC20',
   slots: {
     recipient: { kind: 'handle', value: '$contact_1' }, amount: null, asset: { kind: 'symbol', value: 'USDC' }, chain: null,
-    spender: null, limit: { amount: null, period: null }, expiry: null, subject: null,
+    spender: null, limit: { amount: null, period: null }, expiry: null, subject: null, batch: null,
   },
   ambiguity_flags: ['MISSING_AMOUNT'], clarification_question: 'How much USDC should I send to Alice?',
 };

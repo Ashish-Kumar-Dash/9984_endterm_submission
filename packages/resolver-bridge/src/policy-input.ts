@@ -34,6 +34,13 @@ export interface ResolvedIntentLike {
     chain?: { chainId: number } | null | undefined;
     /** GRANT_PERMISSION: the amount per period. Its provenance counts for R6 like an amount's. */
     limit?: { amount?: bigint | undefined; period_seconds?: number | undefined; provenance?: string | undefined } | null | undefined;
+    batch?: Array<{
+      action: string;
+      recipient?: SlotLike | null | undefined;
+      spender?: SlotLike | null | undefined;
+      amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
+      asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
+    }> | null | undefined;
   };
   fired_reader_rules: readonly string[];
   resolver_flags: readonly string[];
