@@ -348,14 +348,39 @@ export function App() {
     void follow(request_id, 0);
   }, [follow]);
 
+  /**
+   * Is MetaMask's own RPC this machine's gateway? The server picks a random address, MetaMask is asked its balance,
+   * and the server says whether that read reached the gateway from the extension (src/wallet-route.ts).
+   */
+  const checkWalletRoute = useCallback(async (): Promise<boolean> => {
+    const p = provider();
+    if (!client || !p || session?.wallet !== 'metamask') return true;
+    try {
+      const { address } = await client.walletProbe();
+      await p.request({ method: 'eth_getBalance', params: [address, 'latest'] }).catch(() => null);
+      const { on_gateway } = await client.walletRoute();
+      setGatewayOffer(!on_gateway);
+      return on_gateway;
+    } catch {
+      return false;
+    }
+  }, [client, session?.wallet]);
+
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
+    const notOnGateway = 'MetaMask is not sending through this machine\'s checking gateway, so nothing was handed to it to sign. Press "Use the local gateway" below, then Sign again.';
+    if (action === 'confirm' && !(await checkWalletRoute())) {
+      patch(turn.id, (t) => ({ ...t, running: false, error: notOnGateway }));
+      return;
+    }
     try {
       await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
     } catch (e) {
-      patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.', errorDetail: errorDetail(e) }));
+      const offGateway = e instanceof ApiError && e.status === 428;
+      if (offGateway) setGatewayOffer(true);
+      patch(turn.id, (t) => ({ ...t, running: false, error: offGateway ? notOnGateway : 'That action did not go through. The request was not changed.', errorDetail: errorDetail(e) }));
       return;
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
@@ -388,19 +413,18 @@ export function App() {
     const r = await walletConnect(session.chain_id, session.rpc_url, rdns ?? found[0]?.rdns);
     if ('error' in r) setNotice(r.error);
     else {
-      // We only know the wallet is on the gateway when this call is what put it there.
-      setGatewayOffer(session.wallet === 'metamask' && !r.gatewayAdded);
       await switchAccount(r.address);
+      await checkWalletRoute();
     }
-  }, [session, switchAccount]);
+  }, [session, switchAccount, checkWalletRoute]);
 
-  /** The user accepted the offer: ask MetaMask to use the gateway for this chain. Declining leaves everything as it was. */
+  /** The user accepted the offer: ask MetaMask to use the gateway for this chain, then check that it really does. */
   const useGateway = useCallback(async () => {
     if (!session) return;
     const r = await walletUseLocalGateway(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
-    else setGatewayOffer(false);
-  }, [session]);
+    else if (!(await checkWalletRoute())) setNotice(`MetaMask still reads from its own RPC provider. In MetaMask, open the network list, edit this network, and select the ${session.rpc_url ?? 'http://127.0.0.1:8545'} RPC.`);
+  }, [session, checkWalletRoute]);
 
   /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
   const disconnectWallet = useCallback(async () => {
@@ -699,9 +723,9 @@ export function App() {
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {gatewayOffer && session && (
             <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
-              <span>MetaMask may be using its own RPC provider. Its balance reads and your broadcast would go there instead of through this machine's checking gateway.</span>
+              <span>MetaMask is using its own RPC provider, so its reads and your broadcast would skip this machine's checking gateway. Signing waits until it uses the gateway.</span>
               <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
-              <button type="button" className="underline" onClick={() => setGatewayOffer(false)}>Keep MetaMask's</button>
+              <button type="button" className="underline" onClick={() => void checkWalletRoute()}>Check again</button>
             </p>
           )}
           <Composer
