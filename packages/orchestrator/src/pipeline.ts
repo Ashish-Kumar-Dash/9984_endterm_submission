@@ -470,7 +470,7 @@ export class Orchestrator {
       ? { request_id, mode: 'EXECUTE', action: 'REVOKE_PERMISSION', slots: { chain: { chainId: this.settings.chain_id } }, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' }
       : {
         request_id, mode: 'EXECUTE', action: 'TRANSFER_NATIVE',
-        slots: { recipient: { value: session!, ...slot }, amount: { value: r.amount_wei, ...slot }, asset: { symbol: 'ETH' }, chain: { chainId: this.settings.chain_id } },
+        slots: { recipient: { value: session!, ...slot }, amount: { value: r.amount_wei, ...slot }, asset: { symbol: 'ETH', decimals: 18 }, chain: { chainId: this.settings.chain_id } },
         fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED',
       };
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: resolved.action } });
