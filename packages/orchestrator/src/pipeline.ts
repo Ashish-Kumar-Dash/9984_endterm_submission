@@ -6,6 +6,7 @@
  * always real.
  */
 import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { findLookalike, type KnownAddress } from '@acl/lookalike';
 import { evaluatePolicies } from '@acl/policy';
 import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
@@ -291,6 +292,7 @@ export class Orchestrator {
   private readonly settings: Settings;
   private readonly rpc: Eip1193 | undefined;
   private readonly documents: DocumentStage | undefined;
+  private readonly addressBook: (() => readonly KnownAddress[]) | undefined;
   /** The render model last shown per request, for the `approved` event. Set by every verification, so a resumed request logs what was shown then. */
   private readonly shown = new Map<string, RenderModel>();
   /** Values that appear only in hidden document text, per request (R16). Kept so a resumed request is checked the same way. */
@@ -309,6 +311,8 @@ export class Orchestrator {
     settings: Settings;
     rpc?: Eip1193;
     documents?: DocumentStage;
+    /** The user's saved contacts, read on every agent proposal for the look-alike check (R15). Live, so new contacts count. */
+    addressBook?: () => readonly KnownAddress[];
     verifyFxQuoteBeforeSign?: (
       quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>,
     ) => Promise<{ ok: boolean; reason?: string }>;
@@ -320,6 +324,7 @@ export class Orchestrator {
     this.settings = opts.settings;
     this.rpc = opts.rpc;
     this.documents = opts.documents;
+    this.addressBook = opts.addressBook;
     this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
     this.permissions = opts.permissions;
   }
@@ -470,6 +475,11 @@ export class Orchestrator {
     flow.sanitised();
     const out: Submission = { request_id, flow, state: flow.state, intake };
 
+    // R15/R11 here, not in the gateway: the gateway runs in the agent's process and never sees the address book (bug 31).
+    const known: KnownAddress[] = [...(this.addressBook?.() ?? []), { address: this.settings.from, label: 'your account' }];
+    const flags = new Set(p.resolver_flags ?? []);
+    if (findLookalike(p.to, known)) flags.add('LOOKALIKE_ADDRESS');
+    if (!known.some((k) => k.address.toLowerCase() === p.to.toLowerCase())) flags.add('FIRST_TIME_RECIPIENT');
     const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
     const resolved: Resolved = {
       request_id,
@@ -482,7 +492,7 @@ export class Orchestrator {
         chain: { chainId: p.chain_id },
       },
       fired_reader_rules: [],
-      resolver_flags: p.resolver_flags ?? [],
+      resolver_flags: [...flags],
       status: 'RESOLVED',
     };
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
