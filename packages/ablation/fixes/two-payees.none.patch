@@ -1,0 +1,24 @@
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 943457d..24af8d0 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -852,19 +852,6 @@ export class DeterministicResolver {
+         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
+         ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
+       ].map((a) => a.toLowerCase()));
+-      for (const h of intake.handles) {
+-        let named: string | undefined;
+-        if (h.kind === 'ADDRESS') named = h.value;
+-        else if (h.kind === 'CONTACT') {
+-          const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+-          if (m.length === 1) named = m[0]!.address;
+-        }
+-        const n = named?.toLowerCase();
+-        if (n && n !== chosen && !notPayees.has(n)) {
+-          resolverFlags.add('CONFLICTING_VALUES');
+-          break;
+-        }
+-      }
+     }
+ 
+     // 5. Resolve Amount
