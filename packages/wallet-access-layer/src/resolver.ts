@@ -1314,7 +1314,9 @@ export class DeterministicResolver {
       }
     }
 
-    if (intent.action === 'BATCH' || resolvedBatch.length > 0) {
+    // A list under any other action is not that action: ask, never fold it into one transfer.
+    if (resolvedBatch.length > 0 && intent.action !== 'BATCH') conflict('action');
+    if (intent.action === 'BATCH') {
       if (!resolvedRecipient && resolvedBatch.length > 0) {
         resolvedRecipient = resolvedBatch[0]?.recipient ?? null;
       }
@@ -1530,7 +1532,7 @@ export class DeterministicResolver {
 
     // 8. Check required slots for action
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
-      if (intent.action === 'BATCH' || (intent.slots.batch && intent.slots.batch.length > 0)) {
+      if (intent.action === 'BATCH') {
         if (!intent.slots.batch || intent.slots.batch.length === 0) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         } else {

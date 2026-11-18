@@ -119,6 +119,8 @@ export async function matchingDelegationScope(
 ): Promise<{ within: boolean | null; matched: PermissionRecord | null }> {
   if (!perms || activeList.length === 0) return { within: null, matched: null };
   if (resolved.action !== 'TRANSFER_ERC20' && resolved.action !== 'TRANSFER_NATIVE') return { within: false, matched: null };
+  // One transfer only: a list is never auto-signed, whatever action the planner put on it.
+  if (resolved.slots.batch?.length) return { within: false, matched: null };
   const ordered = [...activeList].sort((a, b) => Number(b.scope.recipient !== null) - Number(a.scope.recipient !== null));
   for (const rec of ordered) {
     if (await withinDelegationScope(resolved, rec, perms)) return { within: true, matched: rec };

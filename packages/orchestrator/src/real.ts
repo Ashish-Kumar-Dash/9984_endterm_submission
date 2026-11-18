@@ -118,6 +118,9 @@ function permissionPlan(resolved: Resolved, ctx: BuildContext): { payload: Unsig
   };
 }
 
+/** Only an explicit BATCH builds as one; a list under any other action is the resolver's conflict to ask about. */
+const isBatch = (resolved: Resolved) => resolved.action === 'BATCH';
+
 function batchItems(resolved: Resolved, ctx: BuildContext): BatchActionItem[] | null {
   const batch = resolved.slots.batch;
   if (!batch || batch.length === 0) return null;
@@ -257,8 +260,7 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const assertions: Components['assertions'] = (resolved, ctx) => {
-    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
-    if (isBatch) {
+    if (isBatch(resolved)) {
       const items = batchItems(resolved, ctx);
       if (!items || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
       const inputs = items.map((item) => ({
@@ -297,8 +299,7 @@ export function createReal(opts: RealOptions): Components {
     const plan = permissionPlan(resolved, ctx);
     if (plan) return plan.payload;
     if (resolved.action === 'GRANT_PERMISSION' || resolved.action === 'REVOKE_PERMISSION' || ctx.permission?.redeem) return null;
-    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
-    if (isBatch) {
+    if (isBatch(resolved)) {
       const items = batchItems(resolved, ctx);
       if (!items) return null;
       const user = getAddress(ctx.from);
@@ -341,8 +342,7 @@ export function createReal(opts: RealOptions): Components {
         ...(sim ? { simulation: { reverted: sim.reverted, state_diff: sim.state_diff, events: sim.events } } : {}),
       });
     }
-    const isBatch = resolved.action === 'BATCH' || (resolved.slots.batch !== undefined && resolved.slots.batch !== null && resolved.slots.batch.length > 0);
-    if (isBatch) {
+    if (isBatch(resolved)) {
       const items = batchItems(resolved, ctx);
       if (!items) throw new Error('verifier called for a batch the builder cannot build');
       const batchVerifierItems = items.map((it) => ({
