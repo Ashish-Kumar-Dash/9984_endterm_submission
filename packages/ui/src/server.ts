@@ -21,7 +21,7 @@
  * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
  * each, never a shared one.
  */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
@@ -244,15 +244,34 @@ const vault = (() => {
 })();
 
 /**
- * The session key (docs/session-permissions.md, Decision 1): held only by the signer process [S], in
- * <vault>.session-key, protected with DPAPI on Windows. This process only ever learns its address. Without it, granting
- * permissions and automatic signing are off; everything else works as before.
+ * The session key (docs/session-permissions.md, Decision 1): held only by the signer process [S], protected with DPAPI on
+ * Windows. This process only ever learns its address. Without it, granting permissions and automatic signing are off;
+ * everything else works as before.
+ *
+ * One key per (chain, account), in <vault>.session-key.<chainId>.<account>: a single session address shared by two
+ * accounts would link them on chain the first time both granted it a permission. [S] is started for the account when
+ * it connects and stopped when it disconnects.
  */
-const sessionSigner = await SessionSignerProcess.start({ keyPath: `${VAULT}.session-key` }).catch((e: unknown) => {
-  console.warn(`[ui-server] no session key (${e instanceof Error ? e.message : String(e)}): session permissions are off`);
-  return null;
-});
-if (sessionSigner) console.log(`[ui-server] session key ${sessionSigner.address()} in the signer process [S]`);
+// Typed through `as` so the top-level code below does not narrow it to null: useSessionKeyFor assigns it.
+let sessionSigner = null as SessionSignerProcess | null;
+const sessionKeyPath = (chainId: number, who: string) => `${VAULT}.session-key.${chainId}.${who.toLowerCase()}`;
+let sessionKeyOwner: string | null = null;
+async function useSessionKeyFor(who: string | null): Promise<void> {
+  // A page reload reconnects the same account: keep its [S] rather than restart it.
+  if (who && sessionSigner && sessionKeyOwner === who.toLowerCase()) return;
+  sessionKeyOwner = who?.toLowerCase() ?? null;
+  sessionSigner?.close();
+  sessionSigner = null;
+  if (!who) return;
+  sessionSigner = await SessionSignerProcess.start({ keyPath: sessionKeyPath(network.chainId, who) }).catch((e: unknown) => {
+    console.warn(`[ui-server] no session key (${e instanceof Error ? e.message : String(e)}): session permissions are off`);
+    return null;
+  });
+  if (sessionSigner) console.log(`[ui-server] session key ${sessionSigner.address()} for ${who} in the signer process [S]`);
+}
+// Before keys were per account there was one file for all of them. A permission granted to it is no longer used for
+// automatic payments (its delegate is not this account's session key, so R9 asks instead); it can still be revoked.
+if (existsSync(`${VAULT}.session-key`)) console.warn(`[ui-server] ${VAULT}.session-key is the old shared session key: permissions granted to it still show and can be revoked, but no longer pay automatically. Grant a new one.`);
 /** The user's account delegates (EIP-7702) to MetaMask's smart-account contract, which a delegation needs. Set at connect. */
 let delegatorReady = false;
 const nowSec = () => Math.floor(Date.now() / 1000);
@@ -277,7 +296,10 @@ const userSettings = new SettingsApi({
   // The automatic presets need a live session delegation for the connected account (Decision 4).
   delegation: () => {
     if (!sessionSigner) return { live: false, reason: 'There is no session key (the signer process did not start), so nothing can be signed automatically.' };
-    if (!account || !vault.permissions.active(network.chainId, account, nowSec())) return { live: false, reason: null };
+    // Only a delegation to this account's session key counts: one granted to an older key cannot be redeemed by it.
+    const session = sessionSigner.address();
+    const live = account ? vault.permissions.activeAll(network.chainId, account, nowSec()).some((r) => r.scope.delegate.toLowerCase() === session.toLowerCase()) : false;
+    if (!live) return { live: false, reason: null };
     return { live: true, reason: null };
   },
   // From the vault's history, so the daily limit still counts earlier sends after a restart.
@@ -576,6 +598,7 @@ if (wallet === 'anvil-test') {
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
+await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
 
@@ -1081,6 +1104,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
+    await useSessionKeyFor(null);
     batchAccount = null;
     delegatorReady = false;
     orchestrator = null;
@@ -1096,6 +1120,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = getAddress(input.address);
+    await useSessionKeyFor(account);
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
     delegatorReady = await isMetaMaskSmartAccount(account as Hex);
     orchestrator = orchestratorFor(account);
