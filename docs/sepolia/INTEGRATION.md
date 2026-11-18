@@ -111,7 +111,7 @@ In accordance with `AGENTS.md`:
 - **File / Package**: `packages/config/src/networks.ts` and `packages/builder/src/delegation.ts`
 - **Change**:
   Add the verified MetaMask Delegation Framework addresses from `@metamask/smart-accounts-kit` (verified on Sepolia) into `SEPOLIA_CONFIG.allowlistedSpenders` and `packages/builder/src/delegation.ts`:
-  - `DelegationManager`: `0xDb6f1920A889355780Af7570498428a801B65896`
+  - `DelegationManager`: `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3`
   - `AllowedTargetsEnforcer`: `0x7F20f61b1f09b08D970938F6fa563634d65c4EeB`
   - `AllowedMethodsEnforcer`: `0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5`
 - **Why**:
@@ -120,7 +120,7 @@ In accordance with `AGENTS.md`:
   None. The contracts are official MetaMask deployments confirmed on Sepolia.
 - **Test to Add**:
   In `packages/builder/test/delegation.test.ts`:
-  1. Verify that built ERC-7710 typed data domain separator uses verifyingContract `0xDb6f1920A889355780Af7570498428a801B65896` on chain 11155111.
+  1. Verify that built ERC-7710 typed data domain separator uses verifyingContract `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` on chain 11155111.
 - **Patches**:
   - `integration/patches/0004-networks-sepolia-config.patch`
   - `integration/patches/0006-delegation-framework-defaults.patch`

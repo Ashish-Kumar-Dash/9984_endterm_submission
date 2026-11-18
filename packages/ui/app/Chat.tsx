@@ -13,7 +13,7 @@ const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, tr
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -21,6 +21,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
+  onCancelClarification?: (turn: Turn) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
   /** A button on a chat command's note (Contacts.tsx). */
@@ -102,7 +104,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             </motion.div>
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
             </motion.div>
           </li>
         ))}
@@ -130,12 +132,14 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddresses, onSaveContact, approval }: {
+function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
+  onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
+  onCancelClarification?: (turn: Turn) => void;
   busy: boolean;
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
@@ -155,13 +159,45 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddr
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
-      // falls through to the planner's own question
-      return <Note tone="warn">{v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.'}</Note>;
+      if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
+      if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
+      {
+        const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
+        const pc = v.pending_clarification;
+        return (
+          <div className="space-y-3">
+            <Note tone="warn">{question}</Note>
+            <div className="flex flex-wrap gap-2">
+              {pc?.options.map((opt) => (
+                <button
+                  key={opt.candidate_id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
+                  className="inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {opt.label}
+                </button>
+              ))}
+              {onCancelClarification && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onCancelClarification(turn)}
+                  className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      }
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
-      const mine = v.verdict?.preferences.filter((p) => p.effect === 'BLOCK') ?? [];
+      const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
@@ -212,6 +248,8 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, busy, savedAddr
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
+      if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
+      if (v.permission_action === 'REVOKE_PERMISSION') return <Note tone="neutral">Session permission revoked: the DelegationManager now refuses it on chain. {v.tx_hash ? <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /> : null}</Note>;
       return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
     case 'FAILED':
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
@@ -285,6 +323,7 @@ function MoreInfo({ turn }: { turn: Turn }) {
   const reason = lastReason(turn);
   const rows: Array<[string, string]> = [];
   if (turn.errorDetail) rows.push(['Error', turn.errorDetail]);
+  if (turn.walletDetail) rows.push(['Wallet', turn.walletDetail]);
   if (v?.state) rows.push(['Stopped at', v.state]);
   if (reason) rows.push(['Reason code', reason]);
   if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);
@@ -328,8 +367,14 @@ export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; s
 
 const DENIALS: Record<string, string> = {
   BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
+  BATCH_NOT_ATOMIC: 'Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask's settings and reconnect). On this account, send them one at a time. Nothing was signed.',
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
+  NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
+  NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be a MetaMask smart account. Turn on the smart account in MetaMask\'s settings, reconnect, and ask again. Nothing was signed.',
+  PERMISSION_ALREADY_ACTIVE: 'A session permission is already live for this account. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
+  NO_ACTIVE_PERMISSION: 'There is no live session permission to revoke.',
+  PERMISSIONS_UNAVAILABLE: 'Session permissions are not set up in this app. Nothing was signed.',
 };
 
 const FAILURES: Record<string, string> = {
@@ -340,6 +385,8 @@ const FAILURES: Record<string, string> = {
   RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
   REVERTED: 'The transaction was mined but reverted.',
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
+  OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
+  POLICY_REFUSED: 'The session signer refused this payment, so nothing was sent.',
 };
 const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
@@ -377,7 +424,9 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   return (
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
-      <p className="mt-1 text-sm text-ink-2">The mined transaction matches the payload you approved (K6).</p>
+      <p className="mt-1 text-sm text-ink-2">{view.automatic
+        ? "Signed automatically by this app's session key, inside your session permission and its limit, with no wallet prompt. The mined transaction matches the verified payload (K6)."
+        : 'The mined transaction matches the payload you approved (K6).'}</p>
       {view.tx_hash && (
         <p className="mt-2 flex flex-wrap items-center gap-2">
           <TxLink hash={view.tx_hash} explorer={explorer} />
@@ -419,7 +468,13 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   return (
     <p className="flex gap-2 text-ink-2" aria-live="polite">
       <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
-      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : q.is_upper_bound ? (
+        <span>
+          Network fee at <span className="capitalize">{fee.gas}</span> speed: up to <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
+          {q.max_wei !== q.likely_wei && <> (at most <span className="font-mono">{eth(q.max_wei)} ETH</span>)</>}
+          <span className="text-ink-3"> (up to {BigInt(q.gas_units).toLocaleString()} gas; exact estimate runs after Confirm). Not part of what you approve.</span>
+        </span>
+      ) : (
         <span>
           Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
           {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}
@@ -430,7 +485,17 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   );
 }
 
-const FIELD_LABEL: Record<string, string> = { chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset' };
+const FIELD_LABEL: Record<string, string> = {
+  chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset',
+  // Session permissions: the scope, all from code (docs/session-permissions.md).
+  delegate: 'Signs for you', period_cap: 'Limit', period: 'Period', expiry: 'Until', verifying_contract: 'Enforced by',
+};
+
+/** A batch shows one row per action (`item_1`, `item_2`, ...), each a full payment or approval. */
+const fieldLabel = (key: string): string => {
+  const item = /^item_(\d+)$/.exec(key);
+  return item ? `Step ${item[1]}` : FIELD_LABEL[key] ?? key;
+};
 
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
 function source(f: RenderField): string {
@@ -439,6 +504,7 @@ function source(f: RenderField): string {
   if (s.kind === 'ADDRESS_BOOK_FROM_EXTERNAL') return `Contact "${s.contact_label ?? ''}", saved from a paste: check it`;
   if (s.kind === 'ADDRESS_BOOK') return f.untrusted ? `Contact "${s.contact_label ?? ''}", pasted: check it` : `Contact "${s.contact_label ?? ''}"`;
   if (s.kind === 'USER') return f.untrusted ? 'Pasted: check it' : 'From your request';
+  if (s.kind === 'COMPUTED') return 'Set by this app';
   return s.kind.toLowerCase().replace(/_/g, ' ');
 }
 
@@ -475,7 +541,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
           <div key={f.key} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
-            <dt className="text-sm text-ink-3">{FIELD_LABEL[f.key] ?? f.key}</dt>
+            <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
             <dd className={`col-start-2 text-xs sm:col-start-3 sm:text-right ${f.untrusted ? 'text-warn' : 'text-ink-3'}`}>{source(f)}</dd>
           </div>

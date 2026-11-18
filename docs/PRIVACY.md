@@ -88,11 +88,18 @@ What links, and why:
   (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
   block time; that linked IP to address for over 95% of users
   ([Time Tells All](https://arxiv.org/abs/2508.21440)) **[source]**. Not measured on our traffic.
+- **Transaction details before approval (non-local tiers vs opt-in simulation).** On non-local tiers with default settings (`preSignSimulation: AUTO`), pre-sign simulation (`eth_simulateV1`) is skipped and `/api/fee` shows a static gas upper bound priced against generic `eth_feeHistory` — so `eth_estimateGas` is not called until after the user presses Confirm, and a rejected request leaks no recipient, amount, or calldata to the RPC node **[code]**. Allowance reads (`/api/allowances`) only run when explicitly requested by a panel, not per chat request **[code]**. If the user sets `preSignSimulation: ON` on a non-local tier, `eth_simulateV1` sends transaction parameters before confirmation.
 - **MetaMask's provider.** On Sepolia MetaMask broadcasts through its own RPC unless you point it at the gateway
   (`docs/user-settings.md` §4) **[code]**.
 - **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
   the same public contract every time. That separates our users from other wallets on chain **[inference]**. It is the
   price of the on-chain backstop.
+- **Session permissions** ([`session-permissions.md`](session-permissions.md)). Funding the session key from your
+  account links the two on chain, and so does the delegation itself once it is redeemed: the first automatic payment
+  publishes the delegation, with your address, the session address and the limit, period and expiry **[code]**. Every
+  automatic payment is sent from the session address, so a provider that sees broadcasts sees the session address,
+  not yours, as the sender, while the payment still moves your tokens **[code]**. On Sepolia, MetaMask's permissions
+  screen and ERC-7715 request also tell MetaMask the session address and the scope **[code]**.
 - **The chain itself:** sender, recipient, amount, gas and time are public for every transaction **[code]**.
 
 ## 3. What else is needed, and what we do
@@ -106,8 +113,10 @@ What links, and why:
 | Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
 | Identity at rest | Audit log in SQLCipher with a fresh key each run; request text kept only as an HMAC unless transcripts are on | **[code]** |
 | Network: which account | Nothing yet. Tor and provider splitting do not hide it **[measured]**. It needs reads that do not name the account: a local node, private information retrieval, or decoys drawn from active accounts | Not built |
-| Network: IP | Tor broadcast exists in settings but is not wired; the panel shows it disabled | Not built |
-| Network: timing | Polling block headers on a jittered schedule instead of one receipt | Not built |
+| Network: IP | Opt-in Tor (`Broadcast: Through Tor`) routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with strict fail-closed (`fallbackOnUnreachable: false`) via `CentralEgress` + `socksTransport` | **[code]** in settings, `CentralEgress`, `RpcBackendManager` |
+| Network: timing | Bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) jitter on non-local tiers when `TOR` or `trafficJitter: ON` is enabled; never delays local Anvil | **[code]** in `JitterManager`, `RpcBackendManager` |
+| Network: role split | Opt-in via `ROLE_SPLIT_*_RPCS` (requires >=2 distinct provider hostnames; refuses overlapping hosts). Without it, one provider sees both reads and broadcasts; even with it, the broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager` |
+| Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm | **[code]** in `settings`, `ports.ts`, `server.ts` |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
 
 The two network rows that matter most are honest gaps: against an RPC provider, this system is linkable in every
