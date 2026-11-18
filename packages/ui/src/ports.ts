@@ -82,6 +82,8 @@ export interface StartEgressGatewayOptions {
   internalSecret: string;
   secretsToBlock?: string[];
   onEgressRecord: (rec: EgressRecord) => void;
+  /** Sees the wallet extension's own RPC requests (wallet-route.ts). */
+  onExtensionRpc?: (method: string, params: unknown) => void;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
 }
@@ -149,6 +151,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     internalSecret: opts.internalSecret,
     secretsToBlock: opts.secretsToBlock ?? [],
     onEgressRecord: opts.onEgressRecord,
+    onExtensionRpc: opts.onExtensionRpc,
     backendManager,
     allowAnvilMethods: opts.isAnvil,
   });
