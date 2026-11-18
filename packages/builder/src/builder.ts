@@ -18,11 +18,6 @@ export const OUTCOME_ASSERTIONS_ABI = parseAbi([
   'function assertPost(AssertionSpec spec)',
 ]);
 
-// ERC-7579 Execution Interface (fallback for smart accounts / EIP-7702)
-export const ERC7579_EXECUTION_ABI = parseAbi([
-  'function execute(bytes32 mode, bytes calldata executionCalldata) external payable',
-]);
-
 export interface CallObject {
   to: Address;
   value: bigint;
@@ -41,7 +36,6 @@ export interface BuilderInput {
   registryTokens: Address[];
   knownSpenders: Address[];
   atomicSupported: boolean;
-  simulationMode?: boolean;
 }
 
 export function compileAndBuildAction(input: BuilderInput) {
@@ -147,7 +141,6 @@ export interface BatchActionItem {
 
 export interface BatchBuilderInput {
   user: Address;
-  chainId?: number;
   assertionContractAddress: Address;
   registryTokens: Address[];
   knownSpenders: Address[];
@@ -155,7 +148,6 @@ export interface BatchBuilderInput {
   expectedUserCodeHash: Hex;
   ethGasBudgetWei: bigint;
   items: BatchActionItem[];
-  simulationMode?: boolean;
 }
 
 export function compileAndBuildBatch(input: BatchBuilderInput) {
