@@ -8,6 +8,7 @@
   },
   
   "dependencies": {
+    "@acl/config": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "viem": "^2.21.0"
   },

@@ -13,6 +13,7 @@
  *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
 import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
+import { ALLOWED_CHAIN_IDS } from '@acl/config';
 export { PREFERENCE_DETAIL } from '@acl/interfaces';
 
 type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
@@ -25,7 +26,7 @@ const requiresFor = (action: PolicyInput['action']): ActionRequirement | null =>
   NON_PROPOSABLE.has(action) ? null : ACTION_REQUIRES[action as IntentAction];
 const READER_CONFLICTS: ReadonlySet<string> = new Set(['P2_MULTI_PAYEE', 'P2_NONE', 'P3_AMOUNT_CONFLICT', 'P4_EIP681_MISMATCH', 'LLM_HEURISTIC_DISAGREE']);
 const SLOTS = ['recipient', 'spender', 'target', 'delegate'] as const;
-const ALLOWED_CHAINS: ReadonlySet<number> = new Set([31337, 11155111]);
+const ALLOWED_CHAINS: ReadonlySet<number> = ALLOWED_CHAIN_IDS;
 
 const isSigning = (pi: PolicyInput) => pi.mode === 'PREPARE' || pi.mode === 'EXECUTE';
 const sensitive = (pi: PolicyInput) => SLOTS.flatMap((name) => (pi[name] ? [{ name, slot: pi[name] }] : []));

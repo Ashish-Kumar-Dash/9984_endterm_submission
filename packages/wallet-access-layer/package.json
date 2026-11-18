@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@acl/candidates": "workspace:*",
+    "@acl/config": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "@acl/lookalike": "workspace:*",
     "@acl/sanitizer": "workspace:*",

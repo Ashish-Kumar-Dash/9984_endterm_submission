@@ -323,6 +323,9 @@ importers:
 
   packages/policy:
     dependencies:
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -342,6 +345,9 @@ importers:
 
   packages/resolver-bridge:
     dependencies:
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -538,6 +544,9 @@ importers:
       '@acl/candidates':
         specifier: workspace:*
         version: link:../candidates
+      '@acl/config':
+        specifier: workspace:*
+        version: link:../config
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces

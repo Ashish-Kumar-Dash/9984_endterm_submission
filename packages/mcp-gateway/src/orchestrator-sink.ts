@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import { SUPPORTED_NETWORKS } from '@acl/config';
+import { parseDecimalToBaseUnits } from '@acl/interfaces';
 import type { PendingProposal, ProposalSink } from './gateway.ts';
 import { QueueFullError } from './sink.ts';
 
@@ -38,9 +39,9 @@ export interface QueuedOrchestratorProposal {
 }
 
 function toBaseUnits(amountStr: string, decimals: number): bigint {
-  const [whole = '0', frac = ''] = amountStr.trim().split('.');
-  if (frac.length > decimals) throw new Error('AMOUNT_PRECISION');
-  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0'));
+  const parsed = parseDecimalToBaseUnits(amountStr, decimals);
+  if (parsed === null) throw new Error('AMOUNT_PRECISION');
+  return parsed;
 }
 
 function resolveAsset(token: string, chainId: number): { symbol: string; contractAddress?: string; decimals: number } {

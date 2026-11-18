@@ -217,6 +217,55 @@ export const SUPPORTED_NETWORKS: Record<number, NetworkConfig> = {
   11155111: SEPOLIA_CONFIG,
 };
 
+/** Configured/supported chain IDs derived from `SUPPORTED_NETWORKS` (Anvil 31337, Sepolia 11155111). */
+export const ALLOWED_CHAIN_IDS: ReadonlySet<number> = new Set(
+  Object.values(SUPPORTED_NETWORKS).map((n) => n.chainId),
+);
+
+/** Known chain names to chain IDs (used by resolver/access-layer to recognise chain mentions). */
+export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
+  ethereum: { chainId: 1, name: 'ethereum' },
+  mainnet: { chainId: 1, name: 'ethereum' },
+  sepolia: { chainId: 11155111, name: 'sepolia' },
+  base: { chainId: 8453, name: 'base' },
+  arbitrum: { chainId: 42161, name: 'arbitrum' },
+  optimism: { chainId: 10, name: 'optimism' },
+  anvil: { chainId: 31337, name: 'anvil' },
+};
+
+export interface BundledTokenInfo {
+  symbol: string;
+  address: string;
+  decimals: number;
+  chainId: number;
+}
+
+/** Single canonical bundled token registry: Anvil & Sepolia derived from `SUPPORTED_NETWORKS`, plus mainnet/Base entries for cross-chain recognition. */
+export const BUNDLED_TOKEN_REGISTRY: readonly BundledTokenInfo[] = [
+  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 },
+  { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6, chainId: 1 },
+  { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6, chainId: 1 },
+  { symbol: 'DAI', address: '0x6B175474E89094C44Da98b954EedeAC495271d0F', decimals: 18, chainId: 1 },
+  { symbol: 'WBTC', address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', decimals: 8, chainId: 1 },
+  { symbol: 'WETH', address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', decimals: 18, chainId: 1 },
+  ...Object.values(SUPPORTED_NETWORKS).flatMap((net) => [
+    { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: net.chainId },
+    ...Object.values(net.registryTokens).map((t) => ({
+      symbol: t.symbol,
+      address: t.address,
+      decimals: t.decimals,
+      chainId: net.chainId,
+    })),
+  ]),
+  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 8453 },
+  { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6, chainId: 8453 },
+];
+
+/** Lower-cased symbol -> decimals map derived from `BUNDLED_TOKEN_REGISTRY`. */
+export const TOKEN_DECIMALS: Readonly<Record<string, number>> = Object.fromEntries(
+  BUNDLED_TOKEN_REGISTRY.map((t) => [t.symbol.toLowerCase(), t.decimals]),
+);
+
 /**
  * Creates a viem PublicClient with fallback failover (§5.14).
  * On Sepolia: routes through [13] Egress Gateway -> Helios, failing over across upstream RPCs.

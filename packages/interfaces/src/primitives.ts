@@ -106,6 +106,18 @@ export function joinLabels(labels: readonly Label[]): Label {
   return labels.reduce((a, b) => (LABEL_RANK[b] > LABEL_RANK[a] ? b : a));
 }
 
+/**
+ * Parses a non-negative decimal string (e.g. "1.5") into base units for `decimals`.
+ * Returns `null` if the string is not a valid non-negative decimal or has more fractional digits than `decimals`.
+ */
+export function parseDecimalToBaseUnits(raw: string, decimals: number): bigint | null {
+  const t = raw.trim();
+  if (!/^\d+(?:\.\d+)?$/.test(t) || !Number.isInteger(decimals) || decimals < 0) return null;
+  const [whole = '0', frac = ''] = t.split('.');
+  if (frac.length > decimals) return null;
+  return BigInt(whole) * 10n ** BigInt(decimals) + BigInt(frac.padEnd(decimals, '0'));
+}
+
 // ---------- handles (§6.1) ----------
 export const HANDLE_KINDS = ['addr', 'ens', 'amt', 'hash', 'contact', 'doc'] as const;
 export type HandleKindPrefix = (typeof HANDLE_KINDS)[number];

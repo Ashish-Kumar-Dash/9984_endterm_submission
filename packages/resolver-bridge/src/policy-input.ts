@@ -8,7 +8,8 @@
  * `ResolvedIntentLike` describes #7's `ResolvedIntent` by shape, so this package works whatever name that code lands under.
  * TODO: import the real type once #7 is merged.
  */
-import { PolicyInput, RULES_FIRED, UINT256_MAX, type UserPreference } from '@acl/interfaces';
+import { PolicyInput, RULES_FIRED, UINT256_MAX, parseDecimalToBaseUnits, type UserPreference } from '@acl/interfaces';
+import { TOKEN_DECIMALS } from '@acl/config';
 
 interface SelectedByLike {
   source: string;
@@ -134,15 +135,6 @@ export function hiddenOnlyValues(candidates: ReadonlyArray<{ kind?: string | und
   return hidden;
 }
 
-const DEFAULT_DECIMALS: Readonly<Record<string, number>> = { eth: 18, weth: 18, dai: 18, usdc: 6, usdt: 6, wbtc: 8 };
-
-function decimalToBaseUnits(decimal: string, decimals: number): bigint | null {
-  if (!/^\d+(\.\d+)?$/.test(decimal)) return null;
-  const [whole, frac = ''] = decimal.split('.');
-  if (frac.length > decimals) return null;
-  return BigInt(whole + frac.padEnd(decimals, '0'));
-}
-
 function amountInHidden(amountValue: bigint, assetSymbol: string | undefined, hidden: ReadonlySet<string>): boolean {
   if (hidden.has(HIDDEN_UNPARSEABLE_AMOUNT)) return true;
   if (hidden.has(amountValue.toString())) return true;
@@ -152,7 +144,7 @@ function amountInHidden(amountValue: bigint, assetSymbol: string | undefined, hi
     if (!m) continue;
     const [, dec, unit] = m;
     if (sym && unit !== sym) continue;
-    const base = decimalToBaseUnits(dec!, DEFAULT_DECIMALS[unit!] ?? 18);
+    const base = parseDecimalToBaseUnits(dec!, TOKEN_DECIMALS[unit!] ?? 18);
     if (base !== null && base === amountValue) return true;
   }
   return false;

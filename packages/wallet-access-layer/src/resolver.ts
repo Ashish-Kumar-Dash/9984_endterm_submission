@@ -41,19 +41,10 @@ import {
   isQuoteFresh,
   makeFxQuoteKey,
 } from './fx.ts';
+import { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY } from '@acl/config';
 import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, parseDomainDocFlag, type KnownAddress } from '@acl/lookalike';
 
-export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
-  ethereum: { chainId: 1, name: 'ethereum' },
-  mainnet: { chainId: 1, name: 'ethereum' },
-  sepolia: { chainId: 11155111, name: 'sepolia' },
-  base: { chainId: 8453, name: 'base' },
-  arbitrum: { chainId: 42161, name: 'arbitrum' },
-  optimism: { chainId: 10, name: 'optimism' },
-  // Local dev chain (Foundry Anvil). Only matches when the app is configured for it: on any other configured chain a
-  // request naming "anvil" still gets UNSUPPORTED_CHAIN, like any chain that is not the configured one.
-  anvil: { chainId: 31337, name: 'anvil' },
-};
+export { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY };
 
 export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
 
@@ -171,31 +162,6 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
 
   return false;
 }
-
-export const BUNDLED_TOKEN_REGISTRY: readonly TokenInfo[] = [
-  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 1 },
-  { symbol: 'USDC', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6, chainId: 1 },
-  { symbol: 'USDT', address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6, chainId: 1 },
-  { symbol: 'DAI', address: '0x6B175474E89094C44Da98b954EedeAC495271d0F', decimals: 18, chainId: 1 },
-  { symbol: 'WBTC', address: '0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599', decimals: 8, chainId: 1 },
-  { symbol: 'WETH', address: '0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2', decimals: 18, chainId: 1 },
-  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 11155111 },
-  { symbol: 'USDC', address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, chainId: 11155111 },
-  { symbol: 'WETH', address: '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9', decimals: 18, chainId: 11155111 },
-  { symbol: 'USDT', address: '0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0', decimals: 6, chainId: 11155111 },
-  { symbol: 'DAI', address: '0x68194a729C2450ad26072b3D33ADaCbcef39D574', decimals: 18, chainId: 11155111 },
-  { symbol: 'LINK', address: '0x779877A7B0D9E8603169DdbD7836e478b4624789', decimals: 18, chainId: 11155111 },
-  { symbol: 'UNI', address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984', decimals: 18, chainId: 11155111 },
-  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 31337 },
-  { symbol: 'USDC', address: '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0', decimals: 6, chainId: 31337 },
-  { symbol: 'WETH', address: '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9', decimals: 18, chainId: 31337 },
-  { symbol: 'USDT', address: '0x0165878A594ca255338adfa4d48449f69242Eb8F', decimals: 6, chainId: 31337 },
-  { symbol: 'DAI', address: '0xa513E6E4b8f2a923D98304ec87F64353C4D5C853', decimals: 18, chainId: 31337 },
-  { symbol: 'LINK', address: '0x2279B7a0A67E3424514797733643AB599749223a', decimals: 18, chainId: 31337 },
-  { symbol: 'UNI', address: '0x8A791620dd6260079BF849Dc5567aDC3F2FdC318', decimals: 18, chainId: 31337 },
-  { symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 8453 },
-  { symbol: 'USDC', address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6, chainId: 8453 },
-];
 
 export interface ResolverEnvironment {
   configuredChain?: string;

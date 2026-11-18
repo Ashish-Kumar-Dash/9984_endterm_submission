@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { evaluatePolicy } from '@acl/policy';
 import { findLookalike } from '@acl/lookalike';
 import { Sanitizer, containsSecret } from '@acl/sanitizer';
-import { SUPPORTED_NETWORKS } from '@acl/config';
+import { ALLOWED_CHAIN_IDS, SUPPORTED_NETWORKS } from '@acl/config';
 import {
   DecimalString,
+  parseDecimalToBaseUnits,
   type PolicyInput,
   type Address,
 } from '@acl/interfaces';
@@ -91,8 +92,11 @@ export interface GatewayConfig {
   now?: () => number;
 }
 
-const SUPPORTED_CHAINS = new Set<number>(Object.values(SUPPORTED_NETWORKS).map((n) => n.chainId));
-const SUPPORTED_TOKENS = new Set<string>(['ETH', 'USDC', 'USDT', 'DAI', 'LINK', 'UNI']);
+const SUPPORTED_CHAINS = ALLOWED_CHAIN_IDS;
+const SUPPORTED_TOKENS = new Set<string>([
+  'ETH',
+  ...Object.values(SUPPORTED_NETWORKS).flatMap((n) => Object.values(n.registryTokens).map((t) => t.symbol.toUpperCase())),
+]);
 
 function findTokenMeta(chainId: number, symbol: string) {
   const net = SUPPORTED_NETWORKS[chainId];
@@ -128,18 +132,13 @@ function isStrictEns(name: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}\.eth$/.test(name.trim());
 }
 
-/** Exact base units conversion using pure BigInt */
-function parseDecimalToBaseUnits(amountStr: string, decimals: number): bigint {
-  const parts = amountStr.trim().split('.');
-  const wholePart = parts[0] ?? '0';
-  let fracPart = parts[1] ?? '';
-  if (fracPart.length > decimals) {
-    throw new Error(`Exceeds maximum precision of ${decimals} decimal places`);
+/** Exact base units conversion using @acl/interfaces parser */
+function convertDecimalToBaseUnits(amountStr: string, decimals: number): bigint {
+  const parsed = parseDecimalToBaseUnits(amountStr, decimals);
+  if (parsed === null) {
+    throw new Error(`Invalid amount or exceeds maximum precision of ${decimals} decimal places`);
   }
-  fracPart = fracPart.padEnd(decimals, '0');
-  const wholeUnits = BigInt(wholePart) * 10n ** BigInt(decimals);
-  const fracUnits = BigInt(fracPart);
-  return wholeUnits + fracUnits;
+  return parsed;
 }
 
 export class AclWalletGateway {
@@ -405,7 +404,7 @@ export class AclWalletGateway {
 
         let baseUnitsAmount: bigint;
         try {
-          baseUnitsAmount = parseDecimalToBaseUnits(trimmedAmount, getTokenDecimals(args.chain_id, normalizedToken));
+          baseUnitsAmount = convertDecimalToBaseUnits(trimmedAmount, getTokenDecimals(args.chain_id, normalizedToken));
           if (baseUnitsAmount <= 0n) {
             return {
               isError: true,

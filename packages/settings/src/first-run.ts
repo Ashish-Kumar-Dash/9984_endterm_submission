@@ -9,7 +9,8 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { formatUnits, parseUnits } from 'viem';
+import { formatUnits } from 'viem';
+import { parseDecimalToBaseUnits } from '@acl/interfaces';
 import { DEFAULT_PRIVACY, UserSettings, type PermissionPreset, type Privacy, type TokenLimitSetting } from './settings.ts';
 
 export interface Prompt {
@@ -66,9 +67,7 @@ async function yesNo(io: Prompt, question: string, fallback: boolean): Promise<b
 export function toBaseUnits(text: string, decimals: number): bigint | null {
   const t = text.trim();
   if (!/^\d{1,30}(\.\d+)?$/.test(t)) return null;
-  const frac = t.split('.')[1] ?? '';
-  if (frac.length > decimals) return null;
-  return parseUnits(t, decimals);
+  return parseDecimalToBaseUnits(t, decimals);
 }
 
 async function amount(io: Prompt, question: string, decimals: number, fallback: string, bounds: { min?: bigint; max?: bigint } = {}): Promise<bigint> {
