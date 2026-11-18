@@ -9,6 +9,7 @@ export * from './remote-filter.ts';
 export * from './planner.ts';
 export * from './reader.ts';
 export * from './fx.ts';
+export * from './ens.ts';
 export * from './resolver.ts';
 export * from './batch-binding.ts';
 export * from './accessLayer.ts';
