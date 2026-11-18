@@ -167,8 +167,9 @@ account, so no MetaMask is needed; the contacts start with Alice and Bob. Then r
 
 **On-chain assertions locally.** After `anvil:setup`, run `forge build` and
 `node packages/ui/scripts/anvil-smart-account.ts` (or pass `--smart-account` to `pnpm --filter @acl/ui app anvil`).
-It writes `OutcomeAssertions` and a test batch executor on Anvil and delegates the test account to it with a real
-EIP-7702 authorisation, as a MetaMask smart account does on Sepolia. The server then logs "smart account, on-chain
+It writes `OutcomeAssertions` and MetaMask's Delegation Framework v1.3.0 (bytecode copied from Sepolia) on Anvil and
+delegates the test account to MetaMask's smart-account contract with a real EIP-7702 authorisation, as a MetaMask smart
+account does on Sepolia. Session permissions need this too. The server then logs "smart account, on-chain
 assertions on", and every request goes out as one `[assertPre, action, assertPost]` transaction. Without it, Anvil stays
 simulation-only. `packages/orchestrator/test/anvil-backstop.test.ts` shows the chain reverting a batch whose transfer
 differs from its assertions.
@@ -250,7 +251,8 @@ works and what does not; "verified" notes say how it was checked for this README
   used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
 - [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
   limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
-  templates, never model text; they do not yet say *which* value conflicted (the dev trace page does).
+  templates, never model text, and say which value is the problem ("Please check who to pay: your message names more
+  than one recipient").
 - [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
   `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
   Verified end to end on Sepolia.
@@ -260,18 +262,20 @@ works and what does not; "verified" notes say how it was checked for this README
 
 **Documents, explanations and advanced flows**
 
-- [ ] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
-  impersonation and conflicting totals stopped. Two gaps: for an invoice in ETH, "pay this invoice" halts because the
-  planner cannot see the document and guesses a token transfer (say "in ETH" to work around it); and a saved contact
-  whose name nearly matches the vendor's ("shivam" and "shivam2") makes R16 block a correct invoice.
+- [x] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation and conflicting totals stopped. An invoice in ETH is paid in ETH (the transfer kind follows the
+  document's token), and near-identical contact names ("shivam", "shivam2") no longer make R16 block a correct invoice.
 - [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
   (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
   screen, not an AI explanation.
 - [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
   and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
-- [ ] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Not reachable yet.
-  Policy R6 and R9, an ERC-7710 delegation typed-data builder and a session-key signer adapter exist, but the pipeline has
-  no builder for `GRANT_PERMISSION` (it is denied), and the automatic-signing presets are disabled in Settings.
+- [x] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Ask in the chat
+  ("let the session spend up to 20 USDC a day for 30 days", optionally "... to 0x…"): code builds the scope, the
+  confirmation screen shows delegate, token, limit, period and expiry, and MetaMask's Delegation Framework v1.3.0
+  enforces them on chain. With **Sign automatically** in Settings, payments inside the limit are signed by the session
+  key with no wallet prompt (R9), and anything over it asks you. Revoke from Settings, Permissions. Works on Anvil;
+  on Sepolia it goes through MetaMask's ERC-7715 permissions. See [`docs/session-permissions.md`](docs/session-permissions.md).
 - [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
   re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
 - [x] **Pre-sign simulation of state changes.** `eth_simulateV1` pre-sign simulation computes balance diffs and events; opt-in (`preSignSimulation`: AUTO / ON / OFF, default AUTO: local only) and skipped by default on non-local RPCs; when skipped, K2/K3 report "not run" (`SKIPPED`), not PASS.
@@ -321,11 +325,11 @@ label or point:
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
-| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
+| [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke; session permission grant, revoke and redemption |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 run pre-sign simulation via `eth_simulateV1` when enabled (default AUTO: local only), reporting SKIPPED when not run |
 | [10] state machine | `orchestrator` | Yes |
-| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
+| [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
 | [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. Tor, jitter, role-split, and central egress are implemented and unit-tested in `packages/egress` but not wired into the running app |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
@@ -569,8 +573,9 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   resolved intent (an approve where a transfer was resolved fails); K2/K3 check a state diff and events when given one;
   K4 the assertion; K5 binds the digest; K6 reads the mined transaction and compares it with the approved payload.
 - **Signers:** the MetaMask adapter refuses another chain or account and hides wallet error text; the Anvil test signer
-  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; a session-key adapter talks to a
-  separate signer process (not wired into the app yet).
+  exists only under `--conditions=acl-test-build` and refuses non-test accounts and chains; the session key lives in a
+  separate signer process [S] (key file protected with DPAPI on Windows), which signs only a redemption to the
+  DelegationManager whose approval digest it recomputes itself, under an ALLOW_AUTO snapshot.
 
 ### Egress gateway [13] and the Sepolia layer
 
@@ -600,15 +605,15 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 ### Settings
 
 `@acl/settings` and the Settings panel: three presets (confirm everything, the default; confirm above a limit; session
-auto-sign within a delegation), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
+auto-sign within a delegation; the last two are offered only while a session permission is live), per-token limits (defaults 0.1 ETH / 100 USDC / 0.1 WETH per transaction, 0.5 / 500 /
 0.5 per day) and privacy. Only you change settings: the orchestrator gets a frozen view, saving is refused while a
 request runs, raising a limit needs a second confirmation, and an invalid file refuses every request until fixed.
 See [`docs/user-settings.md`](docs/user-settings.md).
 
 ### MCP gateway for external agents
 
-`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (not
-implemented yet) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
+`@acl/mcp-gateway` is a stdio MCP server with four tools: `list_capabilities`, `prepare_transfer`, `explain_tx` (a mined
+transaction decoded by code: action, addresses, amount, risk flags) and `get_request_status`. It validates the address (no ENS), token, chain and exact decimals, checks for
 secrets and look-alikes, and sends the proposal over a loopback HTTP bridge (token, rate limit) to
 `Orchestrator.submitProposal()`. The proposal is labelled `AGENT_PROPOSED`, runs through policy, build and verify, and
 stops at `AWAITING_CONFIRM`; the bridge has no confirm route. Setup: [`docs/mcp-gateway.md`](docs/mcp-gateway.md).
@@ -630,27 +635,24 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
 requests fail or ask.
 
-1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see documents and guesses `TRANSFER_ERC20`; the
-   resolver then flags `CONFLICTING_VALUES` and R8 asks a generic question. Workaround: name the currency.
-2. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
-   fuzzy-matching contact has another address, even when the best match agrees.
-3. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
-5. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
-   trace page shows the flag.
-6. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
-7. **Batches and typed data have no K6** yet; they stay in `SENT_TO_WALLET` rather than claim a result.
-8. **MCP:** with no wallet connected the agent sees `SUBMIT_FAILED` instead of `WALLET_NOT_CONNECTED`; `explain_tx` is not
-   implemented; agent proposals are not in the developer trace.
-9. **Fixed (was: `mcp-gateway/test/stdio.test.ts` is timing-sensitive).** It slept a fixed 600 ms + 800 ms under
-    vitest's 5 s default, so it passed or failed on machine speed; `npx tsx` takes about 6 s to start on a busy Windows
-    machine. It now waits for the responses themselves, with a 90 s ceiling, and reports what did arrive when it gives
-    up.
-10. **Recorded earlier and still open:** a seed phrase split over three or more turns with chance list words at more than
-    one join is redacted as partial but not blocked. The `P4_EIP681_MISMATCH` half of this item is fixed: `decide()`
-    reports which field the payment link disagrees about (`rule_fields` in I3) and asks about that field, and an answer
-    clears the rule once every field it names has been answered.
-11. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
+   gets a question.
+2. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+   The session key file uses the same protection.
+3. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
+4. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
+   stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
+   to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
+   allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
+
+Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
+invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
+K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
+(`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
+timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
+blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); and session
+permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
+[`docs/session-permissions.md`](docs/session-permissions.md)).
 
 ---
 

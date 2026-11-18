@@ -21,6 +21,7 @@ import {
   type ResolvedSubject,
   type ResolvedBatchItem,
   type ResolverFlag,
+  type ConflictField,
   type RuleFired,
   type SanitizedIntake,
   type TokenInfo,
@@ -83,6 +84,8 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_QUOTE_UNAVAILABLE: 'CLARIFY',
   FX_SLIPPAGE_EXCEEDED: 'CLARIFY',
   FX_DEPEG_WARNING: 'CLARIFY',
+  PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
+  PERMISSION_DELEGATE_FIXED: 'CLARIFY',
 };
 
 /**
@@ -106,6 +109,9 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
 const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
 const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
+
+/** Actions a list of two or more is a BATCH of. */
+const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
 
 /**
  * Bug 32: the plan's action must be one the user's own words ask for, or a payment would be signed as an approval
@@ -246,7 +252,7 @@ import {
  * Validates against duration bounds in architecture_v2 (§5.5b line 540, Task T4: max 30 days = 2,592,000s).
  */
 export function parsePeriodToSeconds(periodStr: string): number | null {
-  const clean = periodStr.trim().toLowerCase().replace(/^for\s+/, '').replace(/^per\s+/, '');
+  const clean = periodStr.trim().toLowerCase().replace(/^for\s+/, '').replace(/^(per|a|an|every|each|one)\s+/, '');
   if (clean === 'day' || clean === 'daily' || clean === '1 day') return 86400;
   if (clean === 'week' || clean === 'weekly' || clean === '1 week') return 604800;
   if (clean === 'month' || clean === 'monthly' || clean === '1 month' || clean === '30 days') return 2592000;
@@ -266,6 +272,30 @@ export function parsePeriodToSeconds(periodStr: string): number | null {
   if (unit.startsWith('w')) return count * 604800;
   if (unit.startsWith('mo')) return count * 2592000;
   return null;
+}
+
+/** Seconds per duration unit, as [1a] names them on an AMOUNT handle ("30 days" -> unit DAYS). */
+export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 3600, DAYS: 86_400, WEEKS: 604_800, MONTHS: 2_592_000 };
+
+/** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
+function durationOfHandle(entry: { unit?: string | undefined; decimal?: string | undefined; value: string }): number | null {
+  const per = entry.unit ? DURATION_UNIT_SECONDS[entry.unit] : undefined;
+  const n = entry.decimal ?? entry.value;
+  if (per === undefined || !/^[1-9]\d{0,4}$/.test(n)) return null;
+  return Number(n) * per;
+}
+
+/**
+ * Whether a period or duration phrase ("day", "a week", "per month") is the user's own: it has no digits (a number
+ * the user typed is a handle, never text) and its unit word appears in the message.
+ */
+export function durationWordsInText(phrase: string, text: string): boolean {
+  if (/\d/.test(phrase)) return false;
+  const found = /(hour|day|dai|week|month)/i.exec(phrase)?.[1]?.toLowerCase();
+  if (!found) return false;
+  const unit = found === 'dai' ? 'day' : found; // "daily"
+  const adverb = unit === 'day' ? 'daily' : `${unit}ly`;
+  return new RegExp(`\\b(${unit}|${unit}s|${adverb})\\b`, 'i').test(text);
 }
 
 function escapeRegExp(s: string): string {
@@ -445,7 +475,8 @@ function clarificationTemplate(
   flags: ReadonlySet<ResolverFlag>,
   rules: ReadonlySet<RuleFired>,
   extractions: Record<string, QuarantinedExtraction>,
-  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown },
+  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
+  conflictFields: ReadonlySet<ConflictField> = new Set(),
 ): string {
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
@@ -486,11 +517,32 @@ function clarificationTemplate(
   if (clarifying('PAYEE')) return 'Multiple recipient candidates were found in the document. Please select the intended payee.';
   if (clarifying('AMOUNT_DUE')) return 'Multiple amount candidates were found in the document. Please select the intended amount.';
   if (clarifying('TOKEN')) return 'Multiple token candidates were found in the document. Please select the intended token.';
+  if (flags.has('PERMISSION_DELEGATE_FIXED')) {
+    return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
+  }
+  if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  if (intent.action === 'GRANT_PERMISSION') {
+    if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
+    if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
+    if (conflictFields.has('limit')) return 'Which spending limit should this permission use?';
+  }
+  if (flags.has('PERMISSION_DETAIL_UNCORROBORATED')) {
+    return 'How much may it spend, how often, and for how long? Please say it in your message, for example "20 USDC a day for 30 days".';
+  }
   if (flags.has('MISSING_REQUIRED_SLOT')) {
     if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
     if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
-    if (!resolved.asset) return 'Please specify the asset or token symbol for this transaction.';
-    if ((intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') && !resolved.spender) {
+    if (!resolved.asset) {
+      return intent.action === 'GRANT_PERMISSION'
+        ? 'Which token should this spending permission cover?'
+        : 'Please specify the asset or token symbol for this transaction.';
+    }
+    if (intent.action === 'GRANT_PERMISSION') {
+      if (resolved.limit?.amount === undefined) return 'How much may the session spend per period?';
+      if (resolved.limit?.period_seconds === undefined) return 'How often may the session spend that limit: per day, per week, or per month?';
+      return 'How much may it spend, and per day, week or month? For example "20 USDC a day for 30 days".';
+    }
+    if (intent.action === 'APPROVE' && !resolved.spender) {
       return 'Please specify the spender address or contact for this permission.';
     }
     return 'Missing required slot for transaction. Please provide the missing details.';
@@ -504,6 +556,13 @@ function clarificationTemplate(
   const names = intake.handles.flatMap((h: Handle) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   if (names.length > 1) return `Which contact did you mean: ${names.join(', ')}?`;
   return 'Please clarify or confirm the ambiguous transaction details before proceeding.';
+}
+
+export interface ClarifiedGrantSlots {
+  asset?: string;
+  limit?: string;
+  period?: string;
+  expiry?: string;
 }
 
 export class DeterministicResolver {
@@ -522,8 +581,16 @@ export class DeterministicResolver {
     extractions: Record<string, QuarantinedExtraction> = {},
     /** Requests whose pending clarification this turn answers (runAccessLayer checked each answer against it). */
     continuesRequests: readonly string[] = [],
+    /** Explicit UI button selections for GRANT_PERMISSION slots, validated by runAccessLayer. */
+    clarifiedGrantSlots?: ClarifiedGrantSlots,
   ): ResolvedIntent {
     const resolverFlags = new TracedSet<ResolverFlag>('resolver_flag');
+    // Which value each CONFLICTING_VALUES is about, so the question can name it (README known limit 5).
+    const conflictFields = new Set<ConflictField>();
+    const conflict = (field: ConflictField) => {
+      resolverFlags.add('CONFLICTING_VALUES');
+      conflictFields.add(field);
+    };
     const firedReaderRules = new TracedSet<RuleFired>('reader_rule');
     let lookalikeDetails: LookalikeDetails | undefined;
     let clarificationQuestion: string | null = null;
@@ -620,6 +687,45 @@ export class DeterministicResolver {
       }
     }
 
+    // GRANT_PERMISSION: a small planner often leaves out what [1a] already read from the user's words. The token is the
+    // unit of the limit's amount handle ("20 USDC"); the expiry is the message's one duration handle ("30 days"). Both
+    // are code-extracted from the user's own text, never the model's. Two durations ask the user rather than guessing.
+    // The limit's amount, when the planner left it out, is the message's one amount that is not a duration. The same
+    // value written twice ("30 days" in the request and again in the answer) counts once.
+    if (intent.action === 'GRANT_PERMISSION') {
+      const amounts = intake.handles.filter((h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> => h.kind === 'AMOUNT');
+      const isDuration = (h: (typeof amounts)[number]) => h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
+      const distinct = (hs: typeof amounts) => [...new Map(hs.map((h) => [`${h.decimal} ${h.unit ?? ''}`, h])).values()];
+      const filled = { ...intent.slots };
+      const spendable = distinct(amounts.filter((h) => !isDuration(h)));
+      if (!filled.limit?.amount && spendable.length === 1) filled.limit = { period: null, ...filled.limit, amount: spendable[0]!.id };
+      const limitEntry = filled.limit?.amount?.startsWith('$amt_') ? entryOf(filled.limit.amount) : undefined;
+      const unit = limitEntry?.unit;
+      if (clarifiedGrantSlots?.asset) filled.asset = { kind: 'symbol', value: clarifiedGrantSlots.asset };
+      if (!filled.asset && unit && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit)) filled.asset = { kind: 'symbol', value: unit };
+      if (clarifiedGrantSlots?.limit || clarifiedGrantSlots?.period) {
+        filled.limit = {
+          ...(filled.limit ?? {}),
+          ...(clarifiedGrantSlots.limit ? { amount: clarifiedGrantSlots.limit } : {}),
+          ...(clarifiedGrantSlots.period ? { period: clarifiedGrantSlots.period } : {}),
+        };
+      }
+      if (clarifiedGrantSlots?.expiry) {
+        filled.expiry = clarifiedGrantSlots.expiry;
+      } else if (!filled.expiry) {
+        const durations = distinct(amounts.filter(isDuration));
+        if (durations.length === 1) filled.expiry = durations[0]!.id;
+        else if (durations.length > 1) conflict('expiry');
+      }
+      if (
+        filled.asset !== intent.slots.asset ||
+        filled.expiry !== intent.slots.expiry ||
+        filled.limit !== intent.slots.limit
+      ) {
+        intent = { ...intent, slots: filled };
+      }
+    }
+
     const resolveAssetForSlot = (
       assetSlot: { kind: 'symbol' | 'doc_role'; value: string } | null | undefined,
       action?: IntentAction,
@@ -664,7 +770,7 @@ export class DeterministicResolver {
           provenance: prov,
         };
       } else if (matches.length > 1) {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('token');
         return null;
       } else {
         resolverFlags.add('NON_REGISTRY_TOKEN');
@@ -676,14 +782,30 @@ export class DeterministicResolver {
       }
     };
 
+    // A small planner tags "0.01 ETH to Alice and 0.01 ETH to Bob" with the first item's kind. Two or more transfers or
+    // approvals are a batch: take the action from the list, and the top-level slots from its items (never the model's).
+    // A batch never auto-signs: redemptions and matchingDelegationScope take single transfers only.
+    if ((intent.slots.batch?.length ?? 0) >= 2 && BATCHABLE.has(intent.action)) {
+      intent = { ...intent, action: 'BATCH', slots: { ...intent.slots, recipient: null, amount: null, asset: null, spender: null } };
+    }
+
     resolvedAsset = resolveAssetForSlot(intent.slots.asset, intent.action);
+
+    // "Pay this invoice": the planner never sees the document, so when the token is the document's (a doc_role), its
+    // pick between TRANSFER_NATIVE and TRANSFER_ERC20 is a guess. Take the transfer kind from the document's token
+    // instead of asking about a conflict the user never made. A token the user named still conflicts below.
+    const isTransferAction = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
+    if (resolvedAsset && isTransferAction && intent.slots.asset?.kind === 'doc_role') {
+      const kind = resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+      if (kind !== intent.action) intent = { ...intent, action: kind };
+    }
 
     // Check action vs asset conflict (e.g. TRANSFER_NATIVE with USDC or TRANSFER_ERC20 with ETH)
     if (resolvedAsset) {
       if (intent.action === 'TRANSFER_NATIVE' && resolvedAsset.symbol !== 'ETH') {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('token_action');
       } else if (intent.action === 'TRANSFER_ERC20' && resolvedAsset.symbol === 'ETH' && !resolvedAsset.contractAddress) {
-        resolverFlags.add('CONFLICTING_VALUES');
+        conflict('token_action');
       }
     }
 
@@ -899,7 +1021,7 @@ export class DeterministicResolver {
         }
         const n = named?.toLowerCase();
         if (n && n !== chosen && !notPayees.has(n)) {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('recipient');
           break;
         }
       }
@@ -951,7 +1073,7 @@ export class DeterministicResolver {
           const quote = lookupFxQuote(effSymbol);
           if (!quote || !isQuoteFresh(quote, nowSec, maxStaleSec)) {
             resolverFlags.add('FX_QUOTE_UNAVAILABLE');
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('fx');
             return null;
           }
           const conv = convertUsdToTokenBaseUnits(decStr, effSymbol, effDecimals, quote, { depegToleranceBps });
@@ -976,7 +1098,7 @@ export class DeterministicResolver {
             !isQuoteFresh(ethQuote, nowSec, maxStaleSec)
           ) {
             resolverFlags.add('FX_QUOTE_UNAVAILABLE');
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('fx');
             return null;
           }
           const conv = convertTokenToEthBaseUnits(decStr, normalizedUnit!, srcQuote, ethQuote);
@@ -1033,8 +1155,8 @@ export class DeterministicResolver {
         };
       }
 
-      if (normalizedUnit && normalizedUnit !== effSymbol.toUpperCase()) {
-        resolverFlags.add('CONFLICTING_VALUES');
+      if (normalizedUnit && (customSymbol ?? resolvedAsset) && normalizedUnit !== effSymbol.toUpperCase()) {
+        conflict('amount_unit');
       }
       const baseVal = decimalToBaseUnits(decStr, effDecimals);
       return {
@@ -1086,10 +1208,10 @@ export class DeterministicResolver {
             const docBase = toTargetBaseUnitsForConflictCheck(docDecStr, docUnit);
             if (docBase === null) continue;
             if (userBase !== docBase) {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('amount_document');
             }
           } catch {
-            resolverFlags.add('CONFLICTING_VALUES');
+            conflict('amount_document');
           }
         }
       }
@@ -1121,10 +1243,10 @@ export class DeterministicResolver {
             entry.corroboration,
             entry.sourceDetails?.span,
             decs,
-            sym,
+            targetAsset?.symbol,
           );
         } catch {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('amount');
           return null;
         }
       } else if (amtSlot.kind === 'doc_role') {
@@ -1155,10 +1277,10 @@ export class DeterministicResolver {
             amtRes.corroboration,
             candSpan,
             decs,
-            sym,
+            targetAsset?.symbol,
           );
         } catch {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('amount');
           return null;
         }
       } else if (amtSlot.kind === 'literal') {
@@ -1182,7 +1304,7 @@ export class DeterministicResolver {
           };
         } catch {
           // More decimals than the token has, or a number too large to print plainly: ask, never throw.
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('amount');
           return null;
         }
       }
@@ -1195,6 +1317,8 @@ export class DeterministicResolver {
     const resolvedBatch: ResolvedBatchItem[] = [];
     if (intent.slots.batch && intent.slots.batch.length > 0) {
       for (const item of intent.slots.batch) {
+        // Bug 32 per item: a list must not carry an approval (or anything unbatchable) the user's words never asked for.
+        if (!BATCHABLE.has(item.action) || !actionInWords(item.action, intake.text)) resolverFlags.add('ACTION_NOT_IN_REQUEST');
         const itemAsset = resolveAssetForSlot(item.asset, item.action);
         const itemRecipient = resolveParty(item.recipient);
         const itemSpender = resolveParty(item.spender);
@@ -1210,7 +1334,9 @@ export class DeterministicResolver {
       }
     }
 
-    if (intent.action === 'BATCH' || resolvedBatch.length > 0) {
+    // A list under any other action is not that action: ask, never fold it into one transfer.
+    if (resolvedBatch.length > 0 && intent.action !== 'BATCH') conflict('action');
+    if (intent.action === 'BATCH') {
       if (!resolvedRecipient && resolvedBatch.length > 0) {
         resolvedRecipient = resolvedBatch[0]?.recipient ?? null;
       }
@@ -1246,6 +1372,7 @@ export class DeterministicResolver {
     }
 
     // 6. Resolve Limit, Expiry, Subject (T3 / T4)
+    const isGrant = intent.action === 'GRANT_PERMISSION';
     let resolvedLimit: ResolvedLimit | null = null;
     if (intent.slots.limit) {
       const lim = intent.slots.limit;
@@ -1256,18 +1383,32 @@ export class DeterministicResolver {
       if (lim.amount) {
         if (lim.amount.startsWith('$amt_')) {
           const entry = entryOf(lim.amount);
-          if (entry) {
+          if (entry && isGrant && entry.unit && DURATION_UNIT_SECONDS[entry.unit] !== undefined) {
+            // "30 days" is how long, not how much.
+            conflict('limit');
+          } else if (entry) {
             limDec = entry.decimal ?? entry.value;
             limProv = entry.provenance;
             try {
               limBig = decimalToBaseUnits(limDec, decimals);
             } catch {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('limit');
             }
           }
+        } else if (lim.amount.toLowerCase() === 'unlimited' && isGrant) {
+          // A session permission is a bounded allowance by definition; an unlimited one is never offered.
+          resolverFlags.add('INVALID_SLOT_VALUE');
         } else if (lim.amount.toLowerCase() === 'unlimited') {
           limBig = 2n ** 256n - 1n;
           limDec = limBig.toString(10);
+        } else if (clarifiedGrantSlots?.limit === lim.amount) {
+          limDec = lim.amount;
+          limProv = 'USER';
+          try {
+            limBig = decimalToBaseUnits(limDec, decimals);
+          } catch {
+            conflict('limit');
+          }
         } else {
           const corr = corroborateLiteralWords(lim.amount, intake.text, intake.flags);
           if (corr.ok && corr.numericValue !== undefined) {
@@ -1275,7 +1416,7 @@ export class DeterministicResolver {
             try {
               limBig = decimalToBaseUnits(limDec, decimals);
             } catch {
-              resolverFlags.add('CONFLICTING_VALUES');
+              conflict('limit');
             }
           } else {
             resolverFlags.add('WORDS_TO_NUMBER_MISMATCH');
@@ -1285,12 +1426,18 @@ export class DeterministicResolver {
 
       let parsedPeriodSecs: number | undefined;
       if (lim.period) {
-        const secs = parsePeriodToSeconds(lim.period);
+        const periodEntry = lim.period.startsWith('$amt_') ? entryOf(lim.period) : undefined;
+        const secs = periodEntry ? durationOfHandle(periodEntry) : parsePeriodToSeconds(lim.period);
+        const clarifiedPeriod = clarifiedGrantSlots?.period === lim.period;
+        // A grant's period is a bound on chain: it must be the user's own words (or a duration handle or UI click from them).
+        if (isGrant && secs !== null && !periodEntry && !clarifiedPeriod && !durationWordsInText(lim.period, intake.text)) {
+          resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
+        }
         // Architecture_v2: 30 days (2,592,000s) is a Task T4 example and Explainer risk flag (LONG_DEADLINE).
         // TODO: Duration and spend limits are enforced by Policy Engine [6] (R4/R5) and on-chain caveat enforcers.
         // Resolver parses period to seconds without failing.
         if (secs === null) {
-          resolverFlags.add('CONFLICTING_VALUES');
+          conflict('period');
         } else {
           parsedPeriodSecs = secs;
           if (secs > 2592000) {
@@ -1309,7 +1456,20 @@ export class DeterministicResolver {
     }
 
     let resolvedExpiry: number | null = null;
-    if (intent.slots.expiry) {
+    if (intent.slots.expiry && isGrant) {
+      // How long the permission lasts, in seconds. A duration handle ("30 days", extracted by [1a]), an explicit UI
+      // clarification pick, or words the user typed ("a week"); never digits the model wrote.
+      const exp = intent.slots.expiry.trim();
+      const expEntry = exp.startsWith('$amt_') ? entryOf(exp) : undefined;
+      const clarifiedExp = clarifiedGrantSlots?.expiry === exp;
+      const secs = expEntry
+        ? durationOfHandle(expEntry)
+        : clarifiedExp || durationWordsInText(exp, intake.text)
+        ? parsePeriodToSeconds(exp)
+        : null;
+      if (secs === null) resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
+      else resolvedExpiry = secs;
+    } else if (intent.slots.expiry) {
       const expNum = Number(intent.slots.expiry);
       resolvedExpiry = Number.isFinite(expNum) ? expNum : null;
     }
@@ -1392,7 +1552,7 @@ export class DeterministicResolver {
 
     // 8. Check required slots for action
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
-      if (intent.action === 'BATCH' || (intent.slots.batch && intent.slots.batch.length > 0)) {
+      if (intent.action === 'BATCH') {
         if (!intent.slots.batch || intent.slots.batch.length === 0) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         } else {
@@ -1408,7 +1568,13 @@ export class DeterministicResolver {
         if (!resolvedRecipient || !resolvedAmount || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
-      } else if (intent.action === 'APPROVE' || intent.action === 'GRANT_PERMISSION') {
+      } else if (intent.action === 'GRANT_PERMISSION') {
+        // The delegate is the app's session key, supplied by code; a grant never names one.
+        if (intent.slots.spender) resolverFlags.add('PERMISSION_DELEGATE_FIXED');
+        if (!resolvedAsset || resolvedLimit?.amount === undefined || resolvedLimit.period_seconds === undefined) {
+          resolverFlags.add('MISSING_REQUIRED_SLOT');
+        }
+      } else if (intent.action === 'APPROVE') {
         if (!resolvedSpender || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
@@ -1488,6 +1654,8 @@ export class DeterministicResolver {
           blockReasons.push(lookalikeDetails?.message ?? 'Blocked: look-alike address of a known contact detected (R15)');
         } else if (flag === 'LOOKALIKE_DOMAIN') {
           blockReasons.push(domainLookalike?.message ?? 'Blocked: a link looks like a known site but is a different one (R17)');
+        } else if (flag === 'INVALID_SLOT_VALUE' && intent.action === 'GRANT_PERMISSION') {
+          blockReasons.push('Refused: a spending permission needs a limit per period; an unlimited one is never offered.');
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
@@ -1518,7 +1686,8 @@ export class DeterministicResolver {
         amount: resolvedAmount,
         asset: resolvedAsset,
         spender: resolvedSpender,
-      });
+        limit: resolvedLimit,
+      }, conflictFields);
     }
 
     const slots: ResolvedSlots = {
@@ -1542,6 +1711,7 @@ export class DeterministicResolver {
       slots,
       fired_reader_rules: Array.from(firedReaderRules),
       resolver_flags: Array.from(resolverFlags),
+      ...(conflictFields.size ? { conflict_fields: [...conflictFields] } : {}),
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       status,

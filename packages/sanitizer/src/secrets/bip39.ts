@@ -233,12 +233,44 @@ function currentSpan(items: Run['items']): { start: number; end: number } | null
  * itself means the carry follows the same scaffold and boundary rules as detection (attackgen: a carry
  * rebuilt with a stricter rule dropped earlier pieces after "quick q: quick q: ...").
  */
-function trailingCarry(runs: readonly Run[], toks: readonly Tok[], list: WordList): { words: string[]; weak: boolean } {
+function trailingCarry(
+  runs: readonly Run[],
+  toks: readonly Tok[],
+  list: WordList,
+  carried: readonly Tok[] = [],
+  carriedJoins: readonly number[] = [],
+): { words: string[]; weak: boolean; joins: number[] } {
+  const none = { words: [], weak: false, joins: [] };
   const last = runs.at(-1);
-  if (!last) return { words: [], weak: false };
+  if (!last) return none;
   const lastTok = last.items.at(-1)!.tok;
   const after = lastTok.start < 0 ? toks.length : toks.filter((t) => t.start > lastTok.start).length;
-  if (after > BIP39_THRESHOLDS.boundaryNoise) return { words: [], weak: false };
+  if (after > BIP39_THRESHOLDS.boundaryNoise) return none;
+  // Where this turn's words begin inside the carried words, and the earlier joins, trimmed to what is kept.
+  const keep = (items: readonly { tok: Tok }[], joinsInItems: readonly number[]) => {
+    const drop = Math.max(0, items.length - BIP39_THRESHOLDS.carryMax);
+    return {
+      words: items.slice(drop).map((i) => i.tok.text),
+      joins: joinsInItems.map((j) => j - drop).filter((j) => j > 0).slice(-MAX_EARLIER_JOINS - 1),
+    };
+  };
+  const ownStart = last.items.findIndex((i) => i.tok.start >= 0);
+  // A dense piece just behind chatter that held a list word ("quick q: so so <words>") starts a new run, and the run
+  // alone would drop the earlier pieces from the carry (3+ turns: 8 of 12 words reached the planner). Carry the
+  // earlier words with it, as behindJoinChatter searched them.
+  const first = last.items[0]!.tok;
+  const counted0 = list.latin ? toks.length : toks.filter((t) => !/\p{Script=Latin}/u.test(t.text)).length;
+  const own0 = last.items.filter((i) => i.tok.start >= 0).length;
+  if (
+    carried.length > 0 &&
+    first.start >= 0 &&
+    toks.filter((t) => t.start >= 0 && t.start < first.start).length <= BIP39_THRESHOLDS.boundaryNoise &&
+    (counted0 === 0 || own0 / counted0 >= BIP39_THRESHOLDS.carryDensity)
+  ) {
+    const before = carried.filter((t) => list.index.has(keyFor(t.text, list.latin))).map((tok) => ({ tok }));
+    const k = keep([...before, ...last.items], [...carriedJoins, before.length]);
+    return { ...k, weak: false };
+  }
   // Only a turn that is mostly phrase words carries ("hey, w1 w2 w3 thx" is 3 of 5 tokens). Prose ending in
   // a few list words ("... my old one is broken") does not, so ordinary messages never chain into a
   // "partial seed" across turns (attackgen benign-conversation test).
@@ -250,13 +282,45 @@ function trailingCarry(runs: readonly Run[], toks: readonly Tok[], list: WordLis
   // piece ("hey, so quick q: <word> ? ?"), so they do not count against the density (attackgen: a Japanese word
   // wrapped that way was dropped, and the next 7 words stayed under partialMin, 8 words in all).
   const counted = list.latin ? toks.length : toks.filter((t) => !/\p{Script=Latin}/u.test(t.text)).length;
-  const words = last.items.slice(-BIP39_THRESHOLDS.carryMax).map((i) => i.tok.text);
-  if (extendsCarry || counted === 0 || own / counted >= BIP39_THRESHOLDS.carryDensity) return { words, weak: false };
+  const kept = keep(last.items, extendsCarry && ownStart > 0 ? [...carriedJoins, ownStart] : []);
+  const words = kept.words;
+  if (extendsCarry || counted === 0 || own / counted >= BIP39_THRESHOLDS.carryDensity) return { words, weak: false, joins: kept.joins };
   // Below the density, a piece wrapped in a little chatter ("quick q: hey, <word>") is still kept, as a weak carry
   // that only a turn made mostly of list words picks up (attackgen: a French word wrapped that way was dropped, the
   // next 7 words stayed under partialMin, 8 in all). A longer message is prose, and prose never chains.
-  if (toks.length - own > BIP39_THRESHOLDS.boundaryNoise) return { words: [], weak: false };
-  return { words, weak: true };
+  if (toks.length - own > BIP39_THRESHOLDS.boundaryNoise) return none;
+  return { words, weak: true, joins: [] };
+}
+
+/**
+ * Chatter around the EARLIER joins of a phrase sent in 3+ pieces ("then also <words>" stays inside the carried words,
+ * and withoutBoundaryChatter only strips the latest join). For each candidate from the latest join, drop up to maxNoise
+ * words on each side of each recorded earlier join (at most MAX_EARLIER_JOINS). Called only once the carried words are
+ * a known partial phrase, so ordinary chat never gets these extra chances at the 4-bit checksum.
+ */
+function earlierJoinVariants(candidates: readonly Run['items'][], carriedCount: number, joins: readonly number[]): Run['items'][] {
+  const earlier = joins.filter((j) => j > 0 && j < carriedCount).slice(-MAX_EARLIER_JOINS);
+  if (earlier.length === 0) return [];
+  const out: Run['items'][] = [];
+  for (const items of candidates) {
+    // Only candidates that still start with all the carried words keep the recorded positions.
+    if (items.length < carriedCount || items.slice(0, carriedCount).some((i) => i.tok.start >= 0)) continue;
+    let variants: Run['items'][] = [items];
+    for (const j of [...earlier].sort((a, b) => b - a)) {
+      const next: Run['items'][] = [];
+      for (const v of variants) {
+        for (let head = 0; head <= BIP39_THRESHOLDS.maxNoise; head++) {
+          for (let tail = 0; tail <= BIP39_THRESHOLDS.maxNoise; tail++) {
+            if (j - tail < 0 || j + head > v.length) continue;
+            next.push([...v.slice(0, j - tail), ...v.slice(j + head)]);
+          }
+        }
+      }
+      variants = next;
+    }
+    out.push(...variants.filter((v) => v.length !== items.length));
+  }
+  return out;
 }
 
 /**
@@ -287,6 +351,10 @@ const PARTIAL_TAIL = '#partial';
 const AGE_PREFIX = '#age:';
 /** Carry key prefix marking a list's carry as weak (see trailingCarry). */
 const WEAK_PREFIX = '#weak:';
+/** Carry key prefix holding where earlier turns' words begin inside a list's carried words (see earlierJoinVariants). */
+const JOINS_PREFIX = '#joins:';
+/** Earlier joins searched for chatter once the carried words are a known partial phrase (bounded cost and chance). */
+const MAX_EARLIER_JOINS = 2;
 
 export type Bip39Carry = ReadonlyMap<string, readonly string[]>;
 
@@ -337,7 +405,10 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         continue;
       }
       let blocked = false;
-      for (const items of [run.items, ...withoutBoundaryChatter(run.items), ...behindJoinChatter(run, carried, toks, list)]) {
+      const joins = (carry.get(`${JOINS_PREFIX}${list.name}`) ?? []).map(Number);
+      const candidates = [run.items, ...withoutBoundaryChatter(run.items), ...behindJoinChatter(run, carried, toks, list)];
+      if (tailWasPartial) candidates.push(...earlierJoinVariants(candidates, carried.length, joins));
+      for (const items of candidates) {
         for (const len of BIP39_THRESHOLDS.lengths) {
           if (blocked) break;
           for (let s = 0; s + len <= items.length; s++) {
@@ -355,14 +426,17 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
         if (blocked) break;
       }
       const allHan = run.items.every((i) => i.tok.han === true);
-      if (!blocked && !allHan && run.items.length >= BIP39_THRESHOLDS.partialMin) {
+      // A piece joined behind chatter counts with the carried words it continues ("quick q: so so <4 words>" after 4).
+      const joinedLength = Math.max(run.items.length, ...behindJoinChatter(run, carried, toks, list).map((v) => v.length));
+      if (!blocked && !allHan && joinedLength >= BIP39_THRESHOLDS.partialMin) {
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }
-    const tail = trailingCarry(runs, toks, list);
+    const tail = trailingCarry(runs, toks, list, carried, (carry.get(`${JOINS_PREFIX}${list.name}`) ?? []).map(Number));
     if (tail.words.length > 0) {
       nextCarry.set(list.name, tail.words);
       if (tail.weak) nextCarry.set(`${WEAK_PREFIX}${list.name}`, []);
+      if (tail.joins.length) nextCarry.set(`${JOINS_PREFIX}${list.name}`, tail.joins.map(String));
     }
   }
 

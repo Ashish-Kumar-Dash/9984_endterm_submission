@@ -152,7 +152,10 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
       return tx_hash ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR' };
     }
     if (outcome.status === 'REJECTED') return outcome;
-    // Typed data has no K6 yet (pipeline.ts), so the UI does not claim it.
+    // The server recovers the signer over the approved typed data itself (K6 for typed data) before claiming anything.
+    if (outcome.status === 'SIGNED') return { status: 'SIGNED', kind: 'TYPED_DATA', signature: outcome.signature };
+    // ERC-7715: MetaMask built and signed the delegation. The server decodes it and checks the scope (K6).
+    if (outcome.status === 'GRANTED') return { status: 'GRANTED', kind: 'PERMISSION', context: outcome.context, delegation_manager: outcome.delegation_manager };
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
     return { status: 'ERROR', code: e instanceof SignerError ? e.code : 'WALLET_ERROR' };

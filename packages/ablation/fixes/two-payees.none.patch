@@ -15,7 +15,7 @@ index 943457d..24af8d0 100644
 -        }
 -        const n = named?.toLowerCase();
 -        if (n && n !== chosen && !notPayees.has(n)) {
--          resolverFlags.add('CONFLICTING_VALUES');
+-          conflict('recipient');
 -          break;
 -        }
 -      }
