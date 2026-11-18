@@ -1343,7 +1343,12 @@ export class DeterministicResolver {
       if (!resolvedAsset && resolvedBatch.length > 0) {
         resolvedAsset = resolvedBatch[0]?.asset ?? null;
       }
-      if (!resolvedAmount && resolvedBatch.length > 0) {
+      // A total only exists in one token: base units of different tokens never add up to an amount of any of them
+      // (0.01 ETH + 5000 USDC read as 0.010000005 ETH). Policy checks each item and the per-token totals itself
+      // (toPolicyInputs in @acl/resolver-bridge); this summary is only for a batch of one asset.
+      const assetKey = (a: ResolvedAsset | null | undefined) => (a ? (a.contractAddress ?? a.symbol).toLowerCase() : null);
+      const oneAsset = resolvedBatch.length > 0 && resolvedBatch.every((b) => assetKey(b.asset) !== null && assetKey(b.asset) === assetKey(resolvedBatch[0]!.asset));
+      if (!resolvedAmount && resolvedBatch.length > 0 && oneAsset) {
         const allAmountsResolved = resolvedBatch.every((b) => b.amount !== null && b.amount !== undefined);
         if (allAmountsResolved) {
           const totalVal = resolvedBatch.reduce((sum, b) => sum + b.amount!.value, 0n);
@@ -1361,8 +1366,20 @@ export class DeterministicResolver {
       }
     }
 
-    // Constant-query-set balance check
-    if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
+    // Constant-query-set balance check. A batch is checked per token: what its items move of each token together.
+    if (resolvedBatch.length > 0 && this.env.accountBalances) {
+      const moved = new Map<string, { asset: ResolvedAsset; total: bigint }>();
+      for (const b of resolvedBatch) {
+        if (!b.asset || !b.amount || b.action === 'APPROVE' || b.action === 'REVOKE_APPROVAL') continue;
+        const k = (b.asset.contractAddress ?? b.asset.symbol).toLowerCase();
+        const m = moved.get(k);
+        moved.set(k, { asset: b.asset, total: (m?.total ?? 0n) + b.amount.value });
+      }
+      for (const { asset, total } of moved.values()) {
+        const bal = this.env.accountBalances[asset.symbol] ?? (asset.contractAddress ? this.env.accountBalances[asset.contractAddress] : undefined);
+        if (bal !== undefined && total > bal) resolverFlags.add('INSUFFICIENT_BALANCE');
+      }
+    } else if (resolvedAmount && resolvedAsset && this.env.accountBalances) {
       const bal =
         this.env.accountBalances[resolvedAsset.symbol] ??
         (resolvedAsset.contractAddress ? this.env.accountBalances[resolvedAsset.contractAddress] : undefined);
