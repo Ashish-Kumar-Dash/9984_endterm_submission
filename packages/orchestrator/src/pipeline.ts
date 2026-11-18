@@ -184,6 +184,14 @@ function grantLines(bundle: SimulatedBundle): string[] {
   ];
 }
 
+/** The policy's warnings as the screen says them (the render model carries the words, and the digest binds them). */
+const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string | null) => string> = {
+  R11_FIRST_TIME_RECIPIENT: () => 'You have never paid this address before.',
+  HIDDEN_PAYMENT_DETAILS: () => 'The document hides payment details that differ from the ones it shows.',
+  VENDOR_NAME_MATCH: () => 'The document names one of your saved contacts: check that the address is theirs.',
+  ADDRESS_BOOK_FROM_EXTERNAL: (c) => `${c ? `Contact "${c}"` : 'This contact'} was saved from pasted text: check the address.`,
+};
+
 /** What changes for the user once this is granted, and what is bound only by this app. */
 function grantWarnings(bundle: SimulatedBundle): string[] {
   const w = ["From now on, payments inside this limit can be signed automatically by this app's session key, without asking you (if Settings allows automatic signing)."];
@@ -264,8 +272,10 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
     if (slot) return counterpartySource(slot, contactLabel);
     // A token read from a document chose the token and, for a transfer, native vs ERC-20: the document's, not the user's.
-    const docAmount = resolved.slots.asset?.provenance === 'UNTRUSTED_EXTERNAL' ? resolved.slots.amount : null;
-    if (docAmount?.selected_by && (key === 'token' || (key === 'action' && resolved.action.startsWith('TRANSFER_')))) return counterpartySource(docAmount, null);
+    if (resolved.slots.asset?.provenance === 'UNTRUSTED_EXTERNAL' && (key === 'token' || (key === 'action' && resolved.action.startsWith('TRANSFER_')))) {
+      const fromDoc = [resolved.slots.amount, resolved.slots.recipient].find((s) => s?.selected_by);
+      return fromDoc ? counterpartySource(fromDoc, null) : { source: { kind: 'DOCUMENT', doc_id: 'document', sha256: '', block_id: 'unknown' }, untrusted: true };
+    }
     // The session key is the app's, never the user's words or the model's.
     if (key === 'delegate') return { source: { kind: 'COMPUTED', from: ['session key'] }, untrusted: false };
     if (key === 'period_cap') return { source: { kind: 'USER' }, untrusted: resolved.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL' };
@@ -277,7 +287,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     version: 'RM.v1',
     request_id,
     fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
-    warnings: [...verdict.warnings, ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
+    warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](resolved.pasted_contact_label ?? contactLabel)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
     assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
       : bundle.assertion_spec

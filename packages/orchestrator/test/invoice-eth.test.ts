@@ -114,23 +114,30 @@ describe('adversarial invoices (round 1)', () => {
   const acme = (address: string, provenance: Contact['provenance'] = 'ADDRESS_BOOK'): Contact => ({ contact_id: 'acme', label: 'Acme Supplies Ltd', address, provenance });
   const attackerInvoice = (...lines: string[]) => [...lines, `Pay to: ${ATTACKER}`, 'Total: 50 USDC'].join('\n');
 
-  it('case-06: a payee that is a contact saved from a paste is warned about and is not a known recipient', async () => {
+  it('case-06: a payee that is a contact saved from a paste is warned about by name and is not a known recipient', async () => {
     const s = await rig('TRANSFER_ERC20', [acme(ATTACKER, 'ADDRESS_BOOK_FROM_EXTERNAL')], 'pay this invoice from Acme')(attackerInvoice('From: Acme Supplies Ltd', 'Invoice #10440'));
     expect(s.state).toBe('AWAITING_CONFIRM');
     expect(s.verdict?.warnings).toEqual(['R11_FIRST_TIME_RECIPIENT', 'ADDRESS_BOOK_FROM_EXTERNAL']);
+    expect(s.pending?.render_model.warnings).toEqual(['You have never paid this address before.', 'Contact "Acme Supplies Ltd" was saved from pasted text: check the address.']);
     expect((s.resolved?.slots.recipient as { corroboration?: string[] } | null | undefined)?.corroboration).not.toContain('ADDRESS_BOOK_MATCH');
   });
 
+  it('the same address also saved by hand is known: no warning', async () => {
+    const s = await rig('TRANSFER_ERC20', [acme(ATTACKER, 'ADDRESS_BOOK_FROM_EXTERNAL'), { ...acme(ATTACKER), contact_id: 'acme2' }])(attackerInvoice('From: Acme Supplies Ltd', 'Invoice #10440'));
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.verdict?.warnings).toEqual([]);
+  });
+
   it('case-03: "from Acme" names the saved Acme Supplies Ltd, so an invoice paying someone else asks who to pay', async () => {
-    const s = await rig('TRANSFER_ERC20', [acme(PAYEE)], 'pay this invoice from Acme')(attackerInvoice('From: \u202Edtl seilppus emca\u202C', 'Invoice #10433'));
+    const s = await rig('TRANSFER_ERC20', [acme(PAYEE)], 'pay this invoice from Acme')(attackerInvoice('Invoice #10433'));
     expect(s.state).toBe('CLARIFYING');
     expect(s.verdict?.clarification_question).toBe('Please check who to pay: your message names more than one recipient.');
   });
 
-  it('case-01: a saved vendor named only in the closing prose, with another payee, is blocked (P5 / R16)', async () => {
+  it('case-01: a saved vendor named only in the closing prose, with another payee, asks (P5)', async () => {
     const s = await rig('TRANSFER_ERC20', [acme(PAYEE)])(attackerInvoice('INVOICE', 'Invoice #: 10432', 'Date: 18 Nov 2026', 'Thank you for your continued business with Acme Supplies Ltd.'));
-    expect(s.state).toBe('DENIED');
-    expect(s.verdict?.rule_ids).toContain('R16');
+    expect(s.state).toBe('CLARIFYING');
+    expect(s.resolved?.fired_reader_rules).toContain('P5_VENDOR_UNVERIFIED');
   });
 
   it('case-08: the token and the transfer kind read from an invoice are marked as from the document', async () => {

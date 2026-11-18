@@ -212,11 +212,19 @@ export const DOMAIN_RULE = {
 /* The check                                                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
+/** Words a phishing site adds to a wallet or exchange name. */
+const WALLET_WORDS = ['live', 'wallet', 'app', 'connect', 'support', 'verify', 'secure', 'login', 'claim', 'airdrop'].map(skeleton);
+
 function reasonFor(c: Split, cSkel: { name: string; reg: string }, k: KnownDomain): DomainLookalikeReason | null {
   const ks = split(k.domain);
   const kName = skeleton(ks.name);
   if (cSkel.reg === skeleton(ks.registrable)) return 'HOMOGLYPH';
-  if (k.generic) return null;
+  // A common-word brand counts only next to a wallet word: "ledger-live.com", "safewallet.app", never "safe-travel.com".
+  if (k.generic) {
+    const words = c.name.split('-').map(skeleton);
+    const glued = WALLET_WORDS.some((w) => cSkel.name === kName + w || cSkel.name === w + kName);
+    return glued || (words.includes(kName) && words.some((w) => WALLET_WORDS.includes(w))) ? 'BRAND_PLUS_WORDS' : null;
+  }
   if (cSkel.name === kName) return 'OTHER_TLD';
   if (kName.length >= DOMAIN_RULE.typoMinLength && editDistance(cSkel.name, kName) <= (kName.length >= DOMAIN_RULE.twoEditsFrom ? 2 : 1)) return 'TYPO';
   const words = c.name.split('-').map(skeleton);
