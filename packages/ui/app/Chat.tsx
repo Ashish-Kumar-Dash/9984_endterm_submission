@@ -152,47 +152,51 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   switch (v.state) {
     case 'BLOCKED_SECRET':
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
-    case 'CLARIFYING':
+    case 'CLARIFYING': {
       if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
       if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
-      if (v.hash_question) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
       if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
       if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
-      if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
       if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
       if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
-      {
-        const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
-        const pc = v.pending_clarification;
-        return (
-          <div className="space-y-3">
-            <Note tone="warn">{question}</Note>
-            <div className="flex flex-wrap gap-2">
-              {pc?.options.map((opt) => (
-                <button
-                  key={opt.candidate_id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
-                  className="inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {opt.label}
-                </button>
-              ))}
-              {onCancelClarification && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onCancelClarification(turn)}
-                  className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
+      const ix = v.interaction;
+      if (ix?.kind === 'HASH_QUESTION' || (!ix && v.hash_question)) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
+      if (ix?.kind === 'FX_CONFIRM') return <FxQuestion question={ix.question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+      if (!ix && v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+      const question =
+        ix?.kind === 'CLARIFY_OPTIONS' || ix?.kind === 'CLARIFY_TEXT'
+          ? ix.question
+          : v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
+      const pc = ix?.kind === 'CLARIFY_OPTIONS' ? ix : (!ix ? v.pending_clarification : null);
+      return (
+        <div className="space-y-3">
+          <Note tone="warn">{question}</Note>
+          <div className="flex flex-wrap gap-2">
+            {pc?.options.map((opt) => (
+              <button
+                key={opt.candidate_id}
+                type="button"
+                disabled={busy}
+                onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
+                className="inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {opt.label}
+              </button>
+            ))}
+            {onCancelClarification && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onCancelClarification(turn)}
+                className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Cancel
+              </button>
+            )}
           </div>
-        );
-      }
+        </div>
+      );
+    }
     case 'DENIED': {
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;

@@ -305,7 +305,8 @@ export function App() {
     }
     // A typed "yes" or "no" right after the transaction-hash question answers it, like the buttons do.
     const open = turns.filter((t) => !t.local).at(-1);
-    if (open?.view?.hash_question && !open.hashAnswer && !open.running && segments.every((s) => !s.pasted)) {
+    const openIsHash = open?.view?.interaction ? open.view.interaction.kind === 'HASH_QUESTION' : Boolean(open?.view?.hash_question);
+    if (open && openIsHash && !open.hashAnswer && !open.running && segments.every((s) => !s.pasted)) {
       const typed = segments.map((s) => s.text).join('');
       if (YES.test(typed)) return answerHash(open, true);
       if (NO.test(typed)) return answerHash(open, false);
@@ -477,7 +478,9 @@ export function App() {
   const [chainDown, setChainDown] = useState(false);
   // The network fee for the request waiting for approval: asked when it appears, when the gas speed changes, and every
   // 15 s while it waits (fees move with each block). A failed estimate shows as unavailable, never as a guess.
-  const awaiting = turns.findLast((t) => !t.running && t.view?.state === 'AWAITING_CONFIRM' && t.view.pending)?.id ?? null;
+  const isAwaiting = (t: Turn) =>
+    t.view?.interaction ? t.view.interaction.kind === 'APPROVAL' : Boolean(t.view?.state === 'AWAITING_CONFIRM' && t.view.pending);
+  const awaiting = turns.findLast((t) => !t.running && isAwaiting(t))?.id ?? null;
   const [fee, setFee] = useState<{ request_id: string; quote: FeeQuote | null; gas: string } | null>(null);
   const [feeTick, setFeeTick] = useState(0);
   useEffect(() => {
@@ -534,7 +537,7 @@ export function App() {
   };
   const showPanel = wide ? leftOpen : panelOpen;
   // Every waiting card gets the ask-twice check; only the newest gets a fee (the one fetched).
-  const approvalFor = (t: Turn): Approval | null => (t.view?.state === 'AWAITING_CONFIRM' && t.view.pending ? {
+  const approvalFor = (t: Turn): Approval | null => (isAwaiting(t) ? {
     request_id: t.id,
     gas,
     latest: t.id === awaiting,
