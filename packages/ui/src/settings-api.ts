@@ -22,8 +22,8 @@ import { formatUnits } from 'viem';
 import { z } from 'zod';
 import type { Settings } from '@acl/orchestrator';
 import {
-  DEFAULT_PRIVACY, PERMISSION_PRESETS, Privacy, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
-  type PermissionPreset, type TokenChoice, type TokenLimitSetting,
+  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
+  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting,
 } from '@acl/settings';
 
 export type Reply = { status: number; body: unknown };
@@ -82,6 +82,7 @@ export function defaultSettings(tokens: readonly TokenChoice[]): UserSettings {
       return { token: t.token, symbol: t.symbol, decimals: t.decimals, per_tx: per, daily, hard_cap: daily, approve_max: per };
     }),
     privacy: DEFAULT_PRIVACY,
+    preSignSimulation: 'AUTO',
   });
 }
 
@@ -96,6 +97,7 @@ const SaveBody = z.strictObject({
   /** Whole units as typed ("100", "0.25"); stored in base units. Tokens not listed keep what the file has. */
   limits: z.array(z.strictObject({ token: z.string().min(1).max(64), per_tx: z.string().max(40), daily: z.string().max(40) })).max(32),
   privacy: Privacy,
+  preSignSimulation: z.enum(PRE_SIGN_SIMULATION).optional(),
   confirm_raise: z.boolean().optional(),
 });
 
@@ -247,6 +249,7 @@ export class SettingsApi {
       effective_permission: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? 'CONFIRM_ALL' : s.permission,
       permission_note: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? (notAvailable.permission as Partial<Record<string, string>>)[s.permission] ?? null : null,
       privacy: s.privacy,
+      preSignSimulation: s.preSignSimulation ?? 'AUTO',
       tokens: this.opts.tokens.map((t) => {
         const l = s.limits.find((x) => x.token.toLowerCase() === t.token.toLowerCase());
         const used = spent.get(t.token.toLowerCase()) ?? 0n;
@@ -316,6 +319,7 @@ export class SettingsApi {
       permission: input.permission,
       limits,
       privacy: input.privacy,
+      preSignSimulation: input.preSignSimulation ?? prev.preSignSimulation ?? 'AUTO',
       ...(input.privacy.broadcast === 'TOR' && prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
