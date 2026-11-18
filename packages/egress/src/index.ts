@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { parseTransaction, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
-import { RpcBackendManager, redactUrl, fetchFinalizedBeaconCheckpoint } from './rpcBackendManager.ts';
+import { ANVIL_CHAIN_ID, RpcBackendManager, fetchFinalizedBeaconCheckpoint, isLocalTier, redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
 
 export * from './internal-port.ts';
@@ -25,6 +25,8 @@ export {
   redactUrl,
   findBinary,
   fetchFinalizedBeaconCheckpoint,
+  isLocalTier,
+  roleSplitFromEnv,
   SEPOLIA_CHAIN_ID,
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
@@ -63,6 +65,11 @@ export interface EgressGatewayConfig {
   rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
   /** Dynamic multi-tier RPC manager (§5.14, §5.15, v2.1 M4) */
   backendManager?: RpcBackendManager;
+  /**
+   * When true, permits `ANVIL_ONLY_RPC_METHODS` for non-browser callers ONLY while the active backend tier is
+   * local (`isLocalTier(tier)`) and reporting chain 31337. Never enabled on Sepolia.
+   */
+  allowAnvilMethods?: boolean;
 }
 
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
@@ -100,6 +107,25 @@ export const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   'eth_getTransactionReceipt', // viem client.getTransactionReceipt; mining confirmation and receipt checks
   'eth_getLogs', // viem client.getLogs; event log queries
   'eth_sendRawTransaction', // viem client.sendRawTransaction; session key and raw tx broadcast
+]);
+
+/**
+ * Exact-match allowlist of Anvil-only JSON-RPC methods permitted through the egress checking listener
+ * ONLY when `allowAnvilMethods` is true (configured network is Anvil 31337), the active backend tier is local
+ * (`isLocalTier(tier)` and chainId 31337), and the caller has no `Origin` header (`origin === undefined`).
+ * Never allowed on Sepolia and never allowed from a browser Origin.
+ */
+export const ANVIL_ONLY_RPC_METHODS: ReadonlySet<string> = new Set<string>([
+  'eth_sendTransaction', // packages/ui/scripts/anvil-setup.ts unlocked account mint
+  'eth_accounts', // unlocked Anvil test account enumeration
+  'anvil_setBalance', // packages/orchestrator/test/session-permissions-anvil.test.ts
+  'anvil_setCode', // packages/ui/scripts/anvil-setup.ts, anvil-smart-account.ts, anvil-framework.ts
+  'anvil_setStorageAt', // packages/ui/scripts/anvil-setup.ts ERC-20 slot initialization
+  'anvil_dumpState', // packages/harness/src/bootstrapAnvilState.ts state snapshot
+  'evm_mine', // packages/builder/test/permission-anvil.test.ts block advancement
+  'evm_increaseTime', // packages/builder/test/permission-anvil.test.ts time advancement
+  'evm_snapshot', // local state snapshot
+  'evm_revert', // local state revert
 ]);
 
 /**
@@ -231,8 +257,20 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       return;
     }
 
+    const status = config.backendManager?.getStatus();
+    const activeTier = config.backendManager?.getActiveTier?.() ?? status?.tier;
+    const anvilMethodsActive =
+      origin === undefined &&
+      config.allowAnvilMethods === true &&
+      isLocalTier(activeTier) &&
+      status?.chainId === ANVIL_CHAIN_ID;
+
     for (const item of requests) {
-      if (origin !== undefined && typeof item?.method === 'string' && FORBIDDEN_BROWSER_METHODS.test(item.method)) {
+      if (
+        origin !== undefined &&
+        typeof item?.method === 'string' &&
+        (FORBIDDEN_BROWSER_METHODS.test(item.method) || ANVIL_ONLY_RPC_METHODS.has(item.method))
+      ) {
         res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
@@ -245,7 +283,13 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
         return;
       }
 
-      if (!item || typeof item !== 'object' || typeof item.method !== 'string' || !ALLOWED_RPC_METHODS.has(item.method)) {
+      const methodAllowed =
+        item &&
+        typeof item === 'object' &&
+        typeof item.method === 'string' &&
+        (ALLOWED_RPC_METHODS.has(item.method) || (anvilMethodsActive && ANVIL_ONLY_RPC_METHODS.has(item.method)));
+
+      if (!methodAllowed) {
         res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
