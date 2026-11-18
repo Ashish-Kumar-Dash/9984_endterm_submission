@@ -41,7 +41,7 @@ describe('T5 without an LLM: the safe fallback', () => {
 
 describe('P5 below the heading: a saved name in prose asks, a customer or a part of a word does not', () => {
   const inv = (...mid: string[]) => [`Bob's Widgets`, 'Invoice #1023', ...mid, `Pay to: ${PAYEE}`, 'Total due: 50.00 USDC'].join('\n');
-  const [rlo, pdf] = [String.fromCharCode(0x202e), String.fromCharCode(0x202c)];
+  const [rlo, pdf, zwsp] = [String.fromCharCode(0x202e), String.fromCharCode(0x202c), String.fromCharCode(0x200b)];
   it.each([
     ['Acme Supplies', inv('Referred by Acme Supplies'), 'OK'],
     ['Acme Supplies', inv('cc: Acme Supplies'), 'OK'],
@@ -54,6 +54,11 @@ describe('P5 below the heading: a saved name in prose asks, a customer or a part
     ['Rent', inv('Current period charges'), 'OK'],
     ['Paul', inv('Prepared by Paula'), 'CLARIFY'],
     ['Alice', inv('Notes: Alice in Wonderland book x2'), 'CLARIFY'],
+    // one invisible character must not make other lines read backwards ("email" is "liame")
+    ['Liam', inv(`PO 77${zwsp}81`, 'Questions? email billing@stellar.io'), 'OK'],
+    ['Aron', inv(`PO 77${zwsp}81`, 'Bill to: Nora Smith', 'Nora says thanks'), 'OK'],
+    // a short one-word name inside the vendor's name asks instead of blocking
+    ['Bob', inv(), 'CLARIFY'],
     // round-1 case-01: the vendor named only in the closing prose.
     ['Acme Supplies', inv('Thank you for your continued business with Acme Supplies.'), 'CLARIFY'],
     // round-1 case-03: the name reads right to a person only because of a right-to-left override.

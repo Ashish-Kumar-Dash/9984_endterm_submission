@@ -66,7 +66,7 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
   // Spacing can be the disguise ("a b a n d o n  a b o u t"), so the secret check reads the text before it is collapsed.
   const uncollapsed: string[] = [];
   for (const b of outcome.blocks) {
-    const n = normaliseWorkingCopy(b.text);
+    const n = normaliseWorkingCopy(showRtlOverrides(b.text));
     const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
     if (removed > 0) flags.add('HAS_INVISIBLE_CHARS');
     const text = n.text.replace(/[ \t]+/g, ' ').trim();
@@ -139,6 +139,12 @@ function redactBlocks(blocks: readonly RawBlock[], spans: readonly SecretSpan[])
     return { ...b, text: out + b.text.slice(pos - from) };
   });
 }
+
+/** A right-to-left override (RLO ... PDF, or to the end of the block) shows its characters in reverse order: "From:
+ *  [RLO]dtL seilppuS emcA" reads "From: Acme Supplies Ltd". Reorder it the way a person sees it before the controls
+ *  are stripped, so every later stage reads the visible name. The controls stay for the invisible-character flag. */
+const showRtlOverrides = (text: string): string =>
+  text.replace(/\u202E([^\u202A-\u202E\n]*)/gu, (_, s: string) => `\u202E${[...s].reverse().join('')}`);
 
 /** Convenience for pasted text from the sanitiser's quarantine (origin PASTED). */
 export function normalisePastedText(text: string, opts: Omit<NormaliseOptions, 'origin'> = {}): Promise<NormalisedDoc> {
