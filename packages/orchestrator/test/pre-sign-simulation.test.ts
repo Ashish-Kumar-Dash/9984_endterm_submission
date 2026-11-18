@@ -213,7 +213,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
     try {
       const settings: Settings = {
         from: USER,
-        chain_id: 31337,
+        chain_id: 11155111,
         limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString() }],
         path: 'PER_ACTION',
         act_mode: false,
@@ -236,7 +236,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
             target: ALICE,
             amount: parseEther('0.05'),
             assertionSpec: null,
-            configuredChainId: 31337,
+            configuredChainId: 11155111,
             knownContracts: [],
             atomicCapability: 'unsupported',
             renderModelJson: '',
