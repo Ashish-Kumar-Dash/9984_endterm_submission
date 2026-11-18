@@ -88,6 +88,10 @@ What links, and why:
   (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
   block time; that linked IP to address for over 95% of users
   ([Time Tells All](https://arxiv.org/abs/2508.21440)) **[source]**. Not measured on our traffic.
+- **Transaction details reach the RPC node before approval (gas estimate, allowance read, optional simulation).** Fee
+  estimation (`eth_estimateGas`), allowance reads (`eth_call`), and pre-sign simulation (`eth_simulateV1`, when enabled)
+  transmit transaction parameters (to, value, calldata) to the upstream RPC node before the user confirms. A request that
+  the user rejects has already leaked these parameters to the node **[code]**.
 - **MetaMask's provider.** On Sepolia MetaMask broadcasts through its own RPC unless you point it at the gateway
   (`docs/user-settings.md` §4) **[code]**.
 - **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
@@ -114,6 +118,7 @@ What links, and why:
 | Network: which account | Nothing yet. Tor and provider splitting do not hide it **[measured]**. It needs reads that do not name the account: a local node, private information retrieval, or decoys drawn from active accounts | Not built |
 | Network: IP | Tor broadcast exists in settings but is not wired; the panel shows it disabled | Not built |
 | Network: timing | Polling block headers on a jittered schedule instead of one receipt | Not built |
+| Network: pre-approval leakage | Pre-sign simulation is opt-in (default AUTO: local only); skipped on public RPCs | **[code]** in settings, server.ts |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
 
 The two network rows that matter most are honest gaps: against an RPC provider, this system is linkable in every

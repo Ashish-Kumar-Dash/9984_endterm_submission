@@ -184,7 +184,7 @@ describe('golden 5: pasted short address', () => {
 
 describe('first-run settings drive the pipeline', () => {
   const user = (permission: PermissionPreset, transcripts: 'OFF' | 'ON' = 'OFF'): UserSettings => ({
-    version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts },
+    version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts }, preSignSimulation: 'AUTO',
     limits: [{ token: 'ETH', symbol: 'ETH', decimals: 18, per_tx: parseEther('1').toString(), daily: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString(), ...(permission === 'CONFIRM_ABOVE_LIMIT' ? { auto_sign_max: parseEther('0.01').toString() } : {}) }],
   });
   const from = (u: UserSettings): Settings => ({ from: ADDR.user, chain_id: 31337, within_delegation_scope: true, privacy: u.privacy, ...policySettings(u) });

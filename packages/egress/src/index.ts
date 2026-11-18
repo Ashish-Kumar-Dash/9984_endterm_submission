@@ -68,6 +68,41 @@ export interface EgressGatewayConfig {
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
 
 /**
+ * Exact-match allowlist of JSON-RPC methods permitted through the egress checking listener (§5.14, §5.15).
+ * Applied default-deny to all callers (both browser origins with Origin and orchestrator without Origin).
+ */
+export const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
+  // Network and chain identification
+  'eth_chainId', // RpcBackendManager health checks (rpcBackendManager.ts); viem client.getChainId; MetaMask network checks
+  'net_version', // MetaMask extension network verification
+
+  // Block information
+  'eth_blockNumber', // RpcBackendManager sync check; viem client.getBlockNumber; MetaMask block polling
+  'eth_getBlockByNumber', // viem client.getBlock; block details for confirmation and receipts
+
+  // Account state reads
+  'eth_getBalance', // viem client.getBalance; account balance checks in UI
+  'eth_getTransactionCount', // viem client.getTransactionCount; nonce lookup for transaction signing
+  'eth_getCode', // viem client.getCode; smart account (EIP-7702) code verification
+
+  // Simulation and contract calls
+  'eth_call', // viem contract reads; fetchAllowances in server.ts; ERC-20 balance checks in simulate.ts
+  'eth_estimateGas', // viem client.estimateGas; fee estimation in server.ts /api/fee
+  'eth_simulateV1', // pre-sign simulation of state diffs and events in orchestrator simulate.ts (when enabled)
+
+  // Fee and gas price estimation
+  'eth_gasPrice', // viem client.getGasPrice; fallback gas price estimation in server.ts /api/fee
+  'eth_maxPriorityFeePerGas', // viem EIP-1559 priority fee estimation in server.ts /api/fee
+  'eth_feeHistory', // viem client.getFeeHistory; gas percentile calculations in packages/ui/app/gas.ts
+
+  // Transaction queries and broadcast
+  'eth_getTransactionByHash', // viem client.getTransaction; transaction inspection in explainer and server.ts
+  'eth_getTransactionReceipt', // viem client.getTransactionReceipt; mining confirmation and receipt checks
+  'eth_getLogs', // viem client.getLogs; event log queries
+  'eth_sendRawTransaction', // viem client.sendRawTransaction; session key and raw tx broadcast
+]);
+
+/**
  * Starts the checking RPC egress listener on 127.0.0.1 (§5.14, §5.15, v2.1 M4).
  * Enforces DNS-rebinding guards, CSRF origin verification, launch tokens, DLP scans, and RPC method allowlists.
  */
@@ -181,22 +216,46 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       return;
     }
 
-    // 5. Block anvil_*, evm_*, debug_* methods from any browser/extension origin (v2.1 M4)
+    // 5. Default-deny method allowlist: all callers (browser or orchestrator, single or batch)
     const requests = Array.isArray(rpcPayload) ? rpcPayload : [rpcPayload];
-    if (origin !== undefined) {
-      for (const item of requests) {
-        if (typeof item?.method === 'string' && FORBIDDEN_BROWSER_METHODS.test(item.method)) {
-          res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
-          res.end(
-            JSON.stringify({
-              jsonrpc: '2.0',
-              id: item?.id ?? null,
-              error: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
-              message: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
-            })
-          );
-          return;
-        }
+    if (requests.length === 0) {
+      res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: null,
+          error: { code: -32601, message: 'Method not allowed' },
+          message: 'Method not allowed',
+        })
+      );
+      return;
+    }
+
+    for (const item of requests) {
+      if (origin !== undefined && typeof item?.method === 'string' && FORBIDDEN_BROWSER_METHODS.test(item.method)) {
+        res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: item?.id ?? null,
+            error: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
+            message: `FORBIDDEN_METHOD_FROM_BROWSER: ${item.method}`,
+          })
+        );
+        return;
+      }
+
+      if (!item || typeof item !== 'object' || typeof item.method !== 'string' || !ALLOWED_RPC_METHODS.has(item.method)) {
+        res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jsonrpc: '2.0',
+            id: item?.id ?? null,
+            error: { code: -32601, message: 'Method not allowed' },
+            message: 'Method not allowed',
+          })
+        );
+        return;
       }
     }
 

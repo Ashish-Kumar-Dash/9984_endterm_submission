@@ -32,6 +32,9 @@ broadcast/
 *.sqlite3
 *.db
 *.db-journal
+# Keys for those databases (vault, audit log). `.demo/` and `~/.acl/` are already out of the tree, but
+# ACL_AUDIT_DB / ACL_VAULT can point anywhere, so never let a key file become committable.
+*.db.key
 
 # Audit database and output written by the orchestrated demo.
 .demo/
