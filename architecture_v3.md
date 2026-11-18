@@ -271,7 +271,8 @@ Guards:
    `BLOCK_VIOLATION` verdict ("Invalid policy input").
 6. Mode `EXPLAIN` → the explainer runs (§6.4) and the request ends `EXPLAINED`.
 7. **[8]** `assertions(resolved, buildCtx)` and **[7]** `builder(resolved, buildCtx)`. No builder for the action →
-   `DENIED: BUILDER_UNSUPPORTED`.
+   `DENIED: BUILDER_UNSUPPORTED`. A `BATCH` on a plain account, or without the assertion contract, is refused before
+   the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one atomic bundle; it is never split up).
 8. **[9]** `verifier(payload, spec, resolved, buildCtx)`. Not verified → `DENIED: VERIFIER_FAILED`.
 9. **[6] after verify** with the real verifier result. A throw → `DENIED: POLICY_ERROR`.
 10. The render model is built from the bundle (§3.9) and `flow.verified()` runs; `pending` holds the payload, spec,
@@ -975,6 +976,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Invalid `PolicyInput` or a policy throw | `DENIED` (R1 "Invalid policy input" before build; `POLICY_ERROR` after verify) | `pipeline.ts` |
 | Token with no limits set | R4 halts: "set a limit" | `limitsFor` |
 | Action with no builder | `DENIED: BUILDER_UNSUPPORTED` | `pipeline.ts` |
+| Several payments in one request on a plain account (no atomic batch) | `DENIED: BATCH_NOT_ATOMIC`; the user is told to send them one at a time or turn on the smart account | `pipeline.ts` `canBatch` |
 | `cast` missing | K1 fails for ERC-20: `DENIED: VERIFIER_FAILED` | `verifier.ts` |
 | Policy stricter at confirm than when shown | `DENIED: POLICY_CHANGED` | `pipeline.ts` `confirm` |
 | FX quote stale or moved beyond slippage | Question before; `DENIED` at signing, signer never called | `fx.ts`, `createFxSignVerifier` |

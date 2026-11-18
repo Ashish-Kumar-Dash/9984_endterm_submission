@@ -111,6 +111,15 @@ function sanitizerRedacted(s: Sanitized): boolean {
   return s.intake.pending_questions.length > 0 || REDACTION_MARK.test(s.intake.text) || s.quarantine.some((q) => REDACTION_MARK.test(q.text));
 }
 
+/**
+ * A batch is signed only as one atomic call bundle with its on-chain assertions, so either every item lands as shown
+ * or none does. A plain account cannot send that (no EIP-5792 atomic batch), and there is no assertion bundle without
+ * the assertion contract, so the request is refused before [7] rather than split into separate transactions.
+ */
+function canBatch(resolved: Resolved, ctx: BuildContext): boolean {
+  return resolved.action !== 'BATCH' || (ctx.atomic_supported && ctx.assertion_contract !== null);
+}
+
 /** The resolved batch item a decoded `item_N` field shows: [7] builds the items in the resolved order. */
 function batchSlotFor(key: string, resolved: Resolved): NonNullable<Resolved['slots']['batch']>[number] | null {
   const m = /^item_(\d+)$/.exec(key);
@@ -625,6 +634,11 @@ export class Orchestrator {
       const scope = grantScope(resolved, buildCtx);
       if (scope) out.permission = { scope, salt: grantSalt(request_id) };
     }
+    if (!canBatch(resolved, buildCtx)) {
+      devStep('builder', () => ({ build_context: buildCtx, note: 'A batch needs a wallet that sends calls together (atomically); this one cannot.' }));
+      flow.deny('BATCH_NOT_ATOMIC');
+      return { ...out, state: flow.state };
+    }
     const spec = c.assertions(resolved, buildCtx);
     const payload = c.builder(resolved, buildCtx);
     devStep('builder', () => ({ build_context: buildCtx, assertion_spec: spec, payload, note: payload ? null : 'The builder has no builder for this action.' }));
@@ -647,9 +661,14 @@ export class Orchestrator {
     const { components: c } = this.registry;
     // A prepared request is never signed automatically: it waits for the user, so it is rebuilt for the wallet.
     const buildCtx = this.buildContext({ active: this.activePermission() });
+    const { pending: _stale, ...out } = s;
+    // The wallet may have changed since this was prepared (reconnected as a plain account).
+    if (!canBatch(s.resolved, buildCtx)) {
+      s.flow.deny('BATCH_NOT_ATOMIC');
+      return { ...out, state: s.flow.state };
+    }
     const spec = c.assertions(s.resolved, buildCtx);
     const payload = c.builder(s.resolved, buildCtx);
-    const { pending: _stale, ...out } = s;
     if (!payload) {
       s.flow.deny('BUILDER_UNSUPPORTED');
       return { ...out, state: s.flow.state };

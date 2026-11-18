@@ -1,0 +1,89 @@
+/**
+ * Which amount goes to whom in a batch. Each item's values come from the user's words (handles), but a planner can
+ * still pair them differently from the user ("0.01 ETH to Alice and 40 USDC to Acme" signed as 40 USDC to Alice), use
+ * one amount twice ("send 30 USDC to Alice" as two payments of 30), or pay an address that is only quoted in the message.
+ * A single request cannot do this: it asks whenever the message names more than one payee. A batch names several by
+ * design, so it is checked here instead: the items must be the amount-payee pairs as the user wrote them, each used
+ * at most once. Found by the exhaustive batch adversary (packages/ablation, exhaustive-batch.ts).
+ *
+ * The pairs come from the order of the handles in the sanitised text, amounts and payees only: an amount next to a
+ * payee is a pair, either way round ("0.05 ETH to Alice", "pay Alice 0.05 ETH"). A value left without a partner pairs
+ * with nothing, so no item can use it. An item paying a document's payee must take the amount from the same document,
+ * and each document is paid once. Anything else (an amount in words, a document payee with a typed amount) is a
+ * question, never a guess.
+ */
+import type { Handle } from '@acl/interfaces';
+
+type Slot = { kind: 'handle' | 'doc_role' | 'literal'; value: string } | null | undefined;
+export interface BindableItem {
+  action: string;
+  recipient?: Slot;
+  spender?: Slot;
+  amount?: Slot;
+}
+
+const PARTY_KINDS = new Set(['ADDRESS', 'CONTACT', 'ENS']);
+const HANDLE_ID = /\$[a-z]+_\d+/gi;
+
+/**
+ * An amount by value, not by handle: "0.02 ETH ... then 0.02 ETH" gives two handles, and an item using either one
+ * for either payment pays the same thing. Null for a handle id that is not an amount.
+ */
+function amountKey(id: string, byId: ReadonlyMap<string, Handle>): string | null {
+  const h = byId.get(id);
+  return h?.kind === 'AMOUNT' ? `${h.decimal}|${(h.unit ?? '').toUpperCase()}` : null;
+}
+
+/** The amount-payee pairs of the text, as `amount value|partyId`, with how often each occurs. */
+export function textPairs(text: string, handles: readonly Handle[], notPayee: (h: Handle) => boolean = () => false): Map<string, number> {
+  const byId = new Map(handles.map((h) => [h.id, h]));
+  const seq: Array<{ id: string; amount: boolean }> = [];
+  for (const m of text.matchAll(HANDLE_ID)) {
+    const h = byId.get(m[0]);
+    if (!h) continue;
+    if (h.kind === 'AMOUNT') seq.push({ id: amountKey(h.id, byId)!, amount: true });
+    else if (PARTY_KINDS.has(h.kind) && !notPayee(h)) seq.push({ id: h.id, amount: false });
+  }
+  const pairs = new Map<string, number>();
+  for (let i = 0; i < seq.length - 1; ) {
+    const a = seq[i]!;
+    const b = seq[i + 1]!;
+    if (a.amount === b.amount) { i++; continue; }
+    const key = a.amount ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+    pairs.set(key, (pairs.get(key) ?? 0) + 1);
+    i += 2;
+  }
+  return pairs;
+}
+
+/** Null when every item is a pair of the user's words (each at most once), else what is wrong, for the audit trail. */
+export function batchBindingProblem(text: string, handles: readonly Handle[], items: readonly BindableItem[], notPayee?: (h: Handle) => boolean): string | null {
+  const left = textPairs(text, handles, notPayee);
+  const byId = new Map(handles.map((h) => [h.id, h]));
+  const docsPaid = new Set<string>();
+  const partyIds = new Set(handles.filter((h) => PARTY_KINDS.has(h.kind)).map((h) => h.id));
+  for (const [n, item] of items.entries()) {
+    const party = item.recipient ?? item.spender;
+    const amount = item.amount;
+    const at = `item ${n + 1}`;
+    if (item.action === 'REVOKE_APPROVAL' && !amount) {
+      // A revoke moves nothing and has no amount to pair; its spender must still be one the user named.
+      if (party?.kind !== 'handle' || !partyIds.has(party.value)) return `${at}: the spender is not one named in the message`;
+      continue;
+    }
+    if (!party || !amount) return `${at}: no payee or no amount`;
+    if (party.kind === 'doc_role' && amount.kind === 'doc_role') {
+      const doc = party.value.split('.')[0]!;
+      if (amount.value.split('.')[0] !== doc) return `${at}: the payee and the amount come from different documents`;
+      if (docsPaid.has(doc)) return `${at}: the same document is paid twice`;
+      docsPaid.add(doc);
+      continue;
+    }
+    if (party.kind !== 'handle' || amount.kind !== 'handle') return `${at}: the amount and the payee are not a pair in the message`;
+    const key = `${amountKey(amount.value, byId) ?? amount.value}|${party.value}`;
+    const k = left.get(key) ?? 0;
+    if (k === 0) return `${at}: ${left.has(key) ? 'this amount and payee are used more often than the message says' : 'this amount does not go with this payee in the message'}`;
+    left.set(key, k - 1);
+  }
+  return null;
+}

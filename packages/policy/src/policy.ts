@@ -206,6 +206,7 @@ const R8_PARTS: Readonly<Record<string, string>> = {
   'CONFLICTING_VALUES:period': 'the time period',
   'CONFLICTING_VALUES:expiry': 'which expiry duration to use',
   'CONFLICTING_VALUES:action': 'what to do: the request is one action but lists several',
+  'CONFLICTING_VALUES:batch': 'which amount goes to whom: the list of payments does not match your message',
   INSUFFICIENT_BALANCE: 'the amount, which is more than your balance',
   AMBIGUOUS_NUMBER: 'the exact amount, since its format is ambiguous',
   CONTACT_AMBIGUOUS: 'which contact you mean, since more than one matches',
