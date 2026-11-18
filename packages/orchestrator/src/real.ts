@@ -341,7 +341,6 @@ export function createReal(opts: RealOptions): Components {
       const chainId = resolved.slots.chain?.chainId ?? ctx.chain_id;
       const built = compileAndBuildBatch({
         user,
-        chainId,
         assertionContractAddress: getAddress(ctx.assertion_contract),
         registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
         knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
