@@ -220,7 +220,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
         within_delegation_scope: null,
       };
 
-      const stubs = createStubs(WORLD);
+      const stubs = createStubs({ ...WORLD, chain_id: 11155111 });
       const components: Components = {
         ...stubs,
         verifier: async (payload, spec, resolved) => {
@@ -252,6 +252,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
       });
 
       const submission = await orchestrator.submit({ request_id: 'req-reject', turn: 1, text: 'Send 0.05 ETH to Alice' });
+      expect(submission.state).toBe('AWAITING_CONFIRM');
       // The user rejects the request (flow.deny('REJECTED'))
       submission.flow.deny('REJECTED');
       expect(submission.flow.state).toBe('DENIED');
