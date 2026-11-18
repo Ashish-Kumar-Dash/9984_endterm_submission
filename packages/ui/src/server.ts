@@ -634,6 +634,22 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+import type { PendingInteraction } from './interaction.ts';
+
+function pendingInteractionFor(job: Job, state: string | null): PendingInteraction | null {
+  const s = job.submission;
+  if (job.hashQuestion !== undefined) return { kind: 'HASH_QUESTION' };
+  if (job.fxQuestion !== undefined) return { kind: 'FX_CONFIRM', question: job.fxQuestion.question };
+  if (s?.pending && state === 'AWAITING_CONFIRM') return { kind: 'APPROVAL', render_model: s.pending.render_model, digest: s.pending.digest };
+  if (state === 'CLARIFYING') {
+    const question = s?.intent?.clarification_question ?? s?.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
+    const pc = s?.resolved?.pending_clarification;
+    if (pc && pc.options.length > 0) return { kind: 'CLARIFY_OPTIONS', question, slot: pc.slot, role: pc.role, options: [...pc.options] };
+    return { kind: 'CLARIFY_TEXT', question };
+  }
+  return null;
+}
+
 function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
@@ -660,6 +676,7 @@ function view(job: Job) {
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
+    interaction: pendingInteractionFor(job, state),
   };
 }
 

@@ -79,6 +79,9 @@ export interface ExplanationView {
   note?: string;
 }
 
+import type { PendingInteraction } from '../src/interaction.ts';
+export type { PendingInteraction };
+
 export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
@@ -106,6 +109,8 @@ export interface View {
     role: string;
     options: Array<{ candidate_id: string; label: string; kind: string }>;
   } | null;
+  /** Unified pause/confirm channel; legacy fields above remain populated as compatibility aliases. */
+  interaction?: PendingInteraction | null;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
