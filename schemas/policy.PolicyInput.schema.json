@@ -32,6 +32,7 @@
         "REVOKE_PERMISSION",
         "EXPLAIN_TX",
         "EXPLAIN_SIGNATURE",
+        "BATCH",
         "NONE",
         "DELEGATE_7702",
         "PERMIT",

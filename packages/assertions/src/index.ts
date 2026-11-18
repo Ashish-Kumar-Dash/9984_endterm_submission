@@ -111,3 +111,25 @@ export function compileAssertionSpec(input: AssertionCompilerInput): AssertionSp
 
   return AssertionSpec.parse({ version: 'AS.v1', postconditions });
 }
+
+/**
+ * Compiles a canonical AssertionSpec for a batch of actions.
+ */
+export function compileBatchAssertionSpec(inputs: AssertionCompilerInput[]): AssertionSpec {
+  const postconditions: Postcondition[] = [];
+  const codeUnchangedAccounts = new Set<string>();
+
+  for (const input of inputs) {
+    const singleSpec = compileAssertionSpec(input);
+    for (const post of singleSpec.postconditions) {
+      if (post.kind === 'CODE_UNCHANGED') {
+        const key = post.account.toLowerCase();
+        if (codeUnchangedAccounts.has(key)) continue;
+        codeUnchangedAccounts.add(key);
+      }
+      postconditions.push(post);
+    }
+  }
+
+  return AssertionSpec.parse({ version: 'AS.v1', postconditions });
+}

@@ -21,12 +21,32 @@ export function vaultPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ACL_VAULT ?? join(homedir(), '.acl', 'vault.db');
 }
 
+export function auditLogPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ACL_AUDIT ?? join(process.cwd(), '.demo', 'ui-audit.db');
+}
+
 export const keyPathFor = (vault: string) => `${vault}.key`;
+
+/** Resolves powershell.exe on Windows across standard system directories to prevent ENOENT if PATH is stripped. */
+function findPowerShell(): string {
+  if (process.platform !== 'win32') return 'powershell.exe';
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    join(systemRoot, 'System32', 'powershell.exe'),
+    join(systemRoot, 'SysWOW64', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return 'powershell.exe';
+}
 
 /** DPAPI through Windows PowerShell; the secret goes through stdin, never the command line. */
 function dpapi(op: 'Protect' | 'Unprotect', base64: string): string {
+  const psBinary = findPowerShell();
   const script = `Add-Type -AssemblyName System.Security; $b = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim()); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::${op}($b, $null, 'CurrentUser'))`;
-  return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { input: base64, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
+  return execFileSync(psBinary, ['-NoProfile', '-NonInteractive', '-Command', script], { input: base64, encoding: 'utf8', windowsHide: true, timeout: 30_000 }).trim();
 }
 
 export interface KeyProtector {
