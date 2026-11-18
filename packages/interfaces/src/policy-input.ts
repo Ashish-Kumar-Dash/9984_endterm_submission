@@ -109,5 +109,7 @@ export const PolicyInput = z.strictObject({
   disclosure_beyond_policy: z.boolean(),
   /** R18: the user's own preferences, from settings only (never from the request). Absent = none. */
   user_preferences: z.array(UserPreference).max(64).optional(),
+  /** Optional clarification question produced by [5] when halting; used by [6] when no more-specific rule template applies. */
+  clarification_hint: z.string().min(1).max(500).optional(),
 });
 export type PolicyInput = z.infer<typeof PolicyInput>;

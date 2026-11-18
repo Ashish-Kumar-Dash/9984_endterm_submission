@@ -229,7 +229,7 @@ export function r8Question(pi: PolicyInput): string {
     if (text) parts.push(text);
   }
   const unique = [...new Set(parts)];
-  return unique.length ? `Please check ${unique.join('; ')}.` : 'Some details are missing or conflicting. Please provide them.';
+  return unique.length ? `Please check ${unique.join('; ')}.` : (pi.clarification_hint ?? 'Some details are missing or conflicting. Please provide them.');
 }
 
 /**
@@ -244,7 +244,9 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
   const reason = deciding.length ? deciding.map((o) => `${o.rule_id} ${TITLE.get(o.rule_id)}${o.detail ? `: ${o.detail}` : ''}`).join('; ').slice(0, 500) : 'No rule escalated; normal confirmation.';
   const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
   const asked = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[0] : undefined;
-  const question = asked === 'R8' ? r8Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
+  const question = status === 'HALT_CLARIFY'
+    ? (asked === 'R8' ? r8Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : pi.clarification_hint)
+    : undefined;
   return {
     version: 'I4.v2',
     request_id: pi.request_id,

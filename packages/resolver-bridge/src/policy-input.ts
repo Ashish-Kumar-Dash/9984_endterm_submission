@@ -46,6 +46,7 @@ export interface ResolvedIntentLike {
   resolver_flags: readonly string[];
   /** What each CONFLICTING_VALUES is about; forwarded as `CONFLICTING_VALUES:<field>` so R8 can name it. */
   conflict_fields?: readonly string[] | undefined;
+  clarification_question?: string | null | undefined;
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
@@ -243,5 +244,6 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,
     ...(ctx.user_preferences?.length ? { user_preferences: [...ctx.user_preferences] } : {}),
+    ...(r.status === 'HALT_CLARIFY' && r.clarification_question ? { clarification_hint: r.clarification_question.slice(0, 500) } : {}),
   });
 }

@@ -640,12 +640,11 @@ function view(job: Job) {
   if (!s && !sign) return null;
   // The flow's live state, not the snapshot: a confirm that threw part-way has already moved the flow on.
   const state = sign ? 'SENT_TO_WALLET' : s?.flow.state ?? null;
-  const clarifiedQuestion = s?.resolved?.clarification_question ?? null;
   return {
     state,
     blocked: s?.intake.blocked ?? null,
-    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.intent.clarification_question } : null,
-    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
+    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: s.intent.clarification_question ?? null } : null,
+    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
