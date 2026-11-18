@@ -26,6 +26,7 @@ import {
   isSelectable,
   ROLE_KINDS,
 } from './types.ts';
+import { NOT_OK_RULES } from '@acl/interfaces';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
@@ -514,18 +515,6 @@ export async function runAccessLayer(
         ) as typeof fields;
         if (Object.keys(keptFields).length > 0) extractions[key].rule_fields = keptFields;
         else delete extractions[key].rule_fields;
-
-        const NOT_OK_RULES: readonly RuleFired[] = [
-          'P2_MULTI_PAYEE',
-          'P2_NONE',
-          'P3_AMOUNT_CONFLICT',
-          'P4_EIP681_MISMATCH',
-          'P5_VENDOR_MISMATCH',
-          'P5_VENDOR_UNVERIFIED',
-          'P6_USD',
-          'P6_CHAIN',
-          'P6_DOC_TOKEN_IGNORED',
-        ];
 
         const remainingRules = extractions[key].rules_fired;
         const hasBlocking = remainingRules.includes('P5_VENDOR_MISMATCH');

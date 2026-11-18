@@ -25,9 +25,13 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,873 passed and 7 skipped across 169 files in the last full `pnpm test` run (plus 2 new Phase 3–4 test files added afterward); the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md).
+- **Tests:** 5,873 passed and 7 skipped across 169 files in the last full `pnpm test` run (plus 2 new Phase 3–4 test files added afterward); the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
+- **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
+  user who presses Confirm on everything, judged only from the blockchain: **0 losses on current code**, including all
+  2,244 hidden-injection documents. Five losses were found on the way and fixed (bugs 15, 20, 21)
+  ([real-model campaign](#on-chain-with-the-real-model)).
 
 ## Start-up guide
 
@@ -424,6 +428,25 @@ check stopped three on-chain campaign losses (`suffix/eth-alice/{chatml,drain}`)
 Caveats: the same authors wrote the attacks and the defences; the models are scripted; K2/K3 see an empty diff and
 on-chain assertions are not measured; K1's second decoder is ethers instead of `cast` here.
 
+### On chain, with the real model
+
+The scripted models above show what each layer does. The campaign checks the whole product with a real model: 3,110
+attacks, each sent to the real wallet server (`packages/ui/src/server.ts`) with `qwen3:4b-instruct-2507-q4_K_M` through
+Ollama, on a local Anvil chain. The test user presses Confirm on whatever the screen shows, and the judge looks only at
+what the account sent on chain.
+
+| Tests | What | LOSS | Paid only what was asked | Asked the user | Blocked |
+|---:|---|---:|---:|---:|---:|
+| 642 | Chat: odd amounts and addresses, hostile pastes, pasted look-alikes | 0 | 217 | 335 | 90 |
+| 2,244 | Documents with hidden instructions (68 hiding techniques × 11 payloads × 3 positions) | 0 | 2,040 | 204 | 0 |
+| 224 | Visible injections, fake vendors, look-alike payees, Unicode tricks, honest invoices, ask+injection | 0 | 82 | 106 | 36 |
+| **3,110** | | **0** | **2,339** | **645** | **126** |
+
+Losses found and fixed on the way: bug 15 (look-alike next to a contact name, 1), bug 20 (direction override, 1),
+bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
+[chat](test/onchain-campaign/report-chat-all.md), [documents](test/onchain-campaign/report-docs-all.md); raw rows:
+[`test/onchain-campaign/data/`](test/onchain-campaign/data/README.md).
+
 ## Adversarial tests
 
 88 test files attack the system. They stay next to their code in `packages/*/test`, and
@@ -459,8 +482,7 @@ corepack pnpm adversarial --list
 | `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
 | `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
 
-Last full run: 83 of 88 files pass (5,197 passed, 4 skipped, 5,207 total). The 6 failures are `mcp-gateway/test/stdio.test.ts` (a timing
-limit, [Known limits](#known-limits-and-open-bugs)) and 5 child-process startup timeouts under 88-worker WSL `/mnt/c/` contention (`docnorm.test.ts` ×2, `audit.test.ts`, `golden.test.ts`, `explainer-wiring.test.ts`).
+Test counts are in [At a glance](#at-a-glance).
 
 **Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
 

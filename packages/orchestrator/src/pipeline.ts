@@ -337,14 +337,16 @@ export class Orchestrator {
    * `within`: this request against the live delegation (withinDelegationScope), when the app has session permissions.
    * Without them the settings' value stands, which the app leaves null.
    */
-  private policyContext(verifier_passed: boolean, hidden_only_values?: ReadonlySet<string>, within?: boolean | null): PolicyContext {
+  private policyContext(request_id: string, verifier_passed: boolean): PolicyContext {
     const s = this.settings;
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
+    const hidden_only_values = this.hiddenOnly.get(request_id);
+    const within = this.within.get(request_id) ?? null;
     return {
       // R9: act_mode is user-settings-only; submit() only handles direct user commands.
       path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
-      within_delegation_scope: this.permissions ? (within ?? null) : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
+      within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
       ...(hidden_only_values ? { hidden_only_values } : {}),
@@ -544,6 +546,11 @@ export class Orchestrator {
         const audit = flowEventToAudit(e);
         this.log.append({ ...audit, data: { ...audit.data, redacted: `[REDACTED:${String(e.detail?.kind).toLowerCase()}]` } });
       } else this.log.sink(e);
+      if (e.type === 'state' && (e.to === 'BLOCKED_SECRET' || e.to === 'DENIED' || e.to === 'EXPLAINED' || e.to === 'POST_VERIFIED' || e.to === 'FAILED')) {
+        this.shown.delete(request_id);
+        this.hiddenOnly.delete(request_id);
+        this.within.delete(request_id);
+      }
     };
     return new RequestFlow(request_id, sink);
   }
@@ -566,7 +573,7 @@ export class Orchestrator {
     let verdict: PolicyVerdict;
     try {
       // A batch is checked as a whole and item by item (toPolicyInputs); a single action is one input.
-      const pis = toPolicyInputs(resolved, this.policyContext(true, hidden, within));
+      const pis = toPolicyInputs(resolved, this.policyContext(request_id, true));
       devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pis.length === 1 ? pis[0] : pis, hidden_only_values: [...hidden], within_delegation_scope: within }));
       verdict = evaluatePolicies(pis);
       devStep('policy.verdict', () => ({ at: 'before build', verdict }));
@@ -695,7 +702,6 @@ export class Orchestrator {
   /** [9] then the second policy check; on a pass, the render model and the digest the user will approve. */
   private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null, buildCtx: BuildContext): Promise<Submission> {
     const { flow, request_id } = out;
-    const hidden = this.hiddenOnly.get(request_id);
     // [9] gets the very context [7] built with, so a scope built from "now" is the same scope it checks.
     const bundle = await this.registry.components.verifier(payload, spec, resolved, buildCtx);
     devStep('verifier', () => bundle);
@@ -705,7 +711,7 @@ export class Orchestrator {
     }
     let finalVerdict: PolicyVerdict;
     try {
-      const pis = toPolicyInputs(resolved, this.policyContext(bundle.verified, hidden, this.within.get(request_id) ?? null));
+      const pis = toPolicyInputs(resolved, this.policyContext(request_id, bundle.verified));
       devStep('policy.input', () => ({ at: 'after verify', policy_input: pis.length === 1 ? pis[0] : pis }));
       finalVerdict = evaluatePolicies(pis);
       devStep('policy.verdict', () => ({ at: 'after verify', verdict: finalVerdict }));
@@ -739,7 +745,7 @@ export class Orchestrator {
     // The screen may have been open for a while: another request can have used up today's limit since, or a setting
     // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
     if (s.resolved && s.verdict) {
-      const now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(true, this.hiddenOnly.get(s.request_id), this.within.get(s.request_id) ?? null)));
+      const now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(s.request_id, true)));
       devStep('policy.verdict', () => ({ at: 'confirm (re-checked with current settings)', verdict: now, shown_status: s.verdict?.status }));
       if (precedence(now.status) > precedence(s.verdict.status)) {
         this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
