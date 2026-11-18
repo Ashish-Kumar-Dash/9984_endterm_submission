@@ -58,6 +58,7 @@ import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { WalletRouteProbe } from './wallet-route.ts';
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
@@ -148,6 +149,9 @@ const initialSettings = (() => {
 const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 
+/** Whether MetaMask's own traffic reaches the gateway; signing waits for a fresh pass (wallet-route.ts). */
+const walletRoute = new WalletRouteProbe();
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -158,6 +162,7 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
   secretsToBlock: [],
   onEgressRecord: recordEgress,
+  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -1249,10 +1254,24 @@ async function handler(path: string, body: string): Promise<Reply> {
     }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
+  // The page asks MetaMask for this address's balance; `/api/wallet-route` then says whether the gateway saw it.
+  if (path === '/api/wallet-probe') {
+    if (wallet !== 'metamask') return bad;
+    return { status: 200, body: { address: walletRoute.start() } };
+  }
+  if (path === '/api/wallet-route') {
+    return { status: 200, body: { on_gateway: wallet !== 'metamask' || walletRoute.onGateway() } };
+  }
+
   if (path === '/api/confirm' || path === '/api/reject') {
     const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
     const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
     if (!input) return bad;
+    // MetaMask broadcasts through whatever RPC it uses. Nothing is handed to it to sign unless a fresh probe showed
+    // that RPC is this gateway, so the broadcast cannot silently go to MetaMask's own provider (wallet-route.ts).
+    if (confirm && wallet === 'metamask' && !walletRoute.onGateway()) {
+      return { status: 428, body: { error: 'WALLET_NOT_ON_GATEWAY' } };
+    }
     const gas: GasMode = confirm?.gas ?? 'medium';
     const job = jobs.get(input.request_id);
     if (!job) return notFound;

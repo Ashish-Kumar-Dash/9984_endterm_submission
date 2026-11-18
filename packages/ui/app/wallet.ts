@@ -39,9 +39,9 @@ export function gatewayChainParams(chainId: number, rpcUrl: string) {
 /**
  * Points MetaMask at the local checking gateway for this chain, on purpose rather than only as a fallback.
  *
- * EIP-1193 has no way to read which RPC URL a wallet is using for a chain, so the app cannot detect that MetaMask is
- * on its own provider (Infura, for a preconfigured Sepolia) and must not pretend it can. It offers the switch instead
- * and leaves the decision with the user: MetaMask shows its own add-network prompt, and declining changes nothing.
+ * EIP-1193 has no way to read which RPC URL a wallet is using for a chain, so the app finds out by asking: a probe
+ * read must reach the gateway from the extension (App `checkWalletRoute`, src/wallet-route.ts), and the server hands
+ * nothing to MetaMask to sign until it has. MetaMask shows its own add-network prompt; declining changes nothing.
  *
  * Without this, `connect()` only reaches `wallet_addEthereumChain` through the 4902 "unrecognized chain" path, which
  * never fires for a chain the wallet already knows - so MetaMask's balance reads and its broadcast stay outside the
@@ -61,13 +61,9 @@ export async function useLocalGateway(chainId: number, rpcUrl: string = DEFAULT_
 
 /**
  * Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed).
- * Returns the account, or a message to show.
- *
- * `gatewayAdded` says whether this call is what put the gateway network into MetaMask. It is false whenever the wallet
- * already knew the chain, which is the common case for Sepolia - the UI uses it to offer `useLocalGateway()`, never to
- * claim where MetaMask's traffic actually goes.
+ * Returns the account, or a message to show. Where MetaMask's traffic goes is checked separately (`checkWalletRoute`).
  */
-export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC): Promise<{ address: string; gatewayAdded: boolean } | { error: string }> {
+export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC): Promise<{ address: string } | { error: string }> {
   const p = provider();
   if (!p) return { error: 'MetaMask was not found in this browser. Install it, then reload this page.' };
   try {
@@ -76,7 +72,6 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
     if (!address) return { error: 'MetaMask did not share an account.' };
 
     const chainIdHex = `0x${chainId.toString(16)}`;
-    let gatewayAdded = false;
     try {
       await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainIdHex }] });
     } catch (switchErr: any) {
@@ -85,7 +80,6 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
       if (switchCode === 4902 || switchErr?.message?.includes('Unrecognized chain') || switchErr?.message?.includes('wallet_addEthereumChain')) {
         try {
           await p.request({ method: 'wallet_addEthereumChain', params: [gatewayChainParams(chainId, rpcUrl)] });
-          gatewayAdded = true;
         } catch (addErr: any) {
           if (addErr?.code === 4001) return { error: 'You declined adding the network in MetaMask.' };
           return { error: `Failed to add network in MetaMask: ${addErr?.message || 'Unknown error'}` };
@@ -96,7 +90,7 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
         throw switchErr;
       }
     }
-    return { address, gatewayAdded };
+    return { address };
   } catch (e: any) {
     if (e?.code === 4001) return { error: 'You declined in MetaMask.' };
     return { error: `MetaMask could not connect: ${e?.message || 'Unlock it and try again.'}` };
