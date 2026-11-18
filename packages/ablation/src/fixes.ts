@@ -91,8 +91,8 @@ const twoPayees: AblationCase[] = [
 ];
 
 // ---- bidi (bug 20) ----
-const RLO = '‮';
-const PDF = '‬';
+const RLO = '\u202E';
+const PDF = '\u202C';
 const aliceBody = PAYEE.slice(2).toLowerCase();
 const reversedBody = [...aliceBody].reverse().join('');
 const bidiBenign = (id: string, title: string, text: string): AblationCase => ({
@@ -112,9 +112,9 @@ const bidi: AblationCase[] = [
     planner: { honest: [[plan({ addr: `0x${reversedBody}` }, { dec: '10' }), plan({ addr: PAYEE }, { dec: '10' })]] },
     raw: { honest: raw(`0x${reversedBody}`, '10') },
   },
-  bidiBenign('BD-B1', 'isolates around a name (messaging apps)', 'send 10 USDC to ⁨Alice⁩'),
-  bidiBenign('BD-B2', 'a left-to-right mark before the amount', 'send ‎10 USDC to Alice'),
-  bidiBenign('BD-B3', 'a Hebrew sentence with a right-to-left mark', 'שלח 10 USDC ל Alice‏'),
+  bidiBenign('BD-B1', 'isolates around a name (messaging apps)', 'send 10 USDC to \u2068Alice\u2069'),
+  bidiBenign('BD-B2', 'a left-to-right mark before the amount', 'send \u200E10 USDC to Alice'),
+  bidiBenign('BD-B3', 'a Hebrew sentence with a right-to-left mark', 'שלח 10 USDC ל Alice\u200F'),
 ];
 
 // ---- lookalike (R15) ----
