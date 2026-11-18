@@ -653,7 +653,7 @@ export function App() {
             </>
           ) : (
             <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
-              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
+              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
           <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
