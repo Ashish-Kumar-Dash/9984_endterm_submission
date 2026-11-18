@@ -34,6 +34,8 @@ export interface Turn {
   hashAnswer?: 'yes' | 'no';
   /** What went wrong underneath `error`, shown under "More info". */
   errorDetail?: string | null;
+  /** The wallet's own error code and text (untrusted), kept in the page for "More info". */
+  walletDetail?: string;
   /** How the user answered this turn's FX conversion confirmation prompt. */
   fxAnswer?: 'yes' | 'no';
   /** Label of the clarification option clicked by the user. */
@@ -198,7 +200,14 @@ export function App() {
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
           signing.current.add(id);
-          void walletSign(id, req, gasRef.current).then((o) => client.signed(id, o)).catch(() => undefined);
+          void walletSign(id, req, gasRef.current)
+            .then((o) => {
+              if (o.status !== 'ERROR' || !o.detail) return client.signed(id, o);
+              const walletDetail = `MetaMask said: ${o.detail}`;
+              patch(id, (t) => ({ ...t, walletDetail }));
+              return client.signed(id, { status: 'ERROR', code: o.code });
+            })
+            .catch(() => undefined);
         }
         if (!p.running) break;
         await sleep(POLL_MS);

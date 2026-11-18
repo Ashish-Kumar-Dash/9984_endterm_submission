@@ -129,7 +129,8 @@ export type WalletOutcome =
   /** ERC-7715: what MetaMask granted; the server's K6 decodes and checks it. */
   | { status: 'GRANTED'; kind: 'PERMISSION'; context: string; delegation_manager: string }
   | { status: 'REJECTED' }
-  | { status: 'ERROR'; code: string };
+  /** `detail`: the wallet's own code and text, untrusted; shown under "More info" only, never posted to the server. */
+  | { status: 'ERROR'; code: string; detail?: string };
 
 /** A session permission as the Settings panel lists it (server: permissionView). */
 export interface PermissionItem {

@@ -166,10 +166,14 @@ describe('MetaMask adapter', () => {
     expect(await new MetaMaskAdapter(wallet({ eth_sendTransaction: walletError(4001) }).provider).sign(request(TX))).toEqual({ status: 'REJECTED' });
   });
 
-  it('hides wallet error text', async () => {
-    const err = await new MetaMaskAdapter(wallet({ eth_sendTransaction: walletError(-32000) }).provider).sign(request(TX)).catch((e: unknown) => e);
+  it('keeps wallet error text out of the message, and only in a capped one-line detail', async () => {
+    const msg = `The requested account and/or method has not been authorized by the user.\n${'x'.repeat(300)}`;
+    const err = await new MetaMaskAdapter(wallet({ eth_sendTransaction: walletError(4100, msg) }).provider).sign(request(TX)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SignerError);
     expect((err as Error).message).toBe('WALLET_ERROR');
+    const detail = (err as SignerError).detail!;
+    expect(detail.startsWith('4100 — The requested account and/or method has not been authorized by the user. x')).toBe(true);
+    expect(detail.length).toBeLessThanOrEqual(210);
   });
 
   it.each([['eth_sendTransaction', 'not-a-hash', TX], ['wallet_sendCalls', { id: '' }, fixtures.payloadBatch()]] as const)('refuses a malformed answer from %s', async (method, answer, payload) => {
