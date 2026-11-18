@@ -24,6 +24,7 @@
     "anvil": "node packages/ui/scripts/anvil.ts",
     "anvil:setup": "node packages/ui/scripts/anvil-setup.ts",
     "llama": "node packages/ui/scripts/llama.ts",
+    "tor": "node packages/ui/scripts/tor.ts",
     "app:server": "node packages/ui/src/server.ts sepolia",
     "app:sepolia": "node packages/ui/src/server.ts sepolia",
     "app:anvil": "node --conditions=acl-test-build packages/ui/src/server.ts anvil",

@@ -23,7 +23,8 @@
     "@acl/verifier": "workspace:*",
     "@acl/wallet-access-layer": "workspace:*",
     "@acl/docnorm": "workspace:*",
-    "@acl/candidates": "workspace:*"
+    "@acl/candidates": "workspace:*",
+    "@acl/lookalike": "workspace:*"
   },
   "description": "Access-layer runtime (H2): request state machine [10] and audit log [12]; wiring and local hardening in later PRs.",
   "devDependencies": {

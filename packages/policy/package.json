@@ -8,12 +8,10 @@
   },
   
   "dependencies": {
-    "@acl/interfaces": "workspace:*",
-    "viem": "^2.21.0"
+    "@acl/interfaces": "workspace:*"
   },
   "devDependencies": {
     "@acl/harness": "workspace:*",
-    "fast-check": "4.10.2",
-    "tsx": "^4.19.0"
+    "fast-check": "4.10.2"
   }
 }
