@@ -28,7 +28,7 @@ export class SandboxError extends Error {}
  * no untrusted input exists yet, so this only bounds a broken or starved machine; the document's own budget is
  * `timeoutMs`, which starts when the child says it is ready.
  */
-const STARTUP_TIMEOUT_MS = 60_000;
+const STARTUP_TIMEOUT_MS = 120_000;
 
 /** Start the child with the sandbox flags, send one message, and resolve with its one reply. */
 function runChild<T>(message: Serializable, limits: Pick<SandboxLimits, 'timeoutMs' | 'memoryMb'>): Promise<T> {

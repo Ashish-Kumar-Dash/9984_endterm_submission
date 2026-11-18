@@ -22,13 +22,31 @@ const execFileAsync = promisify(execFile);
 
 /**
  * The `cast` binary: ACL_CAST_PATH when set, else Foundry's default install folder (~/.foundry/bin, where foundryup
- * puts it) when it exists there, else `cast` on PATH. A server started from an IDE or a service often has no
- * ~/.foundry/bin on PATH, and without `cast` every ERC-20 request fails K1.
+ * puts it), ~/.cargo/bin, or searched across PATH. On Windows, properly resolves cast.exe to avoid spawn ENOENT.
  */
 export function castBinary(env: Readonly<Record<string, string | undefined>> = process.env): string {
   if (env.ACL_CAST_PATH) return env.ACL_CAST_PATH;
-  const local = join(homedir(), '.foundry', 'bin', process.platform === 'win32' ? 'cast.exe' : 'cast');
-  return existsSync(local) ? local : 'cast';
+  const isWin = process.platform === 'win32';
+  const exeName = isWin ? 'cast.exe' : 'cast';
+
+  // 1. Check ~/.foundry/bin
+  const localFoundry = join(homedir(), '.foundry', 'bin', exeName);
+  if (existsSync(localFoundry)) return localFoundry;
+
+  // 2. Check ~/.cargo/bin
+  const cargoBin = join(homedir(), '.cargo', 'bin', exeName);
+  if (existsSync(cargoBin)) return cargoBin;
+
+  // 3. Search directories on PATH
+  const pathVal = env.PATH || '';
+  const sep = isWin ? ';' : ':';
+  for (const dir of pathVal.split(sep)) {
+    if (!dir) continue;
+    const candidate = join(dir.trim(), exeName);
+    if (existsSync(candidate)) return candidate;
+  }
+
+  return exeName;
 }
 
 /**
@@ -310,42 +328,46 @@ export function checkK4AssertionPresent(
     return 'SKIPPED';
   }
 
-  if (calls.length !== 3) {
+  if (calls.length === 0 || calls.length % 3 !== 0) {
     return 'FAIL';
   }
 
-  const preCall = calls[0]!;
-  const postCall = calls[2]!;
   const contractLower = assertionContractAddress.toLowerCase();
+  const numTriads = calls.length / 3;
 
-  if (
-    preCall.to.toLowerCase() !== contractLower ||
-    postCall.to.toLowerCase() !== contractLower
-  ) {
-    return 'FAIL';
-  }
-
-  try {
-    const decodedPre = decodeFunctionData({
-      abi: OUTCOME_ASSERTIONS_ABI,
-      data: preCall.data,
-    });
-    const decodedPost = decodeFunctionData({
-      abi: OUTCOME_ASSERTIONS_ABI,
-      data: postCall.data,
-    });
+  for (let i = 0; i < numTriads; i++) {
+    const preCall = calls[3 * i]!;
+    const postCall = calls[3 * i + 2]!;
 
     if (
-      decodedPre.functionName !== 'assertPre' ||
-      decodedPost.functionName !== 'assertPost'
+      preCall.to.toLowerCase() !== contractLower ||
+      postCall.to.toLowerCase() !== contractLower
     ) {
       return 'FAIL';
     }
 
-    return 'PASS';
-  } catch {
-    return 'FAIL';
+    try {
+      const decodedPre = decodeFunctionData({
+        abi: OUTCOME_ASSERTIONS_ABI,
+        data: preCall.data,
+      });
+      const decodedPost = decodeFunctionData({
+        abi: OUTCOME_ASSERTIONS_ABI,
+        data: postCall.data,
+      });
+
+      if (
+        decodedPre.functionName !== 'assertPre' ||
+        decodedPost.functionName !== 'assertPost'
+      ) {
+        return 'FAIL';
+      }
+    } catch {
+      return 'FAIL';
+    }
   }
+
+  return 'PASS';
 }
 
 

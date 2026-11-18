@@ -1,5 +1,6 @@
 import { ArrowRight, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { PermissionItem, PermissionsView } from './api.ts';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 
 /**
@@ -26,14 +27,14 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; privacy: Privacy; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
-interface Draft { permission: Preset; privacy: Privacy; limits: Record<string, { per_tx: string; daily: string }> }
+interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; limits: Record<string, { per_tx: string; daily: string }> }
 
 const PRESETS: ReadonlyArray<[Preset, string, string]> = [
   ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
   ['CONFIRM_ABOVE_LIMIT', 'Sign small amounts automatically', 'Amounts up to a limit you set would be signed without asking; anything above it goes to your wallet.'],
-  ['SESSION_AUTO', 'Sign automatically within my limits', 'Everything inside your session delegation and per-transaction limit would be signed without asking.'],
+  ['SESSION_AUTO', 'Sign automatically within my limits', 'Everything inside your session permission and per-transaction limit is signed by the session key without asking.'],
 ];
 const FIELD_LABEL: Record<Raise['field'], string> = { per_tx: 'Per transaction', daily: 'Per day', hard_cap: 'Hard cap', approve_max: 'Approval maximum' };
 
@@ -65,10 +66,10 @@ async function post(token: string, route: string, body: unknown = {}): Promise<{
 }
 
 function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
-  return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
+  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void }) {
+export function Settings({ token, open, onClose, onNewConversation, onAppRequest }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -113,7 +114,7 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
         .map((t) => ({ token: t.token, ...draft.limits[t.token]! }))
         // A token left empty keeps what the file has (or stays without a limit).
         .filter((l) => l.per_tx.trim() !== '' || l.daily.trim() !== '');
-      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, ...(confirmRaise ? { confirm_raise: true } : {}) });
+      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, trafficJitter: draft.trafficJitter, ...(confirmRaise ? { confirm_raise: true } : {}) });
       if (r.status === 200) {
         const transcriptsChanged = draft.privacy.transcripts !== loaded.privacy.transcripts;
         const next = r.body.settings as Loaded;
@@ -201,10 +202,12 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
                       );
                     })}
                   </div>
-                  {draft.permission !== 'CONFIRM_ALL' && (
-                    <p className="mt-2 text-xs text-warn">Your settings file chooses this. With no session delegation set up, every transaction still opens your wallet.</p>
+                  {draft.permission !== 'CONFIRM_ALL' && loaded.effective_permission === 'CONFIRM_ALL' && (
+                    <p className="mt-2 text-xs text-warn">Saved, but not in effect: every transaction still opens your wallet. {loaded.permission_note ?? ''}</p>
                   )}
                 </Section>
+
+                <Permissions token={token} onAppRequest={(id, label) => { onAppRequest?.(id, label); onClose(); }} />
 
                 <Section title="Limits per token" text="Anything above a limit is stopped and you are asked. The daily limit is also the most one transfer can ever be, and an approval can never exceed the per-transaction limit.">
                   <div className="flex flex-col gap-3">
@@ -224,13 +227,23 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
                     </Group>
                     <Group label="How transactions are sent">
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} disabled={loaded.privacy.broadcast !== 'TOR'} label="Through Tor" text="Your IP address would be hidden from the node by routing through Tor." unavailable={loaded.not_available.broadcast.TOR} onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
-                      {draft.privacy.broadcast === 'TOR' && <p className="text-xs text-bad">Your settings file asks for Tor, which is not built in yet, so requests are refused rather than sent directly. Choose direct to continue.</p>}
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Routes non-local RPC reads and broadcasts through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter. If Tor is unreachable, requests fail closed and never fall back to direct." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
+                    </Group>
+                    <Group label="Timing jitter on non-local RPCs">
+                      <Choice name="trafficJitter" checked={(draft.trafficJitter ?? 'OFF') === 'OFF'} label="Off for direct connections (default)" text="No added delay on direct connections. Automatically enabled when Tor is selected." onSelect={() => setDraft({ ...draft, trafficJitter: 'OFF' })} />
+                      <Choice name="trafficJitter" checked={draft.trafficJitter === 'ON'} label="Always add bounded timing jitter" text="Adds bounded pre-read (20–150 ms) and pre-broadcast (100–600 ms) delays on non-local tiers." onSelect={() => setDraft({ ...draft, trafficJitter: 'ON' })} />
                     </Group>
                     <Group label="Request text in the audit log">
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'ON'} label="Keep it, encrypted" text="What you type is kept in the encrypted audit log; seed phrases and keys are still removed." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'ON' } })} />
                       <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
+                    </Group>
+                    <Group label="Pre-sign transaction simulation">
+                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (local upstreams only)" text="Simulates only on local upstreams (Anvil). Skipped on public or light-client networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
+                      <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'ON'} label="Always simulate" text="Simulate on all networks before asking for confirmation." onSelect={() => setDraft({ ...draft, preSignSimulation: 'ON' })} />
+                      {draft.preSignSimulation === 'ON' && <p className="text-xs text-warn">Sends the full transaction (to, value, data) to the RPC node before you approve, including payments you later reject.</p>}
+                      <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'OFF'} label="Never simulate" text="Never send transaction details for simulation before approval." onSelect={() => setDraft({ ...draft, preSignSimulation: 'OFF' })} />
                     </Group>
                   </div>
                 </Section>
@@ -254,6 +267,73 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
         </div>
       </div>
     </div>
+  );
+}
+
+const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const day = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 16).replace('T', ' ');
+const PERIOD: Record<number, string> = { 3600: 'hour', 86400: 'day', 604800: 'week', 2592000: '30 days' };
+function amountOf(p: PermissionItem, base: string): string {
+  return p.decimals === null ? `${base} base units` : `${fmt(BigInt(base), p.decimals)} ${p.symbol ?? ''}`.trim();
+}
+
+/**
+ * Session permissions (docs/session-permissions.md): the session key and its gas, the live permission with a Revoke
+ * button, and past ones. Granting happens in the chat, where the request goes through the whole pipeline and the
+ * confirmation screen; Revoke and Fund start requests the app builds itself, confirmed the same way.
+ */
+function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (request_id: string, label: string) => void }) {
+  const [view, setView] = useState<PermissionsView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void post(token, '/api/permissions').then((r) => (r.status === 200 ? setView(r.body as unknown as PermissionsView) : setError('Could not read the permissions.'))).catch(() => setError('Could not reach the local server.'));
+  }, [token]);
+  const start = async (route: string, body: unknown, label: string) => {
+    setError(null);
+    const r = await post(token, route, body).catch(() => null);
+    if (r?.status === 200 && typeof r.body.request_id === 'string') onAppRequest(r.body.request_id, label);
+    else setError(r?.status === 409 ? 'A request is still running. Try again when it finishes.' : 'That did not go through. Nothing was changed.');
+  };
+  if (!view) return <Section title="Session permissions">{error ? <p className="text-sm text-bad">{error}</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}</Section>;
+  const liveList = view.permissions.filter((p) => p.status === 'ACTIVE');
+  const past = view.permissions.filter((p) => p.status !== 'ACTIVE');
+  const gas = view.session_balance_wei === null ? null : BigInt(view.session_balance_wei);
+  return (
+    <Section title="Session permissions" text="A session permission lets this app's session key pay for you, up to a limit per period and until it expires. The limits are enforced on chain by MetaMask's Delegation Framework.">
+      <div className="flex flex-col gap-3 text-sm">
+        {!view.session_address ? (
+          <p className="text-bad">There is no session key: the signer process did not start, so permissions are off.</p>
+        ) : (
+          <div className="rounded-lg border border-line p-3">
+            <p className="text-ink-2">Session key <span className="font-mono text-xs text-ink">{view.session_address}</span></p>
+            <p className="mt-1 text-ink-2">Gas: <span className="font-mono">{gas === null ? 'unknown' : `${fmt(gas, 18)} ETH`}</span>{gas !== null && gas < 10n ** 15n ? <span className="text-warn"> (too little to pay for an automatic payment)</span> : null}</p>
+            <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Send it 0.005 ETH for gas</button>
+            <p className="mt-1 text-xs text-ink-3">An ordinary transfer from your account, confirmed in your wallet. It links your account and the session key on chain.</p>
+          </div>
+        )}
+        {!view.delegator_ready && <p className="text-xs text-warn">Your account is not a MetaMask smart account, which a permission needs. Turn on the smart account in MetaMask's settings, then reconnect.</p>}
+        {liveList.length > 0 ? liveList.map((live) => {
+          const left = view.available_by_id?.[live.id] ?? (liveList.length === 1 ? view.available_this_period : null);
+          return (
+            <div key={live.id} className="rounded-lg border border-line p-3">
+              <p className="font-medium text-ink">Up to {amountOf(live, live.period_amount)} per {PERIOD[live.period_seconds] ?? `${live.period_seconds} s`}{live.recipient ? <>, only to <span className="font-mono text-xs">{short(live.recipient)}</span></> : ', to anyone your settings allow'}</p>
+              <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{left !== null ? <>. Left this period: {amountOf(live, left)}</> : null}.</p>
+              {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
+              <p className="mt-1 text-xs text-ink-3">{live.via === 'ERC7715' ? 'Granted in MetaMask (ERC-7715).' : 'Signed delegation (ERC-7710).'} Delegate {short(live.delegate)}.</p>
+              <button onClick={() => void start('/api/permissions/revoke', { id: live.id }, 'Revoke the session permission')} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90">Revoke</button>
+            </div>
+          );
+        }) : (
+          <p className="text-ink-2">No live permission. To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days".</p>
+        )}
+        {past.length > 0 && (
+          <ul className="flex flex-col gap-1 text-xs text-ink-3">
+            {past.map((p) => <li key={p.id}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
+          </ul>
+        )}
+        {error && <p className="text-sm text-bad">{error}</p>}
+      </div>
+    </Section>
   );
 }
 

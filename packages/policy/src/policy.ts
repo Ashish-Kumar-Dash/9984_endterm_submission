@@ -12,7 +12,7 @@
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
  *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
-import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
+import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, maxStatus, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
 export { PREFERENCE_DETAIL } from '@acl/interfaces';
 
 type Outcome = { rule_id: RuleId; status: PolicyStatus; detail?: string };
@@ -193,6 +193,46 @@ const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
   ['R4', 'This amount is over your limit. Please lower it or change your limit in settings.'],
 ];
 
+/** What R8 asks about, in fixed words, from the resolver's conflict fields and flags and the missing slots. */
+const R8_PARTS: Readonly<Record<string, string>> = {
+  'CONFLICTING_VALUES:token': 'which token you mean (more than one matches that name)',
+  'CONFLICTING_VALUES:token_action': 'the token, which does not fit the kind of transfer',
+  'CONFLICTING_VALUES:recipient': 'who to pay: your message names more than one recipient',
+  'CONFLICTING_VALUES:fx': 'the amount in tokens, since no fresh USD price is available',
+  'CONFLICTING_VALUES:amount_unit': 'the amount, whose unit is not the token being sent',
+  'CONFLICTING_VALUES:amount_document': 'the amount, which differs from the document',
+  'CONFLICTING_VALUES:amount': 'the amount, which cannot be sent exactly in that token',
+  'CONFLICTING_VALUES:limit': 'the spending limit amount',
+  'CONFLICTING_VALUES:period': 'the time period',
+  'CONFLICTING_VALUES:expiry': 'which expiry duration to use',
+  'CONFLICTING_VALUES:action': 'what to do: the request is one action but lists several',
+  'CONFLICTING_VALUES:batch': 'which amount goes to whom: the list of payments does not match your message',
+  INSUFFICIENT_BALANCE: 'the amount, which is more than your balance',
+  AMBIGUOUS_NUMBER: 'the exact amount, since its format is ambiguous',
+  CONTACT_AMBIGUOUS: 'which contact you mean, since more than one matches',
+  CONTACT_NOT_FOUND: 'the recipient: no saved contact has that name',
+  ENS_NOT_FOUND: 'the recipient: that ENS name does not resolve',
+  MISSING_REQUIRED_SLOT: '',
+};
+const SLOT_PARTS: Readonly<Record<string, string>> = { recipient: 'who to pay', spender: 'the spender', amount: 'how much', approval: 'the approval amount', permission: 'the permission' };
+
+export function r8Question(pi: PolicyInput): string {
+  const parts: string[] = [];
+  const req = requiresFor(pi.action);
+  if (req) {
+    for (const s of req.slots) if (pi[s] === null) parts.push(SLOT_PARTS[s] ?? s);
+    if (req.amount && pi.amount === null) parts.push(SLOT_PARTS['amount']!);
+    if (req.approval && pi.approval === null) parts.push(SLOT_PARTS['approval']!);
+    if (req.permission && pi.permission_change === null) parts.push(SLOT_PARTS['permission']!);
+  }
+  for (const f of [...pi.conflict_flags, ...pi.ambiguity_flags]) {
+    const text = R8_PARTS[f];
+    if (text) parts.push(text);
+  }
+  const unique = [...new Set(parts)];
+  return unique.length ? `Please check ${unique.join('; ')}.` : 'Some details are missing or conflicting. Please provide them.';
+}
+
 /**
  * The policy verdict (I4) for a resolved request. Throws on a schema-invalid input, so a malformed request can never
  * produce a verdict.
@@ -204,7 +244,8 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
   const deciding = outcomes.filter((o) => o.status === status);
   const reason = deciding.length ? deciding.map((o) => `${o.rule_id} ${TITLE.get(o.rule_id)}${o.detail ? `: ${o.detail}` : ''}`).join('; ').slice(0, 500) : 'No rule escalated; normal confirmation.';
   const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
-  const question = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[1] : undefined;
+  const asked = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[0] : undefined;
+  const question = asked === 'R8' ? r8Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
   return {
     version: 'I4.v2',
     request_id: pi.request_id,
@@ -214,5 +255,40 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
     reason,
     ...(question ? { clarification_question: question } : {}),
     warnings: warningsFor(pi),
+  };
+}
+
+/**
+ * One verdict for a request that needs several PolicyInputs (`toPolicyInputs` in @acl/resolver-bridge: a batch is the
+ * request as a whole plus one input per item). Each input is evaluated on its own and the strictest status wins, so an
+ * item can never be signed under a verdict that would have stopped it alone. Nothing is ever lowered: the status is the
+ * precedence-max of the verdicts, never a fresh combination in which one input's R9 ALLOW_AUTO could carry the others.
+ * A halt asks the question a single request would ask first (the order of QUESTIONS), from the first input that halts
+ * on that rule. The text stays the fixed text of this file.
+ */
+export function evaluatePolicies(inputs: readonly PolicyInput[]): PolicyVerdict {
+  if (inputs.length === 0) throw new Error('evaluatePolicies needs at least one PolicyInput');
+  const verdicts = inputs.map(evaluatePolicy);
+  if (verdicts.length === 1) return verdicts[0]!;
+  const status = maxStatus(verdicts.map((v) => v.status));
+  const deciding = verdicts.filter((v) => v.status === status);
+  let question: string | undefined;
+  if (status === 'HALT_CLARIFY') {
+    const halting = (v: PolicyVerdict) => new Set(v.outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
+    for (const [rule] of QUESTIONS) {
+      question = deciding.find((v) => halting(v).has(rule))?.clarification_question;
+      if (question) break;
+    }
+    question ??= deciding.find((v) => v.clarification_question)?.clarification_question;
+  }
+  return {
+    version: 'I4.v2',
+    request_id: verdicts[0]!.request_id,
+    status,
+    rule_ids: [...new Set(verdicts.flatMap((v) => v.rule_ids))],
+    outcomes: verdicts.flatMap((v) => v.outcomes),
+    reason: [...new Set(deciding.map((v) => v.reason))].join('; ').slice(0, 500),
+    ...(question ? { clarification_question: question } : {}),
+    warnings: [...new Set(verdicts.flatMap((v) => v.warnings))],
   };
 }

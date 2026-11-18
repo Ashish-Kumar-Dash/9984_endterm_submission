@@ -25,6 +25,8 @@ export interface ProposalOrchestrator {
 
 export interface OrchestratorSinkOptions {
   orchestrator: ProposalOrchestrator;
+  /** Wraps the pipeline run of each proposal, under the request id it gets (the UI's developer trace). */
+  trace?: <T>(request_id: string, run: () => Promise<T>) => Promise<T>;
   maxPending?: number;
   ttlMs?: number;
   now?: () => number;
@@ -64,6 +66,7 @@ function mapState(state: string, rejected: boolean, expired: boolean): PendingPr
  */
 export class OrchestratorProposalSink implements ProposalSink {
   private readonly orchestrator: ProposalOrchestrator;
+  private readonly trace: <T>(request_id: string, run: () => Promise<T>) => Promise<T>;
   private readonly items = new Map<string, { proposal: PendingProposal; submission: ProposalSubmissionLike; rejected: boolean }>();
   private readonly maxPending: number;
   private readonly ttlMs: number;
@@ -71,6 +74,7 @@ export class OrchestratorProposalSink implements ProposalSink {
 
   constructor(opts: OrchestratorSinkOptions) {
     this.orchestrator = opts.orchestrator;
+    this.trace = opts.trace ?? ((_id, run) => run());
     this.maxPending = opts.maxPending ?? 20;
     this.ttlMs = opts.ttlMs ?? 10 * 60_000;
     this.now = opts.now ?? Date.now;
@@ -96,13 +100,15 @@ export class OrchestratorProposalSink implements ProposalSink {
     const amount = toBaseUnits(proposal.amount, assetInfo.decimals);
     const request_id = crypto.randomUUID();
 
-    const submission = await this.orchestrator.submitProposal({
-      request_id,
-      to: proposal.to,
-      amount,
-      asset: assetInfo.contractAddress ? { symbol: assetInfo.symbol, contractAddress: assetInfo.contractAddress } : { symbol: assetInfo.symbol },
-      chain_id: proposal.chain_id,
-    });
+    const submission = await this.trace(request_id, () =>
+      this.orchestrator.submitProposal({
+        request_id,
+        to: proposal.to,
+        amount,
+        asset: assetInfo.contractAddress ? { symbol: assetInfo.symbol, contractAddress: assetInfo.contractAddress } : { symbol: assetInfo.symbol },
+        chain_id: proposal.chain_id,
+      }),
+    );
 
     if (submission.state !== 'AWAITING_CONFIRM') {
       throw new Error(`ORCHESTRATOR_${submission.state}`);

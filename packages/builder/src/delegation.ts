@@ -19,7 +19,8 @@ import type { TypedData } from '@acl/interfaces';
 // `@acl/builder` throws at module load (InvalidParameterError) — which nothing noticed while every caller reached
 // `builder.ts` by direct file path and never loaded this module.
 export const DELEGATION_MANAGER_ABI = parseAbi([
-  'struct Caveat { address enforcer; bytes terms; }',
+  // v1.3.0 Caveat has `args` (ignored in the hash, but part of the ABI): without it the selectors below are wrong.
+  'struct Caveat { address enforcer; bytes terms; bytes args; }',
   'struct Delegation { address delegate; address delegator; bytes32 authority; Caveat[] caveats; uint256 salt; bytes signature; }',
   'function redeemDelegations(bytes[] delegations, bytes32[] modes, bytes[] executionCalldata)',
   'function disableDelegation(Delegation delegation)',
@@ -54,7 +55,7 @@ export interface RevocationParams {
     delegate: Address;
     delegator: Address;
     authority: Hex;
-    caveats: Array<{ enforcer: Address; terms: Hex }>;
+    caveats: Array<{ enforcer: Address; terms: Hex; args?: Hex }>;
     salt: bigint;
     signature: Hex;
   };
@@ -132,6 +133,9 @@ export function buildErc7710DelegationTypedData(params: DelegationParams): { typ
 }
 
 /**
+ * @deprecated Session permissions use `caveatsFor` in permission.ts: OutcomeAssertions is not a caveat enforcer, and
+ * the recipient binding there is the real AllowedCalldataEnforcer.
+ *
  * Builds T4 Ongoing Permission Caveats (§5.12, §7.2 Blast-Radius Bound):
  * 1. Binds target == tokenAddress (USDC).
  * 2. Enforces calldata recipient == merchantRecipient (args[0] == 0xMerchant).
@@ -225,7 +229,7 @@ export function buildRevocationCall(params: RevocationParams): {
         delegate: params.delegation.delegate,
         delegator: params.delegation.delegator,
         authority: params.delegation.authority,
-        caveats: params.delegation.caveats,
+        caveats: params.delegation.caveats.map((c) => ({ enforcer: c.enforcer, terms: c.terms, args: c.args ?? ('0x' as Hex) })),
         salt: params.delegation.salt,
         signature: params.delegation.signature,
       },

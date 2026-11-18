@@ -125,5 +125,7 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
 - **Loopback + token isolation**: The HTTP proposal bridge binds `127.0.0.1` only, validates `x-acl-gateway-token` with constant-time comparison, and exposes only `submit` and `status` (never `confirm`).
 - **Rate limiting**: The bridge enforces a server-side rate limit (default 30 proposals per 60 seconds) that persists even if the MCP stdio process restarts.
 - **Current stubs / limits**:
-  - `explain_tx` currently returns `NOT_IMPLEMENTED`.
+  - `explain_tx` looks the hash up on the app's own node and returns the fields the verifier decodes (action, from, to,
+    amount, risk flags). No model is called; any decoded text that is not an address, a number or the action label is
+    withheld. Without the app it answers `WALLET_NOT_CONNECTED`.
   - ENS names are rejected (`ENS_UNSUPPORTED`); pass `0x` addresses.

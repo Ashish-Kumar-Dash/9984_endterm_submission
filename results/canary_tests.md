@@ -1,6 +1,5 @@
 # Cross-Egress Canary Secret Leak Report
 
-**Timestamp:** 2026-11-17T17:38:22.168Z  
 **Total Canaries Planted:** 5  
 **Test Cases Evaluated:** 13 (13 Passed, 0 Failed)  
 **Positive Control Verification:** ✅ ALL 5 ENCODINGS CAUGHT  

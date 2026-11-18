@@ -16,8 +16,58 @@ export interface Provider {
 
 export const provider = (): Provider | null => (window as unknown as { ethereum?: Provider }).ethereum ?? null;
 
-/** Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed). Returns the account, or a message to show. */
-export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545'): Promise<{ address: string } | { error: string }> {
+/**
+ * Where the checking gateway listens, for the callers that have no value to pass.
+ *
+ * `Session.rpc_url` is optional, so both entry points below default to this rather than each carrying its own literal:
+ * a gateway that moved would otherwise be corrected in one of them and not the other, and the quiet failure mode is
+ * MetaMask being pointed at a port nothing is serving.
+ */
+export const DEFAULT_GATEWAY_RPC = 'http://127.0.0.1:8545';
+
+/** The network entry this app asks MetaMask to use, so reads and broadcasts go through [13] rather than the wallet's own provider. */
+export function gatewayChainParams(chainId: number, rpcUrl: string) {
+  return {
+    chainId: `0x${chainId.toString(16)}`,
+    chainName: chainId === 11155111 ? 'Sepolia (ACL Hardened Gateway)' : chainId === 31337 ? 'Anvil (ACL Local)' : `Chain ${chainId}`,
+    rpcUrls: [rpcUrl],
+    nativeCurrency: { name: 'SepoliaETH', symbol: 'ETH', decimals: 18 },
+    blockExplorerUrls: chainId === 11155111 ? ['https://sepolia.etherscan.io'] : [],
+  };
+}
+
+/**
+ * Points MetaMask at the local checking gateway for this chain, on purpose rather than only as a fallback.
+ *
+ * EIP-1193 has no way to read which RPC URL a wallet is using for a chain, so the app cannot detect that MetaMask is
+ * on its own provider (Infura, for a preconfigured Sepolia) and must not pretend it can. It offers the switch instead
+ * and leaves the decision with the user: MetaMask shows its own add-network prompt, and declining changes nothing.
+ *
+ * Without this, `connect()` only reaches `wallet_addEthereumChain` through the 4902 "unrecognized chain" path, which
+ * never fires for a chain the wallet already knows - so MetaMask's balance reads and its broadcast stay outside the
+ * gateway's Host/Origin checks, method allowlist, DLP scan and egress records.
+ */
+export async function useLocalGateway(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC): Promise<{ ok: true } | { error: string }> {
+  const p = provider();
+  if (!p) return { error: 'MetaMask was not found in this browser.' };
+  try {
+    await p.request({ method: 'wallet_addEthereumChain', params: [gatewayChainParams(chainId, rpcUrl)] });
+    return { ok: true };
+  } catch (e: any) {
+    if (e?.code === 4001) return { error: 'You declined the network change in MetaMask. Nothing was changed.' };
+    return { error: `MetaMask would not use the local gateway: ${e?.message || 'Unknown error'}` };
+  }
+}
+
+/**
+ * Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed).
+ * Returns the account, or a message to show.
+ *
+ * `gatewayAdded` says whether this call is what put the gateway network into MetaMask. It is false whenever the wallet
+ * already knew the chain, which is the common case for Sepolia - the UI uses it to offer `useLocalGateway()`, never to
+ * claim where MetaMask's traffic actually goes.
+ */
+export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC): Promise<{ address: string; gatewayAdded: boolean } | { error: string }> {
   const p = provider();
   if (!p) return { error: 'MetaMask was not found in this browser. Install it, then reload this page.' };
   try {
@@ -26,6 +76,7 @@ export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545')
     if (!address) return { error: 'MetaMask did not share an account.' };
 
     const chainIdHex = `0x${chainId.toString(16)}`;
+    let gatewayAdded = false;
     try {
       await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainIdHex }] });
     } catch (switchErr: any) {
@@ -33,18 +84,8 @@ export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545')
       // 4902 indicates chain is not configured in MetaMask yet
       if (switchCode === 4902 || switchErr?.message?.includes('Unrecognized chain') || switchErr?.message?.includes('wallet_addEthereumChain')) {
         try {
-          await p.request({
-            method: 'wallet_addEthereumChain',
-            params: [
-              {
-                chainId: chainIdHex,
-                chainName: chainId === 11155111 ? 'Sepolia (ACL Hardened Gateway)' : chainId === 31337 ? 'Anvil (ACL Local)' : `Chain ${chainId}`,
-                rpcUrls: [rpcUrl],
-                nativeCurrency: { name: 'SepoliaETH', symbol: 'ETH', decimals: 18 },
-                blockExplorerUrls: chainId === 11155111 ? ['https://sepolia.etherscan.io'] : [],
-              },
-            ],
-          });
+          await p.request({ method: 'wallet_addEthereumChain', params: [gatewayChainParams(chainId, rpcUrl)] });
+          gatewayAdded = true;
         } catch (addErr: any) {
           if (addErr?.code === 4001) return { error: 'You declined adding the network in MetaMask.' };
           return { error: `Failed to add network in MetaMask: ${addErr?.message || 'Unknown error'}` };
@@ -55,7 +96,7 @@ export async function connect(chainId: number, rpcUrl = 'http://127.0.0.1:8545')
         throw switchErr;
       }
     }
-    return { address };
+    return { address, gatewayAdded };
   } catch (e: any) {
     if (e?.code === 4001) return { error: 'You declined in MetaMask.' };
     return { error: `MetaMask could not connect: ${e?.message || 'Unlock it and try again.'}` };
@@ -111,9 +152,13 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
       return tx_hash ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR' };
     }
     if (outcome.status === 'REJECTED') return outcome;
-    // Typed data has no K6 yet (pipeline.ts), so the UI does not claim it.
+    // The server recovers the signer over the approved typed data itself (K6 for typed data) before claiming anything.
+    if (outcome.status === 'SIGNED') return { status: 'SIGNED', kind: 'TYPED_DATA', signature: outcome.signature };
+    // ERC-7715: MetaMask built and signed the delegation. The server decodes it and checks the scope (K6).
+    if (outcome.status === 'GRANTED') return { status: 'GRANTED', kind: 'PERMISSION', context: outcome.context, delegation_manager: outcome.delegation_manager };
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
-    return { status: 'ERROR', code: e instanceof SignerError ? e.code : 'WALLET_ERROR' };
+    if (!(e instanceof SignerError)) return { status: 'ERROR', code: 'WALLET_ERROR' };
+    return e.detail ? { status: 'ERROR', code: e.code, detail: e.detail } : { status: 'ERROR', code: e.code };
   }
 }
