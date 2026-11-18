@@ -2,6 +2,7 @@ import { ArrowRight, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
+import { defaultWallet, setDefaultWallet, wallets } from './wallet.ts';
 
 /**
  * The Settings panel: how transactions are signed, limits per token, privacy (docs/user-settings.md). Reads and writes
@@ -191,6 +192,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
               <div className="flex flex-col gap-8">
                 {!loaded.saved && <p className="rounded-lg bg-raised px-3 py-2 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
 
+                <DefaultWallet />
+
                 <Section title="How transactions are signed">
                   <div className="flex flex-col gap-2" role="radiogroup" aria-label="How transactions are signed">
                     {PRESETS.map(([id, label, text]) => {
@@ -227,7 +230,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                     </Group>
                     <Group label="How transactions are sent">
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Routes non-local RPC reads and broadcasts through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter. If Tor is unreachable, requests fail closed and never fall back to direct." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor. Helios is not used while Tor is on (it connects to its nodes outside Tor), so reads are unverified." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
                       <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
                     </Group>
                     <Group label="Timing jitter on non-local RPCs">
@@ -559,6 +562,24 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
           <button onClick={() => { forgetLegacyPreferences(); setLegacy(''); }} className="mt-2 min-h-9 rounded-lg px-2 text-ink-2 hover:bg-raised">Done, forget them</button>
         </div>
       )}
+    </Section>
+  );
+}
+
+/** Kept in this browser, not the settings file: the wallets are extensions of this browser. Applies on click. */
+function DefaultWallet() {
+  const [pick, setPick] = useState(defaultWallet);
+  const found = wallets();
+  const choose = (rdns: string | null) => { setDefaultWallet(rdns); setPick(rdns); };
+  return (
+    <Section title="Default wallet" text="Which wallet Connect opens. Saved in this browser straight away.">
+      <div className="flex flex-col gap-2" role="radiogroup" aria-label="Default wallet">
+        <Choice name="defaultWallet" checked={!pick || !found.some((w) => w.rdns === pick)} label="Ask every time" text="Connect lists the wallets in this browser when there is more than one." onSelect={() => choose(null)} />
+        {found.map((w) => (
+          <Choice key={w.rdns} name="defaultWallet" checked={pick === w.rdns} label={w.name} text={`Connect opens ${w.name} directly.`} onSelect={() => choose(w.rdns)} />
+        ))}
+      </div>
+      {found.length === 0 && <p className="mt-2 text-xs text-ink-3">No wallet announced itself in this browser.</p>}
     </Section>
   );
 }

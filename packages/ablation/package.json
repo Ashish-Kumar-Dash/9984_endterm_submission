@@ -19,7 +19,6 @@
     "@acl/sanitizer": "workspace:*",
     "@acl/verifier": "workspace:*",
     "@acl/wallet-access-layer": "workspace:*",
-    "viem": "2.57.16",
-    "zod": "4.6.7"
+    "viem": "2.57.16"
   }
 }

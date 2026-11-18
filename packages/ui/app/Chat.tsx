@@ -46,7 +46,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           {session && !session.from ? (
             <div className="mt-6 flex flex-col items-start gap-3">
               <button onClick={onConnect} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent hover:opacity-90">
-                <Wallet size={18} aria-hidden /> Connect MetaMask
+                <Wallet size={18} aria-hidden /> Connect wallet
               </button>
               <p className="text-xs text-ink-3">Uses {session.network}. The account needs a little test ETH for gas.</p>
             </div>
@@ -589,7 +589,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
         <button onClick={() => onAct(turn, 'reject')} disabled={turn.running} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
           Reject
         </button>
-        {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect MetaMask to sign.</p>}
+        {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect a wallet to sign.</p>}
         {metamask && canSign && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
       </footer>
     </section>

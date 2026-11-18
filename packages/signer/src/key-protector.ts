@@ -39,13 +39,19 @@ export const RAW_PROTECTOR: KeyProtector = {
   },
 };
 
-/** DPAPI on Windows, an owner-only file elsewhere. Reads either format. */
+/**
+ * DPAPI on Windows, an owner-only file elsewhere. On Windows only the DPAPI format is read: this app never writes a
+ * `raw:` key there, so one found there was put in place of the protected key (a downgrade), and is refused.
+ */
 export function defaultProtector(platform: NodeJS.Platform = process.platform): KeyProtector {
   return {
     protect: (key) => (platform === 'win32' ? `dpapi:${dpapi('Protect', key.toString('base64'))}` : RAW_PROTECTOR.protect(key)),
     unprotect: (stored) => {
       if (stored.startsWith('dpapi:')) return Buffer.from(dpapi('Unprotect', stored.slice(6)), 'base64');
-      if (stored.startsWith('raw:')) return RAW_PROTECTOR.unprotect(stored);
+      if (stored.startsWith('raw:')) {
+        if (platform === 'win32') throw new Error('an unprotected (raw:) key file on Windows, where this app only writes DPAPI-protected ones');
+        return RAW_PROTECTOR.unprotect(stored);
+      }
       throw new Error('unknown key format');
     },
   };
