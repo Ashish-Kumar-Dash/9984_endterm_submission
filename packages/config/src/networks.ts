@@ -142,7 +142,8 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
       ],
   consensusRpcUrl:
     process.env.SEPOLIA_CONSENSUS_RPC_URL ||
-    'https://ethereum-sepolia-beacon-api.publicnode.com',
+    // publicnode's beacon API answers 404 to light-client bootstrap requests (checked 2026-11-18); Lodestar serves them.
+    'https://lodestar-sepolia.chainsafe.io',
   weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,

@@ -14,6 +14,7 @@ import type { Clock } from '../../../experiments/linkability/clock.ts';
 import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
+import { isCrossChecked, isHashLookup, isHeadRelative, pinToBlock, sameAnswer } from './crossCheck.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
@@ -580,7 +581,7 @@ export class RpcBackendManager {
         this.setStatus({
           tier: 2,
           mode: 'PUBLIC_RPC',
-          trust: 'UNVERIFIED',
+          trust: this.crossCheckEnabled() ? 'CROSS_CHECKED' : 'UNVERIFIED',
           urlRedacted: redactUrl(ep),
           healthy: true,
           chainId: SEPOLIA_CHAIN_ID,
@@ -898,6 +899,10 @@ export class RpcBackendManager {
       try {
         const timeoutMs =
           this.status.tier === 2 ? this.config.tier2PublicRpc.timeoutMs : 5000;
+        const crossChecking =
+          this.status.tier === 2 && this.crossCheckEnabled() && requests.some((r: any) => isCrossChecked(r?.method));
+        // The first witness is asked at the same time as the primary, so a cross-checked read costs one round trip.
+        const early = crossChecking ? this.askWitness(bodyStr, requests, targetUrl, timeoutMs) : null;
         const res = await this.centralEgress.dispatch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -916,6 +921,19 @@ export class RpcBackendManager {
             await this.handleActiveFailure(`HTTP status ${res.status}`);
           }
           continue;
+        }
+
+        if (crossChecking) {
+          const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early);
+          if (!checked.ok) {
+            console.warn(`[RpcBackendManager] Cross-check failed (${requests.map((r: any) => r?.method).join(',')}): ${checked.reason}`);
+            return {
+              status: 503,
+              body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: checked.reason } }),
+              headers: { 'Content-Type': 'application/json' },
+            };
+          }
+          return { status: res.status, body: checked.body, headers: { 'Content-Type': 'application/json' } };
         }
 
         return {
@@ -954,6 +972,123 @@ export class RpcBackendManager {
       }),
       headers: { 'Content-Type': 'application/json' },
     };
+  }
+
+  /** Tier 2 answers are cross-checked when enabled and a second provider exists to ask (crossCheck.ts). */
+  private crossCheckEnabled(): boolean {
+    return this.config.tier2PublicRpc.crossCheck && this.config.tier2PublicRpc.endpoints.length >= 2;
+  }
+
+  private async rpcJson(url: string, body: string, timeoutMs: number, purpose: string): Promise<any> {
+    this.onEgressRecord?.({ dest: redactUrl(url), bytes: Buffer.byteLength(body), purpose });
+    const res = await this.centralEgress.dispatch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      timeoutMs,
+    });
+    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP status ${res.status}`);
+    return JSON.parse(res.body);
+  }
+
+  private witnessesFor(primaryUrl: string): string[] {
+    return this.config.tier2PublicRpc.endpoints
+      .filter((ep) => ep !== primaryUrl && (this.tier2Breakers.get(ep)?.isAvailable() ?? true))
+      .slice(0, 3);
+  }
+
+  /** Starts the first witness request; the promise never rejects (an error comes back as the value). */
+  private askWitness(bodyStr: string, requests: any[], primaryUrl: string, timeoutMs: number): { url: string; answer: Promise<unknown> } | null {
+    const url = this.witnessesFor(primaryUrl)[0];
+    if (!url) return null;
+    const purpose = `cross-check:${requests.filter((r) => isCrossChecked(r?.method)).map((r) => r.method).join(',')}`;
+    return { url, answer: this.rpcJson(url, bodyStr, timeoutMs, purpose).catch((err: unknown) => err) };
+  }
+
+  /**
+   * Asks a second Tier 2 provider the same cross-checked reads and compares the answers (crossCheck.ts). Answers that
+   * differ only because the two providers are at different heads are compared again at one pinned block. Any real
+   * disagreement, or no second provider able to answer, fails closed: the caller gets no answer rather than an
+   * unchecked one. A Tor failure (ProxyUnreachableError) is rethrown so the caller's strict fail-closed path handles it.
+   */
+  private async crossCheck(
+    bodyStr: string,
+    requests: any[],
+    primaryBody: string,
+    primaryUrl: string,
+    timeoutMs: number,
+    early: { url: string; answer: Promise<unknown> } | null
+  ): Promise<{ ok: true; body: string } | { ok: false; reason: string }> {
+    let primary: any;
+    try {
+      primary = JSON.parse(primaryBody);
+    } catch {
+      return { ok: false, reason: 'unreadable RPC answer' };
+    }
+    const asList = (x: any): any[] => (Array.isArray(x) ? x : [x]);
+    const checked = requests.filter((r) => isCrossChecked(r?.method));
+    const byId = (list: any[]) => new Map(list.map((r) => [JSON.stringify(r?.id ?? null), r]));
+    // An error answer carries no value to trust; it goes back to the caller as it is.
+    const primaryById = byId(asList(primary));
+    if (checked.some((r) => primaryById.get(JSON.stringify(r?.id ?? null))?.error)) return { ok: true, body: primaryBody };
+
+    const compare = (p: Map<string, any>, w: Map<string, any>, reqs: any[]): 'agree' | 'head' | 'disagree' | 'noanswer' => {
+      let head = false;
+      for (const r of reqs) {
+        const id = JSON.stringify(r?.id ?? null);
+        const a = p.get(id);
+        const b = w.get(id);
+        if (!b || b.error || !('result' in b)) return 'noanswer';
+        if (isHashLookup(r.method) && (a.result === null || b.result === null)) {
+          a.result = null; // one provider has not seen it yet: report "not found yet", never one side's version
+          continue;
+        }
+        if (!sameAnswer(a.result, b.result)) {
+          if (!isHeadRelative(r)) return 'disagree';
+          head = true;
+        }
+      }
+      return head ? 'head' : 'agree';
+    };
+
+    const purpose = `cross-check:${checked.map((r) => r.method).join(',')}`;
+    for (const witness of this.witnessesFor(primaryUrl)) {
+      try {
+        const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose);
+        if (answer instanceof Error) throw answer;
+        const w = answer as any;
+        const verdict = compare(primaryById, byId(asList(w)), checked);
+        if (verdict === 'noanswer') continue;
+        if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
+        if (verdict === 'agree') {
+          const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
+          return { ok: true, body: JSON.stringify(Array.isArray(primary) ? out : out[0]) };
+        }
+
+        // 'head': ask both again at the lower of their two heads.
+        const heads = await Promise.all(
+          [primaryUrl, witness].map((u) =>
+            this.rpcJson(u, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), timeoutMs, purpose)
+          )
+        );
+        const nums = heads.map((h) => BigInt(h.result));
+        const pinned = `0x${(nums[0]! < nums[1]! ? nums[0]! : nums[1]!).toString(16)}`;
+        const pinnedReqs = requests.map((r) => (isHeadRelative(r) ? pinToBlock(r, pinned) : r));
+        const pinnedBody = JSON.stringify(Array.isArray(primary) ? pinnedReqs : pinnedReqs[0]);
+        const [p2, w2] = await Promise.all([primaryUrl, witness].map((u) => this.rpcJson(u, pinnedBody, timeoutMs, purpose)));
+        const p2ById = byId(asList(p2));
+        const again = compare(p2ById, byId(asList(w2)), pinnedReqs.filter((r) => isCrossChecked(r?.method)));
+        if (again === 'agree') {
+          const out = asList(p2).map((r) => p2ById.get(JSON.stringify(r?.id ?? null)) ?? r);
+          return { ok: true, body: JSON.stringify(Array.isArray(p2) ? out : out[0]) };
+        }
+        if (again === 'noanswer') continue;
+        return { ok: false, reason: 'RPC providers disagree about chain state' };
+      } catch (err) {
+        if (err instanceof ProxyUnreachableError) throw err;
+      }
+    }
+    return { ok: false, reason: 'cannot cross-check chain state right now' };
   }
 
   private async handleActiveFailure(reason: string): Promise<void> {
