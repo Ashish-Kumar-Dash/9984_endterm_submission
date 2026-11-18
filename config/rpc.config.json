@@ -8,12 +8,12 @@
     "internalPort": 8546,
     "executionRpcUrls": [
       "https://ethereum-sepolia-rpc.publicnode.com",
+      "https://gateway.tenderly.co/public/sepolia",
       "https://sepolia.gateway.tenderly.co",
-      "https://sepolia.drpc.org",
       "https://public.1rpc.io/sepolia",
       "https://ethereum-sepolia.blockpi.network/v1/rpc/public"
     ],
-    "consensusRpcUrl": "https://ethereum-sepolia-beacon-api.publicnode.com"
+    "consensusRpcUrl": "https://lodestar-sepolia.chainsafe.io"
   },
   "tier2PublicRpc": {
     "endpoints": [
