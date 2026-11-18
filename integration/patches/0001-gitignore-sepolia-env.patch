@@ -1,8 +1,0 @@
---- a/.gitignore
-+++ b/.gitignore
-@@ -9,4 +9,5 @@ pnpm-debug.log*
- .env
- .env.*
- !.env.example
-+!.env.sepolia.example
- *.tsbuildinfo
