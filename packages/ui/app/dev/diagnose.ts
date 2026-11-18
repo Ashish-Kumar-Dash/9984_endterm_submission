@@ -72,6 +72,7 @@ export const DENY_TEXT: Record<string, string> = {
   VERIFIER_FAILED: 'The independent verifier [9] did not pass the built transaction. See the verifier checks K1–K5.',
   POLICY_ERROR: 'Policy threw while evaluating (an invalid PolicyInput or a bug). See the error step.',
   BUILDER_UNSUPPORTED: 'Policy allowed an action the builder [7] cannot build yet.',
+  BATCH_NOT_ATOMIC: 'A BATCH needs an atomic smart account and the assertion contract; this account or network has neither, so it was refused before [7].',
   USER_REJECTED: 'You clicked Reject.',
   POLICY_CHANGED: 'At Confirm, policy was re-checked with current settings and is now stricter than what was shown.',
   MODEL_ASKED: 'The planner itself answered in CLARIFY mode.',

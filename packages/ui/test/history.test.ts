@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Vault, type Submission } from '@acl/orchestrator';
-import { entryFor, historyRoutes, transferOf, type ReceiptCheck } from '../src/history.ts';
+import { entriesFor, entryFor, historyRoutes, transferOf, type ReceiptCheck } from '../src/history.ts';
 
 const ME = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const CAROL = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
@@ -66,6 +66,41 @@ describe('history entries', () => {
     expect(transferOf({ calls: [{ to: CAROL, value: '5', data: '0x' }] })).toEqual({ token: 'eth', amount: 5n });
     expect(transferOf({ calls: [{ to: USDC, value: '0', data: transferData }] })).toEqual({ token: USDC.toLowerCase(), amount: 1_000_000n });
     expect(transferOf({ calls: [{ to: USDC, value: '0', data: `0x095ea7b3${'00'.repeat(64)}` }] })).toBeNull();
+  });
+});
+
+describe('batch history', () => {
+  const ALICE = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+  const ethCall = { to: ALICE, value: '10000000000000000', data: '0x' };
+  const usdcCall = { to: USDC, value: '0', data: transferData };
+  /** A sent batch: 0.01 ETH to Alice and 1 USDC to Carol (assertion calls are skipped by batchActions, verifier tests). */
+  const batchApproved = (calls: unknown[]) => ({
+    request_id: '6f9619ff-8b86-4011-b42d-00c04fc964ff',
+    resolved: { action: 'BATCH', slots: { batch: [{ asset: { symbol: 'ETH', decimals: 18 } }, { asset: { symbol: 'USDC', contractAddress: USDC, decimals: 6 } }] } },
+    pending: { payload: { kind: 'BATCH', chain_id: 31337, from: ME, calls, atomic_required: true }, render_model: { fields: [] } },
+  }) as unknown as Submission;
+
+  it('one entry per action, each with its own token and amount; an approval moves nothing', async () => {
+    const entries = await entriesFor(batchApproved([ethCall, usdcCall]), done(), ctx());
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ request_id: '6f9619ff-8b86-4011-b42d-00c04fc964ff:1', action: 'TRANSFER_NATIVE', token: 'eth', amount: '10000000000000000', amount_display: '0.01 ETH', counterparty: ALICE, status: 'CONFIRMED' });
+    expect(entries[1]).toMatchObject({ request_id: '6f9619ff-8b86-4011-b42d-00c04fc964ff:2', action: 'TRANSFER_ERC20', token: USDC.toLowerCase(), amount: '1000000', amount_display: '1 USDC', counterparty: CAROL });
+    expect(await entriesFor(batchApproved([ethCall]), done({ tx_hash: undefined }), ctx())).toEqual([]);
+  });
+
+  it('a sent batch uses up today\'s limit per token, as separate requests would', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ui-hist-batch-'));
+    dirs.push(dir);
+    const vault = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
+    vaults.push(vault);
+    for (const e of await entriesFor(batchApproved([ethCall, usdcCall]), done(), ctx())) vault.history.record(e);
+    const spent = vault.history.spentToday(31337, ME);
+    expect(spent.get('eth')).toBe(10_000_000_000_000_000n);
+    expect(spent.get(USDC.toLowerCase())).toBe(1_000_000n);
+  });
+
+  it('a single request is still the one entry entryFor gives', async () => {
+    expect(await entriesFor(approved(), done(), ctx())).toEqual([await entryFor(approved(), done(), ctx())]);
   });
 });
 
