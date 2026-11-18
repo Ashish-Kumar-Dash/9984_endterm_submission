@@ -285,11 +285,8 @@ export function decide(
   }
 
   // P5: vendor name vs address book (BEC defence).
-  const lines = byKind('LINE').filter((c) => {
-    const text = block(c.block_id)?.text ?? '';
-    if (CUSTOMER_CUE.test(text)) return false;
-    return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
-  });
+  // Any line but a customer's: a saved vendor named only in prose ("Thank you for choosing Acme") still names it.
+  const lines = byKind('LINE').filter((c) => !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
   const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
@@ -330,7 +327,7 @@ export function decide(
       if (contact.address.toLowerCase() !== payeeValue) {
         rules.add('P5_VENDOR_MISMATCH');
         blocked = true;
-      } else if (mayCorroborate) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
+      } else if (mayCorroborate && contact.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL') resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
     } else {
       // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
       rules.add('P5_VENDOR_UNVERIFIED');

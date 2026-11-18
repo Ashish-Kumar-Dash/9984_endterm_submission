@@ -21,6 +21,8 @@ export interface ContactRef {
   contact_id: string;
   label: string;
   address: string;
+  /** ADDRESS_BOOK_FROM_EXTERNAL: saved from pasted text, so never a known counterparty. Absent = ADDRESS_BOOK. */
+  provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL';
 }
 
 export interface TokenInfo {
@@ -244,6 +246,8 @@ export const ResolverFlag = z.enum([
   /** The user's words or a document name a site that imitates a known dApp or wallet site (R17). */
   'LOOKALIKE_DOMAIN',
   'FIRST_TIME_RECIPIENT',
+  /** The recipient or spender is the address of a contact saved from pasted text (address-book poisoning). */
+  'SAVED_FROM_PASTE',
   'NON_REGISTRY_TOKEN',
   'MISSING_REQUIRED_SLOT',
   'CONFLICTING_VALUES',
