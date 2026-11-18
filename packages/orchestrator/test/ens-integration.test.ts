@@ -45,6 +45,8 @@ describe('ENS Dynamic Resolution in Orchestrator Pipeline', () => {
         ensRegistry: {}, // Empty static registry!
       },
       plannerClient: scriptedPlanner(),
+      knownContracts: [],
+      getTransaction: async () => null,
       ensResolver: mockEnsResolver,
     });
 
@@ -83,6 +85,8 @@ describe('ENS Dynamic Resolution in Orchestrator Pipeline', () => {
         ensRegistry: {},
       },
       plannerClient: scriptedPlanner(),
+      knownContracts: [],
+      getTransaction: async () => null,
       ensResolver: mockEnsResolver,
     });
 
