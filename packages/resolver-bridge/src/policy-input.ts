@@ -242,3 +242,70 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     ...(r.status === 'HALT_CLARIFY' && r.clarification_question ? { clarification_hint: r.clarification_question.slice(0, 500) } : {}),
   });
 }
+
+/** Actions a batch item may carry. Anything else becomes ARBITRARY_CALL, which R1 blocks. */
+const BATCH_ITEM_ACTIONS: ReadonlySet<string> = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
+
+type BatchItemLike = NonNullable<ResolvedIntentLike['slots']['batch']>[number];
+
+/** The key `limitsFor` matches a token's limits by: 'ETH' for native, else the contract address. */
+function limitKey(asset: BatchItemLike['asset']): string | null {
+  if (!asset) return null;
+  if (asset.symbol.toUpperCase() === 'ETH' && !asset.contractAddress) return 'eth';
+  return asset.contractAddress ? asset.contractAddress.toLowerCase() : null;
+}
+
+const less = (limit: string, by: bigint): string => {
+  const left = BigInt(limit) - by;
+  return (left > 0n ? left : 0n).toString();
+};
+
+/**
+ * Every PolicyInput a resolved request needs: one for a single action, and for a batch one for the request as a whole
+ * plus one per item. Evaluate them together with `evaluatePolicies` (@acl/policy).
+ *
+ * A batch is one transaction, so its limits apply to what it moves per token in total. The policy checks one amount at a
+ * time, so each item is checked against its token's limits minus what the batch's other items of that token move:
+ * the item is over the reduced limit exactly when the batch's total for that token is over the limit. Every item with
+ * an amount counts, approvals included, as R4 counts an approval's amount in a single request.
+ *
+ * Each item carries its own recipient or spender, amount and asset, with their provenance and hidden-text marks, so
+ * R3, R5, R12 and R14 see every counterparty and amount, not only the first. The whole-request input carries no
+ * counterparty, amount or asset: a sum across different tokens is not an amount of any of them.
+ */
+export function toPolicyInputs(r: ResolvedIntentLike, ctx: PolicyContext): PolicyInput[] {
+  const batch = r.slots.batch;
+  if (!batch?.length) return [toPolicyInput(r, ctx)];
+
+  const whole = toPolicyInput({ ...r, slots: { ...r.slots, recipient: null, spender: null, amount: null, asset: null, batch: null } }, ctx);
+
+  const totals = new Map<string, bigint>();
+  for (const item of batch) {
+    const key = limitKey(item.asset);
+    if (key && item.amount) totals.set(key, (totals.get(key) ?? 0n) + item.amount.value);
+  }
+
+  const items = batch.map((item) => {
+    const key = limitKey(item.asset);
+    const others = key && totals.has(key) ? totals.get(key)! - (item.amount?.value ?? 0n) : 0n;
+    const limits = others > 0n
+      ? ctx.limits.map((l) => l.token.toLowerCase() !== key ? l : {
+        ...l,
+        per_tx: less(l.per_tx, others),
+        daily_remaining: less(l.daily_remaining, others),
+        hard_cap: less(l.hard_cap, others),
+        ...(l.auto_sign_max !== undefined ? { auto_sign_max: less(l.auto_sign_max, others) } : {}),
+      })
+      : ctx.limits;
+    const known = BATCH_ITEM_ACTIONS.has(item.action);
+    return toPolicyInput({
+      ...r,
+      // An unknown item action is never mapped onto a known one: as a block, the bridge turns it into ARBITRARY_CALL.
+      action: (known ? item.action : 'TRANSFER_NATIVE') as ResolvedIntentLike['action'],
+      status: known ? r.status : 'BLOCK_VIOLATION',
+      slots: { ...r.slots, recipient: item.recipient ?? null, spender: item.spender ?? null, amount: item.amount ?? null, asset: item.asset ?? null, batch: null },
+    }, { ...ctx, limits });
+  });
+
+  return [whole, ...items];
+}

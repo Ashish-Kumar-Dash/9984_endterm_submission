@@ -12,7 +12,7 @@
  *   R12 also covers a non-native token outside the registry or without a descriptor (invariants list `token` as read)
  *   R4  blocks an amount whose token does not match the action (native transfer of a token amount, or the reverse)
  */
-import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
+import { ACTION_REQUIRES, INVARIANTS, PolicyInput, TRUSTED_FOR_R9, combineOutcomes, maxStatus, type ActionRequirement, type IntentAction, type PolicyStatus, type PolicyVerdict, type RuleId, type UserPreference } from '@acl/interfaces';
 import { ALLOWED_CHAIN_IDS } from '@acl/config';
 export { PREFERENCE_DETAIL } from '@acl/interfaces';
 
@@ -207,6 +207,7 @@ const R8_PARTS: Readonly<Record<string, string>> = {
   'CONFLICTING_VALUES:period': 'the time period',
   'CONFLICTING_VALUES:expiry': 'which expiry duration to use',
   'CONFLICTING_VALUES:action': 'what to do: the request is one action but lists several',
+  'CONFLICTING_VALUES:batch': 'which amount goes to whom: the list of payments does not match your message',
   INSUFFICIENT_BALANCE: 'the amount, which is more than your balance',
   AMBIGUOUS_NUMBER: 'the exact amount, since its format is ambiguous',
   CONTACT_AMBIGUOUS: 'which contact you mean, since more than one matches',
@@ -257,5 +258,40 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
     reason,
     ...(question ? { clarification_question: question } : {}),
     warnings: warningsFor(pi),
+  };
+}
+
+/**
+ * One verdict for a request that needs several PolicyInputs (`toPolicyInputs` in @acl/resolver-bridge: a batch is the
+ * request as a whole plus one input per item). Each input is evaluated on its own and the strictest status wins, so an
+ * item can never be signed under a verdict that would have stopped it alone. Nothing is ever lowered: the status is the
+ * precedence-max of the verdicts, never a fresh combination in which one input's R9 ALLOW_AUTO could carry the others.
+ * A halt asks the question a single request would ask first (the order of QUESTIONS), from the first input that halts
+ * on that rule. The text stays the fixed text of this file.
+ */
+export function evaluatePolicies(inputs: readonly PolicyInput[]): PolicyVerdict {
+  if (inputs.length === 0) throw new Error('evaluatePolicies needs at least one PolicyInput');
+  const verdicts = inputs.map(evaluatePolicy);
+  if (verdicts.length === 1) return verdicts[0]!;
+  const status = maxStatus(verdicts.map((v) => v.status));
+  const deciding = verdicts.filter((v) => v.status === status);
+  let question: string | undefined;
+  if (status === 'HALT_CLARIFY') {
+    const halting = (v: PolicyVerdict) => new Set(v.outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
+    for (const [rule] of QUESTIONS) {
+      question = deciding.find((v) => halting(v).has(rule))?.clarification_question;
+      if (question) break;
+    }
+    question ??= deciding.find((v) => v.clarification_question)?.clarification_question;
+  }
+  return {
+    version: 'I4.v2',
+    request_id: verdicts[0]!.request_id,
+    status,
+    rule_ids: [...new Set(verdicts.flatMap((v) => v.rule_ids))],
+    outcomes: verdicts.flatMap((v) => v.outcomes),
+    reason: [...new Set(deciding.map((v) => v.reason))].join('; ').slice(0, 500),
+    ...(question ? { clarification_question: question } : {}),
+    warnings: [...new Set(verdicts.flatMap((v) => v.warnings))],
   };
 }

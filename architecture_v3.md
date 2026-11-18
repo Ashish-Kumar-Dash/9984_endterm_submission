@@ -97,7 +97,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | [10] state machine, pipeline | `orchestrator` | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts` | wired |
 | [11] signers | `signer` | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts` | MetaMask and Anvil wired; session key not wired |
 | [12] audit log, vault | `orchestrator` | `src/audit.ts`, `src/audit-store.ts`, `src/vault.ts`, `src/document-store.ts`, `src/history-store.ts` | wired |
-| [13] egress | `egress`, `sepolia-layer` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny exact-match method allowlist; Tor, jitter, role-split, and central egress implemented and unit-tested in `egress`, not wired into running app |
+| [13] egress | `egress`, `sepolia-layer` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; opt-in strict fail-closed `TOR`, bounded `JitterManager`, and opt-in `RoleSplitManager` wired; `canaryDetector` left unwired in runtime (synthetic fixtures only; real secrets covered by `containsSecret` + `secretsToBlock`) |
 | settings | `settings` | `src/settings.ts`, `src/first-run.ts` | wired |
 | MCP gateway | `mcp-gateway` | `src/gateway.ts`, `src/http-sink.ts`, `src/orchestrator-sink.ts` | wired |
 | contracts | `interfaces` | `src/i1.ts` … `src/i5.ts`, `src/policy-input.ts`, `src/digest.ts`, `src/invariants.ts` | — |
@@ -271,7 +271,8 @@ Guards:
    `BLOCK_VIOLATION` verdict ("Invalid policy input").
 6. Mode `EXPLAIN` → the explainer runs (§6.4) and the request ends `EXPLAINED`.
 7. **[8]** `assertions(resolved, buildCtx)` and **[7]** `builder(resolved, buildCtx)`. No builder for the action →
-   `DENIED: BUILDER_UNSUPPORTED`.
+   `DENIED: BUILDER_UNSUPPORTED`. A `BATCH` on a plain account, or without the assertion contract, is refused before
+   the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one atomic bundle; it is never split up).
 8. **[9]** `verifier(payload, spec, resolved, buildCtx)`. Not verified → `DENIED: VERIFIER_FAILED`.
 9. **[6] after verify** with the real verifier result. A throw → `DENIED: POLICY_ERROR`.
 10. The render model is built from the bundle (§3.9) and `flow.verified()` runs; `pending` holds the payload, spec,
@@ -975,6 +976,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Invalid `PolicyInput` or a policy throw | `DENIED` (R1 "Invalid policy input" before build; `POLICY_ERROR` after verify) | `pipeline.ts` |
 | Token with no limits set | R4 halts: "set a limit" | `limitsFor` |
 | Action with no builder | `DENIED: BUILDER_UNSUPPORTED` | `pipeline.ts` |
+| Several payments in one request on a plain account (no atomic batch) | `DENIED: BATCH_NOT_ATOMIC`; the user is told to send them one at a time or turn on the smart account | `pipeline.ts` `canBatch` |
 | `cast` missing | K1 fails for ERC-20: `DENIED: VERIFIER_FAILED` | `verifier.ts` |
 | Policy stricter at confirm than when shown | `DENIED: POLICY_CHANGED` | `pipeline.ts` `confirm` |
 | FX quote stale or moved beyond slippage | Question before; `DENIED` at signing, signer never called | `fx.ts`, `createFxSignVerifier` |
@@ -1058,7 +1060,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 19 | §5.10 | Fork simulation feeds K2/K3 | Pre-sign simulation (`eth_simulateV1`) implemented and wired; opt-in via `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`) |
 | 20 | §5.12 | Session key for T4 | Built, not wired; presets disabled |
 | 21 | §5.13 | One audit log | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime |
-| 22 | §5.14 | Helios behind the egress gateway | Three-tier backend: Helios when available, else public nodes marked `UNVERIFIED`, else local; Tor not wired |
+| 22 | §5.14 | Helios behind the egress gateway | Three-tier backend: Helios when available, else public nodes marked `UNVERIFIED`, else local; `CentralEgress` host allowlist + opt-in strict fail-closed Tor wired |
 | 23 | §5.15 | — | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority) |
 | 24 | §5.6 | — | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check |
 | 25 | §5.1 | — | Per-character paste tracking in the composer; developer trace page |

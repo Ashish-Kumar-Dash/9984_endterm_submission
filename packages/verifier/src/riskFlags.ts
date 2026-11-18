@@ -1,5 +1,7 @@
-import type { Address } from 'viem';
+import { decodeFunctionData, type Address, type Hex } from 'viem';
+import { OUTCOME_ASSERTIONS_ABI } from '../../builder/src/builder.ts';
 import {
+  SECURITY_FIELDS,
   type UnsignedPayload,
   type DecodedField,
   type SecurityField,
@@ -8,6 +10,80 @@ import {
 
 export type { DecodedField };
 export type RiskFlag = (typeof RISK_FLAGS)[number];
+
+/** The decoded-field keys for a batch's actions, in call order (`item_1`, `item_2`, ...). */
+export const BATCH_ITEM_FIELDS: readonly SecurityField[] = SECURITY_FIELDS.filter((f) => f.startsWith('item_'));
+
+/** One action of a batch, read from its calldata alone. `token` is 'eth' or a lower-case contract address. */
+export interface BatchAction {
+  kind: 'transfer_native' | 'transfer_erc20' | 'approve' | 'unknown';
+  token: string;
+  /** Recipient, or spender for an approve; the call target for an unknown call. Lower case. */
+  counterparty: string;
+  /** Base units moved or allowed; the call's ETH value for an unknown call. */
+  amount: string;
+  /** The 4-byte selector of an unknown call. */
+  selector?: string;
+}
+
+const isAssertionCall = (data: string): boolean => {
+  try {
+    const { functionName } = decodeFunctionData({ abi: OUTCOME_ASSERTIONS_ABI, data: data as Hex });
+    return functionName === 'assertPre' || functionName === 'assertPost';
+  } catch {
+    return false;
+  }
+};
+
+/** An ABI word holding an address: 12 zero bytes, then the address. */
+const wordAddress = (word: string): string | null => (/^0{24}[0-9a-f]{40}$/.test(word) ? `0x${word.slice(24)}` : null);
+
+/**
+ * The actions of a batch's calls, in order, from the calldata alone. `assertPre` and `assertPost` calls are left out:
+ * they move nothing, and K4 (`checkK4AssertionPresent`) fails a batch whose assertion calls go anywhere but the
+ * configured assertion contract, so a verified batch cannot hide an action behind that selector. Anything that is not
+ * exactly a native transfer, an ERC-20 `transfer` or an `approve` is an `unknown` action, listed rather than dropped.
+ */
+export function batchActions(calls: ReadonlyArray<{ to: string; value: string | bigint; data: string }>): BatchAction[] {
+  const out: BatchAction[] = [];
+  for (const c of calls) {
+    if (isAssertionCall(c.data)) continue;
+    const to = c.to.toLowerCase();
+    const value = BigInt(c.value);
+    const data = c.data.toLowerCase();
+    if (data === '0x' || data === '') {
+      out.push({ kind: 'transfer_native', token: 'eth', counterparty: to, amount: value.toString() });
+      continue;
+    }
+    const selector = data.slice(0, 10);
+    const party = data.length === 138 ? wordAddress(data.slice(10, 74)) : null;
+    if (value === 0n && party && (selector === '0xa9059cbb' || selector === '0x095ea7b3')) {
+      out.push({ kind: selector === '0xa9059cbb' ? 'transfer_erc20' : 'approve', token: to, counterparty: party, amount: BigInt(`0x${data.slice(74, 138)}`).toString() });
+      continue;
+    }
+    out.push({ kind: 'unknown', token: to, counterparty: to, amount: value.toString(), selector });
+  }
+  return out;
+}
+
+/** `kind|token|counterparty|amount`: the canonical value of a batch item field. */
+export const batchItemCanonical = (a: BatchAction): string => [a.kind, a.token, a.counterparty, a.amount].join('|');
+
+/** The reverse of `batchItemCanonical`, or null for anything else. */
+export function parseBatchItemCanonical(canonical: string): BatchAction | null {
+  const [kind, token, counterparty, amount, ...rest] = canonical.split('|');
+  if (rest.length || !kind || !token || !counterparty || !amount || !/^\d+$/.test(amount)) return null;
+  if (kind !== 'transfer_native' && kind !== 'transfer_erc20' && kind !== 'approve' && kind !== 'unknown') return null;
+  return { kind, token, counterparty, amount };
+}
+
+/** The item in words, in base units. The orchestrator puts amounts in the token's own units when it knows the token. */
+export function batchItemDisplay(a: BatchAction): string {
+  if (a.kind === 'transfer_native') return `Send ${a.amount} wei (ETH) to ${a.counterparty}`;
+  if (a.kind === 'transfer_erc20') return `Send ${a.amount} base units of token ${a.token} to ${a.counterparty}`;
+  if (a.kind === 'approve') return `Allow ${a.counterparty} to spend ${a.amount} base units of token ${a.token}`;
+  return `Unknown call to ${a.counterparty} (selector ${a.selector ?? '?'}, ${a.amount} wei)`;
+}
 
 export interface RiskEvaluationConfig {
   configuredChainId: number;
@@ -228,66 +304,19 @@ export function decodeActionFields(
     return Array.from(fields.values());
   }
 
-  // If this is a multi-action batch
+  // A multi-action batch: one field per action, so the screen shows every counterparty, token and amount it moves.
+  // A summary (the first recipient, an amount summed across tokens) would let the user approve calls they never saw.
   if (isBatch || (payload.kind === 'BATCH' && calls.length > 3)) {
-    const isTriads = calls.length >= 3 && calls.length % 3 === 0;
-    const actionCalls = isTriads
-      ? calls.filter((_, idx) => idx % 3 === 1)
-      : calls;
-
-    let totalNative = 0n;
-    let totalErc20 = 0n;
-    let firstRecipient: string | null = null;
-    let firstToken: string | null = null;
-
-    for (const call of actionCalls) {
-      if (call.data === '0x') {
-        totalNative += BigInt(call.value);
-        if (!firstRecipient) firstRecipient = call.to.toLowerCase();
-      } else if (call.data.startsWith('0xa9059cbb') && call.data.length >= 138) {
-        const amt = BigInt(`0x${call.data.slice(74, 138)}`);
-        totalErc20 += amt;
-        if (!firstRecipient) firstRecipient = `0x${call.data.slice(34, 74)}`.toLowerCase();
-        if (!firstToken) firstToken = call.to.toLowerCase();
-      } else if (call.data.startsWith('0x095ea7b3') && call.data.length >= 138) {
-        if (!firstRecipient) firstRecipient = `0x${call.data.slice(34, 74)}`.toLowerCase();
-        if (!firstToken) firstToken = call.to.toLowerCase();
-      }
-    }
-
+    const actions = batchActions(calls);
     fields.set('action', {
       key: 'action',
       canonical: 'batch',
-      display: `Batch (${actionCalls.length} actions)`,
+      display: `Batch (${actions.length} actions)`,
     });
-    if (firstRecipient) {
-      fields.set('recipient', {
-        key: 'recipient',
-        canonical: firstRecipient,
-        display: firstRecipient,
-      });
-    }
-    if (firstToken) {
-      fields.set('token', {
-        key: 'token',
-        canonical: firstToken,
-        display: firstToken,
-      });
-    } else if (totalNative > 0n) {
-      fields.set('token', {
-        key: 'token',
-        canonical: 'eth',
-        display: 'ETH',
-      });
-    }
-    const displayAmount = (totalErc20 > 0n ? totalErc20 : totalNative).toString();
-    if (displayAmount !== '0') {
-      fields.set('amount', {
-        key: 'amount',
-        canonical: displayAmount,
-        display: displayAmount,
-      });
-    }
+    actions.slice(0, BATCH_ITEM_FIELDS.length).forEach((a, i) => {
+      const key = BATCH_ITEM_FIELDS[i]!;
+      fields.set(key, { key, canonical: batchItemCanonical(a), display: batchItemDisplay(a) });
+    });
     return Array.from(fields.values());
   }
 
