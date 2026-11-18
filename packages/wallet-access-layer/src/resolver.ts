@@ -110,15 +110,15 @@ const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet
 const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
 const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
 
+/** Actions a list of two or more is a BATCH of. */
+const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
+
 /**
  * Bug 32: the plan's action must be one the user's own words ask for, or a payment would be signed as an approval
  * (the exhaustive adversary found 144 such runs). `text` is the user's typed text: a paste sits behind a `$doc` handle,
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
  */
-/** Actions a list of two or more is a BATCH of. */
-const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
-
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
   const approve = APPROVE_WORDS.test(text);
   const revoke = REVOKE_WORDS.test(text);
@@ -1317,6 +1317,8 @@ export class DeterministicResolver {
     const resolvedBatch: ResolvedBatchItem[] = [];
     if (intent.slots.batch && intent.slots.batch.length > 0) {
       for (const item of intent.slots.batch) {
+        // Bug 32 per item: a list must not carry an approval (or anything unbatchable) the user's words never asked for.
+        if (!BATCHABLE.has(item.action) || !actionInWords(item.action, intake.text)) resolverFlags.add('ACTION_NOT_IN_REQUEST');
         const itemAsset = resolveAssetForSlot(item.asset, item.action);
         const itemRecipient = resolveParty(item.recipient);
         const itemSpender = resolveParty(item.spender);

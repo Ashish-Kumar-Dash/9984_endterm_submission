@@ -356,4 +356,8 @@ it('a list under a transfer action is a BATCH the session key never matches; und
   const rec: any = { id: '0x01', chain_id: 11155111, account: A, via: 'TYPED_DATA', scope: { delegator: A, delegate: SESSION, token: USDC, recipient: null, period_amount: 20_000_000n, period_seconds: 86400, start: 0, expiry: 9e9, chain_id: 11155111 }, delegation: {}, recipient_onchain: true };
   const perms: any = { sessionAddress: () => SESSION, available: async () => 20_000_000n };
   expect((await matchingDelegationScope(r as any, [rec], perms)).within).toBe(false);
+  // An APPROVE item hidden in a list of payments the user only asked to send is not in their words.
+  const sneaky = IntentIR.parse({ ...intent('BATCH'), slots: { ...intent('BATCH').slots, batch: [item('$contact_1', '$amt_1'), { ...item('$contact_2', '$amt_2'), action: 'APPROVE', recipient: null, spender: { kind: 'handle', value: '$contact_2' } }] } });
+  expect(resolver.resolve(sneaky, intake, ht).resolver_flags).toContain('ACTION_NOT_IN_REQUEST');
+  expect(r.resolver_flags).not.toContain('ACTION_NOT_IN_REQUEST');
 });
