@@ -2,14 +2,10 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
 import { parseTransaction, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
-import { ANVIL_CHAIN_ID, RpcBackendManager, fetchFinalizedBeaconCheckpoint, isLocalTier, redactUrl } from './rpcBackendManager.ts';
+import { ANVIL_CHAIN_ID, RpcBackendManager, isLocalTier, redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
 
 export * from './internal-port.ts';
@@ -381,102 +377,6 @@ export interface HeliosConfig {
   checkpoint?: `0x${string}` | string;
   executionRpcUrl: string;
   torSocksPort?: number;
-}
-
-export interface HeliosSupervisor {
-  status: 'verified' | 'fallback_unverified';
-  process: ChildProcess | null;
-  server: http.Server;
-  close: () => Promise<void>;
-}
-
-/**
- * Finds helios binary path on PATH or ~/.helios/bin/helios.
- */
-export function findHeliosBinary(): string | null {
-  const homeHelios = join(homedir(), '.helios', 'bin', process.platform === 'win32' ? 'helios.exe' : 'helios');
-  if (existsSync(homeHelios)) return homeHelios;
-  return null;
-}
-
-/**
- * Helios Light Client Supervisor & Proxy (§5.14, §18.3).
- */
-export async function createHeliosSupervisor(
-  config: HeliosConfig & { listenPort: number }
-): Promise<HeliosSupervisor> {
-  const binary = findHeliosBinary();
-  let checkpoint = config.checkpoint;
-
-  if (!checkpoint && config.consensusRpcUrl) {
-    const autoRoot = await fetchFinalizedBeaconCheckpoint(config.consensusRpcUrl);
-    if (autoRoot) checkpoint = autoRoot;
-  }
-
-  let child: ChildProcess | null = null;
-  let status: 'verified' | 'fallback_unverified' = 'fallback_unverified';
-
-  if (binary) {
-    const args = [
-      'ethereum',
-      '--network',
-      'sepolia',
-      '--rpc-bind-ip',
-      '127.0.0.1',
-      '--rpc-port',
-      config.listenPort.toString(),
-      '--execution-rpc',
-      config.executionRpcUrl,
-      '--consensus-rpc',
-      config.consensusRpcUrl,
-    ];
-    if (checkpoint) {
-      args.push('--checkpoint', checkpoint);
-    }
-
-    try {
-      child = spawn(binary, args, { stdio: 'ignore' });
-      status = 'verified';
-    } catch {
-      child = null;
-      status = 'fallback_unverified';
-    }
-  }
-
-  // HTTP forwarding server fallback/proxy on 127.0.0.1
-  const server = http.createServer(async (req, res) => {
-    try {
-      const chunks: Buffer[] = [];
-      for await (const chunk of req) chunks.push(chunk as Buffer);
-      const bodyStr = Buffer.concat(chunks).toString('utf-8');
-
-      const upstreamRes = await fetch(config.executionRpcUrl, {
-        method: req.method || 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: bodyStr,
-      });
-      const data = await upstreamRes.text();
-      res.writeHead(upstreamRes.status, { 'Content-Type': 'application/json' });
-      res.end(data);
-    } catch (err: any) {
-      res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: `HELIOS_UPSTREAM_ERROR: ${err.message}` }));
-    }
-  });
-
-  if (!child) {
-    server.listen(config.listenPort, '127.0.0.1');
-  }
-
-  return {
-    status,
-    process: child,
-    server,
-    close: async () => {
-      if (child) child.kill();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
 }
 
 /**
