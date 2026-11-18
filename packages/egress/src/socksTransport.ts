@@ -172,40 +172,44 @@ export function createSocksAgent(
   const auth = sessionCredentials || (parsed.username ? { username: parsed.username, password: parsed.password } : undefined);
 
   const AgentClass = isHttps ? https.Agent : http.Agent;
+  const agent = new AgentClass({ keepAlive: true });
 
-  return new AgentClass({
-    createConnection(options: any, callback: (err: Error | null, socket?: net.Socket | tls.TLSSocket) => void) {
-      let called = false;
-      const done = (err: Error | null, socket?: net.Socket | tls.TLSSocket) => {
-        if (called) return;
-        called = true;
-        callback(err, socket);
-      };
+  (agent as any).createConnection = function (
+    options: any,
+    callback: (err: Error | null, socket?: net.Socket | tls.TLSSocket) => void
+  ) {
+    let called = false;
+    const done = (err: Error | null, socket?: net.Socket | tls.TLSSocket) => {
+      if (called) return;
+      called = true;
+      callback(err, socket);
+    };
 
-      const targetHost = options.host || options.hostname || '127.0.0.1';
-      const targetPort = options.port || (isHttps ? 443 : 80);
+    const targetHost = options.host || options.hostname || '127.0.0.1';
+    const targetPort = options.port || (isHttps ? 443 : 80);
 
-      connectViaSocks5(proxyHost, proxyPort, targetHost, targetPort, auth, proxyConfig.timeoutMs)
-        .then((sock) => {
-          if (!isHttps) {
-            done(null, sock);
-            return;
+    connectViaSocks5(proxyHost, proxyPort, targetHost, targetPort, auth, proxyConfig.timeoutMs)
+      .then((sock) => {
+        if (!isHttps) {
+          done(null, sock);
+          return;
+        }
+        const secureSocket = tls.connect(
+          {
+            socket: sock,
+            servername: targetHost,
+            ...(typeof options.checkServerIdentity === 'function' ? { checkServerIdentity: options.checkServerIdentity } : {}),
+          },
+          () => {
+            done(null, secureSocket);
           }
-          const secureSocket = tls.connect(
-            {
-              socket: sock,
-              servername: targetHost,
-              checkServerIdentity: options.checkServerIdentity,
-            },
-            () => {
-              done(null, secureSocket);
-            }
-          );
-          secureSocket.on('error', (err) => done(err));
-        })
-        .catch((err) => done(err));
-    },
-  } as any);
+        );
+        secureSocket.on('error', (err) => done(err));
+      })
+      .catch((err) => done(err));
+  };
+
+  return agent;
 }
 
 /**

@@ -46,7 +46,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           {session && !session.from ? (
             <div className="mt-6 flex flex-col items-start gap-3">
               <button onClick={onConnect} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent hover:opacity-90">
-                <Wallet size={18} aria-hidden /> Connect MetaMask
+                <Wallet size={18} aria-hidden /> Connect wallet
               </button>
               <p className="text-xs text-ink-3">Uses {session.network}. The account needs a little test ETH for gas.</p>
             </div>
@@ -367,7 +367,7 @@ export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; s
 
 const DENIALS: Record<string, string> = {
   BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
-  BATCH_NOT_ATOMIC: 'Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask's settings and reconnect). On this account, send them one at a time. Nothing was signed.',
+  BATCH_NOT_ATOMIC: 'Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask\'s settings and reconnect). On this account, send them one at a time. Nothing was signed.',
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
   NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
@@ -589,7 +589,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
         <button onClick={() => onAct(turn, 'reject')} disabled={turn.running} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
           Reject
         </button>
-        {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect MetaMask to sign.</p>}
+        {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect a wallet to sign.</p>}
         {metamask && canSign && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
       </footer>
     </section>

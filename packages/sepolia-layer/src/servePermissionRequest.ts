@@ -2,9 +2,11 @@
  * Local Browser Server for MetaMask ERC-7715 Permission Request Spike
  *
  * Architecture reference: §5.12 SPIKE (BC2):
- * "whether ERC-7715 in MetaMask needs Flask or a Snap, or calls any MetaMask backend.
- * Fallback: build the ERC-7710 delegation ourselves and have the user sign it as plain
- * EIP-712 typed data in standard MetaMask; our confirmation screen provides the readable display."
+ * "whether ERC-7715 in MetaMask needs Flask or a Snap, or calls any MetaMask backend."
+ *
+ * Outcome (docs/session-permissions.md, Decision 3): MetaMask refuses delegation typed data from a dApp for its own
+ * accounts, so the app grants through ERC-7715. The one delegation encoder is @acl/builder's permission.ts; the
+ * fallback encoder that used to live in this package encoded its caveats wrongly and was removed.
  *
  * Security: Strictly bound to 127.0.0.1 only. Host header validated to close DNS rebinding.
  */

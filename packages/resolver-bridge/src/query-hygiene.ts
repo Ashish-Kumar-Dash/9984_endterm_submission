@@ -15,10 +15,6 @@ export interface QueryRecord {
   timestamp: number;
 }
 
-// In-memory cache for decimals and ENS (§5.6)
-const decimalsCache = new Map<string, number>();
-const ensCache = new Map<string, string>();
-
 /**
  * Returns viem ENS resolution parameters with off-chain CCIP-read gateways disabled (§5.6).
  */
@@ -26,28 +22,6 @@ export function getEnsResolutionConfig() {
   return {
     gatewayUrls: [], // Disable off-chain CCIP-Read gateways
   };
-}
-
-/**
- * Resolves cached or stores cached ENS address.
- */
-export function getCachedEns(name: string): string | undefined {
-  return ensCache.get(name.toLowerCase());
-}
-
-export function setCachedEns(name: string, address: string): void {
-  ensCache.set(name.toLowerCase(), address);
-}
-
-/**
- * Resolves cached or stores cached decimals.
- */
-export function getCachedDecimals(tokenAddress: string, chainId: number): number | undefined {
-  return decimalsCache.get(`${chainId}:${tokenAddress.toLowerCase()}`);
-}
-
-export function setCachedDecimals(tokenAddress: string, chainId: number, decimals: number): void {
-  decimalsCache.set(`${chainId}:${tokenAddress.toLowerCase()}`, decimals);
 }
 
 /**
