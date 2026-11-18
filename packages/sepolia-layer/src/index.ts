@@ -4,7 +4,6 @@ export * from './registry.ts';
 export * from './config.ts';
 export * from './deployments.ts';
 export * from './frameworkAddresses.ts';
-export * from './delegation.ts';
 export * from './servePermissionRequest.ts';
 export * from './helios.ts';
 export * from './listener.ts';
