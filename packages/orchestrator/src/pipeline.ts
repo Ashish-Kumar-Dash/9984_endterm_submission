@@ -16,7 +16,8 @@ import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
-import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
+import type { AgentProposal, BuildContext, ComponentName, ExplanationOutput, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
+export type { AgentProposal } from './registry.ts';
 import { unsignedDelegation, type Delegation, type PermissionScope } from '@acl/builder';
 import type { PermissionRecord } from './permission-store.ts';
 import {
@@ -53,22 +54,7 @@ export interface Settings {
  */
 const EMPTY_CODE_HASH: Hex = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
 
-/**
- * A transfer proposed by an external agent through the MCP gateway (§5.15). The gateway validates the fields first (strict
- * address, exact amount, supported chain and token), so what arrives here is structured data, never text for a model.
- */
-export interface AgentProposal {
-  /** Chosen by the caller of `submitProposal`, never by the agent. */
-  request_id: string;
-  to: string;
-  /** Base units of the asset. */
-  amount: bigint;
-  /** ETH has no `contractAddress`. */
-  asset: { symbol: string; contractAddress?: string | undefined };
-  chain_id: number;
-  /** Facts the gateway already found, as resolver flags (for example LOOKALIKE_ADDRESS, FIRST_TIME_RECIPIENT). */
-  resolver_flags?: readonly string[] | undefined;
-}
+// AgentProposal is defined in ./registry.ts and re-exported above.
 
 export interface Submission {
   request_id: string;
@@ -423,21 +409,9 @@ export class Orchestrator {
     flow.sanitised();
     const out: Submission = { request_id, flow, state: flow.state, intake };
 
-    const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
-    const resolved: Resolved = {
-      request_id,
-      mode: 'EXECUTE',
-      action: native ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20',
-      slots: {
-        recipient: { value: p.to, ...slot },
-        amount: { value: p.amount, ...slot },
-        asset: p.asset,
-        chain: { chainId: p.chain_id },
-      },
-      fired_reader_rules: [],
-      resolver_flags: p.resolver_flags ?? [],
-      status: 'RESOLVED',
-    };
+    const { components: c } = this.registry;
+    if (!c.resolveAndEnrich) throw new Error('resolveAndEnrich is not configured');
+    const resolved = await c.resolveAndEnrich(p);
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'MCP_AGENT', action: resolved.action, to: p.to, amount: p.amount.toString(), asset: p.asset.symbol, chain_id: p.chain_id } });
     flow.interpreted('EXECUTE');
     out.resolved = resolved;

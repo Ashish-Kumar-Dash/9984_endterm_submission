@@ -19,14 +19,14 @@
  */
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
-import type { NetworkConfig } from '@acl/config';
-import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import { BUNDLED_CHAINS, TOKEN_DECIMALS, type NetworkConfig } from '@acl/config';
+import { IntentIR, SanitizedIntake, TypedData, UnsignedPayload, eip55Status, hasCalls, type AssertionSpec, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, verifyPermission, type PermissionCheck, type SecondDecoder } from '@acl/verifier';
 import {
-  BUNDLED_CHAINS,
+  DeterministicResolver,
   HandleTable,
   QuarantinedExplainer,
   buildDeterministicNarrative,
@@ -45,10 +45,10 @@ import {
   type ResolverEnvironment,
   type SimulatedBundle as WalSimulatedBundle,
 } from '@acl/wallet-access-layer';
-import { getAddress, type Address, type Hex } from 'viem';
+import { formatUnits, getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
 import { grantJustification, grantSalt, grantScope } from './permissions.ts';
-import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
+import type { AgentProposal, BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
 export const NATIVE_TOKEN: Address = '0x0000000000000000000000000000000000000000';
@@ -223,22 +223,25 @@ export function createReal(opts: RealOptions): Components {
     return { intake, quarantine: res.quarantine.map(({ handle_id, doc_id, sha256, text }) => ({ handle_id, doc_id, sha256, text })) };
   };
 
-  const understand: Components['understand'] = async (intake, ctx) => {
-    let proposed: IntentIR | undefined;
-    // The registry keeps documents opaque so it does not have to depend on AI2's packages; this is the one place that
-    // names their real types, where the orchestrator hands them to [4].
-    const docs = [...ctx.docs];
-    const candidates = [...ctx.candidates];
+  const enrichResolverEnv = async (): Promise<ResolverEnvironment> => {
     const chainId = BUNDLED_CHAINS[opts.configuredChain.toLowerCase()]?.chainId ?? 11155111;
     const liveFxQuotes = opts.fxQuotesFetcher
       ? await opts.fxQuotesFetcher(chainId)
       : opts.fxClient
         ? await fetchChainlinkFxQuotes(opts.fxClient, chainId)
         : undefined;
-    const resolverEnv: ResolverEnvironment = {
+    return {
       ...opts.resolverEnv,
+      configuredChain: opts.resolverEnv.configuredChain ?? opts.configuredChain,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
+  };
+
+  const understand: Components['understand'] = async (intake, ctx) => {
+    let proposed: IntentIR | undefined;
+    const docs = [...ctx.docs];
+    const candidates = [...ctx.candidates];
+    const resolverEnv = await enrichResolverEnv();
     const resolved = await runAccessLayer(intake, docs, candidates, ctx.turn, {
       handleTable,
       resolverEnv,
@@ -257,6 +260,51 @@ export function createReal(opts: RealOptions): Components {
     // No cast: [5]'s `ResolvedIntent` must satisfy the `ResolvedIntentLike` contract the policy bridge reads. If this
     // stops compiling, the two have drifted and the bridge is the thing to fix, not this line.
     return { intent: proposed, resolved };
+  };
+
+  const resolveAndEnrich: Components['resolveAndEnrich'] = async (p: AgentProposal): Promise<Resolved> => {
+    const resolverEnv = await enrichResolverEnv();
+    const native = p.asset.symbol.toUpperCase() === 'ETH' && !p.asset.contractAddress;
+    const decimals = p.asset.decimals ?? TOKEN_DECIMALS[p.asset.symbol.toLowerCase()] ?? 18;
+    const decimal = formatUnits(p.amount, decimals);
+    const chainEntry = Object.values(BUNDLED_CHAINS).find((c) => c.chainId === p.chain_id);
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: p.request_id,
+      turn: 0,
+      text: '',
+      handles: [
+        { id: '$addr_1', kind: 'ADDRESS', value: p.to, eip55: eip55Status(p.to), label: 'AGENT_PROPOSED', pasted: false },
+        { id: '$amt_1', kind: 'AMOUNT', raw: decimal, decimal, unit: p.asset.symbol, label: 'AGENT_PROPOSED' },
+      ],
+      pending_questions: [],
+      flags: [],
+    });
+    const proposalTable = new HandleTable(`mcp-${p.request_id}`);
+    proposalTable.ingestIntake(intake);
+    const intent = IntentIR.parse({
+      version: 'I2.v2',
+      mode: 'EXECUTE',
+      action: native ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20',
+      slots: {
+        recipient: { kind: 'handle', value: '$addr_1' },
+        amount: { kind: 'handle', value: '$amt_1' },
+        asset: { kind: 'symbol', value: p.asset.symbol },
+        chain: chainEntry?.name ?? `chain_${p.chain_id}`,
+      },
+      ambiguity_flags: [],
+      clarification_question: null,
+    });
+    const resolved = new DeterministicResolver(resolverEnv).resolve(intent, intake, proposalTable, {}, []);
+    const extraFlags = p.resolver_flags ?? [];
+    if (extraFlags.length === 0) return resolved;
+    const mergedFlags = [...new Set([...resolved.resolver_flags, ...extraFlags])];
+    const hasBlock = mergedFlags.includes('LOOKALIKE_ADDRESS') || mergedFlags.includes('LOOKALIKE_DOMAIN') || mergedFlags.includes('UNSUPPORTED_CHAIN') || mergedFlags.includes('NON_REGISTRY_TOKEN');
+    return {
+      ...resolved,
+      resolver_flags: mergedFlags,
+      status: hasBlock ? 'BLOCK_VIOLATION' : resolved.status,
+    };
   };
 
   const assertions: Components['assertions'] = (resolved, ctx) => {
@@ -503,7 +551,7 @@ export function createReal(opts: RealOptions): Components {
     };
   };
 
-  return { sanitizer, understand, assertions, builder, verifier, postVerify, explain };
+  return { sanitizer, understand, resolveAndEnrich, assertions, builder, verifier, postVerify, explain };
 }
 
 /** Extracts the first valid EIP-712 TypedData JSON object from visible blocks of normalised documents. */

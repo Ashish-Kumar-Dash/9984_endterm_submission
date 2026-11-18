@@ -145,11 +145,24 @@ export interface ExplanationOutput {
   note?: string;
 }
 
+export interface AgentProposal {
+  /** Chosen by the caller of `submitProposal`, never by the agent. */
+  request_id: string;
+  to: string;
+  amount: bigint;
+  asset: { symbol: string; contractAddress?: string | undefined; decimals?: number | undefined };
+  chain_id: number;
+  /** Gateway-detected flags (e.g. `LOOKALIKE_ADDRESS`), forwarded to policy. */
+  resolver_flags?: readonly string[] | undefined;
+}
+
 export interface Components {
   /** [1a] AI2 */
   sanitizer: (input: SanitizeInput) => Sanitized;
   /** [2]–[5] AI1: handle table, planner, quarantined reader and resolver, composed by `runAccessLayer`. */
   understand: (intake: SanitizedIntake, ctx: UnderstandContext) => Promise<{ intent: IntentIR; resolved: Resolved }>;
+  /** [2]+[5] Resolve and enrich an external agent proposal without any LLM call. */
+  resolveAndEnrich?: (proposal: AgentProposal) => Promise<Resolved>;
   /** [8] BC2. Null means simulation-only. */
   assertions: (resolved: Resolved, ctx: BuildContext) => AssertionSpec | null;
   /** [7] BC1. Null means this action cannot be built. */
@@ -161,6 +174,8 @@ export interface Components {
   /** [4b] Quarantined explainer for Task T3 (optional so existing 6-component configs keep working). */
   explain?: (input: ExplainInput) => Promise<ExplanationOutput | null>;
 }
+
+export type OrchestratorDeps = Components;
 
 export const COMPONENT_NAMES = ['sanitizer', 'understand', 'assertions', 'builder', 'verifier', 'postVerify'] as const satisfies ReadonlyArray<keyof Components>;
 export type ComponentName = (typeof COMPONENT_NAMES)[number];
@@ -186,5 +201,7 @@ export function createRegistry(config: Readonly<Record<string, unknown>>, stubs:
   }
   const explain = real.explain ?? stubs.explain;
   if (explain) components['explain' as ComponentName] = explain;
+  const resolveAndEnrich = real.resolveAndEnrich ?? stubs.resolveAndEnrich;
+  if (resolveAndEnrich) components['resolveAndEnrich' as ComponentName] = resolveAndEnrich;
   return { components: components as unknown as Components, isStub: (name) => stubbed.has(name) };
 }

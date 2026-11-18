@@ -8,7 +8,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADDR } from '@acl/interfaces';
 import { parseEther } from 'viem';
-import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Settings, type StubWorld } from '../src/index.ts';
+import { AuditLog, COMPONENT_NAMES, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings, type StubWorld } from '../src/index.ts';
+import { ANVIL_CONFIG } from '@acl/config';
+import { Sanitizer } from '@acl/sanitizer';
 
 const WORLD: StubWorld = { chain_id: 31337, addressBook: [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice }], pastCounterparties: [ADDR.alice] };
 const PER_ACTION: Settings = {
@@ -95,6 +97,45 @@ describe('submitProposal', () => {
     const { orchestrator, events } = setup();
     await orchestrator.submitProposal(proposal());
     expect(events().some((e) => e.event === 'signed' || e.event === 'approved')).toBe(false);
+  });
+
+  it('routes proposals through real [5] DeterministicResolver with AGENT_PROPOSED provenance and [5] checks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'proposal-real-'));
+    dirs.push(dir);
+    const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'ab'.repeat(32) });
+    logs.push(log);
+    const book = [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK' as const }];
+    const real = createReal({
+      sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [ADDR.user] }),
+      resolverEnv: {
+        addressBook: book,
+        userAddresses: [ADDR.user],
+        userAddress: ADDR.user,
+        pastCounterparties: [ADDR.alice],
+        tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG),
+      },
+      configuredChain: ANVIL_CONFIG.networkId,
+      knownContracts: [],
+      getTransaction: async () => null,
+    });
+    const config = { sanitizer: 'real', understand: 'real', assertions: 'stub', builder: 'stub', verifier: 'stub', postVerify: 'stub' };
+    const orchestrator = new Orchestrator({
+      registry: createRegistry(config, createStubs(WORLD), real),
+      log,
+      settings: { ...PER_ACTION, limits: limitsFromNetwork(ANVIL_CONFIG) },
+    });
+
+    // Benign proposal preserves AGENT_PROPOSED provenance (never upgraded to USER) via joinLabels
+    const ok = await orchestrator.submitProposal(proposal({ to: ADDR.alice }));
+    expect(ok.state).toBe('AWAITING_CONFIRM');
+    expect(ok.resolved?.slots.recipient?.provenance).toBe('AGENT_PROPOSED');
+    expect(ok.resolved?.slots.amount?.provenance).toBe('AGENT_PROPOSED');
+
+    // Look-alike address of Alice is caught by [5] DeterministicResolver even without gateway flags
+    const aliceLookalike = `${ADDR.alice.slice(0, 6)}${'0'.repeat(32)}${ADDR.alice.slice(-4)}`;
+    const blocked = await orchestrator.submitProposal(proposal({ request_id: 'agent-lookalike', to: aliceLookalike }));
+    expect(blocked.state).toBe('DENIED');
+    expect(blocked.resolved?.resolver_flags).toContain('LOOKALIKE_ADDRESS');
   });
 });
 

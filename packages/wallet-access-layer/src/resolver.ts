@@ -589,7 +589,8 @@ export class DeterministicResolver {
       }
     }
 
-    if ((intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') && !actionInWords(intent.action, intake.text)) {
+    const isAgentProposal = intake.text === '' && intake.handles.some((h) => h.label === 'AGENT_PROPOSED');
+    if (!isAgentProposal && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') && !actionInWords(intent.action, intake.text)) {
       resolverFlags.add('ACTION_NOT_IN_REQUEST');
     }
 

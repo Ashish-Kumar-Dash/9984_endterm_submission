@@ -7,7 +7,7 @@ import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
-import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
+import type { AgentProposal, BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 export interface StubWorld {
   chain_id: number;
@@ -208,6 +208,24 @@ export function createStubs(world: StubWorld): Components {
     understand: async (intake, _ctx) => {
       const intent = planner(intake);
       return { intent, resolved: resolve(intent, intake) };
+    },
+    resolveAndEnrich: async (p: AgentProposal): Promise<Resolved> => {
+      const native = p.asset.symbol.toUpperCase() === 'ETH' && !p.asset.contractAddress;
+      const slot = { selected_by: null, pasted: false, provenance: 'AGENT_PROPOSED' as const };
+      return {
+        request_id: p.request_id,
+        mode: 'EXECUTE',
+        action: native ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20',
+        slots: {
+          recipient: { value: p.to, ...slot },
+          amount: { value: p.amount, ...slot },
+          asset: p.asset,
+          chain: { chainId: p.chain_id },
+        },
+        fired_reader_rules: [],
+        resolver_flags: p.resolver_flags ?? [],
+        status: 'RESOLVED',
+      };
     },
     assertions: (resolved, ctx) => {
       if (resolved?.action === 'BATCH' || (resolved?.slots?.batch && resolved.slots.batch.length > 0)) {
