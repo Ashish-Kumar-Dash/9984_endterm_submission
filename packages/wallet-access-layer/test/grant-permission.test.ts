@@ -69,6 +69,16 @@ describe('GRANT_PERMISSION in the resolver', () => {
     expect(r.slots.expiry).toBe(30 * 86_400);
   });
 
+  it('no limit amount from the model, and "30 days" written twice: code takes the one amount, and the duration once', () => {
+    const r = run(`${limitText}, $amt_3`, [...limitHandles, amt('$amt_3', '30 days', '30', 'DAYS')], { asset: null, limit: { amount: null, period: 'day' }, expiry: null });
+    expect(r.status).toBe('RESOLVED');
+    expect(r.slots.limit?.amount).toBe(20_000_000n);
+    expect(r.slots.expiry).toBe(30 * 86_400);
+    // No amount in the message at all: still asked, never guessed.
+    const none = run('let the session spend a day for $amt_2', [limitHandles[1]!], { asset: { kind: 'symbol', value: 'USDC' }, limit: { amount: null, period: 'day' }, expiry: '$amt_2' });
+    expect(none.resolver_flags).toContain('MISSING_REQUIRED_SLOT');
+  });
+
   it('two durations in the message: which one is the expiry is not guessed', () => {
     const r = run('let it spend $amt_1 a day for $amt_2 or $amt_3', [...limitHandles, amt('$amt_3', '2 weeks', '2', 'WEEKS')], { asset: null, limit: { amount: '$amt_1', period: 'day' }, expiry: null });
     expect(r.status).toBe('HALT_CLARIFY');
@@ -81,7 +91,6 @@ describe('GRANT_PERMISSION in the resolver', () => {
     ['an expiry with digits the model wrote', { limit: { amount: '$amt_1', period: 'day' }, expiry: '365 days' }, 'PERMISSION_DETAIL_UNCORROBORATED'],
     ['an expiry handle that is not a duration', { limit: { amount: '$amt_1', period: 'day' }, expiry: '$amt_1' }, 'PERMISSION_DETAIL_UNCORROBORATED'],
     ['a delegate the model named', { limit: { amount: '$amt_1', period: 'day' }, expiry: '$amt_2', spender: { kind: 'handle', value: '$addr_9' } }, 'PERMISSION_DELEGATE_FIXED'],
-    ['no limit amount', { limit: { period: 'day' }, expiry: '$amt_2' }, 'MISSING_REQUIRED_SLOT'],
     ['no period', { limit: { amount: '$amt_1' }, expiry: '$amt_2' }, 'MISSING_REQUIRED_SLOT'],
     ['an unlimited amount', { limit: { amount: 'unlimited', period: 'day' }, expiry: '$amt_2' }, 'INVALID_SLOT_VALUE'],
     ['a duration as the limit amount', { limit: { amount: '$amt_2', period: 'day' }, expiry: '$amt_2' }, 'CONFLICTING_VALUES'],
