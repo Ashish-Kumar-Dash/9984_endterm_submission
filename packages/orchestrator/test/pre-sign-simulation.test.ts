@@ -209,8 +209,8 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
 
     const simulate = createSimulateHandler(() => 'AUTO', () => 2, rpc);
     const dir = mkdtempSync(join(tmpdir(), 'pipeline-reject-test-'));
+    const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cc'.repeat(32) });
     try {
-      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cc'.repeat(32) });
       const settings: Settings = {
         from: USER,
         chain_id: 31337,
@@ -259,8 +259,8 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
 
       // Verify that eth_simulateV1 was never sent to the RPC
       expect(rpcCalls).not.toContain('eth_simulateV1');
-      log.close();
     } finally {
+      log.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });
