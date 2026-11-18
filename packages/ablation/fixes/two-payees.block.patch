@@ -6,7 +6,7 @@ index 943457d..76959cc 100644
          }
          const n = named?.toLowerCase();
          if (n && n !== chosen && !notPayees.has(n)) {
--          resolverFlags.add('CONFLICTING_VALUES');
+-          conflict('recipient');
 +          resolverFlags.add('INVALID_SLOT_VALUE');
            break;
          }

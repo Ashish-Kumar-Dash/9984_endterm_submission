@@ -30,8 +30,10 @@ export interface ResolvedIntentLike {
     recipient?: SlotLike | null | undefined;
     spender?: SlotLike | null | undefined;
     amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
-    asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
+    asset?: { symbol: string; contractAddress?: string | undefined; decimals?: number | undefined } | null | undefined;
     chain?: { chainId: number } | null | undefined;
+    /** GRANT_PERMISSION: the amount per period. Its provenance counts for R6 like an amount's. */
+    limit?: { amount?: bigint | undefined; period_seconds?: number | undefined; provenance?: string | undefined } | null | undefined;
     batch?: Array<{
       action: string;
       recipient?: SlotLike | null | undefined;
@@ -42,6 +44,8 @@ export interface ResolvedIntentLike {
   };
   fired_reader_rules: readonly string[];
   resolver_flags: readonly string[];
+  /** What each CONFLICTING_VALUES is about; forwarded as `CONFLICTING_VALUES:<field>` so R8 can name it. */
+  conflict_fields?: readonly string[] | undefined;
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
@@ -164,6 +168,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
 
   const ambiguity_flags = [...flags].filter((f) => !HANDLED_FLAGS.has(f) && !CONFLICT_FLAGS.has(f));
   const conflict_flags = [...flags].filter((f) => CONFLICT_FLAGS.has(f));
+  if (flags.has('CONFLICTING_VALUES')) conflict_flags.push(...(r.conflict_fields ?? []).map((f) => `CONFLICTING_VALUES:${f}`));
   const reader_rules_fired = r.fired_reader_rules.filter((x) => KNOWN_READER_RULES.has(x)) as PolicyInput['reader_rules_fired'];
   ambiguity_flags.push(...r.fired_reader_rules.filter((x) => !KNOWN_READER_RULES.has(x)));
   if (r.status === 'HALT_CLARIFY') ambiguity_flags.push('RESOLVER_HALT');
@@ -191,7 +196,8 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
       };
 
   const isPermission = r.action === 'GRANT_PERMISSION' || r.action === 'REVOKE_PERMISSION';
-  const fromContent = [recipient, spender, amount].some((s) => s && isTainted(s));
+  const limitFromContent = r.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL';
+  const fromContent = limitFromContent || [recipient, spender, amount].some((s) => s && isTainted(s));
   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
 
   // A block the input has no field for still has to block: an action outside the task set is R1.

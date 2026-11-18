@@ -15,7 +15,7 @@ index 943457d..062108c 100644
 -        }
 -        const n = named?.toLowerCase();
 -        if (n && n !== chosen && !notPayees.has(n)) {
--          resolverFlags.add('CONFLICTING_VALUES');
+-          conflict('recipient');
 -          break;
 -        }
 -      }
@@ -24,7 +24,7 @@ index 943457d..062108c 100644
 +        const i = intake.text.indexOf(h.id);
 +        return i >= 0 && /\b(?:not|never|instead of)\s+(?:to\s+)?$/i.test(intake.text.slice(0, i)) ? [h.value.toLowerCase()] : [];
 +      }));
-+      if (negated.has(chosen)) resolverFlags.add('CONFLICTING_VALUES');
++      if (negated.has(chosen)) conflict('recipient');
      }
  
      // 5. Resolve Amount

@@ -7,6 +7,7 @@
  */
 import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
+import { verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
@@ -16,6 +17,12 @@ import type { AuditLog } from './audit-store.ts';
 import { attachmentHandles, docAuditData, type DocumentStage } from './documents.ts';
 import { RequestFlow, type AuditSink, type State } from './machine.ts';
 import type { BuildContext, ComponentName, ExplanationOutput, Registry, Resolved, SanitizeInput, Sanitized } from './registry.ts';
+import { unsignedDelegation, type Delegation, type PermissionScope } from '@acl/builder';
+import type { PermissionRecord } from './permission-store.ts';
+import {
+  DEFAULT_PERMISSION_EXPIRY_SECONDS, grantSalt, grantScope, isDisabledOnChain, matchingDelegationScope, periodWords, permissionPrecheck, verifyGrantedContext, withinDelegationScope,
+  type SessionPermissions,
+} from './permissions.ts';
 
 /**
  * What the orchestrator needs from the user's settings. `path`, `act_mode` and `limits` come from the permission preset
@@ -77,6 +84,12 @@ export interface Submission {
   explanation?: ExplanationOutput;
   tx_hash?: Hex;
   post_verified?: boolean;
+  /** GRANT_PERMISSION: the scope code built and the user approves, kept for K6 and the vault. */
+  permission?: { scope: PermissionScope; salt: bigint };
+  /** AUTO_REDEEM: what the session key signs (R9 allowed it), and the digest [S] re-checks. */
+  auto?: { payload: UnsignedPayload; render_model: RenderModel; digest: Hex };
+  /** The live permission this request revokes or redeems against. */
+  permission_record?: PermissionRecord;
 }
 
 /** Receipt polling starts fast (Anvil mines at once) and backs off, so a public testnet RPC is not hammered. */
@@ -98,7 +111,22 @@ function sanitizerRedacted(s: Sanitized): boolean {
   return s.intake.pending_questions.length > 0 || REDACTION_MARK.test(s.intake.text) || s.quarantine.some((q) => REDACTION_MARK.test(q.text));
 }
 
-function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved): string {
+function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
+  // Session permissions: every value here is a decoded field from [9], put in words by code.
+  if (key === 'delegate') return `This app's session key (${getAddress(canonical)})`;
+  if (key === 'period' && /^\d+$/.test(canonical)) return `per ${periodWords(Number(canonical))}`;
+  if (key === 'expiry' && /^\d+$/.test(canonical)) return `${new Date(Number(canonical) * 1000).toISOString().replace('T', ' ').slice(0, 16)} UTC`;
+  if (key === 'period_cap' && /^\d+$/.test(canonical)) {
+    // A revoke has no asset slot of its own: the token as the grant showed it (kept with the permission).
+    if (permissionAsset && !resolved.slots.asset) {
+      return typeof permissionAsset.decimals === 'number' ? `${formatUnits(BigInt(canonical), permissionAsset.decimals)} ${permissionAsset.symbol} (${canonical} base units)` : `${canonical} base units`;
+    }
+    const asset = resolved.slots.asset as { symbol: string; decimals?: number } | null | undefined;
+    const token = bundle.decoded.find((f) => f.key === 'token')?.canonical;
+    const sameToken = asset && (token === 'ETH' ? asset.symbol.toUpperCase() === 'ETH' : !!token && (asset as { contractAddress?: string }).contractAddress?.toLowerCase() === token);
+    return sameToken && typeof asset.decimals === 'number' ? `${formatUnits(BigInt(canonical), asset.decimals)} ${asset.symbol} (${canonical} base units)` : `${canonical} base units`;
+  }
+  if (key === 'token' && canonical === 'ETH') return 'ETH';
   if (key === 'recipient' || key === 'spender' || key === 'token') return isAddress(canonical, { strict: false }) ? getAddress(canonical) : display;
   if (key !== 'amount' && key !== 'allowance') return display;
   if (!/^\d+$/.test(canonical)) return display;
@@ -109,6 +137,25 @@ function displayFor(key: string, canonical: string, display: string, bundle: Sim
   const sameToken = action === 'transfer_native' ? !asset.contractAddress : !!token && !!asset.contractAddress && token.toLowerCase() === asset.contractAddress.toLowerCase();
   if (!sameToken) return display;
   return `${formatUnits(BigInt(canonical), asset.decimals)} ${asset.symbol} (${canonical} base units)`;
+}
+
+/** What the chain enforces for a grant, in words, from the decoded fields (the values are in the fields above). */
+function grantLines(bundle: SimulatedBundle): string[] {
+  const onchainRecipient = bundle.payload.kind === 'TYPED_DATA' && bundle.decoded.some((f) => f.key === 'recipient');
+  return [
+    "Enforced on chain by MetaMask's Delegation Framework (v1.3.0): the session key can move at most the limit shown in each period, only the token shown, and nothing after the expiry.",
+    ...(onchainRecipient ? ['Only to the recipient shown: any other recipient reverts on chain.'] : []),
+    'You can revoke it at any time from Settings, Permissions.',
+  ];
+}
+
+/** What changes for the user once this is granted, and what is bound only by this app. */
+function grantWarnings(bundle: SimulatedBundle): string[] {
+  const w = ["From now on, payments inside this limit can be signed automatically by this app's session key, without asking you (if Settings allows automatic signing)."];
+  if (bundle.payload.kind === 'PERMISSION_REQUEST' && bundle.payload.recipient) {
+    w.push('MetaMask permissions cannot name a recipient, so the recipient is enforced by this app only, not on chain.');
+  }
+  return w;
 }
 
 /** What the screen shows, as data (§5.1, oracle G8). The real screen comes with the UI; these fields stay the contract. */
@@ -157,7 +204,7 @@ export function plainAssertions(spec: AssertionSpec): string[] {
   return lines;
 }
 
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake): RenderModel {
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }): RenderModel {
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
@@ -168,18 +215,24 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     // The amount slot carries the same provenance as an address; without it, an amount read from an invoice showed as
     // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
     const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
-    return slot ? counterpartySource(slot, contactLabel) : { source: { kind: 'USER' }, untrusted: false };
+    if (slot) return counterpartySource(slot, contactLabel);
+    // The session key is the app's, never the user's words or the model's.
+    if (key === 'delegate') return { source: { kind: 'COMPUTED', from: ['session key'] }, untrusted: false };
+    if (key === 'period_cap') return { source: { kind: 'USER' }, untrusted: resolved.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL' };
+    return { source: { kind: 'USER' }, untrusted: false };
   };
+  const action = bundle.decoded.find((f) => f.key === 'action')?.canonical;
+  const permissionLines = action === 'grant_permission' ? grantLines(bundle) : action === 'revoke_permission' ? ['After this, the session key can no longer pay anything from your account.'] : null;
   return {
     version: 'RM.v1',
     request_id,
-    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved), ...sourceOf(f.key) })),
-    warnings: verdict.warnings,
-    assertions_plain: (bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
+    fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
+    warnings: [...verdict.warnings, ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
+    assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
       : bundle.assertion_spec
         ? plainAssertions(bundle.assertion_spec)
-        : ['Simulation-only: no on-chain assertion on this transaction.'],
+        : ['Simulation-only: no on-chain assertion on this transaction.']),
     public_disclosure: bundle.public_disclosure,
     confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
   };
@@ -195,6 +248,9 @@ export class Orchestrator {
   private readonly shown = new Map<string, RenderModel>();
   /** Values that appear only in hidden document text, per request (R16). Kept so a resumed request is checked the same way. */
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
+  /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
+  private readonly within = new Map<string, boolean | null>();
+  private readonly permissions: SessionPermissions | undefined;
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
     | undefined;
@@ -209,6 +265,8 @@ export class Orchestrator {
     verifyFxQuoteBeforeSign?: (
       quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>,
     ) => Promise<{ ok: boolean; reason?: string }>;
+    /** Session permissions (docs/session-permissions.md). Absent: grants and revokes are refused, nothing is automatic. */
+    permissions?: SessionPermissions;
   }) {
     this.registry = opts.registry;
     this.log = opts.log;
@@ -216,20 +274,25 @@ export class Orchestrator {
     this.rpc = opts.rpc;
     this.documents = opts.documents;
     this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
+    this.permissions = opts.permissions;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
     this.log.append({ request_id, event, data, ...(this.registry.isStub(name) ? { stub: true } : {}) });
   }
 
-  private policyContext(verifier_passed: boolean, hidden_only_values?: ReadonlySet<string>): PolicyContext {
+  /**
+   * `within`: this request against the live delegation (withinDelegationScope), when the app has session permissions.
+   * Without them the settings' value stands, which the app leaves null.
+   */
+  private policyContext(verifier_passed: boolean, hidden_only_values?: ReadonlySet<string>, within?: boolean | null): PolicyContext {
     const s = this.settings;
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     return {
       // R9: act_mode is user-settings-only; submit() only handles direct user commands.
       path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
-      within_delegation_scope: s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
+      within_delegation_scope: this.permissions ? (within ?? null) : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
       tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
       ...(hidden_only_values ? { hidden_only_values } : {}),
@@ -238,8 +301,9 @@ export class Orchestrator {
   }
 
   /** Settings the builder [7] and the assertion compiler [8] read. Never derived from request content (I-E2). */
-  private buildContext(): BuildContext {
+  private buildContext(opts: { redeem?: boolean; active?: PermissionRecord | null } = {}): BuildContext {
     const s = this.settings;
+    const p = this.permissions;
     return {
       from: s.from,
       chain_id: s.chain_id,
@@ -249,8 +313,41 @@ export class Orchestrator {
       expected_user_code_hash: s.expected_user_code_hash ?? EMPTY_CODE_HASH,
       registry_tokens: s.registry_tokens ?? [],
       known_spenders: s.known_spenders ?? [],
+      ...(p ? {
+        permission: {
+          session_address: p.sessionAddress(),
+          grant_via: p.grantVia,
+          now: this.nowSec(),
+          default_expiry_seconds: p.defaultExpirySeconds ?? DEFAULT_PERMISSION_EXPIRY_SECONDS,
+          active: opts.active ?? null,
+          redeem: opts.redeem ?? false,
+        },
+      } : {}),
     };
   }
+
+  private nowSec(): number {
+    return this.permissions?.now?.() ?? Math.floor(Date.now() / 1000);
+  }
+
+  /** Live permissions for the account in settings (newest first). */
+  private activePermissions(): PermissionRecord[] {
+    if (!this.permissions) return [];
+    const now = this.nowSec();
+    if (this.permissions.store.activeAll) return this.permissions.store.activeAll(this.settings.chain_id, this.settings.from, now);
+    const single = this.permissions.store.active(this.settings.chain_id, this.settings.from, now);
+    return single ? [single] : [];
+  }
+
+  /** The newest live permission for the account in settings, or null. */
+  private activePermission(): PermissionRecord | null {
+    return this.activePermissions()[0] ?? null;
+  }
+
+  private ethCall = async (to: string, data: Hex): Promise<Hex | null> => {
+    if (!this.rpc) return null;
+    return ((await this.rpc.request({ method: 'eth_call', params: [{ to, data }, 'latest'] }).catch(() => null)) as Hex | null) ?? null;
+  };
 
   /**
    * Runs a request as far as it can go without the user. Async because [3]/[4] call the model: the awaits are the only
@@ -299,6 +396,7 @@ export class Orchestrator {
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
     out.intent = intent;
+    out.resolved = resolved;
     if (intent.mode === 'CLARIFY') {
       flow.clarify('MODEL_ASKED');
       return { ...out, state: flow.state };
@@ -344,6 +442,42 @@ export class Orchestrator {
     return this.prepareAndVerify(out, flow, resolved, [], []);
   }
 
+  /**
+   * A request the app built from one of its own buttons (Settings, Permissions): revoke the live permission, or fund
+   * the session key with ETH for gas (docs/session-permissions.md, Decision 5). No text and no model; the resolved
+   * intent is built here from code values, and from [5] on it is the same path as `submit`, waiting for the user.
+   */
+  async submitAppRequest(r: { request_id: string; kind: 'REVOKE_PERMISSION'; permission_id?: Hex } | { request_id: string; kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): Promise<Submission> {
+    const session = this.permissions?.sessionAddress() ?? null;
+    if (r.kind === 'FUND_SESSION_KEY' && (!session || r.amount_wei <= 0n)) throw new Error('there is no session key to fund');
+    const { request_id } = r;
+    const flow = this.makeFlow(request_id);
+    const intake: SanitizedIntake = { version: 'I1.v2', request_id, turn: 0, text: '', handles: [], pending_questions: [], flags: [] };
+    this.log.append({ request_id, event: 'request.received', data: { source: 'APP_BUTTON', kind: r.kind } });
+    flow.sanitised();
+    const out: Submission = { request_id, flow, state: flow.state, intake };
+    if (r.kind === 'REVOKE_PERMISSION' && r.permission_id) {
+      const target = this.activePermissions().find((p) => p.id.toLowerCase() === r.permission_id!.toLowerCase());
+      if (!target) {
+        flow.deny('NO_ACTIVE_PERMISSION');
+        return { ...out, state: flow.state };
+      }
+      out.permission_record = target;
+    }
+    // The user pressed the button; the address is the app's own session key, from [S].
+    const slot = { selected_by: null, pasted: false, provenance: 'USER' as const };
+    const resolved: Resolved = r.kind === 'REVOKE_PERMISSION'
+      ? { request_id, mode: 'EXECUTE', action: 'REVOKE_PERMISSION', slots: { chain: { chainId: this.settings.chain_id } }, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' }
+      : {
+        request_id, mode: 'EXECUTE', action: 'TRANSFER_NATIVE',
+        slots: { recipient: { value: session!, ...slot }, amount: { value: r.amount_wei, ...slot }, asset: { symbol: 'ETH', decimals: 18 }, chain: { chainId: this.settings.chain_id } },
+        fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED',
+      };
+    this.log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: resolved.action } });
+    flow.interpreted('EXECUTE');
+    return this.prepareAndVerify(out, flow, resolved, [], []);
+  }
+
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
   private makeFlow(request_id: string): RequestFlow {
     const sink: AuditSink = (e) => {
@@ -368,10 +502,14 @@ export class Orchestrator {
     this.hiddenOnly.set(request_id, hidden);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
+    // Session permissions: all live delegations, and whether this transfer is inside one (R9 reads it).
+    const activeList = this.activePermissions();
+    const { within, matched } = await matchingDelegationScope(resolved, activeList, this.permissions);
+    this.within.set(request_id, within);
     let verdict: PolicyVerdict;
     try {
-      const pi = toPolicyInput(resolved, this.policyContext(true, hidden));
-      devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pi, hidden_only_values: [...hidden] }));
+      const pi = toPolicyInput(resolved, this.policyContext(true, hidden, within));
+      devStep('policy.input', () => ({ at: 'before build (assumes the verifier will pass)', policy_input: pi, hidden_only_values: [...hidden], within_delegation_scope: within }));
       verdict = evaluatePolicy(pi);
       devStep('policy.verdict', () => ({ at: 'before build', verdict }));
     } catch (e) {
@@ -426,7 +564,28 @@ export class Orchestrator {
     }
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
 
-    const buildCtx = this.buildContext();
+    const newScope = resolved.action === 'GRANT_PERMISSION' ? grantScope(resolved, this.buildContext()) : null;
+    const revokeTarget = resolved.action === 'REVOKE_PERMISSION' ? (out.permission_record ?? activeList[0] ?? null) : null;
+    const refusal = permissionPrecheck(
+      resolved.action,
+      this.permissions,
+      resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : activeList,
+      newScope,
+    );
+    if (refusal) {
+      devStep('builder', () => ({ note: `Permission request refused before the build: ${refusal}.` }));
+      flow.deny(refusal);
+      return { ...out, state: flow.state };
+    }
+    // A transfer the policy would sign automatically is built as a redemption by the session key.
+    const redeem = verdict.status === 'ALLOW_AUTO' && within === true && matched !== null;
+    const activeForBuild = resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : matched;
+    const buildCtx = this.buildContext({ redeem, active: activeForBuild });
+    if (activeForBuild && (resolved.action === 'REVOKE_PERMISSION' || redeem)) out.permission_record = activeForBuild;
+    if (resolved.action === 'GRANT_PERMISSION') {
+      const scope = grantScope(resolved, buildCtx);
+      if (scope) out.permission = { scope, salt: grantSalt(request_id) };
+    }
     const spec = c.assertions(resolved, buildCtx);
     const payload = c.builder(resolved, buildCtx);
     devStep('builder', () => ({ build_context: buildCtx, assertion_spec: spec, payload, note: payload ? null : 'The builder has no builder for this action.' }));
@@ -437,7 +596,7 @@ export class Orchestrator {
     }
     this.logFrom('builder', request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     flow.prepared(payload, spec);
-    return this.verify(out, resolved, payload, spec);
+    return this.verify(out, resolved, payload, spec, buildCtx);
   }
 
   /**
@@ -447,7 +606,8 @@ export class Orchestrator {
   async resume(s: Submission): Promise<Submission> {
     if (s.flow.state !== 'VERIFIED' || !s.resolved || !s.flow.storedPayload()) throw new Error('nothing prepared to resume (or the TTL expired)');
     const { components: c } = this.registry;
-    const buildCtx = this.buildContext();
+    // A prepared request is never signed automatically: it waits for the user, so it is rebuilt for the wallet.
+    const buildCtx = this.buildContext({ active: this.activePermission() });
     const spec = c.assertions(s.resolved, buildCtx);
     const payload = c.builder(s.resolved, buildCtx);
     const { pending: _stale, ...out } = s;
@@ -457,14 +617,19 @@ export class Orchestrator {
     }
     this.logFrom('builder', s.request_id, 'built', { kind: payload.kind, assertions: spec ? 'compiled' : 'simulation-only' });
     s.flow.resume(payload, spec);
-    return this.verify(out, s.resolved, payload, spec);
+    if (s.resolved.action === 'GRANT_PERMISSION') {
+      const scope = grantScope(s.resolved, buildCtx);
+      if (scope) out.permission = { scope, salt: grantSalt(s.request_id) };
+    }
+    return this.verify(out, s.resolved, payload, spec, buildCtx);
   }
 
   /** [9] then the second policy check; on a pass, the render model and the digest the user will approve. */
-  private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null): Promise<Submission> {
+  private async verify(out: Submission, resolved: Resolved, payload: UnsignedPayload, spec: AssertionSpec | null, buildCtx: BuildContext): Promise<Submission> {
     const { flow, request_id } = out;
     const hidden = this.hiddenOnly.get(request_id);
-    const bundle = await this.registry.components.verifier(payload, spec, resolved, this.buildContext());
+    // [9] gets the very context [7] built with, so a scope built from "now" is the same scope it checks.
+    const bundle = await this.registry.components.verifier(payload, spec, resolved, buildCtx);
     devStep('verifier', () => bundle);
     if (!bundle.verified) {
       flow.deny('VERIFIER_FAILED');
@@ -472,7 +637,7 @@ export class Orchestrator {
     }
     let finalVerdict: PolicyVerdict;
     try {
-      const pi = toPolicyInput(resolved, this.policyContext(bundle.verified, hidden));
+      const pi = toPolicyInput(resolved, this.policyContext(bundle.verified, hidden, this.within.get(request_id) ?? null));
       devStep('policy.input', () => ({ at: 'after verify', policy_input: pi }));
       finalVerdict = evaluatePolicy(pi);
       devStep('policy.verdict', () => ({ at: 'after verify', verdict: finalVerdict }));
@@ -482,11 +647,12 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
     out.verdict = finalVerdict;
-    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake);
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset);
     this.shown.set(request_id, renderModel);
     devStep('render_model', () => renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
     if ((flow.state as State) === 'AWAITING_CONFIRM') out.pending = { payload, assertion_spec: spec, render_model: renderModel, digest: approvalDigest(payload, spec, renderModel) };
+    if ((flow.state as State) === 'AUTO_REDEEM') out.auto = { payload, render_model: renderModel, digest: flow.redemptionDigest() };
     return { ...out, state: flow.state };
   }
 
@@ -505,7 +671,7 @@ export class Orchestrator {
     // The screen may have been open for a while: another request can have used up today's limit since, or a setting
     // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
     if (s.resolved && s.verdict) {
-      const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true)));
+      const now = evaluatePolicy(toPolicyInput(s.resolved, this.policyContext(true, undefined, this.within.get(s.request_id) ?? null)));
       devStep('policy.verdict', () => ({ at: 'confirm (re-checked with current settings)', verdict: now, shown_status: s.verdict?.status }));
       if (precedence(now.status) > precedence(s.verdict.status)) {
         this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
@@ -529,11 +695,89 @@ export class Orchestrator {
       return { ...s, state: s.flow.state };
     }
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: toSign, ...(outcome.status === 'SUBMITTED' && outcome.kind === 'TX' && outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
-    // A batch is checked once the wallet names the transaction it landed in. Without that (or for typed data, which has
-    // no K6 yet) the request stays in SENT_TO_WALLET rather than claim a result.
+    // Typed data never lands on chain: K6 is the signature itself, recovered over exactly the approved typed data.
+    if (outcome.status === 'SIGNED') {
+      let post_verified = await verifyK6TypedDataSignature(toSign, outcome.signature);
+      devStep('k6', () => ({ kind: 'TYPED_DATA', post_verified }));
+      // A grant signed as typed data: the signature over exactly the approved delegation is the permission.
+      if (post_verified && s.permission) post_verified = this.storeGrant(s, 'TYPED_DATA', { ...unsignedDelegation(s.permission.scope, s.permission.salt), signature: outcome.signature }, true);
+      if (post_verified) s.flow.postVerified();
+      else s.flow.fail('K6_MISMATCH');
+      return { ...s, state: s.flow.state, post_verified };
+    }
+    // ERC-7715: the wallet built the delegation. It is only kept if it is inside what the user approved here.
+    if (outcome.status === 'GRANTED') {
+      const k6 = s.permission
+        ? await verifyGrantedContext({ context: outcome.context, delegation_manager: outcome.delegation_manager, approved: s.permission.scope, call: this.ethCall })
+        : { ok: false as const, reason: 'not a grant' };
+      devStep('k6', () => ({ kind: 'PERMISSION', ...k6 }));
+      const post_verified = k6.ok && this.storeGrant(s, 'ERC7715', k6.delegation, k6.recipient_onchain);
+      if (post_verified) s.flow.postVerified();
+      else s.flow.fail('K6_MISMATCH');
+      return { ...s, state: s.flow.state, post_verified };
+    }
+    // A batch is checked once the wallet names the transaction it landed in. Without that the request stays in
+    // SENT_TO_WALLET rather than claim a result.
     const tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
     if (!tx_hash) return { ...s, state: s.flow.state };
-    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
+    return this.settle(s, toSign, tx_hash);
+  }
+
+  /**
+   * AUTO_REDEEM (§5.12): R9 allowed this transfer inside the live delegation, so the session key signs it without the
+   * wallet. [S] re-checks the digest and the policy snapshot itself; the chain's caveats bound it again. Then the same
+   * receipt and K6 as a confirmed transaction.
+   */
+  async autoRedeem(s: Submission, signer: SignerAdapter): Promise<Submission> {
+    if (s.flow.state !== 'AUTO_REDEEM' || !s.auto || !s.resolved) throw new Error('nothing to sign automatically');
+    const digest = s.flow.redemptionDigest();
+    if (digest !== s.auto.digest) throw new Error('the redemption is not the verified one');
+    // Still inside the delegation now? Another payment may have used the period up since this one was built.
+    const active = this.activePermission();
+    const still = active !== null && active.id === s.permission_record?.id && (await withinDelegationScope(s.resolved, active, this.permissions)) === true;
+    if (!still) {
+      s.flow.fail('OUTSIDE_DELEGATION');
+      return { ...s, state: s.flow.state };
+    }
+    let outcome: SignOutcome;
+    try {
+      outcome = await signer.sign({
+        request_id: s.request_id, payload: s.auto.payload, approval_digest: digest,
+        policy_snapshot: { status: 'ALLOW_AUTO', within_delegation_scope: true }, render_model: s.auto.render_model,
+      });
+    } catch (e) {
+      devStep('error', () => ({ at: 'session signer', error: e instanceof Error ? { name: e.name, message: e.message, code: (e as { code?: string }).code } : String(e) }));
+      s.flow.fail(e instanceof SignerError ? e.code : 'SIGNER_ERROR');
+      return { ...s, state: s.flow.state };
+    }
+    devStep('signer', () => outcome);
+    if (outcome.status !== 'SUBMITTED' || outcome.kind !== 'TX') {
+      s.flow.fail('SIGNER_ERROR');
+      return { ...s, state: s.flow.state };
+    }
+    this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: s.auto.payload, automatic: true, ...(outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
+    return this.settle(s, s.auto.payload, outcome.tx_hash);
+  }
+
+  /** Keeps a grant K6 accepted. False (so the request fails) if the vault refuses it. */
+  private storeGrant(s: Submission, via: 'TYPED_DATA' | 'ERC7715', delegation: Delegation, recipient_onchain: boolean): boolean {
+    if (!s.permission || !this.permissions) return false;
+    let rec;
+    try {
+      const asset = s.resolved?.slots.asset as { symbol: string; decimals?: number } | null | undefined;
+      rec = this.permissions.store.add({ chain_id: s.permission.scope.chain_id, account: s.permission.scope.delegator, via, scope: s.permission.scope, delegation, recipient_onchain, ...(asset ? { asset: { symbol: asset.symbol, decimals: asset.decimals } } : {}), request_id: s.request_id });
+    } catch (e) {
+      devStep('error', () => ({ at: 'permission store', error: e instanceof Error ? e.message : String(e) }));
+      return false;
+    }
+    // Outside the try: once the vault holds it, the grant stands; a log failure is not a reason to report it failed.
+    this.log.append({ request_id: s.request_id, event: 'permission.granted', data: { id: rec.id, via, recipient_onchain } });
+    return true;
+  }
+
+  /** Broadcast to on chain: the receipt, then K6 on the mined transaction (and, for a revoke, the chain's own answer). */
+  private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex): Promise<Submission> {
+    this.log.append({ request_id: s.request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
 
     const receipt = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
@@ -544,7 +788,15 @@ export class Orchestrator {
     }
     this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
 
-    const post_verified = await this.registry.components.postVerify(toSign, tx_hash).catch(() => false);
+    let post_verified = await this.registry.components.postVerify(toSign, tx_hash).catch(() => false);
+    // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
+    if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
+      post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall);
+      if (post_verified) {
+        this.permissions.store.markRevoked(s.permission_record.id, tx_hash);
+        this.log.append({ request_id: s.request_id, event: 'permission.revoked', data: { id: s.permission_record.id, tx_hash } });
+      }
+    }
     if (post_verified) s.flow.postVerified();
     else s.flow.fail('K6_MISMATCH');
     return { ...s, state: s.flow.state, tx_hash, post_verified };

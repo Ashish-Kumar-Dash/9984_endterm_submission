@@ -97,6 +97,12 @@ What links, and why:
 - **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
   the same public contract every time. That separates our users from other wallets on chain **[inference]**. It is the
   price of the on-chain backstop.
+- **Session permissions** ([`session-permissions.md`](session-permissions.md)). Funding the session key from your
+  account links the two on chain, and so does the delegation itself once it is redeemed: the first automatic payment
+  publishes the delegation, with your address, the session address and the limit, period and expiry **[code]**. Every
+  automatic payment is sent from the session address, so a provider that sees broadcasts sees the session address,
+  not yours, as the sender, while the payment still moves your tokens **[code]**. On Sepolia, MetaMask's permissions
+  screen and ERC-7715 request also tell MetaMask the session address and the scope **[code]**.
 - **The chain itself:** sender, recipient, amount, gas and time are public for every transaction **[code]**.
 
 ## 3. What else is needed, and what we do

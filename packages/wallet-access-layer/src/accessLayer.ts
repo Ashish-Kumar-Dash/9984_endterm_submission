@@ -16,6 +16,9 @@ import {
   type NormalisedDoc,
   type DocBlock,
   type Candidate,
+  type ClarificationRole,
+  type ClarificationSlot,
+  type PendingClarificationInfo,
   type ResolvedIntent,
   Role,
   QuarantinedExtraction,
@@ -28,12 +31,18 @@ import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
 import { IntentCompiler } from './planner.ts';
 import { QuarantinedReader, type QuarantinedReaderOptions } from './reader.ts';
-import { BUNDLED_CHAINS, DeterministicResolver, type ResolverEnvironment } from './resolver.ts';
+import {
+  BUNDLED_CHAINS,
+  DURATION_UNIT_SECONDS,
+  DeterministicResolver,
+  type ClarifiedGrantSlots,
+  type ResolverEnvironment,
+} from './resolver.ts';
 import { makeFxQuoteKey } from './fx.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
 
 export interface ClarificationResolution {
-  slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain';
+  slot: ClarificationSlot;
   candidate_id: string;
 }
 
@@ -150,7 +159,8 @@ export async function runAccessLayer(
   // 2. the candidate_id is not in the pending clarify.options for that slot;
   // 3. the candidate is not selectable (hidden, BAD_CHECKSUM, AMBIGUOUS_NUMBER);
   // 4. the candidate kind does not fit the role.
-  const answeredRoles = new Map<string, Role>();
+  const answeredRoles = new Map<string, ClarificationRole>();
+  const answeredOptionValues = new Map<string, string>();
   /** Requests whose pending question this turn answers: the resolver lets this turn use their handles. */
   const continuedRequests = new Set<string>();
   if (options?.clarifications && options.clarifications.length > 0) {
@@ -211,25 +221,33 @@ export async function runAccessLayer(
         );
       }
 
-      // Check 3: The candidate is selectable (not hidden, not BAD_CHECKSUM, not AMBIGUOUS_NUMBER, not NON_ASCII_DIGIT)
-      const cand = candidates.find((c) => c.id === clarif.candidate_id);
-      if (!cand || !isSelectable(cand)) {
-        const reason = !cand
-          ? 'candidate not found'
-          : !cand.visible
-          ? `hidden candidate (reasons: ${cand.hidden_reasons.join(', ')})`
-          : `unselectable candidate flags: ${cand.flags.join(', ')}`;
-        throw new Error(
-          `Clarification rejected: candidate "${clarif.candidate_id}" is not selectable (${reason})`,
-        );
-      }
+      if (pending.optionValues) {
+        const optionVal = pending.optionValues[clarif.candidate_id];
+        if (optionVal === undefined) {
+          throw new Error(`Clarification rejected: option "${clarif.candidate_id}" has no bound value for slot "${clarif.slot}"`);
+        }
+        answeredOptionValues.set(clarif.slot, optionVal);
+      } else {
+        // Check 3: The candidate is selectable (not hidden, not BAD_CHECKSUM, not AMBIGUOUS_NUMBER, not NON_ASCII_DIGIT)
+        const cand = candidates.find((c) => c.id === clarif.candidate_id);
+        if (!cand || !isSelectable(cand)) {
+          const reason = !cand
+            ? 'candidate not found'
+            : !cand.visible
+            ? `hidden candidate (reasons: ${cand.hidden_reasons.join(', ')})`
+            : `unselectable candidate flags: ${cand.flags.join(', ')}`;
+          throw new Error(
+            `Clarification rejected: candidate "${clarif.candidate_id}" is not selectable (${reason})`,
+          );
+        }
 
-      // Check 4: The candidate kind fits the role
-      const allowedKinds = ROLE_KINDS[pending.role];
-      if (!allowedKinds || !allowedKinds.includes(cand.kind)) {
-        throw new Error(
-          `Clarification rejected: candidate kind "${cand.kind}" does not fit role "${pending.role}" for slot "${clarif.slot}"`,
-        );
+        // Check 4: The candidate kind fits the role
+        const allowedKinds = ROLE_KINDS[pending.role as Role];
+        if (!allowedKinds || !allowedKinds.includes(cand.kind)) {
+          throw new Error(
+            `Clarification rejected: candidate kind "${cand.kind}" does not fit role "${pending.role}" for slot "${clarif.slot}"`,
+          );
+        }
       }
       answeredRoles.set(clarif.slot, pending.role);
       if (pending.request_id) continuedRequests.add(pending.request_id);
@@ -346,8 +364,11 @@ export async function runAccessLayer(
     const d = c && docOfCandidate(c);
     if (d) docsInPlay.add(d.doc_id);
   }
+  const isNonDocSlot = (slot: string, role?: ClarificationRole) =>
+    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
   const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
     if (newAnswers.some((n) => n.slot === a.slot)) return false;
+    if (isNonDocSlot(a.slot, a.role)) return true;
     const c = candidates.find((x) => x.id === a.candidate_id);
     const d = c && docOfCandidate(c);
     return c?.normalized === a.normalized && d !== undefined && docsInPlay.has(d.doc_id);
@@ -358,15 +379,43 @@ export async function runAccessLayer(
     ...replayed.map((a) => ({ slot: a.slot as ClarificationResolution['slot'], candidate_id: a.candidate_id })),
     ...newAnswers,
   ];
+  const clarifiedGrantSlots: ClarifiedGrantSlots = {};
 
   // Every role the user has answered in this request, this turn's answers and the replayed ones together. A rule that
   // names its fields is cleared against this set, not against the one answer being applied.
-  const answeredRoleSet = new Set<Role>(allAnswers.map((a) => answeredRoles.get(a.slot) ?? SLOT_TO_ROLE[a.slot] ?? 'PAYEE'));
+  const answeredRoleSet = new Set<ClarificationRole>(allAnswers.map((a) => answeredRoles.get(a.slot) ?? SLOT_TO_ROLE[a.slot] ?? 'PAYEE'));
 
   if (allAnswers.length > 0) {
     for (const clarif of allAnswers) {
-      const cand = candidates.find((c) => c.id === clarif.candidate_id)!;
-      const expectedRole = answeredRoles.get(clarif.slot) ?? SLOT_TO_ROLE[clarif.slot] ?? 'PAYEE';
+      if (answeredOptionValues.has(clarif.slot) || isNonDocSlot(clarif.slot, answeredRoles.get(clarif.slot))) {
+        const val = isNewAnswer(clarif.slot)
+          ? answeredOptionValues.get(clarif.slot)
+          : replayed.find((r) => r.slot === clarif.slot)?.normalized;
+        if (val !== undefined) {
+          const grantRole =
+            answeredRoles.get(clarif.slot) ??
+            (clarif.slot === 'limit' ? 'LIMIT' : clarif.slot === 'period' ? 'PERIOD' : clarif.slot === 'expiry' ? 'EXPIRY' : 'TOKEN');
+          if (isNewAnswer(clarif.slot)) {
+            table.recordClarificationEvent(clarif.slot, 'USER_SELECTED_CANDIDATE', clarif.candidate_id);
+            table.recordAnsweredClarification({
+              request_id: currentIntake.request_id,
+              slot: clarif.slot,
+              role: grantRole,
+              candidate_id: clarif.candidate_id,
+              normalized: val,
+            });
+          }
+          table.clearPendingClarification(clarif.slot);
+          if (clarif.slot === 'asset' || clarif.slot === 'limit' || clarif.slot === 'period' || clarif.slot === 'expiry') {
+            clarifiedGrantSlots[clarif.slot] = val;
+          }
+        }
+        continue;
+      }
+
+      const cand = candidates.find((c) => c.id === clarif.candidate_id);
+      if (!cand || !isSelectable(cand)) continue;
+      const expectedRole = (answeredRoles.get(clarif.slot) ?? SLOT_TO_ROLE[clarif.slot] ?? 'PAYEE') as Role;
       const doc = docOfCandidate(cand) ?? docs[0];
       // The document's real handle: "$doc_<id>" would break on a doc_id with a dot, and on the I2 grammar.
       const docHandle =
@@ -564,7 +613,18 @@ export async function runAccessLayer(
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
   };
   const resolver = new DeterministicResolver(resolverEnv);
-  let resolved = resolver.resolve(intent, currentIntake, table, extractions, [...continuedRequests]);
+  const hasClarifiedGrant = Object.keys(clarifiedGrantSlots).length > 0;
+  if (hasClarifiedGrant && intent.mode === 'CLARIFY' && intent.action === 'GRANT_PERMISSION') {
+    intent.mode = 'PREPARE';
+  }
+  let resolved = resolver.resolve(
+    intent,
+    currentIntake,
+    table,
+    extractions,
+    [...continuedRequests],
+    hasClarifiedGrant ? clarifiedGrantSlots : undefined,
+  );
   devStep('resolver', () => ({ input_extractions: Object.fromEntries(Object.entries(extractions).filter(([k]) => k.startsWith('$'))), resolved: structuredClone(resolved) }));
   if (resolved.status === 'HALT_CLARIFY' && resolved.slots.amount?.fx_quote && resolved.slots.amount.source_amount) {
     const src = resolved.slots.amount.source_amount;
@@ -601,11 +661,13 @@ export async function runAccessLayer(
     }
   }
   if (resolved.status === 'HALT_CLARIFY') {
-    const clarifyRole = Object.values(extractions).find((e) => e.clarify)?.clarify?.role;
+    const clarifyExt = Object.values(extractions).find((e) => e.clarify);
+    const clarifyRole = clarifyExt?.clarify?.role;
     const flags = resolved.resolver_flags;
     const rules = resolved.fired_reader_rules;
+    const spenderOnly = Boolean(intent.slots.spender) && !intent.slots.recipient;
     const clarifySlot =
-      slotForRole(clarifyRole) ??
+      slotForRole(clarifyRole, spenderOnly) ??
       (flags.some((f) => f.includes('RECIPIENT') || f.includes('CONTACT') || f.includes('ENS')) || rules.some((r) => r.includes('PAYEE'))
         ? 'recipient'
         : flags.some((f) => f.includes('AMOUNT') || f.includes('WORDS')) || rules.some((r) => r.includes('AMOUNT'))
@@ -617,7 +679,145 @@ export async function runAccessLayer(
         : 'unknown');
     const reasonCode = resolved.resolver_flags[0] ?? resolved.fired_reader_rules[0] ?? 'CLARIFY_REQUIRED';
     table.recordClarificationEvent(clarifySlot, reasonCode);
+
+    if (clarifyExt?.clarify) {
+      const clSlot = slotForRole(clarifyExt.clarify.role, spenderOnly);
+      if (clSlot === 'recipient' || clSlot === 'amount' || clSlot === 'asset' || clSlot === 'spender' || clSlot === 'chain') {
+        const allowedKinds = ROLE_KINDS[clarifyExt.clarify.role];
+        const opts = clarifyExt.clarify.options
+          .map((id) => clarifyExt.candidates.find((c) => c.id === id))
+          .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
+          .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
+        if (opts.length > 0) {
+          resolved = {
+            ...resolved,
+            pending_clarification: {
+              slot: clSlot,
+              role: clarifyExt.clarify.role,
+              options: opts,
+            },
+          };
+        }
+      }
+    } else if (resolved.action === 'GRANT_PERMISSION') {
+      const grantPending = buildGrantPendingClarification(resolved, currentIntake);
+      if (grantPending) {
+        table.setPendingClarification(
+          grantPending.pending.slot,
+          grantPending.pending.role,
+          grantPending.pending.options.map((o) => o.candidate_id),
+          turn,
+          currentIntake.request_id,
+          grantPending.optionValues,
+        );
+        resolved = {
+          ...resolved,
+          pending_clarification: grantPending.pending,
+        };
+      }
+    }
   }
   devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
+}
+
+function buildGrantPendingClarification(
+  resolved: ResolvedIntent,
+  intake: SanitizedIntake,
+): { pending: PendingClarificationInfo; optionValues: Record<string, string> } | undefined {
+  const durations = intake.handles.filter(
+    (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> =>
+      h.kind === 'AMOUNT' && 'unit' in h && typeof h.unit === 'string' && DURATION_UNIT_SECONDS[h.unit] !== undefined,
+  );
+  const nonDurationAmounts = intake.handles.filter(
+    (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> =>
+      h.kind === 'AMOUNT' && (!('unit' in h) || typeof h.unit !== 'string' || DURATION_UNIT_SECONDS[h.unit] === undefined),
+  );
+
+  // 1. Ambiguous expiry (multiple durations in message)
+  if (resolved.conflict_fields?.includes('expiry') && durations.length > 1) {
+    const options = durations.map((d) => ({
+      candidate_id: d.id,
+      label: d.raw || `${d.decimal} ${(d.unit ?? '').toLowerCase()}`,
+      kind: 'DURATION',
+    }));
+    const optionValues = Object.fromEntries(durations.map((d) => [d.id, d.id]));
+    return { pending: { slot: 'expiry', role: 'EXPIRY', options }, optionValues };
+  }
+
+  // 2. Missing asset
+  if (!resolved.slots.asset) {
+    return {
+      pending: {
+        slot: 'asset',
+        role: 'TOKEN',
+        options: [
+          { candidate_id: 'asset:USDC', label: 'USDC', kind: 'TOKEN_SYMBOL' },
+          { candidate_id: 'asset:ETH', label: 'ETH', kind: 'TOKEN_SYMBOL' },
+        ],
+      },
+      optionValues: { 'asset:USDC': 'USDC', 'asset:ETH': 'ETH' },
+    };
+  }
+
+  // 3. Missing or conflicting limit amount
+  if (resolved.slots.limit?.amount === undefined || resolved.conflict_fields?.includes('limit')) {
+    if (nonDurationAmounts.length >= 2) {
+      const options = nonDurationAmounts.map((a) => ({
+        candidate_id: a.id,
+        label: a.raw || `${a.decimal}${a.unit ? ` ${a.unit}` : ''}`,
+        kind: 'AMOUNT',
+      }));
+      const optionValues = Object.fromEntries(nonDurationAmounts.map((a) => [a.id, a.id]));
+      return { pending: { slot: 'limit', role: 'LIMIT', options }, optionValues };
+    }
+    const sym = resolved.slots.asset.symbol;
+    const presets = sym.toUpperCase() === 'ETH' ? ['0.01', '0.05', '0.1', '0.5'] : ['10', '20', '50', '100'];
+    const options = presets.map((v) => ({ candidate_id: `limit:${v}`, label: `${v} ${sym}`, kind: 'AMOUNT' }));
+    const optionValues = Object.fromEntries(presets.map((v) => [`limit:${v}`, v]));
+    return { pending: { slot: 'limit', role: 'LIMIT', options }, optionValues };
+  }
+
+  // 4. Missing or conflicting period
+  if (resolved.slots.limit?.period_seconds === undefined || resolved.conflict_fields?.includes('period')) {
+    return {
+      pending: {
+        slot: 'period',
+        role: 'PERIOD',
+        options: [
+          { candidate_id: 'period:day', label: 'Per day', kind: 'PERIOD' },
+          { candidate_id: 'period:week', label: 'Per week', kind: 'PERIOD' },
+          { candidate_id: 'period:month', label: 'Per month', kind: 'PERIOD' },
+        ],
+      },
+      optionValues: { 'period:day': 'day', 'period:week': 'week', 'period:month': 'month' },
+    };
+  }
+
+  // 5. Uncorroborated expiry
+  if (resolved.resolver_flags.includes('PERMISSION_DETAIL_UNCORROBORATED') && resolved.slots.expiry == null) {
+    if (durations.length >= 1) {
+      const options = durations.map((d) => ({
+        candidate_id: d.id,
+        label: d.raw || `${d.decimal} ${(d.unit ?? '').toLowerCase()}`,
+        kind: 'DURATION',
+      }));
+      const optionValues = Object.fromEntries(durations.map((d) => [d.id, d.id]));
+      return { pending: { slot: 'expiry', role: 'EXPIRY', options }, optionValues };
+    }
+    return {
+      pending: {
+        slot: 'expiry',
+        role: 'EXPIRY',
+        options: [
+          { candidate_id: 'expiry:7d', label: '7 days', kind: 'DURATION' },
+          { candidate_id: 'expiry:30d', label: '30 days', kind: 'DURATION' },
+          { candidate_id: 'expiry:90d', label: '90 days', kind: 'DURATION' },
+        ],
+      },
+      optionValues: { 'expiry:7d': '7 days', 'expiry:30d': '30 days', 'expiry:90d': '90 days' },
+    };
+  }
+
+  return undefined;
 }

@@ -39,6 +39,12 @@ export function computeRiskFlags(
     flags.add('CHAIN_MISMATCH');
   }
 
+  // A wallet permission request grants a delegation by definition; its scope is checked by verifyPermission.
+  if (payload.kind === 'PERMISSION_REQUEST') {
+    flags.add('DELEGATION_GRANT');
+    return Array.from(flags);
+  }
+
   if (payload.kind === 'TYPED_DATA') {
     const td = payload.typed_data;
     const domainChainId = td.domain.chainId;
@@ -159,6 +165,13 @@ export function decodeActionFields(
     canonical: payload.chain_id.toString(),
     display: `Chain ID: ${payload.chain_id}`,
   });
+
+  if (payload.kind === 'PERMISSION_REQUEST') {
+    // The scope fields come from verifyPermission, which decodes the request; here only what is plain on its face.
+    fields.set('action', { key: 'action', canonical: 'grant_permission', display: 'Grant a spending permission' });
+    fields.set('delegate', { key: 'delegate', canonical: payload.request.to.toLowerCase(), display: payload.request.to });
+    return Array.from(fields.values());
+  }
 
   if (payload.kind === 'TYPED_DATA') {
     const td = payload.typed_data;

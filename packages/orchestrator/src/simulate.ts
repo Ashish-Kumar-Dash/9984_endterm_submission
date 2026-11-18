@@ -12,7 +12,7 @@
  * Returns null when the node cannot simulate (no `eth_simulateV1`, an RPC error, an answer that does not add up). The
  * caller then verifies without a simulation, as before. A simulated revert is a result, not a failure to simulate.
  */
-import type { UnsignedPayload } from '@acl/interfaces';
+import { hasCalls, type CallPayload, type UnsignedPayload } from '@acl/interfaces';
 import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi, parseAbiParameters, toEventSelector, toHex, type Address, type Hex } from 'viem';
 
 export interface Simulation {
@@ -43,7 +43,7 @@ const BALANCE_OF = parseAbi(['function balanceOf(address) view returns (uint256)
 const topicAddress = (t: string) => getAddress(`0x${t.slice(-40)}`);
 
 /** The one call the node runs for this payload. */
-function callFor(payload: Exclude<UnsignedPayload, { kind: 'TYPED_DATA' }>) {
+function callFor(payload: CallPayload) {
   if (payload.kind === 'TX') {
     const c = payload.calls[0]!;
     return { from: payload.from, to: c.to, value: toHex(BigInt(c.value)), data: c.data };
@@ -60,7 +60,7 @@ async function balanceOf(request: Request, account: Address, asset: Address | 'E
 }
 
 export async function simulatePayload(request: Request, payload: UnsignedPayload): Promise<Simulation | null> {
-  if (payload.kind === 'TYPED_DATA') return null;
+  if (!hasCalls(payload)) return null;
   try {
     const blocks = (await request({
       method: 'eth_simulateV1',

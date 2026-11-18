@@ -1,0 +1,244 @@
+# Session permissions: design note
+
+Status: **built** (2026-11-17). The user chose the recommended option for every decision below (DPAPI key file;
+the enforcers in the table; both grant paths; Settings gated on a live delegation; the app offers to fund the session
+key). Closes README "Known limits" item 2. What was built, and what running it found, is at the end.
+
+## Goal
+
+The user can grant and revoke a scoped permission from the chat, and the automatic-signing presets work inside it:
+
+- **Recurring allowance**: "let the session pay up to 50 USDC a month to 0xMerchant until March". Bound token,
+  recipient, amount per period, expiry.
+- **Agent spending limit**: "let automatic signing spend up to 20 USDC a day". Bound token, amount per period,
+  expiry; any recipient that passes policy.
+
+Same pipeline as everything else: the model labels, code resolves the scope, policy (R6) decides, the builder makes
+the payload, the verifier decodes it twice, the user approves one digest, K6 checks the result. Automatic signing then
+uses the session key only where R9 says `ALLOW_AUTO`, and the chain's caveat enforcers cap the damage if the session
+key leaks.
+
+## What exists today
+
+| Piece | Where | State |
+|---|---|---|
+| ERC-7710 typed data, redemption call, `disableDelegation` call, ERC-7715 request | `packages/builder/src/delegation.ts` | Built, not wired. Caveats in `buildT4MerchantDelegationCaveats` use `OutcomeAssertions` as an enforcer, which is not an `ICaveatEnforcer` |
+| Second caveat encoder (targets, methods, block number, calldata) with N-version digest | `packages/sepolia-layer/src/delegation.ts` | Built, not wired; no amount/period enforcer |
+| Session key signer process `[S]`, re-checks R9 and the digest | `packages/signer/src/signerWorker.ts`, `processManager.ts`, `session-key.ts` | Built, not wired. Key under a scrypt passphrase KEK; the fork passes the whole `process.env`; `signTransaction` gets no nonce, gas or fees |
+| R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built; `permission_change` set by `resolver-bridge`; `within_delegation_scope` always `null` (`ui/src/server.ts:326`) |
+| `AUTO_REDEEM` state | `packages/orchestrator/src/machine.ts` | Built; nothing reaches it |
+| K6 for typed data | `verifyK6TypedDataSignature`, `pipeline.ts:528` | Built |
+| Presets `CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO` | `packages/ui/src/settings-api.ts` `NOT_AVAILABLE` | Refused in the panel and the API |
+| `GRANT_PERMISSION` / `REVOKE_PERMISSION` | `interfaces/src/invariants.ts` | Requires no slots (`slots: []`); the pipeline stops at `BUILDER_UNSUPPORTED` |
+
+## What is on Sepolia (checked 2026-11-17)
+
+Addresses from MetaMask's Delegation Framework `documents/Deployments.md` (v1.3.0, deterministic CREATE2, Sepolia
+listed). Each was then checked with `eth_getCode` against `ethereum-sepolia-rpc.publicnode.com`:
+
+| Contract | Address | Code on Sepolia |
+|---|---|---|
+| DelegationManager v1.3.0 | `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` | yes (11,503 bytes) |
+| EIP7702StatelessDeleGatorImpl | `0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B` | yes |
+| ERC20PeriodTransferEnforcer | `0x474e3Ae7E169e940607cC624Da8A15Eb120139aB` | yes |
+| NativeTokenPeriodTransferEnforcer | `0x9BC0FAf4Aca5AE429F4c06aEEaC517520CB16BD9` | yes |
+| ERC20TransferAmountEnforcer (total, not per period) | `0xf100b0819427117EcF76Ed94B358B1A5b5C6D2Fc` | yes |
+| TimestampEnforcer (expiry) | `0x1046bb45C8d673d4ea75321280DB34899413c069` | yes |
+| AllowedCalldataEnforcer (recipient binding) | `0xc2b0d624c1c4319760C96503BA27C347F3260f55` | yes |
+| AllowedTargetsEnforcer | `0x7F20f61b1f09b08D970938F6fa563634d65c4EeB` | yes |
+| AllowedMethodsEnforcer | `0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5` | yes |
+| ExactCalldataEnforcer | `0x99F2e9bF15ce5eC84685604836F71aB835DBBdED` | yes |
+| RedeemerEnforcer | `0xE144b0b2618071B4E56f746313528a669c7E65c5` | yes |
+| LimitedCallsEnforcer | `0x04658B29F6b82ed55274221a06Fc97D318E25416` | yes |
+| ValueLteEnforcer | `0x92Bf12322527cAA612fd31a0e810472BBB106A8F` | yes |
+| *DelegationManager in `config/src/networks.ts` and `frameworkAddresses.ts` ("HIGH (VERIFIED)")* | `0xDb6f1920A889355780Af7570498428a801B65896` | **no code** |
+
+So the enforcers do exist on Sepolia. The second DelegationManager address in the repo is wrong and gets fixed as
+part of this work: one address (v1.3.0), checked for code at start like `OutcomeAssertions` is.
+
+**Anvil** has none of this. The plan is to copy the runtime bytecode of the contracts above from Sepolia into Anvil
+at the same addresses (`anvil_setCode`), the same way `packages/ui/scripts/anvil-smart-account.ts` writes
+`OutcomeAssertions`. That runs the real enforcers locally with no fork and no network at test time (the bytecode is
+committed as a fixture). DelegationManager's storage starts empty: no owner, not paused, which is what we want.
+
+Two facts from the framework that shape the decisions:
+
+1. **The delegator must be a smart account.** `redeemDelegations` calls `executeFromExecutor` on the delegator. A
+   plain EOA has no such function, so a delegation from a plain EOA can be signed but never redeemed. The user's
+   account must be an EIP-7702 account delegated to `EIP7702StatelessDeleGatorImpl` (MetaMask's smart account), which
+   is what #94 already detects at connect (`batchAccountFor`, EIP-5792 `atomic: supported` plus code on chain).
+2. **The session key pays gas.** The redeemer sends the transaction, so the session address needs Sepolia ETH.
+
+## Decision 1: where the session key lives, and who may use it
+
+The private key never enters the UI server, the orchestrator or the model processes. Only the signer process `[S]`
+(`signerWorker.ts`, forked by `processManager.ts`) decrypts and uses it. The UI server knows the session **address**
+only.
+
+| Option | How | For | Against |
+|---|---|---|---|
+| **A. DPAPI key file (recommended)** | `<vault>.session-key`, 32 bytes protected with DPAPI for the current Windows user (`raw:` 0600 elsewhere), same `KeyProtector` as `vault-key.ts`. `[S]` reads the file itself; the path is the only thing passed to it | Starts unattended, so a prescheduled recurring payment can run; same protection as the vault already relies on | Any program running as the same Windows user can decrypt it. Bounded by the on-chain caveats: the worst case is one period's allowance until the user revokes |
+| B. Passphrase (scrypt KEK, as `signerWorker.ts` has now) | User types a passphrase at each start; `[S]` derives the KEK | Malware running as the user also needs the passphrase | New unlock screen; nothing automatic runs until the user unlocks after every restart |
+| C. Inside the SQLCipher vault | A row in the vault | One store | The vault is opened by the UI server, so the key would pass through the process that must not see it |
+
+Either way: one session key per (chain, user account), generated inside `[S]`, never exported, never logged; `[S]` is
+forked with an allowlisted environment (today it inherits all of `process.env`); a revoked or expired delegation does
+not delete the key, a "Forget session key" button does.
+
+**The signed delegation itself** (not secret, but its integrity matters) goes in the vault: a new `permissions` table
+with the delegation struct and signature (or the ERC-7715 context), its hash, the scope as code decoded it, status
+(`ACTIVE`, `REVOKED`, `EXPIRED`) and the grant and revoke transaction hashes.
+
+**Decision 1:** A (DPAPI, unattended), or B (passphrase at every start)?
+
+## Decision 2: which enforcers bound the delegation
+
+All from the table above, all on Sepolia. Proposed caveats, built only from resolved slots:
+
+| Scope | ERC-20 | ETH |
+|---|---|---|
+| Amount per period | `ERC20PeriodTransferEnforcer` (token, amount, period seconds, start). It also pins the call to `token.transfer` with no ETH value | `NativeTokenPeriodTransferEnforcer` (amount, period seconds, start) |
+| Expiry | `TimestampEnforcer` (before = expiry) | same |
+| Recipient (recurring allowance only) | `AllowedCalldataEnforcer`: bytes 4..36 of the calldata == the recipient | `AllowedTargetsEnforcer` (recipient) plus `ExactCalldataEnforcer` (`0x`, no calldata) |
+| Only our session key redeems | not needed: the delegate is the session address and the authority is root | same |
+
+Dropped: the `OutcomeAssertions` caveat in `buildT4MerchantDelegationCaveats` (not a caveat enforcer; the
+pre/post assertions keep running in the batch, not in the delegation).
+
+The terms encoding is taken from the enforcer contracts, and every caveat is tested against the real bytecode on
+Anvil (a transfer inside the limit succeeds, one wei over reverts, the wrong recipient reverts, after expiry reverts),
+so an encoding mistake fails a test instead of shipping.
+
+**Decision 2:** are these the caveats you want? In particular: an agent spending limit without a recipient binding
+(the session can pay anyone R9 allows, up to the period cap), and the period choices offered (day, week, month = 30
+days)?
+
+## Decision 3: how the user signs the grant
+
+| Option | What MetaMask does | For | Against |
+|---|---|---|---|
+| A. `eth_signTypedData_v4` of the ERC-7710 `Delegation` (what `buildErc7710DelegationTypedData` makes) | **Refuses.** MetaMask's signature controller rejects a `Delegation` signature request from an external origin when the delegator is a MetaMask account ([MetaMask/core#7917](https://github.com/MetaMask/core/issues/7917); MetaMask's docs say regular delegations cannot be signed through the extension) | Our own code builds every byte; existing K6 for typed data applies as is | Does not work with MetaMask on Sepolia. Works only with the Anvil test signer |
+| **B. ERC-7715 `wallet_requestExecutionPermissions` (recommended for MetaMask)** | MetaMask ("Advanced Permissions", production >= 13.23.0 for `erc20-token-periodic` / `native-token-periodic`) shows its own scope screen, builds and signs the delegation, returns `context` (the encoded delegation) and `delegationManager` | The supported path; MetaMask shows the scope too, so the user sees it twice from two sources | MetaMask builds the delegation, so code must decode what comes back and compare it with what was asked. The standard periodic types have no recipient field, so a recurring allowance's recipient is bound by this app (the within-scope check before R9), not on chain |
+| C. Both | Typed data on Anvil (and any wallet that signs delegations), ERC-7715 with MetaMask | Anvil tests cover the full on-chain path with our caveats; Sepolia uses what MetaMask supports | Two grant paths to keep equal |
+
+Recommended: **C**. One `PermissionScope` (delegate, delegator, token, cap, period, start, expiry, recipient or none)
+is resolved by code; the builder turns it into TYPED_DATA (Anvil) or a new `PERMISSION_REQUEST` payload (MetaMask,
+an I5 interface change recorded in `docs/INTERFACE_CHANGES.md`). The verifier decodes both back to a
+`PermissionScope`. After MetaMask answers, K6 for a grant decodes the returned `context` with the same code and
+requires: delegator = the user, delegate = our session address, DelegationManager = v1.3.0, only enforcers from the
+table, and every limit equal to or tighter than the approved scope (we send `isAdjustmentAllowed: false`). Anything
+else is `K6_MISMATCH` and nothing is stored.
+
+The user's account must already be a smart account (the #94 check). If it is not, the grant stops with a message that
+says so; as with batching, the upgrade is the user's choice in MetaMask's own settings, never inside a grant.
+
+Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
+(`buildRevocationCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
+`disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen also works; the app sees it at the
+next check (Decision 4) and marks the permission `REVOKED`.
+
+**Decision 3:** C (both), B only (MetaMask; Anvil tests then stub the wallet), or A only (Anvil only)?
+
+## Decision 4: when Settings offers the automatic presets
+
+`NOT_AVAILABLE.permission` stops being a constant. `CONFIRM_ABOVE_LIMIT` and `SESSION_AUTO` are offered only while
+there is a **live delegation** for the connected account on the active chain:
+
+- stored as `ACTIVE` in the vault, not past its expiry,
+- `disabledDelegations(hash)` is false on chain (read at connect and at the start of each request),
+- the session key opens in `[S]`, and the session address has enough ETH for one redemption.
+
+Per request, code sets `within_delegation_scope = true` only if the transfer is the delegation's token, to its
+recipient when it has one, and the amount fits what is left this period (the enforcer's own view of what is
+available, else sent-this-period from the vault) and the per-transaction limit. `auto_sign_max` can never be set
+above the delegation's period cap.
+
+When the delegation stops being live (expired, revoked anywhere, key missing, no gas), the saved preset is kept in the
+file but acts as `CONFIRM_ALL`, and the panel says why. It fails closed; it never silently changes the user's file.
+
+Then the auto path: R9 `ALLOW_AUTO` -> `AUTO_REDEEM` -> builder wraps the transfer in `redeemDelegations` -> `[S]`
+re-checks R9, the cap and the digest, signs with the session key (with nonce, gas and fees, which it lacks today) ->
+broadcast -> K6 on the mined transaction (the user's balance moved by exactly the amount to the recipient, and the
+transaction called the DelegationManager with our delegation).
+
+**Decision 4:** agreed?
+
+## Decision 5: gas for the session key
+
+The session address needs Sepolia ETH to redeem. Options: (A, recommended) the app shows the session address and its
+balance next to the permission and offers a normal ETH transfer from the user's account, confirmed in MetaMask; (B)
+the user funds it some other way. Note for `docs/PRIVACY.md`: funding the session address from the user's account
+links the two on chain, and every automatic payment is sent from the session address.
+
+**Decision 5:** A or B?
+
+## Build plan (after the decisions)
+
+Each step test-first (the test fails before the change).
+
+1. Fix the DelegationManager address (one v1.3.0 address, code check at start). Anvil fixture: framework bytecode,
+   test user delegated to `EIP7702StatelessDeleGatorImpl`.
+2. `GRANT_PERMISSION` / `REVOKE_PERMISSION` slots in `invariants.ts` (delegate, token, period cap, period, expiry,
+   optional recipient; revoke: which permission). Resolver fills them from the user's words only; R6 blocks any from
+   extracted content.
+3. Builder [7]: grant -> TYPED_DATA or PERMISSION_REQUEST with the caveats above; revoke -> `disableDelegation` TX.
+   The pipeline no longer stops at `BUILDER_UNSUPPORTED` for them.
+4. Verifier [9]: decode both payload kinds back to a `PermissionScope` twice; render model shows delegate, token,
+   limit, period, expiry, recipient, all from code.
+5. After signing: K6 (typed data signature, or decoded ERC-7715 context); store in the vault; Permissions list in the
+   UI with a Revoke button (which starts a `REVOKE_PERMISSION` request, confirmed like any other).
+6. Session key in `[S]` per Decision 1; allowlisted environment; complete transaction fields.
+7. Settings per Decision 4; `within_delegation_scope` from code.
+8. `AUTO_REDEEM`: redemption via `buildRedemptionCall`, `[S]` signs, K6 on the mined transaction.
+9. Anvil end to end: grant, an automatic payment inside the limit, one over the limit asks the user, revoke, the next
+   one asks again. Sepolia: the same by hand with MetaMask (needs the user's MetaMask, an upgraded account and the
+   session address funded).
+10. README known limit 2 removed; this note updated to "built".
+
+## What was built
+
+| Piece | Where |
+|---|---|
+| Scope, caveats, strict decode, typed data, context, redeem and `disableDelegation` calls, ERC-7715 request | `packages/builder/src/permission.ts` |
+| Framework v1.3.0 bytecode from Sepolia, and the Anvil installer | `packages/builder/fixtures/`, `packages/builder/scripts/` |
+| Resolver: limit from an amount handle, period from the user's words, expiry from a duration handle; no delegate slot | `packages/wallet-access-layer/src/resolver.ts` |
+| `PERMISSION_REQUEST` payload, `GRANTED` outcome | `packages/interfaces/src/i5.ts`, `docs/INTERFACE_CHANGES.md` |
+| [9]: grant, revoke and redemption decoded twice (builder code, and ethers against its own address table) | `packages/verifier/src/permission.ts` |
+| Pipeline: precheck, within-scope per request (the enforcer's `getAvailableAmount`), K6 for both grant paths, revoke checked with `disabledDelegations`, `autoRedeem`, app-built Revoke and Fund | `packages/orchestrator/src/pipeline.ts`, `permissions.ts` |
+| Vault: one live permission per account and chain | `packages/orchestrator/src/permission-store.ts` |
+| [S]: key file (DPAPI), checks every redemption itself, allowlisted environment | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts` |
+| Settings gating, Permissions panel with Revoke and Fund, result lines | `packages/ui/src/settings-api.ts`, `server.ts`, `app/Settings.tsx`, `app/Chat.tsx` |
+
+Tests: `packages/builder/test/permission*.test.ts` (unit, and every caveat against the real bytecode on Anvil),
+`packages/verifier/test/permission.test.ts`, `packages/orchestrator/test/session-permissions*.test.ts` (pipeline without
+a chain, and grant, automatic payment, over-limit, revoke on Anvil with the real signer process),
+`packages/signer/test/session-worker.test.ts`, `packages/wallet-access-layer/test/grant-permission.test.ts`,
+`packages/ui/test/settings-api.test.ts`.
+
+Differences from the plan above:
+
+- **One live permission per account and chain.** Granting another while one is live is refused (revoke first). That
+  keeps R9's question about one delegation and the Revoke button unambiguous.
+- **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
+  the period enforcer says is left, so an amount above the cap is never inside the delegation.
+- **No new `ACTION_REQUIRES` slots.** The delegate is never a slot (code supplies the session key, and a planner that
+  names one gets `PERMISSION_DELEGATE_FIXED`); the limit and expiry are checked in the resolver.
+
+Found running the app on Anvil with Qwen3-4B (fixed, each with a test):
+
+- The planner left `asset` and `expiry` out of "let the session spend up to 20 USDC a day for 30 days". The resolver
+  now takes the token from the limit handle's unit and the expiry from the message's one duration handle, both
+  extracted by [1a] from the user's words.
+- Anvil mines nothing while idle, so a period start of "now minus 60 s" could be ahead of its latest block and the
+  enforcer reported nothing available. The start is now no later than the latest block.
+- With `SESSION_AUTO` saved, the settings API asked about the delegation before the server knew the account, and the
+  server crashed at start. The first snapshot now fails closed.
+
+Not run: Sepolia with a real MetaMask (README known limits). On the test laptop's CPU the 4B planner took 145 s for
+"revoke the session permission", over the 120 s default timeout; the Settings Revoke button does not use the model.
+
+What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops
+a payload that changed after it was verified. It cannot tell a compromised UI server from an honest one, since that
+process sends the digest and the render model too. The bound in that case, as for a leaked session key, is the chain:
+at most one period's limit, only the delegation's token (and, for a typed-data grant, only its recipient), until expiry
+or revoke.
