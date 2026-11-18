@@ -595,8 +595,8 @@ export function App() {
               <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && (
-              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
             {session.model && (
