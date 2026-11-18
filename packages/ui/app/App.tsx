@@ -19,7 +19,7 @@ import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, useLocalGateway as walletUseLocalGateway } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, useLocalGateway as walletUseLocalGateway, defaultWallet, wallets, type WalletChoice } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -108,6 +108,7 @@ export function App() {
    * RPC a wallet is using, so this is an offer, never a claim about where MetaMask's traffic goes.
    */
   const [gatewayOffer, setGatewayOffer] = useState(false);
+  const [walletChoices, setWalletChoices] = useState<WalletChoice[] | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -401,9 +402,15 @@ export function App() {
     }
   }, [client, session?.chain_id]);
 
-  const connectWallet = useCallback(async () => {
+  /** The default wallet from Settings if it is installed; else with several wallets the user picks; else the only one. */
+  const connectWallet = useCallback(async (rdns?: string) => {
     if (!session) return;
-    const r = await walletConnect(session.chain_id, session.rpc_url);
+    const found = wallets();
+    const preferred = defaultWallet();
+    if (rdns === undefined && preferred && found.some((w) => w.rdns === preferred)) rdns = preferred;
+    if (rdns === undefined && found.length > 1) return setWalletChoices(found);
+    setWalletChoices(null);
+    const r = await walletConnect(session.chain_id, session.rpc_url, rdns ?? found[0]?.rdns);
     if ('error' in r) setNotice(r.error);
     else {
       await switchAccount(r.address);
@@ -619,8 +626,8 @@ export function App() {
               <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && (
-              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={`RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
             {session.model && (
@@ -677,7 +684,7 @@ export function App() {
             </>
           ) : (
             <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
-              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect MetaMask</span><span className="sm:hidden">Connect</span>
+              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
           <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
@@ -735,6 +742,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
+      {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
@@ -749,6 +757,27 @@ const amount = (base: string, decimals: number) => {
 };
 
 /** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
+/** Native modal <dialog>: focus stays inside, Escape closes it. */
+function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; onPick: (rdns: string) => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current.close()} aria-labelledby="wallet-picker-title" className="m-auto w-[min(360px,calc(100vw-32px))] rounded-xl border border-line bg-panel p-4 text-ink shadow-xl backdrop:bg-black/40">
+      <h2 id="wallet-picker-title" className="mb-3 text-base font-semibold">Choose a wallet</h2>
+      <ul className="space-y-2">
+        {choices.map((w) => (
+          <li key={w.rdns}>
+            <button onClick={() => onPick(w.rdns)} className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-line px-3 text-left text-sm hover:bg-raised">
+              {w.icon ? <img src={w.icon} alt="" className="size-6 rounded" /> : <Wallet size={24} aria-hidden />}
+              {w.name}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </dialog>
+  );
+}
+
 function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
   const menu = useRef<HTMLDetailsElement>(null);
   // <details> stays open on its own; close it on a click elsewhere or Escape.

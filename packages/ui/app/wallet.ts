@@ -14,7 +14,51 @@ export interface Provider {
   removeListener?(event: string, listener: (...args: unknown[]) => void): void;
 }
 
-export const provider = (): Provider | null => (window as unknown as { ethereum?: Provider }).ethereum ?? null;
+/** A wallet extension that announced itself (EIP-6963). With several installed, `window.ethereum` is just whichever one won. */
+export interface WalletChoice {
+  name: string;
+  icon: string;
+  rdns: string;
+  provider: Provider;
+}
+
+const found = new Map<string, WalletChoice>();
+addEventListener('eip6963:announceProvider', (e) => {
+  const d = (e as CustomEvent<{ info?: { name?: unknown; icon?: unknown; rdns?: unknown }; provider?: Provider }>).detail;
+  const { name, icon, rdns } = d?.info ?? {};
+  if (typeof name !== 'string' || typeof rdns !== 'string' || !d?.provider) return;
+  found.set(rdns, { name, rdns, provider: d.provider, icon: typeof icon === 'string' && icon.startsWith('data:image/') ? icon : '' });
+});
+dispatchEvent(new Event('eip6963:requestProvider'));
+
+/** The wallet the user picked, kept across reloads so signing uses the wallet that connected. */
+const CHOSEN_KEY = 'acl.wallet';
+let chosen: string | null = (() => {
+  try { return localStorage.getItem(CHOSEN_KEY); } catch { return null; }
+})();
+
+export const wallets = (): WalletChoice[] => [...found.values()];
+
+/** The wallet Connect opens without asking (Settings). Per browser, because the installed wallets are. */
+const DEFAULT_KEY = 'acl.defaultWallet';
+export function defaultWallet(): string | null {
+  try { return localStorage.getItem(DEFAULT_KEY); } catch { return null; }
+}
+export function setDefaultWallet(rdns: string | null): void {
+  try { rdns ? localStorage.setItem(DEFAULT_KEY, rdns) : localStorage.removeItem(DEFAULT_KEY); } catch { /* storage blocked: Connect keeps asking */ }
+}
+
+/**
+ * The picked wallet, else `window.ethereum`. A picked wallet that has not announced itself gives null, never the
+ * default: falling back would send a signature request to a different wallet than the one the user connected.
+ */
+export const provider = (): Provider | null =>
+  chosen ? (found.get(chosen)?.provider ?? null) : ((window as unknown as { ethereum?: Provider }).ethereum ?? null);
+
+function choose(rdns: string | null): void {
+  chosen = rdns;
+  try { rdns ? localStorage.setItem(CHOSEN_KEY, rdns) : localStorage.removeItem(CHOSEN_KEY); } catch { /* private window: this page load only */ }
+}
 
 /**
  * Where the checking gateway listens, for the callers that have no value to pass.
@@ -63,13 +107,18 @@ export async function useLocalGateway(chainId: number, rpcUrl: string = DEFAULT_
  * Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed).
  * Returns the account, or a message to show. Where MetaMask's traffic goes is checked separately (`checkWalletRoute`).
  */
-export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC): Promise<{ address: string } | { error: string }> {
+export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC, rdns?: string): Promise<{ address: string } | { error: string }> {
+  // No announced wallet clears an old pick, so a stale one never blocks `window.ethereum`.
+  choose(rdns && found.has(rdns) ? rdns : null);
   const p = provider();
-  if (!p) return { error: 'MetaMask was not found in this browser. Install it, then reload this page.' };
+  const name = (chosen && found.get(chosen)?.name) || 'MetaMask';
+  // The wallet's own words, so a refusal the user did not make (a hidden test network, a pending prompt) is visible.
+  const said = (e: any) => (e?.message ? ` (${name}: ${e.message})` : '');
+  if (!p) return { error: `${name} was not found in this browser. Install it, then reload this page.` };
   try {
     const accounts = (await p.request({ method: 'eth_requestAccounts' })) as string[];
     const address = accounts[0];
-    if (!address) return { error: 'MetaMask did not share an account.' };
+    if (!address) return { error: `${name} did not share an account.` };
 
     const chainIdHex = `0x${chainId.toString(16)}`;
     try {
@@ -81,19 +130,19 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
         try {
           await p.request({ method: 'wallet_addEthereumChain', params: [gatewayChainParams(chainId, rpcUrl)] });
         } catch (addErr: any) {
-          if (addErr?.code === 4001) return { error: 'You declined adding the network in MetaMask.' };
-          return { error: `Failed to add network in MetaMask: ${addErr?.message || 'Unknown error'}` };
+          if (addErr?.code === 4001) return { error: `You declined adding the network in ${name}.${said(addErr)}` };
+          return { error: `Failed to add network in ${name}: ${addErr?.message || 'Unknown error'}` };
         }
       } else if (switchCode === 4001) {
-        return { error: 'You declined switching networks in MetaMask.' };
+        return { error: `${name} did not switch to chain ${chainId}.${said(switchErr)}` };
       } else {
         throw switchErr;
       }
     }
     return { address };
   } catch (e: any) {
-    if (e?.code === 4001) return { error: 'You declined in MetaMask.' };
-    return { error: `MetaMask could not connect: ${e?.message || 'Unlock it and try again.'}` };
+    if (e?.code === 4001) return { error: `You declined in ${name}.${said(e)}` };
+    return { error: `${name} could not connect: ${e?.message || 'Unlock it and try again.'}` };
   }
 }
 
