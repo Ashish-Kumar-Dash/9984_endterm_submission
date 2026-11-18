@@ -1,13 +1,7 @@
 import {
   type Address,
   type Hex,
-  createPublicClient,
-  fallback,
-  http,
-  type PublicClient,
-  type Transport,
 } from 'viem';
-import { sepolia, localhost } from 'viem/chains';
 
 export interface TokenMetadata {
   address: Address;
@@ -142,7 +136,8 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
       ],
   consensusRpcUrl:
     process.env.SEPOLIA_CONSENSUS_RPC_URL ||
-    'https://ethereum-sepolia-beacon-api.publicnode.com',
+    // publicnode's beacon API answers 404 to light-client bootstrap requests (checked 2026-11-18); Lodestar serves them.
+    'https://lodestar-sepolia.chainsafe.io',
   weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
@@ -218,41 +213,6 @@ export const SUPPORTED_NETWORKS: Record<number, NetworkConfig> = {
 };
 
 /**
- * Creates a viem PublicClient with fallback failover (§5.14).
- * On Sepolia: routes through [13] Egress Gateway -> Helios, failing over across upstream RPCs.
- * On Anvil: connects directly to local Anvil port.
- */
-export function createViemClientForNetwork(network: NetworkConfig): PublicClient {
-  const chain = network.isLocal ? localhost : sepolia;
-
-  if (network.isLocal) {
-    return createPublicClient({
-      chain,
-      transport: http(network.rpcUrl, { timeout: 10_000 }),
-    });
-  }
-
-  const transports: Transport[] = [
-    http(network.rpcUrl, { timeout: 10_000 }),
-  ];
-
-  if (network.upstreamExecutionRpcUrl) {
-    transports.push(http(network.upstreamExecutionRpcUrl, { timeout: 10_000 }));
-  }
-
-  if (network.fallbackExecutionRpcUrls) {
-    for (const fb of network.fallbackExecutionRpcUrls) {
-      transports.push(http(fb, { timeout: 10_000 }));
-    }
-  }
-
-  return createPublicClient({
-    chain,
-    transport: fallback(transports, { rank: false, retryCount: 2 }),
-  });
-}
-
-/**
  * Resolves active network configuration from environment variable `CHAIN_ENV` ('anvil' | 'sepolia')
  * or fallback to Anvil local node.
  */
@@ -262,20 +222,4 @@ export function getActiveNetwork(requestedEnv?: string): NetworkConfig {
     return SEPOLIA_CONFIG;
   }
   return ANVIL_CONFIG;
-}
-
-/**
- * Returns PolicyConfig derived from the chosen network
- */
-export function getPolicyConfigForNetwork(network: NetworkConfig, spentToday: bigint = 0n) {
-  const allowlisted = Object.values(network.allowlistedSpenders).map((s) => s.address);
-  return {
-    configuredChainId: network.chainId,
-    perTxLimitBaseUnits: network.policyLimits.perTxLimitBaseUnits,
-    dailyLimitBaseUnits: network.policyLimits.dailyLimitBaseUnits,
-    hardCapBaseUnits: network.policyLimits.hardCapBaseUnits,
-    spentTodayBaseUnits: spentToday,
-    maxApproveBaseUnits: network.policyLimits.maxApproveBaseUnits,
-    allowlistedSpenders: allowlisted,
-  };
 }

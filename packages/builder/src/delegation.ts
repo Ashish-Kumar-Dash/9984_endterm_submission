@@ -3,7 +3,6 @@
 import {
   type Address,
   type Hex,
-  encodeFunctionData,
   parseAbi,
   encodeAbiParameters,
   parseAbiParameters,
@@ -194,76 +193,4 @@ export function buildT4MerchantDelegationCaveats(input: T4MerchantDelegationInpu
   });
 
   return caveats;
-}
-
-/**
- * Builds the `redeemDelegations(delegations, modes, executionCalldata)` calldata
- * for submission to the DelegationManager.
- */
-export function buildRedemptionCall(params: RedemptionParams): {
-  to: Address;
-  value: bigint;
-  data: Hex;
-} {
-  const data = encodeFunctionData({
-    abi: DELEGATION_MANAGER_ABI,
-    functionName: 'redeemDelegations',
-    args: [params.delegations, params.modes, params.executionCalldata],
-  });
-  return { to: params.delegationManagerAddress, value: 0n, data };
-}
-
-/**
- * Builds the `disableDelegation(delegation)` calldata for on-chain revocation.
- */
-export function buildRevocationCall(params: RevocationParams): {
-  to: Address;
-  value: bigint;
-  data: Hex;
-} {
-  const data = encodeFunctionData({
-    abi: DELEGATION_MANAGER_ABI,
-    functionName: 'disableDelegation',
-    args: [
-      {
-        delegate: params.delegation.delegate,
-        delegator: params.delegation.delegator,
-        authority: params.delegation.authority,
-        caveats: params.delegation.caveats.map((c) => ({ enforcer: c.enforcer, terms: c.terms, args: c.args ?? ('0x' as Hex) })),
-        salt: params.delegation.salt,
-        signature: params.delegation.signature,
-      },
-    ],
-  });
-  return { to: params.delegationManagerAddress, value: 0n, data };
-}
-
-/**
- * Builds the `wallet_grantPermissions` ERC-7715 request object (not calldata).
- * This is the structured JSON for MetaMask's ERC-7715 permission request flow.
- */
-export function buildErc7715PermissionRequest(params: Erc7715PermissionRequestParams): {
-  method: 'wallet_grantPermissions';
-  params: [
-    {
-      chainId: `0x${string}`;
-      address: Address;
-      expiry: number;
-      permissions: Erc7715PermissionRequestParams['permissions'];
-      signer: Erc7715PermissionRequestParams['signer'];
-    },
-  ];
-} {
-  return {
-    method: 'wallet_grantPermissions',
-    params: [
-      {
-        chainId: `0x${params.chainId.toString(16)}` as `0x${string}`,
-        address: params.address,
-        expiry: params.expiry,
-        permissions: params.permissions,
-        signer: params.signer,
-      },
-    ],
-  };
 }
