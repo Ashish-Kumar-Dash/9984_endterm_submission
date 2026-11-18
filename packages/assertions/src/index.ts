@@ -3,7 +3,6 @@ import type { Address } from 'viem';
 import { AssertionSpec, type Postcondition } from '@acl/interfaces';
 
 export const PACKAGE = '@acl/assertions' as const;
-export * from './create2.ts';
 
 export interface AssertionCompilerInput {
   taskKind: 'TRANSFER' | 'APPROVE' | 'REVOKE';
