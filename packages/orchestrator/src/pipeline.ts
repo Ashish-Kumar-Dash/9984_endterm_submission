@@ -777,7 +777,7 @@ export class Orchestrator {
 
   /** Broadcast to on chain: the receipt, then K6 on the mined transaction (and, for a revoke, the chain's own answer). */
   private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex): Promise<Submission> {
-    this.log.append({ request_id: s.request_id, event: 'egress', stub: true, data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
+    this.log.append({ request_id: s.request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
 
     const receipt = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });

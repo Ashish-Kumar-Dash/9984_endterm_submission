@@ -151,7 +151,7 @@ let backendManager: RpcBackendManager | null = null;
 let egressServer: http.Server | null = null;
 
 // Anvil is local: no gateway, so its public tiers never take over and Anvil itself can own EGRESS_PORT.
-if (network.chainId !== 31337) {
+if (!network.isLocal) {
   if (!(await isPortFree(EGRESS_PORT))) {
     console.error(`[ui-server] Port ${EGRESS_PORT} in use; stop the other process to run securely.`);
     process.exit(1);

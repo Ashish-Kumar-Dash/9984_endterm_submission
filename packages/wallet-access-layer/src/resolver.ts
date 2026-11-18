@@ -116,6 +116,9 @@ const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
  */
+/** Actions a list of two or more is a BATCH of. */
+const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
+
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
   const approve = APPROVE_WORDS.test(text);
   const revoke = REVOKE_WORDS.test(text);
@@ -517,6 +520,7 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DELEGATE_FIXED')) {
     return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
   }
+  if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
     if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
@@ -686,10 +690,17 @@ export class DeterministicResolver {
     // GRANT_PERMISSION: a small planner often leaves out what [1a] already read from the user's words. The token is the
     // unit of the limit's amount handle ("20 USDC"); the expiry is the message's one duration handle ("30 days"). Both
     // are code-extracted from the user's own text, never the model's. Two durations ask the user rather than guessing.
+    // The limit's amount, when the planner left it out, is the message's one amount that is not a duration. The same
+    // value written twice ("30 days" in the request and again in the answer) counts once.
     if (intent.action === 'GRANT_PERMISSION') {
-      const limitEntry = intent.slots.limit?.amount?.startsWith('$amt_') ? entryOf(intent.slots.limit.amount) : undefined;
-      const unit = limitEntry?.unit;
+      const amounts = intake.handles.filter((h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> => h.kind === 'AMOUNT');
+      const isDuration = (h: (typeof amounts)[number]) => h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
+      const distinct = (hs: typeof amounts) => [...new Map(hs.map((h) => [`${h.decimal} ${h.unit ?? ''}`, h])).values()];
       const filled = { ...intent.slots };
+      const spendable = distinct(amounts.filter((h) => !isDuration(h)));
+      if (!filled.limit?.amount && spendable.length === 1) filled.limit = { period: null, ...filled.limit, amount: spendable[0]!.id };
+      const limitEntry = filled.limit?.amount?.startsWith('$amt_') ? entryOf(filled.limit.amount) : undefined;
+      const unit = limitEntry?.unit;
       if (clarifiedGrantSlots?.asset) filled.asset = { kind: 'symbol', value: clarifiedGrantSlots.asset };
       if (!filled.asset && unit && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit)) filled.asset = { kind: 'symbol', value: unit };
       if (clarifiedGrantSlots?.limit || clarifiedGrantSlots?.period) {
@@ -702,7 +713,7 @@ export class DeterministicResolver {
       if (clarifiedGrantSlots?.expiry) {
         filled.expiry = clarifiedGrantSlots.expiry;
       } else if (!filled.expiry) {
-        const durations = intake.handles.filter((h) => h.kind === 'AMOUNT' && 'unit' in h && typeof h.unit === 'string' && DURATION_UNIT_SECONDS[h.unit] !== undefined);
+        const durations = distinct(amounts.filter(isDuration));
         if (durations.length === 1) filled.expiry = durations[0]!.id;
         else if (durations.length > 1) conflict('expiry');
       }
@@ -770,6 +781,13 @@ export class DeterministicResolver {
         };
       }
     };
+
+    // A small planner tags "0.01 ETH to Alice and 0.01 ETH to Bob" with the first item's kind. Two or more transfers or
+    // approvals are a batch: take the action from the list, and the top-level slots from its items (never the model's).
+    // A batch never auto-signs: redemptions and matchingDelegationScope take single transfers only.
+    if ((intent.slots.batch?.length ?? 0) >= 2 && BATCHABLE.has(intent.action)) {
+      intent = { ...intent, action: 'BATCH', slots: { ...intent.slots, recipient: null, amount: null, asset: null, spender: null } };
+    }
 
     resolvedAsset = resolveAssetForSlot(intent.slots.asset, intent.action);
 
