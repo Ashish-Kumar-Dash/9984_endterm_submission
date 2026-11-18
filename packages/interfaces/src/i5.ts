@@ -65,6 +65,10 @@ export type AssertionSpec = z.infer<typeof AssertionSpec>;
 export const SECURITY_FIELDS = [
   'chain_id', 'action', 'token', 'recipient', 'amount', 'spender', 'allowance', 'delegate', 'verifying_contract',
   'deadline', 'period_cap', 'period', 'expiry', 'operator',
+  // One per action of a BATCH, in call order (a BATCH holds at most 16 calls): every counterparty, token and amount
+  // the batch moves is on the screen, not only the first.
+  'item_1', 'item_2', 'item_3', 'item_4', 'item_5', 'item_6', 'item_7', 'item_8',
+  'item_9', 'item_10', 'item_11', 'item_12', 'item_13', 'item_14', 'item_15', 'item_16',
 ] as const;
 export const SecurityField = z.enum(SECURITY_FIELDS);
 export type SecurityField = z.infer<typeof SecurityField>;

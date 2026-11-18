@@ -34,6 +34,8 @@ export interface Turn {
   hashAnswer?: 'yes' | 'no';
   /** What went wrong underneath `error`, shown under "More info". */
   errorDetail?: string | null;
+  /** The wallet's own error code and text (untrusted), kept in the page for "More info". */
+  walletDetail?: string;
   /** How the user answered this turn's FX conversion confirmation prompt. */
   fxAnswer?: 'yes' | 'no';
   /** Label of the clarification option clicked by the user. */
@@ -198,7 +200,14 @@ export function App() {
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
           signing.current.add(id);
-          void walletSign(id, req, gasRef.current).then((o) => client.signed(id, o)).catch(() => undefined);
+          void walletSign(id, req, gasRef.current)
+            .then((o) => {
+              if (o.status !== 'ERROR' || !o.detail) return client.signed(id, o);
+              const walletDetail = `MetaMask said: ${o.detail}`;
+              patch(id, (t) => ({ ...t, walletDetail }));
+              return client.signed(id, { status: 'ERROR', code: o.code });
+            })
+            .catch(() => undefined);
         }
         if (!p.running) break;
         await sleep(POLL_MS);
@@ -541,7 +550,7 @@ export function App() {
     estimating: fee?.request_id !== t.id,
     quote: fee?.request_id === t.id ? fee.quote : null,
     // The user's own ask-twice preferences that matched, decided by the policy engine (R18), not by this page.
-    double: t.view.verdict?.preferences.filter((p) => p.effect === 'CONFIRM_TWICE') ?? [],
+    double: t.view.verdict?.preferences?.filter((p) => p.effect === 'CONFIRM_TWICE') ?? [],
   } : null);
   /** From the Session list: select the request, show its trace, and scroll the chat to it. */
   const openTurn = (id: string) => {
@@ -622,6 +631,14 @@ export function App() {
               <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
                 {session.from.slice(0, 6)}…{session.from.slice(-4)}
               </span>
+              {session.tor_status && session.tor_status !== 'off' && (
+                <span
+                  className={`${CHIP} inline-flex ${session.tor_status === 'connected' ? 'border-ok/40 text-ok' : 'border-bad/40 text-bad'}`}
+                  title={session.tor_status === 'connected' ? 'Non-local RPC traffic is routed strictly through Tor SOCKS5.' : 'Tor SOCKS5 proxy is unreachable. Non-local RPC requests will fail closed (no direct fallback).'}
+                >
+                  {session.tor_status === 'connected' ? 'Tor connected' : 'Tor unreachable'}
+                </span>
+              )}
               {chainDown && (
                 <span className={`${CHIP} inline-flex border-warn/40 text-warn`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
                   {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
