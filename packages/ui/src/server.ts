@@ -142,44 +142,48 @@ async function isPortFree(port: number): Promise<boolean> {
   });
 }
 
-let backendManager: RpcBackendManager | null = null;
-let egressServer: http.Server | null = null;
-
-if (!(await isPortFree(EGRESS_PORT))) {
-  console.error(`[ui-server] Port ${EGRESS_PORT} in use; stop the other process to run securely.`);
-  process.exit(1);
-}
-
-try {
-  backendManager = new RpcBackendManager({
-    tierOrder: [1, 2, 3],
-    exposedPort: EGRESS_PORT,
-    uiOrigin: UI_ORIGIN,
-    metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-  });
-  await backendManager.start();
-  egressServer = startCheckingRpcListener({
-    listenPort: EGRESS_PORT,
-    uiOrigin: UI_ORIGIN,
-    metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-    launchToken: GATEWAY_TOKEN,
-    internalSecret: GATEWAY_INTERNAL_SECRET,
-    // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-    secretsToBlock: [],
-    onEgressRecord: recordEgress,
-    backendManager,
-  });
-  const st = backendManager.getStatus();
-  console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
-} catch (err: any) {
-  console.error(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}: ${err.message}. Exiting.`);
-  process.exit(1);
-}
-
 // Sepolia unless `anvil` is asked for.
 const network: NetworkConfig = argv.includes('anvil')
   ? ANVIL_CONFIG
   : { ...SEPOLIA_CONFIG, rpcUrl: `http://127.0.0.1:${EGRESS_PORT}` };
+
+let backendManager: RpcBackendManager | null = null;
+let egressServer: http.Server | null = null;
+
+// Anvil is local: no gateway, so its public tiers never take over and Anvil itself can own EGRESS_PORT.
+if (network.chainId !== 31337) {
+  if (!(await isPortFree(EGRESS_PORT))) {
+    console.error(`[ui-server] Port ${EGRESS_PORT} in use; stop the other process to run securely.`);
+    process.exit(1);
+  }
+
+  try {
+    backendManager = new RpcBackendManager({
+      tierOrder: [1, 2, 3],
+      exposedPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+    });
+    await backendManager.start();
+    egressServer = startCheckingRpcListener({
+      listenPort: EGRESS_PORT,
+      uiOrigin: UI_ORIGIN,
+      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+      launchToken: GATEWAY_TOKEN,
+      internalSecret: GATEWAY_INTERNAL_SECRET,
+      // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+      secretsToBlock: [],
+      onEgressRecord: recordEgress,
+      backendManager,
+    });
+    const st = backendManager.getStatus();
+    console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
+  } catch (err: any) {
+    console.error(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}: ${err.message}. Exiting.`);
+    process.exit(1);
+  }
+}
+
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
