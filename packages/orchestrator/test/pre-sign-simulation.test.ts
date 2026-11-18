@@ -209,11 +209,11 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
 
     const simulate = createSimulateHandler(() => 'AUTO', () => 2, rpc);
     const dir = mkdtempSync(join(tmpdir(), 'pipeline-reject-test-'));
+    const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cc'.repeat(32) });
     try {
-      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cc'.repeat(32) });
       const settings: Settings = {
         from: USER,
-        chain_id: 11155111,
+        chain_id: 31337,
         limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString() }],
         path: 'PER_ACTION',
         act_mode: false,
@@ -236,7 +236,7 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
             target: ALICE,
             amount: parseEther('0.05'),
             assertionSpec: null,
-            configuredChainId: 11155111,
+            configuredChainId: 31337,
             knownContracts: [],
             atomicCapability: 'unsupported',
             renderModelJson: '',
@@ -252,14 +252,15 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
       });
 
       const submission = await orchestrator.submit({ request_id: 'req-reject', turn: 1, text: 'Send 0.05 ETH to Alice' });
+      expect(submission.state).toBe('AWAITING_CONFIRM');
       // The user rejects the request (flow.deny('REJECTED'))
       submission.flow.deny('REJECTED');
       expect(submission.flow.state).toBe('DENIED');
 
       // Verify that eth_simulateV1 was never sent to the RPC
       expect(rpcCalls).not.toContain('eth_simulateV1');
-      log.close();
     } finally {
+      log.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });
