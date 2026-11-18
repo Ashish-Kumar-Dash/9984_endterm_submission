@@ -55,7 +55,7 @@ describe('checkDomain: phishing look-alikes of known sites', () => {
     // ordinary sites that share letters with a brand
     'google.com', 'github.com', 'dave.com', 'lidl.com', 'unisat.io', 'basescan.org', 'arbiscan.io',
     // common-word brands only flag look-alike characters, never other endings or added words
-    'curve.com', 'safe-deposit.com', 'base.com', 'rainbow-kids.com', 'safe-travel.com', 'ledgerbooks.com',
+    'curve.com', 'safe-deposit.com', 'base.com', 'rainbow-kids.com', 'safe-travel.com', 'ledgerbooks.com', 'skylive.com', 'sky-live.tv', 'baseapp.com', 'base-login.com', 'sushi-app.com', 'securesafe.com', 'appsafe.com', 'connectbase.com',
   ])('%s is not flagged', (host) => {
     expect(checkDomain(host)).toBeNull();
   });

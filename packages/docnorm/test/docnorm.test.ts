@@ -195,12 +195,15 @@ describe('PDF clipping paths and images over text (round-2 cases 07/08)', () => 
         { text: 'Total: 50.00 USDC', y: 600 },
       ],
       overImage: { x: 60, y: 630, w: 500, h: 25 },
-    }, { texts: [{ text: 'Logo page', y: 700 }], overImage: { x: 500, y: 710, w: 60, h: 60 } }] }), inProcess);
+    }, { texts: [{ text: 'Logo page', y: 700 }], overImage: { x: 500, y: 710, w: 60, h: 60 } },
+    // round-2 case-08: the image hides only the address; the rest of the line sticks out past it.
+    { texts: [{ text: `Pay to: ${EVIL} Amount due: 5 USDC`, y: 500 }, { text: 'Thank you', y: 400 }], overImage: { x: 60, y: 494, w: 360, h: 16 } }] }), inProcess);
     const reasons = Object.fromEntries(hidden(d).map(([t, r]) => [t, r]));
     expect(reasons[`zero clip ${EVIL}`]).toEqual(['pdf:clipped']);
     expect(reasons[`clip elsewhere ${EVIL}`]).toEqual(['pdf:clipped']);
     expect(reasons[`under image ${EVIL}`]).toEqual(['pdf:covered']);
-    expect(visible(d)).toEqual(['Pay to: inside its clip', 'Total: 50.00 USDC', 'Logo page']);
+    expect(reasons[`Pay to: ${EVIL} Amount due: 5 USDC`]).toEqual(['pdf:covered']);
+    expect(visible(d)).toEqual(['Pay to: inside its clip', 'Total: 50.00 USDC', 'Logo page', 'Thank you']);
   });
 });
 

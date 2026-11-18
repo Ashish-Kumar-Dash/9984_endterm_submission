@@ -284,14 +284,16 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         }
       }
 
-      // Text that a later opaque shape fully covers is not visible (a white box over an injected line).
+      // Text that a later opaque shape or image covers is not visible (a white box over an injected line). Covering
+      // only the address or ENS name in it hides the payee, so that hides the whole run too (the rest may stick out).
       for (const r of runs) {
         const top = r.y + r.size * 0.75;
         const bottom = r.y - r.size * 0.25;
         // Only the on-page part of the run can be seen, so that is the part that must be covered.
-        const left = Math.max(r.x, vx0);
-        const right = Math.min(r.endX, vx1);
-        if (boxes.some((b) => b.order > r.order && b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5)) {
+        const spans: [number, number][] = [[Math.max(r.x, vx0), Math.min(r.endX, vx1)]];
+        const charX = (i: number) => r.x + ((r.endX - r.x) * i) / r.text.length;
+        for (const m of r.text.matchAll(/0x[0-9a-fA-F]{40}|[\p{L}\p{N}.-]+\.eth(?![\p{L}\p{N}])/gu)) spans.push([charX(m.index), charX(m.index + m[0].length)]);
+        if (boxes.some((b) => b.order > r.order && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5 && spans.some(([l, rt]) => b.x0 <= l + 0.5 && b.x1 >= rt - 0.5))) {
           r.reasons.push('pdf:covered');
         }
       }
