@@ -227,8 +227,8 @@ export function createReal(opts: RealOptions): Components {
     let proposed: IntentIR | undefined;
     // The registry keeps documents opaque so it does not have to depend on AI2's packages; this is the one place that
     // names their real types, where the orchestrator hands them to [4].
-    const docs = [...ctx.docs] as NormalisedDoc[];
-    const candidates = [...ctx.candidates] as Candidate[];
+    const docs = [...ctx.docs];
+    const candidates = [...ctx.candidates];
     const chainId = BUNDLED_CHAINS[opts.configuredChain.toLowerCase()]?.chainId ?? 11155111;
     const liveFxQuotes = opts.fxQuotesFetcher
       ? await opts.fxQuotesFetcher(chainId)
@@ -434,7 +434,7 @@ export function createReal(opts: RealOptions): Components {
         calls: [{ to: target, value: tx.value.toString(), data: tx.input }],
       });
     } else if (action === 'EXPLAIN_SIGNATURE' || subject?.kind === 'DOC') {
-      const td = extractTypedDataFromDocs(input.docs as NormalisedDoc[]);
+      const td = extractTypedDataFromDocs(input.docs);
       if (!td) {
         return {
           status: 'UNSUPPORTED',

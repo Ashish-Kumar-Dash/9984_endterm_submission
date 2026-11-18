@@ -2,7 +2,7 @@
  * Component registry (walking skeleton). `config/components.json` says, per component, "stub" or "real", so each owner can
  * swap in their package with one line and the pipeline keeps running. Anything a stub produced is logged with `stub: true`.
  */
-import type { AssertionSpec, IntentIR, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
+import type { AssertionSpec, Candidate, IntentIR, NormalisedDoc, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
 import type { ResolvedIntentLike } from '@acl/resolver-bridge';
 import type { Hex } from 'viem';
 import type { PermissionBuildContext } from './permissions.ts';
@@ -48,9 +48,9 @@ export interface SanitizeInput {
    */
   segments?: ReadonlyArray<{ text: string; pasted: boolean }>;
   /** Documents attached to this turn, already normalised by [1b] (`@acl/docnorm`). Empty for a text-only request. */
-  docs?: ReadonlyArray<unknown>;
+  docs?: ReadonlyArray<NormalisedDoc>;
   /** Candidates enumerated from those documents by [1c] (`@acl/candidates`). Empty for a text-only request. */
-  candidates?: ReadonlyArray<unknown>;
+  candidates?: ReadonlyArray<Candidate>;
   /** Answers to earlier clarification questions, replayed into [4]/[5] (`ClarificationResolution`). */
   clarifications?: ReadonlyArray<{ slot: string; candidate_id: string }>;
   /**
@@ -97,8 +97,8 @@ export interface Sanitized {
  */
 export interface UnderstandContext {
   turn: number;
-  docs: ReadonlyArray<unknown>;
-  candidates: ReadonlyArray<unknown>;
+  docs: ReadonlyArray<NormalisedDoc>;
+  candidates: ReadonlyArray<Candidate>;
   clarifications: ReadonlyArray<{ slot: string; candidate_id: string }>;
   confirm_fx_conversion?: boolean;
 }
@@ -127,7 +127,7 @@ export interface ExplainInput {
   request_id: string;
   resolved: Resolved;
   chain_id: number;
-  docs: ReadonlyArray<unknown>;
+  docs: ReadonlyArray<NormalisedDoc>;
   /** Raw JSON-RPC lookup for an arbitrary tx hash (not restricted to this session's MetaMask sends). */
   lookupTransaction: (hash: Hex) => Promise<{ chainId: number; from: string | null; to: string | null; value: bigint; input: Hex } | null>;
 }

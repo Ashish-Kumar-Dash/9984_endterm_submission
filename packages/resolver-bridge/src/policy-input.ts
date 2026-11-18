@@ -8,14 +8,16 @@
  * `ResolvedIntentLike` describes #7's `ResolvedIntent` by shape, so this package works whatever name that code lands under.
  * TODO: import the real type once #7 is merged.
  */
-import { PolicyInput, RULES_FIRED, UINT256_MAX, parseDecimalToBaseUnits, type UserPreference } from '@acl/interfaces';
+import { PolicyInput, RULES_FIRED, UINT256_MAX, parseDecimalToBaseUnits, type SelectedBy, type UserPreference } from '@acl/interfaces';
 import { TOKEN_DECIMALS } from '@acl/config';
 
-interface SelectedByLike {
-  source: string;
-  sha256: string;
-  span?: [number, number] | undefined;
-}
+type SelectedByLike =
+  | NonNullable<SelectedBy>
+  | {
+      source: string;
+      sha256: string;
+      span?: [number, number] | undefined;
+    };
 interface SlotLike {
   value: string;
   provenance: NonNullable<PolicyInput['amount']>['label'];
@@ -105,6 +107,7 @@ export function limitsFor(all: readonly TokenLimits[], token: LimitToken): Token
 
 function selectedBy(s: SelectedByLike | null): Labelled['selected_by'] {
   if (!s) return null;
+  if ('kind' in s) return s;
   // Policy only needs to know the taint exists. #7 carries no block id, and a span may be missing.
   const span: [number, number] = s.span && s.span[0] < s.span[1] ? s.span : [0, 1];
   return { kind: 'UNTRUSTED_EXTERNAL', doc_id: s.source, sha256: s.sha256, block_id: 'unknown', span };

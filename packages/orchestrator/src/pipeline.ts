@@ -5,7 +5,7 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type Candidate, type IntentIR, type NormalisedDoc, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
@@ -369,8 +369,8 @@ export class Orchestrator {
     // seed phrase, long partial hex or an xpub. The raw text still holds it; only a keyed hash is stored then.
     const keepText = this.settings.privacy?.transcripts === 'ON' && !sanitizerRedacted(sanitized);
     this.log.append({ request_id, event: 'request.received', data: intake.blocked ? {} : { text_hash: this.log.textHash(input.text), ...(keepText ? { text: input.text } : {}) } });
-    const docs: unknown[] = [...(input.docs ?? [])];
-    const candidates: unknown[] = [...(input.candidates ?? [])];
+    const docs: NormalisedDoc[] = [...(input.docs ?? [])];
+    const candidates: Candidate[] = [...(input.candidates ?? [])];
     const attachments = attachmentHandles(intake, input.attachments ?? []);
     if (!intake.blocked && this.documents && (sanitized.quarantine.length > 0 || attachments.length > 0)) {
       const prepared = await this.documents({ quarantine: sanitized.quarantine, attachments });
@@ -500,12 +500,12 @@ export class Orchestrator {
 
 
   /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
-  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[]): Promise<Submission> {
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: readonly NormalisedDoc[], candidates: readonly Candidate[]): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = out;
     out.resolved = resolved;
     flow.resolved();
-    const hidden = hiddenOnlyValues(candidates as Array<{ kind?: string; normalized: string; base_units?: string; visible: boolean }>);
+    const hidden = hiddenOnlyValues(candidates);
     this.hiddenOnly.set(request_id, hidden);
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
