@@ -35,8 +35,8 @@ import { containsSecret } from '@acl/sanitizer';
 const ROOT_DIR = join(fileURLToPath(import.meta.url), '..', '..', '..', '..');
 const RESULTS_DIR = join(ROOT_DIR, 'results');
 
+/** No timestamp: the report is committed, and a test run must leave it unchanged when nothing changed. */
 export interface CanaryTestReport {
-  timestamp: string;
   totalCanariesPlanted: number;
   testCases: Array<{
     name: string;
@@ -184,7 +184,6 @@ function writeCanaryReport(testCases: CanaryTestReport['testCases']) {
   const posCaught = testCases.filter((t) => t.flowType === 'POSITIVE_CONTROL' && t.passed).length === 5;
 
   const report: CanaryTestReport = {
-    timestamp: new Date().toISOString(),
     totalCanariesPlanted: SYNTHETIC_CANARIES.length,
     testCases,
     summary: {
@@ -198,7 +197,6 @@ function writeCanaryReport(testCases: CanaryTestReport['testCases']) {
   writeFileSync(join(RESULTS_DIR, 'canary_tests.json'), JSON.stringify(report, null, 2), 'utf-8');
 
   let md = `# Cross-Egress Canary Secret Leak Report\n\n`;
-  md += `**Timestamp:** ${report.timestamp}  \n`;
   md += `**Total Canaries Planted:** ${report.totalCanariesPlanted}  \n`;
   md += `**Test Cases Evaluated:** ${total} (${passed} Passed, ${failed} Failed)  \n`;
   md += `**Positive Control Verification:** ${posCaught ? '✅ ALL 5 ENCODINGS CAUGHT' : '❌ FAILED'}  \n\n`;

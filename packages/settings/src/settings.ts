@@ -42,12 +42,17 @@ export const Privacy = z.strictObject({
 });
 export type Privacy = z.infer<typeof Privacy>;
 
+export const PRE_SIGN_SIMULATION = ['AUTO', 'ON', 'OFF'] as const;
+export type PreSignSimulation = (typeof PRE_SIGN_SIMULATION)[number];
+
 export const UserSettings = z
   .strictObject({
     version: z.literal('US.v1'),
     permission: z.enum(PERMISSION_PRESETS),
     limits: z.array(TokenLimitSetting).min(1),
     privacy: Privacy,
+    /** Pre-sign simulation via eth_simulateV1: AUTO (default: local only), ON (always), OFF (never). */
+    preSignSimulation: z.enum(PRE_SIGN_SIMULATION).default('AUTO'),
     /** TOR only: the local SOCKS proxy, e.g. socks5h://127.0.0.1:9050. */
     tor_proxy: z.string().regex(/^socks5h?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/).optional(),
   })

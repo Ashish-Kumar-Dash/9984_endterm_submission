@@ -23,9 +23,9 @@
  */
 import type http from 'node:http';
 import net from 'node:net';
-import { mkdirSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, RpcBackendManager, newInternalSecret, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
@@ -52,6 +52,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
 import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
+import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
@@ -81,8 +82,6 @@ const MAX_TEXT = 4000;
 const WALLET_TIMEOUT_MS = 10 * 60_000;
 /** Most events one poll returns; the page asks again from the last seq it got. */
 const POLL_PAGE = 200;
-/** `@acl/config` falls back to rpc.sepolia.org, which no longer answers. Override with SEPOLIA_RPC_URL. */
-const SEPOLIA_FALLBACK_RPC = 'https://ethereum-sepolia-rpc.publicnode.com';
 
 const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
@@ -146,39 +145,41 @@ async function isPortFree(port: number): Promise<boolean> {
 let backendManager: RpcBackendManager | null = null;
 let egressServer: http.Server | null = null;
 
-if (await isPortFree(EGRESS_PORT)) {
-  try {
-    backendManager = new RpcBackendManager({
-      tierOrder: [1, 2, 3],
-      exposedPort: EGRESS_PORT,
-      uiOrigin: UI_ORIGIN,
-      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-    });
-    await backendManager.start();
-    egressServer = startCheckingRpcListener({
-      listenPort: EGRESS_PORT,
-      uiOrigin: UI_ORIGIN,
-      metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
-      launchToken: GATEWAY_TOKEN,
-      internalSecret: GATEWAY_INTERNAL_SECRET,
-      // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
-      secretsToBlock: [],
-      onEgressRecord: recordEgress,
-      backendManager,
-    });
-    const st = backendManager.getStatus();
-    console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
-  } catch (err: any) {
-    console.warn(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}:`, err.message);
-  }
-} else {
-  console.log(`[ui-server] Port ${EGRESS_PORT} already in use; routing through existing endpoint.`);
+if (!(await isPortFree(EGRESS_PORT))) {
+  console.error(`[ui-server] Port ${EGRESS_PORT} in use; stop the other process to run securely.`);
+  process.exit(1);
+}
+
+try {
+  backendManager = new RpcBackendManager({
+    tierOrder: [1, 2, 3],
+    exposedPort: EGRESS_PORT,
+    uiOrigin: UI_ORIGIN,
+    metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+  });
+  await backendManager.start();
+  egressServer = startCheckingRpcListener({
+    listenPort: EGRESS_PORT,
+    uiOrigin: UI_ORIGIN,
+    metamaskOrigin: 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn',
+    launchToken: GATEWAY_TOKEN,
+    internalSecret: GATEWAY_INTERNAL_SECRET,
+    // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
+    secretsToBlock: [],
+    onEgressRecord: recordEgress,
+    backendManager,
+  });
+  const st = backendManager.getStatus();
+  console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
+} catch (err: any) {
+  console.error(`[ui-server] Could not start Egress Gateway on port ${EGRESS_PORT}: ${err.message}. Exiting.`);
+  process.exit(1);
 }
 
 // Sepolia unless `anvil` is asked for.
 const network: NetworkConfig = argv.includes('anvil')
   ? ANVIL_CONFIG
-  : { ...SEPOLIA_CONFIG, rpcUrl: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : (process.env.SEPOLIA_RPC_URL || SEPOLIA_FALLBACK_RPC) };
+  : { ...SEPOLIA_CONFIG, rpcUrl: `http://127.0.0.1:${EGRESS_PORT}` };
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
@@ -207,10 +208,25 @@ if (llm) {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }
 
-const dir = join(process.cwd(), '.demo');
-mkdirSync(dir, { recursive: true });
-rmSync(join(dir, 'ui-audit.db'), { force: true });
-const logOptions = { path: join(dir, 'ui-audit.db'), keyHex: randomBytes(32).toString('hex') };
+/**
+ * The audit log is kept across restarts (§5.13, §9.2): its key lives in a file the operating system protects for this
+ * user, exactly as the vault key does, and old rows are removed by retention rather than by deleting the file. A user
+ * who wants to see what the system did last week can read it; `AuditLog.prune()` re-anchors the hash chain to the last
+ * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
+ *
+ * Privacy is unchanged: redaction runs at write time and transcripts stay OFF by default, so the log holds an HMAC of
+ * the request text rather than the text itself.
+ */
+const AUDIT_DB = auditDbPath();
+mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
+const logOptions = (() => {
+  try {
+    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)) };
+  } catch (e) {
+    console.error(`[ui-server] cannot open the audit log: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+})();
 
 /**
  * The user's vault (vault.ts in @acl/orchestrator): stored documents and transaction history, encrypted, kept across
@@ -309,6 +325,18 @@ function beginRequest() {
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 
+// Retention, once per start: old rows go, the rest still verifies (prune re-anchors the chain to the last removed row).
+(() => {
+  const days = auditRetentionDays();
+  const before = auditPruneBefore(days);
+  if (!before) {
+    console.log(`[ui-server] [12] audit log ${AUDIT_DB} (retention: keep everything)`);
+    return;
+  }
+  const removed = log.prune(before);
+  console.log(`[ui-server] [12] audit log ${AUDIT_DB} (retention ${days}d, ${removed} row(s) pruned)`);
+})();
+
 // With [13] in front, network.rpcUrl is the gateway, and the gateway treats a request with no Origin as the
 // orchestrator only if it carries the launch token - so the server's own reads must send it. A public RPC never sees
 // it: the header goes on only when the gateway is the destination.
@@ -406,7 +434,16 @@ function orchestratorFor(from: string): Orchestrator {
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
     // [9] simulates the exact payload on the node before the confirmation screen (K2 balance changes, K3 events).
-    simulate: (payload) => simulatePayload((args) => rpc.request(args), payload),
+    simulate: async (payload) => {
+      const mode = userSettings.current()?.preSignSimulation ?? 'AUTO';
+      if (mode === 'OFF') return null;
+      if (mode === 'AUTO') {
+        const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
+        const isLocal = activeTier === 3 || (!activeTier && network.isLocal);
+        if (!isLocal) return null;
+      }
+      return simulatePayload((args) => rpc.request(args), payload);
+    },
     fxClient: client,
     // [3] and [4]. Without them the planner cannot compile an intent and every request ends in CLARIFY, which reads as
     // a model that cannot understand the user rather than a pipeline that was never wired.
