@@ -263,6 +263,9 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     // typed by the user (on-chain campaign, "pay this invoice"). An approval's allowance is the amount slot too.
     const slot = key === 'recipient' ? resolved.slots.recipient : key === 'spender' ? resolved.slots.spender : key === 'amount' || key === 'allowance' ? resolved.slots.amount : null;
     if (slot) return counterpartySource(slot, contactLabel);
+    // A token read from a document chose the token and, for a transfer, native vs ERC-20: the document's, not the user's.
+    const docAmount = resolved.slots.asset?.provenance === 'UNTRUSTED_EXTERNAL' ? resolved.slots.amount : null;
+    if (docAmount?.selected_by && (key === 'token' || (key === 'action' && resolved.action.startsWith('TRANSFER_')))) return counterpartySource(docAmount, null);
     // The session key is the app's, never the user's words or the model's.
     if (key === 'delegate') return { source: { kind: 'COMPUTED', from: ['session key'] }, untrusted: false };
     if (key === 'period_cap') return { source: { kind: 'USER' }, untrusted: resolved.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL' };

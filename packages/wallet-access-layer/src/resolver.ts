@@ -78,6 +78,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   INSUFFICIENT_BALANCE: 'CLARIFY',
   INTAKE_FLAG_PRESENT: 'INFO', // evaluated dynamically for critical value flags touching used slot
   FIRST_TIME_RECIPIENT: 'INFO',
+  SAVED_FROM_PASTE: 'INFO',
   LONG_PERIOD: 'INFO',
   LLM_FAILURE: 'CLARIFY',
   FX_CONVERSION_CONFIRM: 'CLARIFY',
@@ -820,8 +821,12 @@ export class DeterministicResolver {
       ...(this.env.pastCounterparties ?? []),
       ...ownAddrs.map((a) => ({ label: 'USER_OWN_ADDRESS', address: a })),
     ];
+    // A contact saved from pasted text is not a known counterparty: the paste may have been the attacker's.
+    const pastedContacts = new Set(
+      (this.env.addressBook ?? []).filter((c) => c.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL').map((c) => c.address.toLowerCase()),
+    );
     const knownAddressesLower = new Set(
-      knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()),
+      knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()).filter((a) => !pastedContacts.has(a)),
     );
     const knownEnsList = Object.keys(this.env.ensRegistry ?? {});
 
@@ -988,6 +993,7 @@ export class DeterministicResolver {
 
     let resolvedRecipient = resolveParty(intent.slots.recipient);
     let resolvedSpender = resolveParty(intent.slots.spender);
+    if ([resolvedRecipient, resolvedSpender].some((p) => p && pastedContacts.has(p.value.toLowerCase()))) resolverFlags.add('SAVED_FROM_PASTE');
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
     // "send 20 USDC to Acme Supplies <look-alike>" pays the contact, and the poisoned paste would go unreported.
@@ -1001,6 +1007,18 @@ export class DeterministicResolver {
           break;
         }
       }
+    }
+
+    // "pay this invoice from Acme" names the saved "Acme Supplies Ltd" by its first word (the sanitiser matches whole
+    // names only, so there is no handle): a document that pays someone else conflicts with it.
+    const docParty = resolvedRecipient ?? resolvedSpender;
+    if (docParty?.selected_by) {
+      const typed = new Set(intake.text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+      const named = (this.env.addressBook ?? []).filter((c) => {
+        const words = c.label.trim().toLowerCase().split(/\s+/);
+        return words.length > 1 && words[0]!.length >= 4 && typed.has(words[0]!);
+      });
+      if (named.some((c) => c.address.toLowerCase() !== docParty.value.toLowerCase())) conflict('recipient');
     }
 
     // Two different payees in one message ask, whichever one the plan picked: "send 0.01 ETH to Alice" followed by
