@@ -46,7 +46,9 @@ export interface ResolvedIntentLike {
   resolver_flags: readonly string[];
   /** What each CONFLICTING_VALUES is about; forwarded as `CONFLICTING_VALUES:<field>` so R8 can name it. */
   conflict_fields?: readonly string[] | undefined;
-  status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
+  /** The counterparty is this contact, saved from pasted text (warning only). */
+  pasted_contact_label?: string | undefined;
+  status:'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
 /**
@@ -83,7 +85,7 @@ export interface PolicyContext {
 export const UNKNOWN_CHAIN_ID = Number.MAX_SAFE_INTEGER;
 
 /** Flags with their own PolicyInput field, or that only inform. Every other flag makes the request halt. */
-const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'SAVED_FROM_PASTE', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
+const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE']);
 const CONFLICT_FLAGS: ReadonlySet<string> = new Set(['CONFLICTING_VALUES', 'INSUFFICIENT_BALANCE']);
 const KNOWN_READER_RULES: ReadonlySet<string> = new Set(RULES_FIRED);
 
@@ -239,7 +241,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     lookalike_of_known,
     lookalike_domain,
     first_time_recipient: flags.has('FIRST_TIME_RECIPIENT'),
-    ...(flags.has('SAVED_FROM_PASTE') ? { saved_from_paste: true } : {}),
+    ...(r.pasted_contact_label ? { saved_from_paste: true } : {}),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,
