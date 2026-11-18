@@ -227,6 +227,8 @@ export const ResolverFlag = z.enum([
   'WORDS_TO_NUMBER_MISMATCH',
   'INSUFFICIENT_BALANCE',
   'UNKNOWN_ACTION',
+  /** The plan's action (approve, revoke, transfer) is not one the user's own words ask for (bug 32). */
+  'ACTION_NOT_IN_REQUEST',
   'LONG_PERIOD',
   'INVALID_SLOT_VALUE',
   'UNSUPPORTED_CHAIN',
