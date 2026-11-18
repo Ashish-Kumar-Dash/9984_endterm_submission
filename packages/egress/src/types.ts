@@ -18,8 +18,8 @@ export const Tier1HeliosConfigSchema = z.object({
   binaryPath: z.string().optional(),
   executionRpcUrls: z.array(z.string().url()).min(1).default([
     'https://ethereum-sepolia-rpc.publicnode.com',
+    'https://gateway.tenderly.co/public/sepolia',
     'https://sepolia.gateway.tenderly.co',
-    'https://sepolia.drpc.org',
     'https://public.1rpc.io/sepolia',
     'https://ethereum-sepolia.blockpi.network/v1/rpc/public',
   ]),
@@ -79,6 +79,7 @@ export const JitterConfigSchema = z.object({
 
 export const RpcBackendConfigSchema = z.object({
   tierOrder: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1, 2, 3]),
+  strictHelios: z.boolean().default(false),
   exposedPort: z.number().int().positive().default(8545),
   uiOrigin: z.string().default('http://127.0.0.1:5173'),
   metamaskOrigin: z.string().default('chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn'),
