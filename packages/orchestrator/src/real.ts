@@ -268,13 +268,15 @@ export function createReal(opts: RealOptions): Components {
     const decimals = p.asset.decimals ?? TOKEN_DECIMALS[p.asset.symbol.toLowerCase()] ?? 18;
     const decimal = formatUnits(p.amount, decimals);
     const chainEntry = Object.values(BUNDLED_CHAINS).find((c) => c.chainId === p.chain_id);
+    const toStatus = eip55Status(p.to);
+    const handleTo = /^0x[0-9a-fA-F]{40}$/.test(p.to) ? getAddress(p.to.toLowerCase()) : p.to;
     const intake = SanitizedIntake.parse({
       version: 'I1.v2',
       request_id: p.request_id,
       turn: 0,
       text: '',
       handles: [
-        { id: '$addr_1', kind: 'ADDRESS', value: p.to, eip55: eip55Status(p.to), label: 'AGENT_PROPOSED', pasted: false },
+        { id: '$addr_1', kind: 'ADDRESS', value: handleTo, eip55: toStatus, label: 'AGENT_PROPOSED', pasted: false },
         { id: '$amt_1', kind: 'AMOUNT', raw: decimal, decimal, unit: p.asset.symbol, label: 'AGENT_PROPOSED' },
       ],
       pending_questions: [],
