@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADDR } from '@acl/interfaces';
-import { parseEther } from 'viem';
+import { getAddress, parseEther } from 'viem';
 import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Settings, type StubWorld } from '../src/index.ts';
 
 const WORLD: StubWorld = { chain_id: 31337, addressBook: [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice }], pastCounterparties: [ADDR.alice] };
@@ -29,13 +29,13 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup(settings: Settings = PER_ACTION) {
+function setup(settings: Settings = PER_ACTION, addressBook?: () => StubWorld['addressBook']) {
   const dir = mkdtempSync(join(tmpdir(), 'proposal-'));
   dirs.push(dir);
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'ab'.repeat(32) });
   logs.push(log);
   const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub']));
-  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs(WORLD)), log, settings });
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs(WORLD)), log, settings, ...(addressBook ? { addressBook } : {}) });
   const events = () => [...log.exportJsonl()].slice(0, -1).map((l) => (JSON.parse(l) as { event: { event: string; data: Record<string, unknown> } }).event);
   return { orchestrator, events };
 }
@@ -78,6 +78,30 @@ describe('submitProposal', () => {
     const s = await setup().orchestrator.submitProposal(proposal({ resolver_flags: ['LOOKALIKE_ADDRESS'] }));
     expect(s.state).toBe('DENIED');
     expect(s.pending).toBeUndefined();
+  });
+
+  // Bug 31: the gateway runs in the agent's process and never sees the user's address book, and the bridge passed no flags,
+  // so a poisoned look-alike of a saved contact reached the confirm screen. The orchestrator now checks it itself.
+  it('is denied when the address looks like a saved contact, with no flag from the gateway', async () => {
+    const twin = getAddress(`${ADDR.alice.slice(0, 5)}${'0'.repeat(34)}${ADDR.alice.slice(-3)}`);
+    const { orchestrator } = setup(PER_ACTION, () => WORLD.addressBook);
+    const s = await orchestrator.submitProposal(proposal({ to: twin }));
+    expect(s.state).toBe('DENIED');
+    expect(s.verdict?.rule_ids).toContain('R15');
+    expect(s.pending).toBeUndefined();
+  });
+
+  it('is denied when the address looks like the user’s own account', async () => {
+    const twin = getAddress(`${ADDR.user.slice(0, 5)}${'0'.repeat(34)}${ADDR.user.slice(-3)}`);
+    const s = await setup(PER_ACTION, () => []).orchestrator.submitProposal(proposal({ to: twin }));
+    expect(s.state).toBe('DENIED');
+    expect(s.verdict?.rule_ids).toContain('R15');
+  });
+
+  it('still reaches AWAITING_CONFIRM for a saved contact and for an unrelated new address', async () => {
+    const { orchestrator } = setup(PER_ACTION, () => WORLD.addressBook);
+    expect((await orchestrator.submitProposal(proposal({ to: ADDR.alice }))).state).toBe('AWAITING_CONFIRM');
+    expect((await orchestrator.submitProposal(proposal({ request_id: 'agent-2' }))).state).toBe('AWAITING_CONFIRM');
   });
 
   it('is labelled AGENT_PROPOSED and logs no user text', async () => {
