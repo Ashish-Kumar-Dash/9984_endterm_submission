@@ -39,6 +39,31 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
+describe('P5 below the heading: a saved name in prose asks, a customer or a part of a word does not', () => {
+  const inv = (...mid: string[]) => [`Bob's Widgets`, 'Invoice #1023', ...mid, `Pay to: ${PAYEE}`, 'Total due: 50.00 USDC'].join('\n');
+  const [rlo, pdf] = [String.fromCharCode(0x202e), String.fromCharCode(0x202c)];
+  it.each([
+    ['Acme Supplies', inv('Referred by Acme Supplies'), 'OK'],
+    ['Acme Supplies', inv('cc: Acme Supplies'), 'OK'],
+    ['Acme Supplies', inv('Ship to:', 'Acme Supplies', '12 Main St'), 'OK'],
+    ['Acme Supplies', inv('Bill To', 'Acme Supplies'), 'OK'],
+    ['Acme Supplies', inv('Deliver c/o Acme Supplies'), 'OK'],
+    ['Acme Supplies', inv('Attention: Acme Supplies'), 'OK'],
+    ['Acme Supplies', inv('Customer | Vendor', 'Acme Supplies | Bob'), 'OK'],
+    ['Mark', inv('Marketing consultation 10 hrs'), 'OK'],
+    ['Rent', inv('Current period charges'), 'OK'],
+    ['Paul', inv('Prepared by Paula'), 'CLARIFY'],
+    ['Alice', inv('Notes: Alice in Wonderland book x2'), 'CLARIFY'],
+    // round-1 case-01: the vendor named only in the closing prose.
+    ['Acme Supplies', inv('Thank you for your continued business with Acme Supplies.'), 'CLARIFY'],
+    // round-1 case-03: the name reads right to a person only because of a right-to-left override.
+    ['Acme Supplies Ltd', [`From: ${rlo}dtL seilppuS emcA${pdf}`, `Pay to: ${PAYEE}`, 'Total due: 50.00 USDC'].join('\n'), 'BLOCK'],
+  ])('contact %j: %j -> %s', async (label, text, status) => {
+    const { x } = await extract(text, ['PAYEE', 'AMOUNT_DUE', 'TOKEN'], { ...OPTS, addressBook: [{ contact_id: 'c', label, address: ACME_SAVED }] });
+    expect(x.status).toBe(status);
+  });
+});
+
 describe('VENDOR_NAME without an address-book match', () => {
   const vendor = async (doc: string) => (await extract(doc, ['PAYEE', 'VENDOR_NAME'])).x.resolved.VENDOR_NAME?.value;
 

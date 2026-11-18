@@ -62,6 +62,22 @@ export function parseColour(v: string): [number, number, number] | 'transparent'
     }
     return [Number(m[1]), Number(m[2]), Number(m[3])];
   }
+  // Modern colour functions jsdom passes through. color(srgb r g b) exactly; lab/lch/oklab/oklch only when grey (no
+  // chroma), from the lightness alone: enough for white on white, and a coloured value stays unknown (null).
+  const num = (x: string, full: number) => (x.endsWith('%') ? (parseFloat(x) / 100) * full : x === 'none' ? 0 : parseFloat(x));
+  const transparent = (a: string | undefined) => a !== undefined && num(a, 1) <= 0.1;
+  m = /^color\(\s*srgb\s+([\d.]+%?)\s+([\d.]+%?)\s+([\d.]+%?)\s*(?:\/\s*([\d.]+%?))?\s*\)$/.exec(s);
+  if (m) return transparent(m[4]) ? 'transparent' : [num(m[1]!, 1) * 255, num(m[2]!, 1) * 255, num(m[3]!, 1) * 255];
+  m = /^(ok)?(lab|lch)\(\s*([\d.]+%?|none)\s+(-?[\d.]+%?|none)\s+(-?[\d.]+%?|none)\s*(?:\/\s*([\d.]+%?))?\s*\)$/.exec(s);
+  if (m) {
+    if (transparent(m[6])) return 'transparent';
+    const ok = m[1] !== undefined;
+    const [l, c] = [num(m[3]!, ok ? 1 : 100), m[2] === 'lch' ? num(m[4]!, ok ? 0.4 : 150) : Math.hypot(num(m[4]!, ok ? 0.4 : 125), num(m[5]!, ok ? 0.4 : 125))];
+    if (c > (ok ? 0.02 : 5)) return null;
+    const y = ok ? l ** 3 : l > 8 ? ((l + 16) / 116) ** 3 : l / 903.3;
+    const v = Math.round(255 * Math.min(1, y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055));
+    return [v, v, v];
+  }
   return null;
 }
 

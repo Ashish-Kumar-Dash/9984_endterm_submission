@@ -30,6 +30,12 @@ describe('checkDomain: phishing look-alikes of known sites', () => {
     ['aave-claim.com', 'BRAND_PLUS_WORDS', 'aave.com'],
     ['claimuniswap.com', 'BRAND_PLUS_WORDS', 'uniswap.org'],
     ['uniswap.org.claim-now.xyz', 'BRAND_IN_SUBDOMAIN', 'uniswap.org'],
+    // a common-word brand next to a wallet word (round-2 cases 05/06)
+    ['ledger-live.com', 'BRAND_PLUS_WORDS', 'ledger.com'],
+    ['safe-wallet.app', 'BRAND_PLUS_WORDS', 'safe.global'],
+    ['rainbow-wallet.app', 'BRAND_PLUS_WORDS', 'rainbow.me'],
+    ['kraken-login.com', 'BRAND_PLUS_WORDS', 'kraken.com'],
+    ['ledgerlive.com', 'BRAND_PLUS_WORDS', 'ledger.com'],
     ['s\u0430fe.global', 'HOMOGLYPH', 'safe.global'],
   ])('%s imitates %s via %s', (host, reason, known) => {
     const m = checkDomain(host);
@@ -49,7 +55,7 @@ describe('checkDomain: phishing look-alikes of known sites', () => {
     // ordinary sites that share letters with a brand
     'google.com', 'github.com', 'dave.com', 'lidl.com', 'unisat.io', 'basescan.org', 'arbiscan.io',
     // common-word brands only flag look-alike characters, never other endings or added words
-    'curve.com', 'safe-deposit.com', 'base.com', 'rainbow-kids.com',
+    'curve.com', 'safe-deposit.com', 'base.com', 'rainbow-kids.com', 'safe-travel.com', 'ledgerbooks.com',
   ])('%s is not flagged', (host) => {
     expect(checkDomain(host)).toBeNull();
   });

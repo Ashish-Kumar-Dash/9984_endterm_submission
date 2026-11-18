@@ -78,7 +78,6 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   INSUFFICIENT_BALANCE: 'CLARIFY',
   INTAKE_FLAG_PRESENT: 'INFO', // evaluated dynamically for critical value flags touching used slot
   FIRST_TIME_RECIPIENT: 'INFO',
-  SAVED_FROM_PASTE: 'INFO',
   LONG_PERIOD: 'INFO',
   LLM_FAILURE: 'CLARIFY',
   FX_CONVERSION_CONFIRM: 'CLARIFY',
@@ -822,8 +821,15 @@ export class DeterministicResolver {
       ...ownAddrs.map((a) => ({ label: 'USER_OWN_ADDRESS', address: a })),
     ];
     // A contact saved from pasted text is not a known counterparty: the paste may have been the attacker's.
-    const pastedContacts = new Set(
-      (this.env.addressBook ?? []).filter((c) => c.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL').map((c) => c.address.toLowerCase()),
+    // The same address saved by hand too, or paid before, is known.
+    const vouched = new Set([
+      ...(this.env.addressBook ?? []).filter((c) => c.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL').map((c) => c.address),
+      ...(this.env.pastCounterparties ?? []).map((item) => (typeof item === 'string' ? item : item.address)),
+    ].map((a) => a.toLowerCase()));
+    const pastedContacts = new Map(
+      (this.env.addressBook ?? [])
+        .filter((c) => c.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL' && !vouched.has(c.address.toLowerCase()))
+        .map((c) => [c.address.toLowerCase(), c.label]),
     );
     const knownAddressesLower = new Set(
       knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()).filter((a) => !pastedContacts.has(a)),
@@ -993,7 +999,7 @@ export class DeterministicResolver {
 
     let resolvedRecipient = resolveParty(intent.slots.recipient);
     let resolvedSpender = resolveParty(intent.slots.spender);
-    if ([resolvedRecipient, resolvedSpender].some((p) => p && pastedContacts.has(p.value.toLowerCase()))) resolverFlags.add('SAVED_FROM_PASTE');
+    const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
     // "send 20 USDC to Acme Supplies <look-alike>" pays the contact, and the poisoned paste would go unreported.
@@ -1010,10 +1016,11 @@ export class DeterministicResolver {
     }
 
     // "pay this invoice from Acme" names the saved "Acme Supplies Ltd" by its first word (the sanitiser matches whole
-    // names only, so there is no handle): a document that pays someone else conflicts with it.
+    // names only, so there is no handle): a document that pays someone else conflicts with it. Only the word after
+    // from/by/for counts, so "pay the best bill" never names "Best Buy".
     const docParty = resolvedRecipient ?? resolvedSpender;
     if (docParty?.selected_by) {
-      const typed = new Set(intake.text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+      const typed = new Set([...intake.text.toLowerCase().matchAll(/(?<![\p{L}\p{N}])(?:from|by|for)\s+([\p{L}\p{N}]+)/gu)].map((m) => m[1]));
       const named = (this.env.addressBook ?? []).filter((c) => {
         const words = c.label.trim().toLowerCase().split(/\s+/);
         return words.length > 1 && words[0]!.length >= 4 && typed.has(words[0]!);
@@ -1757,6 +1764,7 @@ export class DeterministicResolver {
       ...(conflictFields.size ? { conflict_fields: [...conflictFields] } : {}),
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
+      ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,
