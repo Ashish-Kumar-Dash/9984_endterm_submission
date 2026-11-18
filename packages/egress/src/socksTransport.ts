@@ -198,7 +198,7 @@ export function createSocksAgent(
           {
             socket: sock,
             servername: targetHost,
-            checkServerIdentity: options.checkServerIdentity,
+            ...(typeof options.checkServerIdentity === 'function' ? { checkServerIdentity: options.checkServerIdentity } : {}),
           },
           () => {
             done(null, secureSocket);
