@@ -133,16 +133,24 @@ otherwise public endpoints are used.
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
 gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
 
-*Verified chain state (Tier 1).* Without the Helios light client the gateway falls back to public Sepolia nodes and
-marks their answers `UNVERIFIED`: they are keyless and there are five of them with automatic failover, but nothing
-proves what they return. Helios verifies state against consensus proofs. The repo ships it:
+*Checked chain state, with nothing to install.* Without Helios the gateway uses public Sepolia nodes (Tier 2) and
+**cross-checks** them by default (header: `Tier 2 (cross-checked)`): every balance, nonce, code, `eth_call` and
+receipt read is asked of two independent providers at the same time, and if they disagree nothing is answered and
+the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
+This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
+also sees the addresses you read ([Privacy](#privacy-who-sees-what)). Code: `packages/egress/src/crossCheck.ts`;
+tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
+unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
+differ between nodes, and MetaMask shows the fee before you sign.
 
-```bash
-docker compose --profile helios up -d
-```
-
-Or install the binary (`cargo install --git https://github.com/a16z/helios helios`, or `heliosup`) and put it on
-`PATH` or in `~/.helios/bin/`. The server logs the tier it reached at start, and the header shows it.
+*Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
+the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
+`heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
+Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
+404 to the light-client bootstrap Helios needs. Known issue (2026-11-18): Helios 0.12.0, tested through its npm build,
+syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be
+relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
+connected to the app.
 
 *MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
 MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
@@ -355,7 +363,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 - **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
 - **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
 - **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
-- **Unverified RPC answers without Helios:** without the Helios binary, Tier 2 public Sepolia nodes are marked `UNVERIFIED`.
+- **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
 | Party | Sees | Never sees | Enforced by |
@@ -364,7 +372,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`) | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
@@ -616,7 +624,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
   no request the app builds carries user or model text (every RPC value comes from the builder or a validated hash),
   so the scan is a backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
-  nodes with circuit breakers (UNVERIFIED), and a local fallback. A tier serving the wrong chain is refused, and the
+  nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
 - **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
   ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
