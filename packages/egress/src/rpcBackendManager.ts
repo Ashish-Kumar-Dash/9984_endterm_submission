@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +10,13 @@ import {
   type TransactionSerializable,
 } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
+import type { Clock } from '../../../experiments/linkability/clock.ts';
+import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
+import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
+import { JitterManager } from './jitter.ts';
+import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
+import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
 import {
   RpcBackendConfigSchema,
   type RpcBackendConfig,
@@ -23,6 +30,18 @@ export const SEPOLIA_CHAIN_ID = 11155111; // 0xaa36a7
 export const SEPOLIA_HEX_CHAIN_ID = '0xaa36a7';
 export const ANVIL_CHAIN_ID = 31337; // 0x7a69
 export const ANVIL_HEX_CHAIN_ID = '0x7a69';
+
+/**
+ * Returns true only when the active RPC tier runs purely on the local machine (Tier 3: local Anvil).
+ *
+ * Tier 1 (Helios light client) is intentionally classified as NON-local (`false`) for `preSignSimulation: 'AUTO'`
+ * and local-only gates because Helios does not execute `eth_simulateV1` locally — it forwards `eth_simulateV1`
+ * to its untrusted upstream execution RPC fallback node, which would leak the unsigned transaction payload
+ * (`from`, `to`, `value`, `data`) before the user approves.
+ */
+export function isLocalTier(tier: TierNumber | null | undefined): boolean {
+  return tier === 3;
+}
 
 /**
  * Redacts full URLs in logs and errors (§5.14).
@@ -83,9 +102,75 @@ export function findBinary(binName: string): string | null {
  * on any failure: an unreachable beacon node means "no checkpoint to pin", not a fatal error, and the caller
  * decides what to do about it.
  */
-export async function fetchFinalizedBeaconCheckpoint(consensusRpcUrl: string): Promise<string | null> {
+/**
+ * Parses opt-in role-split RPC endpoints from environment variables.
+ * Activates only when all three lists are configured AND at least two distinct non-loopback hostnames exist.
+ * Refuses (throws) if any hostname appears in more than one role (RoleSplitManager collision check).
+ */
+export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndpointsConfig | null {
+  const split = (raw?: string) => (raw ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const read = split(env.ROLE_SPLIT_READ_RPCS);
+  const verify = split(env.ROLE_SPLIT_VERIFY_RPCS);
+  const broadcast = split(env.ROLE_SPLIT_BROADCAST_RPCS);
+  if (read.length === 0 && verify.length === 0 && broadcast.length === 0) return null;
+  if (read.length === 0 || verify.length === 0 || broadcast.length === 0) {
+    throw new Error('RoleSplit: ROLE_SPLIT_READ_RPCS, ROLE_SPLIT_VERIFY_RPCS, and ROLE_SPLIT_BROADCAST_RPCS must all be set when configuring role split.');
+  }
+  const config: RoleEndpointsConfig = { read, verify, broadcast };
+  validateRoleSplit(config);
+  return config;
+}
+
+function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
+  const mgr = new RoleSplitManager(config);
+  const warnings = mgr.getWarnings();
+  if (warnings.length > 0) {
+    throw new Error(warnings[0]!.message);
+  }
+  const distinctHosts = new Set<string>();
+  for (const list of [config.read, config.verify, config.broadcast]) {
+    for (const ep of list) {
+      try {
+        distinctHosts.add(new URL(ep).hostname.toLowerCase());
+      } catch {
+        distinctHosts.add(ep.toLowerCase());
+      }
+    }
+  }
+  if (distinctHosts.size < 2) {
+    throw new Error('RoleSplit: at least two distinct provider hostnames must be configured across roles.');
+  }
+  return mgr;
+}
+
+function buildAllowedHosts(config: RpcBackendConfig): string[] {
+  const urls = [
+    ...config.tier1Helios.executionRpcUrls,
+    config.tier1Helios.consensusRpcUrl,
+    ...config.tier2PublicRpc.endpoints,
+    ...(config.roleSplit ? [...config.roleSplit.read, ...config.roleSplit.verify, ...config.roleSplit.broadcast] : []),
+  ];
+  const hosts = new Set<string>();
+  for (const u of urls) {
+    try {
+      hosts.add(new URL(u).hostname.toLowerCase());
+    } catch { /* ignore invalid */ }
+  }
+  return [...hosts];
+}
+
+export async function fetchFinalizedBeaconCheckpoint(
+  consensusRpcUrl: string,
+  dispatchGet?: (url: string) => Promise<{ status: number; body: string }>
+): Promise<string | null> {
   try {
     const url = `${consensusRpcUrl.replace(/\/+$/, '')}/eth/v1/beacon/headers/finalized`;
+    if (dispatchGet) {
+      const res = await dispatchGet(url);
+      if (res.status < 200 || res.status >= 300) return null;
+      const data = JSON.parse(res.body) as any;
+      return data?.data?.root ?? null;
+    }
     const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) return null;
     const data = (await res.json()) as any;
@@ -99,6 +184,8 @@ export interface RpcBackendManagerOptions {
   onBackendSwitch?: (status: RpcBackendStatus) => void;
   onEgressRecord?: (rec: EgressRecord) => void;
   rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  clock?: Clock;
+  prng?: Mulberry32;
 }
 
 /**
@@ -133,12 +220,43 @@ export class RpcBackendManager {
   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
   private onEgressRecord?: (rec: EgressRecord) => void;
   private readonly rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  private readonly centralEgress: CentralEgress;
+  private readonly jitterManager: JitterManager;
+  private readonly roleSplitManager: RoleSplitManager | null;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = RpcBackendConfigSchema.parse(userConfig);
     this.onBackendSwitch = options.onBackendSwitch;
     this.onEgressRecord = options.onEgressRecord;
     this.rawTxValidator = options.rawTxValidator;
+
+    const torProxyUrl = this.config.tor.proxyUrl ?? `socks5h://127.0.0.1:${this.config.tor.socksPort}`;
+    const proxyConfig: SocksProxyConfig = {
+      enabled: this.config.tor.enabled,
+      proxyUrl: torProxyUrl,
+      circuitIsolation: true,
+      // Strict fail-closed when Tor is selected: never fall back to direct!
+      fallbackOnUnreachable: false,
+    };
+
+    this.roleSplitManager = this.config.roleSplit ? validateRoleSplit(this.config.roleSplit) : null;
+    this.centralEgress = new CentralEgress({
+      allowedHosts: buildAllowedHosts(this.config),
+      proxyConfig,
+      onEgressRecord: options.onEgressRecord,
+    });
+    this.jitterManager = new JitterManager(
+      { enabled: this.config.jitter.enabled || this.config.tor.enabled },
+      options.clock,
+      options.prng
+    );
+
+    if (this.config.tor.enabled) {
+      this.status.torStatus = 'unreachable';
+    } else {
+      this.status.torStatus = 'off';
+    }
+    this.status.roleSplitActive = this.roleSplitManager !== null;
 
     // Initialize per-endpoint circuit breakers for Tier 2
     for (const ep of this.config.tier2PublicRpc.endpoints) {
@@ -155,10 +273,60 @@ export class RpcBackendManager {
    */
   attachEgressRecorder(record: (rec: EgressRecord) => void): void {
     if (!this.onEgressRecord) this.onEgressRecord = record;
+    this.centralEgress.attachEgressRecorder(record);
+  }
+
+  getCentralEgress(): CentralEgress {
+    return this.centralEgress;
+  }
+
+  updatePrivacyTransport(opts: { torEnabled: boolean; torProxyUrl?: string; jitterEnabled: boolean }): void {
+    const proxyUrl = opts.torProxyUrl ?? `socks5h://127.0.0.1:${this.config.tor.socksPort}`;
+    this.centralEgress.updateProxyConfig({
+      enabled: opts.torEnabled,
+      proxyUrl,
+      circuitIsolation: true,
+      fallbackOnUnreachable: false,
+    });
+    this.jitterManager.setEnabled(opts.jitterEnabled || opts.torEnabled);
+    if (!opts.torEnabled) {
+      this.status = { ...this.status, torStatus: 'off' };
+    } else if (this.status.torStatus === 'off') {
+      this.status = { ...this.status, torStatus: 'unreachable' };
+    }
+  }
+
+  async probeTorStatus(): Promise<'off' | 'connected' | 'unreachable'> {
+    const proxy = this.centralEgress.getProxyConfig();
+    if (!proxy.enabled) {
+      this.status = { ...this.status, torStatus: 'off' };
+      return 'off';
+    }
+    let host = '127.0.0.1';
+    let port = 9050;
+    try {
+      const parsed = new URL(proxy.proxyUrl.replace(/^socks5h?:/, 'http:'));
+      host = parsed.hostname;
+      port = Number(parsed.port) || 9050;
+    } catch { /* use defaults */ }
+
+    const reachable = await new Promise<boolean>((resolve) => {
+      const sock = net.connect({ host, port, timeout: 1000 });
+      sock.once('connect', () => { sock.destroy(); resolve(true); });
+      sock.once('error', () => { sock.destroy(); resolve(false); });
+      sock.once('timeout', () => { sock.destroy(); resolve(false); });
+    });
+    const next = reachable ? 'connected' : 'unreachable';
+    this.status = { ...this.status, torStatus: next };
+    return next;
   }
 
   getStatus(): RpcBackendStatus {
     return { ...this.status };
+  }
+
+  getActiveTier(): import('./types.ts').TierNumber | null {
+    return this.status.tier;
   }
 
   getActiveInternalUrl(): string {
@@ -313,7 +481,7 @@ export class RpcBackendManager {
 
   private async checkGetProofSupport(rpcUrl: string): Promise<boolean> {
     try {
-      const res = await fetch(rpcUrl, {
+      const res = await this.centralEgress.dispatch(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -322,10 +490,10 @@ export class RpcBackendManager {
           method: 'eth_getProof',
           params: ['0x0000000000000000000000000000000000000000', [], 'latest'],
         }),
-        signal: AbortSignal.timeout(this.config.tier2PublicRpc.timeoutMs),
+        timeoutMs: this.config.tier2PublicRpc.timeoutMs,
       });
-      if (!res.ok) return false;
-      const data = (await res.json()) as any;
+      if (res.status < 200 || res.status >= 300) return false;
+      const data = JSON.parse(res.body) as any;
       if (data.error) return false;
       return true;
     } catch {
@@ -361,7 +529,9 @@ export class RpcBackendManager {
     // (§5.14). If the beacon node cannot be reached, Helios starts without --checkpoint and applies its own default.
     const checkpoint =
       this.config.tier1Helios.weakSubjectivityCheckpoint ??
-      (await fetchFinalizedBeaconCheckpoint(this.config.tier1Helios.consensusRpcUrl));
+      (await fetchFinalizedBeaconCheckpoint(this.config.tier1Helios.consensusRpcUrl, (url) =>
+        this.centralEgress.dispatch(url, { method: 'GET', timeoutMs: 4000 })
+      ));
     if (checkpoint) {
       args.push('--checkpoint', checkpoint);
     }
@@ -538,14 +708,14 @@ export class RpcBackendManager {
   ): Promise<{ healthy: boolean; reason?: string }> {
     try {
       // 1. Check eth_chainId
-      const chainIdRes = await fetch(url, {
+      const chainIdRes = await this.centralEgress.dispatch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
-        signal: AbortSignal.timeout(timeoutMs),
+        timeoutMs,
       });
-      if (!chainIdRes.ok) return { healthy: false, reason: `HTTP_${chainIdRes.status}` };
-      const chainIdData = (await chainIdRes.json()) as any;
+      if (chainIdRes.status < 200 || chainIdRes.status >= 300) return { healthy: false, reason: `HTTP_${chainIdRes.status}` };
+      const chainIdData = JSON.parse(chainIdRes.body) as any;
       if (!chainIdData.result) return { healthy: false, reason: 'NO_CHAIN_ID_RESULT' };
       const returnedChainId = Number(BigInt(chainIdData.result));
       if (returnedChainId !== expectedChainId) {
@@ -556,14 +726,14 @@ export class RpcBackendManager {
       }
 
       // 2. Check eth_blockNumber & Staleness
-      const blockRes = await fetch(url, {
+      const blockRes = await this.centralEgress.dispatch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'eth_blockNumber', params: [] }),
-        signal: AbortSignal.timeout(timeoutMs),
+        timeoutMs,
       });
-      if (!blockRes.ok) return { healthy: false, reason: `BLOCK_HTTP_${blockRes.status}` };
-      const blockData = (await blockRes.json()) as any;
+      if (blockRes.status < 200 || blockRes.status >= 300) return { healthy: false, reason: `BLOCK_HTTP_${blockRes.status}` };
+      const blockData = JSON.parse(blockRes.body) as any;
       if (!blockData.result) return { healthy: false, reason: 'NO_BLOCK_RESULT' };
       const blockNum = BigInt(blockData.result);
 
@@ -591,13 +761,14 @@ export class RpcBackendManager {
   async recheckChainId(expectedChainId: number): Promise<boolean> {
     if (!this.status.healthy || !this.activeInternalUrl) return false;
     try {
-      const res = await fetch(this.activeInternalUrl, {
+      const res = await this.centralEgress.dispatch(this.activeInternalUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 999, method: 'eth_chainId', params: [] }),
-        signal: AbortSignal.timeout(2000),
+        timeoutMs: 2000,
       });
-      const data = (await res.json()) as any;
+      if (res.status < 200 || res.status >= 300) return false;
+      const data = JSON.parse(res.body) as any;
       return Number(BigInt(data.result)) === expectedChainId;
     } catch {
       return false;
@@ -696,10 +867,21 @@ export class RpcBackendManager {
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
     let attempts = 0;
     const maxAttempts = 3;
+    const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
+    const role: RpcRole = this.roleSplitManager?.routeMethod(primaryMethod)
+      ?? (primaryMethod === 'eth_sendRawTransaction' ? 'broadcast' : 'read');
+
+    // Apply bounded timing jitter ONLY on non-local tiers when enabled (Tor or trafficJitter=ON)
+    if (!isLocalTier(this.status.tier) && this.jitterManager.isEnabled()) {
+      await this.jitterManager.applyJitter(role);
+    }
 
     while (attempts < maxAttempts) {
       attempts++;
-      if (!this.activeInternalUrl) {
+      const useRoleSplit = this.roleSplitManager !== null && !isLocalTier(this.status.tier) && this.status.tier === 2;
+      const targetUrl = useRoleSplit ? this.roleSplitManager!.getActiveEndpoint(role) : this.activeInternalUrl;
+
+      if (!targetUrl) {
         await this.handleActiveFailure('No active URL configured');
         continue;
       }
@@ -707,35 +889,59 @@ export class RpcBackendManager {
       // Record egress telemetry
       if (this.onEgressRecord) {
         this.onEgressRecord({
-          dest: redactUrl(this.activeInternalUrl),
+          dest: redactUrl(targetUrl),
           bytes: Buffer.byteLength(bodyStr),
           purpose: requests.map((r: any) => r.method).join(','),
         });
       }
 
       try {
-        const timeout =
+        const timeoutMs =
           this.status.tier === 2 ? this.config.tier2PublicRpc.timeoutMs : 5000;
-        const res = await fetch(this.activeInternalUrl, {
+        const res = await this.centralEgress.dispatch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: bodyStr,
-          signal: AbortSignal.timeout(timeout),
+          timeoutMs,
         });
 
+        if (this.centralEgress.getProxyConfig().enabled) {
+          this.status = { ...this.status, torStatus: 'connected' };
+        }
+
         if (res.status === 429 || res.status >= 500) {
-          await this.handleActiveFailure(`HTTP status ${res.status}`);
+          if (useRoleSplit) {
+            this.roleSplitManager!.failover(role, targetUrl);
+          } else {
+            await this.handleActiveFailure(`HTTP status ${res.status}`);
+          }
           continue;
         }
 
-        const text = await res.text();
         return {
           status: res.status,
-          body: text,
+          body: res.body,
           headers: { 'Content-Type': 'application/json' },
         };
       } catch (err: any) {
-        await this.handleActiveFailure(err.message);
+        if (err instanceof ProxyUnreachableError) {
+          // Strict fail-closed: when Tor is selected and proxy is unreachable, NEVER fall back to direct!
+          this.status = { ...this.status, torStatus: 'unreachable' };
+          return {
+            status: 503,
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              id: null,
+              error: { code: -32000, message: err.message },
+            }),
+            headers: { 'Content-Type': 'application/json' },
+          };
+        }
+        if (useRoleSplit) {
+          this.roleSplitManager!.failover(role, targetUrl);
+        } else {
+          await this.handleActiveFailure(err.message);
+        }
       }
     }
 

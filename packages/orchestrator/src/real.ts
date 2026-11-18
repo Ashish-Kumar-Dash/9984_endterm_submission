@@ -17,14 +17,14 @@
  *     the balance changes and events of the exact payload, and a simulated revert fails K2. Without it, or when the
  *     node cannot simulate, K2 sees an empty diff: honest (nothing was simulated), not a fabricated pass.
  */
-import { compileAssertionSpec } from '@acl/assertions';
-import { compileAndBuildAction, type CallObject } from '@acl/builder';
+import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
+import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { TypedData, UnsignedPayload, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
+import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import type { TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
-import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, type SecondDecoder } from '@acl/verifier';
+import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, verifyPermission, type PermissionCheck, type SecondDecoder } from '@acl/verifier';
 import {
   BUNDLED_CHAINS,
   HandleTable,
@@ -47,6 +47,7 @@ import {
 } from '@acl/wallet-access-layer';
 import { getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
+import { grantJustification, grantSalt, grantScope } from './permissions.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
@@ -75,6 +76,70 @@ function actionSlots(resolved: Resolved, ctx: BuildContext) {
     amount: revoke ? 0n : amount!.value,
     chainId: chain?.chainId ?? ctx.chain_id,
   };
+}
+
+/**
+ * [7] for session permissions, shared with [9] so both build from the same inputs: a grant (typed data, or an ERC-7715
+ * request on MetaMask), a revoke of the live delegation, or a transfer the session key redeems (pre-build ALLOW_AUTO).
+ * Null when this request is none of those.
+ */
+function permissionPlan(resolved: Resolved, ctx: BuildContext): { payload: UnsignedPayload; check: PermissionCheck } | null {
+  const p = ctx.permission;
+  if (!p) return null;
+  const tx = (from: string, call: { to: Address; value: bigint; data: Hex }) =>
+    UnsignedPayload.parse({ kind: 'TX', chain_id: ctx.chain_id, from, calls: [{ to: call.to, value: call.value.toString(), data: call.data }] });
+  if (resolved.action === 'GRANT_PERMISSION') {
+    const scope = grantScope(resolved, ctx);
+    if (!scope) return null;
+    const salt = grantSalt(resolved.request_id);
+    if (p.grant_via === 'TYPED_DATA') {
+      const typed_data = delegationTypedData(unsignedDelegation(scope, salt), scope.chain_id);
+      return { payload: UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: scope.chain_id, from: scope.delegator, typed_data }), check: { kind: 'GRANT', expected: scope, salt } };
+    }
+    const justification = grantJustification(scope, resolved.slots.asset as { symbol: string; decimals?: number });
+    const request = permissionRequest(scope, justification).params[0];
+    return {
+      payload: UnsignedPayload.parse({ kind: 'PERMISSION_REQUEST', chain_id: scope.chain_id, from: scope.delegator, request, recipient: scope.recipient }),
+      check: { kind: 'GRANT', expected: scope, salt, justification },
+    };
+  }
+  if (resolved.action === 'REVOKE_PERMISSION') {
+    if (!p.active) return null;
+    return { payload: tx(p.active.scope.delegator, buildDisableCall(p.active.delegation)), check: { kind: 'REVOKE', delegation: p.active.delegation, scope: p.active.scope } };
+  }
+  const { recipient, amount } = resolved.slots;
+  if (!p.redeem || !p.active || !p.session_address || !recipient || !amount) return null;
+  if (resolved.action !== 'TRANSFER_ERC20' && resolved.action !== 'TRANSFER_NATIVE') return null;
+  const to = getAddress(recipient.value);
+  const exec = transferExecution(p.active.scope, to, amount.value);
+  return {
+    payload: tx(p.session_address, buildRedeemCall(p.active.delegation, exec)),
+    check: { kind: 'REDEEM', delegation: p.active.delegation, scope: p.active.scope, transfer: { to, amount: amount.value } },
+  };
+}
+
+/** Only an explicit BATCH builds as one; a list under any other action is the resolver's conflict to ask about. */
+const isBatch = (resolved: Resolved) => resolved.action === 'BATCH';
+
+function batchItems(resolved: Resolved, ctx: BuildContext): BatchActionItem[] | null {
+  const batch = resolved.slots.batch;
+  if (!batch || batch.length === 0) return null;
+  const items: BatchActionItem[] = [];
+  for (const b of batch) {
+    if (!BUILDABLE.has(b.action)) return null;
+    const counterparty = b.recipient ?? b.spender;
+    const revoke = b.action === 'REVOKE_APPROVAL';
+    if (!counterparty || (!b.amount && !revoke)) return null;
+    const isNative = b.action === 'TRANSFER_NATIVE';
+    if (!isNative && !b.asset?.contractAddress) return null;
+    items.push({
+      action: b.action as BuildableAction,
+      tokenAddress: isNative ? NATIVE_TOKEN : getAddress(b.asset!.contractAddress!),
+      recipientOrSpender: getAddress(counterparty.value),
+      amountBaseUnits: revoke ? 0n : b.amount!.value,
+    });
+  }
+  return items;
 }
 
 /** `calls` as the builder returns them (bigint) to I5 `Call` (base-unit decimal string). */
@@ -195,11 +260,28 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const assertions: Components['assertions'] = (resolved, ctx) => {
+    if (isBatch(resolved)) {
+      const items = batchItems(resolved, ctx);
+      if (!items || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
+      const inputs = items.map((item) => ({
+        taskKind: (item.action === 'APPROVE' ? 'APPROVE' : item.action === 'REVOKE_APPROVAL' ? 'REVOKE' : 'TRANSFER') as any,
+        user: getAddress(ctx.from),
+        token: item.tokenAddress,
+        recipientOrSpender: item.recipientOrSpender,
+        amount: item.amountBaseUnits.toString(),
+        ethGasBudget: ctx.eth_gas_budget_wei.toString(),
+        expectedCodeHash: ctx.expected_user_code_hash,
+        registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
+        knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
+      }));
+      return compileBatchAssertionSpec(inputs);
+    }
     const slots = actionSlots(resolved, ctx);
     // A spec is only compiled when it can actually be enforced: it reaches the chain as [assertPre, action, assertPost]
     // in one atomic batch. Without an assertion contract, or on a wallet that cannot batch atomically, returning a spec
     // would make the confirmation screen drop its "Simulation-only" line and claim postconditions nothing checks.
-    if (!slots || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
+    // A redemption is one call to the DelegationManager, never the [assertPre, action, assertPost] batch.
+    if (!slots || ctx.assertion_contract === null || !ctx.atomic_supported || ctx.permission?.redeem) return null;
     return compileAssertionSpec({
       taskKind: slots.action === 'APPROVE' ? 'APPROVE' : slots.action === 'REVOKE_APPROVAL' ? 'REVOKE' : 'TRANSFER',
       user: slots.user,
@@ -214,6 +296,28 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const builder: Components['builder'] = (resolved, ctx) => {
+    const plan = permissionPlan(resolved, ctx);
+    if (plan) return plan.payload;
+    if (resolved.action === 'GRANT_PERMISSION' || resolved.action === 'REVOKE_PERMISSION' || ctx.permission?.redeem) return null;
+    if (isBatch(resolved)) {
+      const items = batchItems(resolved, ctx);
+      // A batch is only ever the atomic bundle with assertions (I5: atomic_required true); never a loose list of calls.
+      if (!items || ctx.assertion_contract === null || !ctx.atomic_supported) return null;
+      const user = getAddress(ctx.from);
+      const chainId = resolved.slots.chain?.chainId ?? ctx.chain_id;
+      const built = compileAndBuildBatch({
+        user,
+        chainId,
+        assertionContractAddress: getAddress(ctx.assertion_contract),
+        registryTokens: ctx.registry_tokens.map((t) => getAddress(t)),
+        knownSpenders: ctx.known_spenders.map((s) => getAddress(s)),
+        atomicSupported: true,
+        expectedUserCodeHash: ctx.expected_user_code_hash,
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+        items,
+      });
+      return UnsignedPayload.parse({ kind: 'BATCH', chain_id: chainId, from: user, calls: toPayloadCalls(built.calls), atomic_required: true });
+    }
     const slots = actionSlots(resolved, ctx);
     if (!slots) return null;
     const built = compileAndBuildAction(builderInput(slots, ctx));
@@ -226,11 +330,50 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const verifier: Components['verifier'] = async (payload, spec, resolved, ctx) => {
+    const plan = permissionPlan(resolved, ctx);
+    if (plan) {
+      const sim = hasCalls(payload) && opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
+      return verifyPermission({
+        requestId: resolved.request_id, payload, check: plan.check, configuredChainId: ctx.chain_id,
+        ...(sim ? { simulation: { reverted: sim.reverted, state_diff: sim.state_diff, events: sim.events } } : {}),
+      });
+    }
+    if (isBatch(resolved)) {
+      const items = batchItems(resolved, ctx);
+      if (!items) throw new Error('verifier called for a batch the builder cannot build');
+      const batchVerifierItems = items.map((it) => ({
+        action: it.action,
+        token: it.tokenAddress,
+        target: it.recipientOrSpender,
+        amount: it.amountBaseUnits,
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+      }));
+      const user = getAddress(ctx.from);
+      return simulateAndVerify({
+        requestId: resolved.request_id,
+        payload,
+        action: 'BATCH',
+        user,
+        token: items[0]?.tokenAddress ?? NATIVE_TOKEN,
+        target: items[0]?.recipientOrSpender ?? user,
+        amount: items.reduce((acc, it) => acc + it.amountBaseUnits, 0n),
+        ethGasBudgetWei: ctx.eth_gas_budget_wei,
+        assertionSpec: spec,
+        ...(ctx.assertion_contract ? { assertionContractAddress: getAddress(ctx.assertion_contract) } : {}),
+        configuredChainId: ctx.chain_id,
+        knownContracts: opts.knownContracts.map((c) => getAddress(c)),
+        atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
+        renderModelJson: '',
+        publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+        batchItems: batchVerifierItems,
+        ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
+      });
+    }
     const slots = actionSlots(resolved, ctx);
     if (!slots) throw new Error('verifier called for an action the builder cannot build');
     const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
     return simulateAndVerify({
-      ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : {}),
+      ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
       requestId: resolved.request_id,
       payload,
       action: slots.action,
@@ -244,8 +387,6 @@ export function createReal(opts: RealOptions): Components {
       configuredChainId: ctx.chain_id,
       knownContracts: opts.knownContracts.map((c) => getAddress(c)),
       atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
-      // K5's own digest is computed over the decoded action, not over the render model the flow binds: the render
-      // model is built from this bundle, so it cannot be an input to it. See the note on the two digests in the README.
       renderModelJson: '',
       publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
       ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
@@ -253,7 +394,7 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const postVerify: Components['postVerify'] = async (payload, txHash) => {
-    if (payload.kind === 'TYPED_DATA') return false;
+    if (!hasCalls(payload)) return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
     // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
@@ -325,8 +466,8 @@ export function createReal(opts: RealOptions): Components {
 
     const target = payload.kind === 'TYPED_DATA'
       ? (typeof payload.typed_data.domain.verifyingContract === 'string' ? getAddress(payload.typed_data.domain.verifyingContract) : NATIVE_TOKEN)
-      : payload.calls[0]!.to;
-    const valueWei = payload.kind === 'TYPED_DATA' ? '0' : payload.calls[0]!.value;
+      : hasCalls(payload) ? payload.calls[0]!.to : NATIVE_TOKEN;
+    const valueWei = hasCalls(payload) ? payload.calls[0]!.value : '0';
 
     const bundle: WalSimulatedBundle = {
       version: 'I5.v2',

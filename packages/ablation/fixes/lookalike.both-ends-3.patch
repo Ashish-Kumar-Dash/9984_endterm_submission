@@ -1,0 +1,13 @@
+diff --git a/packages/lookalike/src/index.ts b/packages/lookalike/src/index.ts
+index b8f085b..f7b5406 100644
+--- a/packages/lookalike/src/index.ts
++++ b/packages/lookalike/src/index.ts
+@@ -49,7 +49,7 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
+ }
+ 
+ function matches(prefix: number, suffix: number): boolean {
+-  return prefix + suffix >= LOOKALIKE_RULE.minShared;
++  return prefix >= 3 && suffix >= 3;
+ }
+ 
+ /** True if `candidate` is a different address that looks like `known`. Case and the 0x prefix do not matter. */

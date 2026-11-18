@@ -54,10 +54,23 @@ export type Tier3LocalAnvilConfig = z.infer<typeof Tier3LocalAnvilConfigSchema>;
 
 export const TorConfigSchema = z.object({
   enabled: z.boolean().default(false),
+  proxyUrl: z.string().optional(),
   socksPort: z.number().int().positive().default(9050),
   controlPort: z.number().int().positive().default(9051),
+  strictFailClosed: z.boolean().default(true),
 });
 export type TorConfig = z.infer<typeof TorConfigSchema>;
+
+export const RoleSplitConfigSchema = z.object({
+  read: z.array(z.string().url()).min(1),
+  verify: z.array(z.string().url()).min(1),
+  broadcast: z.array(z.string().url()).min(1),
+});
+export type RoleSplitConfig = z.infer<typeof RoleSplitConfigSchema>;
+
+export const JitterConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+});
 
 export const RpcBackendConfigSchema = z.object({
   tierOrder: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1, 2, 3]),
@@ -69,6 +82,8 @@ export const RpcBackendConfigSchema = z.object({
   tier2PublicRpc: Tier2PublicRpcConfigSchema.default({}),
   tier3LocalAnvil: Tier3LocalAnvilConfigSchema.default({}),
   tor: TorConfigSchema.default({}),
+  roleSplit: RoleSplitConfigSchema.optional(),
+  jitter: JitterConfigSchema.default({}),
   secretsToBlock: z.array(z.string()).default([]),
 });
 export type RpcBackendConfig = z.infer<typeof RpcBackendConfigSchema>;
@@ -83,6 +98,8 @@ export interface RpcBackendStatus {
   chainId: number | null;
   lastSwitchReason?: string;
   warning?: string;
+  torStatus?: 'off' | 'connected' | 'unreachable';
+  roleSplitActive?: boolean;
 }
 
 export interface EgressRecord {

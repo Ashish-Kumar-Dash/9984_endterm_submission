@@ -1,0 +1,12 @@
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 943457d..fe96866 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -127,7 +127,6 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
+     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
+     // A direction override shows "0.5" for the stored "5.0", or an address in reverse: what the user saw is not
+     // what was parsed, for amounts and addresses alike.
+-    if (flag === 'BIDI_REMOVED' && (hasAmountSlot || hasPartySlot)) return true;
+     if (
+       (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') &&
+       hasAmountSlot

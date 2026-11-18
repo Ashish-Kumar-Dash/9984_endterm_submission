@@ -20,7 +20,8 @@
       "period": null
     },
     "expiry": null,
-    "subject": null
+    "subject": null,
+    "batch": null
   },
   "ambiguity_flags": [
     "MISSING_AMOUNT"
