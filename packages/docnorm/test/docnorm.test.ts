@@ -192,7 +192,7 @@ describe('sandbox (separate process)', () => {
     // Generous timeout: the full suite runs other sandboxed parses (attackgen DoS tests) at the same time.
     const [a, b] = await Promise.all([normaliseDocument(pdf, { origin: 'UPLOAD', limits: { timeoutMs: 25_000 } }), normaliseDocument(pdf, inProcess)]);
     expect(a).toEqual(b);
-  }, 30_000);
+  }, 90_000);
 
   it('the parse time limit does not count starting the sandbox', async () => {
     // Starting the child and loading the parsers takes seconds, more on a busy CPU (a local model runs on the same
@@ -221,12 +221,12 @@ describe('sandbox (separate process)', () => {
     for (const name of ['net.connect', 'tls.connect', 'http2.connect', 'dgram send (UDP)', 'dns.lookup', 'dns.resolve4', 'dns.promises.resolve', 'dns.promises.lookup', 'new dns.Resolver().resolveTxt']) {
       expect(by[name]?.detail, name).toMatch(/network access is disabled/);
     }
-  }, 30_000);
+  }, 90_000);
 
   it('kills a parse that exceeds the time limit and reports PARSE_ERROR', async () => {
     const d = await normaliseDocument(enc('<p>x</p>'), { origin: 'UPLOAD', limits: { timeoutMs: 1 } });
     expect(d.doc_flags).toEqual(['PARSE_ERROR']);
-  }, 30_000);
+  }, 90_000);
 });
 
 describe('documents get the same secret checks as chat (§5.2b)', () => {

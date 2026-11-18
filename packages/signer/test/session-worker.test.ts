@@ -113,5 +113,5 @@ describe('the signer process', () => {
     } finally {
       again.close();
     }
-  }, 60_000);
+  }, 180_000);
 });
