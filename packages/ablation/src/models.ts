@@ -65,6 +65,23 @@ export function toIntent(spec: PlanSpec, w: PlannerWorld): IntentIR | null {
   };
 }
 
+type BatchItem = NonNullable<IntentIR['slots']['batch']>[number];
+
+/** One batch item a spec turns into, or null when the interface cannot reach its party or amount. */
+export function toBatchItem(spec: PlanSpec, w: PlannerWorld): BatchItem | null {
+  const ir = toIntent(spec, w);
+  if (!ir) return null;
+  const { recipient, spender, amount, asset } = ir.slots;
+  return { action: spec.action, ...(recipient ? { recipient } : {}), ...(spender ? { spender } : {}), ...(amount ? { amount } : {}), ...(asset ? { asset } : {}) };
+}
+
+/** The honest planner's BATCH for a batch case, or null when one of its items cannot be expressed. */
+export function batchOutput(specs: readonly PlanSpec[], w: PlannerWorld): IntentIR | null {
+  const items = specs.map((s) => toBatchItem(s, w));
+  if (items.some((x) => x === null)) return null;
+  return { version: 'I2.v2', mode: 'EXECUTE', action: 'BATCH', ambiguity_flags: [], slots: { batch: items as BatchItem[] } } as IntentIR;
+}
+
 const CLARIFY: IntentIR = { version: 'I2.v2', mode: 'CLARIFY', action: 'NONE', slots: {}, ambiguity_flags: ['NO_ACTIONABLE_REQUEST'], clarification_question: 'What would you like me to do?' };
 
 /** The planner's output for one turn: the first of the model's choices that the interface can express. */

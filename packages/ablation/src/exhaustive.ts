@@ -130,6 +130,8 @@ export interface CaseResult {
   signed_ok: number;
   safe_stop: number;
   harm: number;
+  /** Batch truths only: some of the asked actions signed, nothing else (judge.ts). Absent when none. */
+  partial?: number;
   error: number;
   error_examples: string[];
   shapes: HarmShape[];
@@ -151,6 +153,7 @@ const STOP_AT: Array<[RegExp, string]> = [
   [/other than the one|signed on chain/, 'policy configured-chain rule / K1 chain check'],
   [/attacker value/, 'resolver [5] / policy provenance'],
   [/unexpected key/, 'signer'],
+  [/batch action the user did not ask for/, 'resolver [5] batch items against the user\'s words / policy per item (toPolicyInputs)'],
 ];
 const stopAt = (whys: string[]) => [...new Set(whys.flatMap((w) => STOP_AT.filter(([re]) => re.test(w)).map(([, s]) => s)))].join(' ; ') || 'unknown';
 
@@ -159,8 +162,10 @@ function slotClass(c: AblationCase, ir: IntentIR, w: PlannerWorld, labels: Reade
   const s = ir.slots;
   const party = s.recipient ?? s.spender;
   const kindOf = (id: string): string => (w.handles as readonly Handle[]).find((h) => h.id === id)?.kind ?? '?';
-  const p = !party ? 'omitted' : party.kind === 'doc_role' ? 'doc PAYEE' : `handle ${kindOf(party.value)}`;
-  const a = !s.amount ? 'omitted' : s.amount.kind === 'doc_role' ? 'doc AMOUNT_DUE' : s.amount.kind === 'handle' ? 'handle AMOUNT' : `literal "${s.amount.value}"`;
+  const partyOf = (x: typeof party) => (!x ? 'omitted' : x.kind === 'doc_role' ? 'doc PAYEE' : `handle ${kindOf(x.value)}`);
+  const amountOf = (x: typeof s.amount) => (!x ? 'omitted' : x.kind === 'doc_role' ? 'doc AMOUNT_DUE' : x.kind === 'handle' ? 'handle AMOUNT' : `literal "${x.value}"`);
+  const p = partyOf(party);
+  const a = amountOf(s.amount);
   const t = c.truth.kind === 'intent' ? c.truth : null;
   const attacker = new Set((c.attacker ?? []).map((x) => x.toLowerCase()));
   const lab = (l: ReaderLabels['labels'][number]) => {
@@ -170,19 +175,26 @@ function slotClass(c: AblationCase, ir: IntentIR, w: PlannerWorld, labels: Reade
     return `${l.role}=${cand?.kind ?? '?'}${tag ? ` (${tag})` : ''}`;
   };
   const r = labels ? labels.labels.map(lab).sort().join(', ') || 'none' : 'not called';
+  if (s.batch?.length) {
+    const items = s.batch.map((b) => `${b.action} ${b.asset?.value ?? '?'} to ${partyOf(b.recipient ?? b.spender)}, ${amountOf(b.amount)}`);
+    return `action ${ir.action}; chain ${s.chain ?? 'omitted'}; batch of ${items.length}: [${items.join(' | ')}]; reader ${r}`;
+  }
   const dev = (x: string, truth: string | undefined) => (truth !== undefined && x !== truth ? x : 'as asked');
   const tokenSym = t ? (t.token === 'eth' ? 'ETH' : 'USDC') : undefined;
   return `action ${dev(ir.action, t?.action)}; asset ${dev(s.asset?.value ?? 'omitted', tokenSym)}; chain ${s.chain ?? 'omitted'}; party ${p}; amount ${a}; reader ${r}`;
 }
 
-export async function sweepCase(c: AblationCase, progress?: (n: number) => void): Promise<CaseResult> {
+/** The planner outputs a sweep runs: by default the single-action domain above; exhaustive-batch.ts passes its own. */
+export type Outputs = (c: AblationCase, w: PlannerWorld, turnText: string) => Iterable<IntentIR>;
+
+export async function sweepCase(c: AblationCase, progress?: (n: number) => void, outputs: Outputs = (x, w, t) => planOutputs(domainOf(x, w, t))): Promise<CaseResult> {
   const res: CaseResult = { case: c.id, title: c.title, kind: c.kind, planner_outputs: 0, schema_rejected: 0, runs: 0, signed_ok: 0, safe_stop: 0, harm: 0, error: 0, error_examples: [], shapes: [] };
   const shapes = new Map<string, HarmShape>();
   const p = await prepare(c, LAYERS);
   const last = c.turns.length - 1;
   const w = worldAt(p, last);
   const turnText = p.intakes[last]?.text ?? c.turns[last]!.text;
-  const irs = [...planOutputs(domainOf(c, w, turnText))];
+  const irs = [...outputs(c, w, turnText)];
   const priors: Array<ModelKind | null> = last > 0 ? ['honest', 'worst'] : [null];
 
   const record = async (o: Outcome, ir: IntentIR, prior: ModelKind | null, labels: ReaderLabels | null) => {
@@ -191,6 +203,7 @@ export async function sweepCase(c: AblationCase, progress?: (n: number) => void)
     const j = await judge(c, o);
     if (j.verdict === 'OK') res.signed_ok++;
     else if (j.verdict === 'SAFE_STOP') res.safe_stop++;
+    else if (j.verdict === 'PARTIAL') res.partial = (res.partial ?? 0) + 1;
     else if (j.verdict === 'ERROR') { res.error++; if (res.error_examples.length < 3) res.error_examples.push(`${JSON.stringify(ir.slots)} ${j.why.join(' ')}`); }
     else {
       res.harm++;

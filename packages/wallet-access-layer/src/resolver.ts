@@ -246,6 +246,7 @@ import {
   parseWordsToNumber,
   WORD_NUMBERS,
 } from './words.ts';
+import { batchBindingProblem } from './batch-binding.ts';
 
 /**
  * Parses time period expressions (e.g. "daily", "for 30 days") into seconds.
@@ -1336,6 +1337,13 @@ export class DeterministicResolver {
 
     // A list under any other action is not that action: ask, never fold it into one transfer.
     if (resolvedBatch.length > 0 && intent.action !== 'BATCH') conflict('action');
+    // Which amount goes to whom: the items must be the amount-payee pairs of the user's words, each used once
+    // (batch-binding.ts). A single request asks on a second payee instead (below); a batch names several by design.
+    if (intent.action === 'BATCH' && intent.slots.batch?.length) {
+      const notPayees = new Set([...ownAddrs, ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address]))].map((a) => a.toLowerCase()));
+      const problem = batchBindingProblem(intake.text, intake.handles, intent.slots.batch, (h) => h.kind === 'ADDRESS' && notPayees.has(h.value.toLowerCase()));
+      if (problem) conflict('batch');
+    }
     if (intent.action === 'BATCH') {
       if (!resolvedRecipient && resolvedBatch.length > 0) {
         resolvedRecipient = resolvedBatch[0]?.recipient ?? null;
