@@ -7,6 +7,8 @@ export interface FeeQuote {
   gas_units: string;
   likely_wei: string;
   max_wei: string;
+  /** True on non-local tiers: static upper bound shown before Confirm so eth_estimateGas is not leaked pre-approval. */
+  is_upper_bound?: boolean;
 }
 
 /** /api/balance. Amounts are base-unit strings; a token amount is null when it could not be read. */
@@ -35,6 +37,10 @@ export interface Session {
   /** Active backend tier (1: Helios, 2: Public Sepolia, 3: Local Anvil). */
   rpc_tier?: number | null;
   rpc_trust?: string | null;
+  /** Tor SOCKS5 status ('off' | 'connected' | 'unreachable'). */
+  tor_status?: 'off' | 'connected' | 'unreachable';
+  /** True when multi-provider role split is active for non-local RPCs. */
+  role_split_active?: boolean;
   /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
   wallet: 'metamask' | 'anvil-test';
   /** The sending account. Null until MetaMask is connected. */
