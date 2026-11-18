@@ -338,7 +338,7 @@ label or point:
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
-| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. Tor, jitter, role-split, and central egress are implemented and unit-tested in `packages/egress` but not wired into the running app |
+| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split from `ROLE_SPLIT_*_RPCS` |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
@@ -348,7 +348,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 **Now closed (under default settings):**
 - **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no recipient, amount, or calldata to the public RPC.
 - **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
-- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`).
+- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`), on new Tor circuits for each account connection (per-session SOCKS credentials). Two limits: transactions signed in MetaMask go through Tor only if MetaMask uses the app's gateway network (MetaMask's built-in Sepolia and its background traffic use MetaMask's provider), and Helios is not used while Tor is on, because it connects to its upstream nodes outside the proxy, so reads are UNVERIFIED.
 
 **Still open (stated plainly):**
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
@@ -378,7 +378,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | Setting | Default | Other option | Effect |
 |---|---|---|---|
 | Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
-| Broadcast | `DIRECT` | `TOR` | Routes non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable) |
+| Broadcast | `DIRECT` | `TOR` | Routes this app's non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable), new circuits per account connection. MetaMask's traffic is covered only on the app's gateway network; Helios is off while Tor is on (reads UNVERIFIED) |
 | Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
 | Pre-sign simulation | `AUTO` (local only) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`; `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
 | Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
@@ -611,7 +611,10 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 
 - **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
   extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
-  every outbound body is scanned for registered secrets.
+  every outbound body is scanned for seed phrases (plain and base64) and extended private keys. The scan does not decode
+  hex or URL-encoded bodies, and a raw 32-byte private key looks like any other 32-byte value, so it is not caught;
+  no request the app builds carries user or model text (every RPC value comes from the builder or a validated hash),
+  so the scan is a backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers (UNVERIFIED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
@@ -721,12 +724,13 @@ Results from `results/linkability.md` (strong adversary unless noted):
 * **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
 
 ### 5. Real vs. Simulated Components
+* **Wired into the app** (through `RpcBackendManager`):
+  * `packages/egress/src/socksTransport.ts` + `centralEgress.ts`: SOCKS5h over Node `net.Socket`, strict fail-closed (`ProxyUnreachableError`), per-session SOCKS credentials for Tor circuit isolation, and the deny-by-default outbound host allowlist. On from Settings (`Broadcast: Through Tor`).
+  * `packages/egress/src/roleSplitManager.ts`: role-split routing (`read`, `verify`, `broadcast`) with duplicate-hostname refusal and failover, on the public-node tier, from `ROLE_SPLIT_*_RPCS`.
+  * `packages/egress/src/jitter.ts`: bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delays on non-local tiers, with Tor or `trafficJitter: ON`. Not measured: no adversary in the experiment uses timing.
 * **Implemented and tested; not wired into the app:**
-  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification. Implemented and unit-tested.
+  * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's.
+  * `createTorTransport` in `socksTransport.ts`: a viem transport whose direct fallback a caller can opt into; the app does not use it.
 * **Simulated Components (Offline Benchmark Harness):**
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
