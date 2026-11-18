@@ -36,11 +36,17 @@ export const Privacy = z.strictObject({
   /** LOCAL_ONLY refuses any model provider that sends the prompt off this machine. */
   model: z.enum(['LOCAL_ONLY', 'REMOTE_WITH_PREVIEW']),
   /** TOR sends the signed transaction through a local Tor SOCKS proxy, so the RPC provider does not see the user's IP. */
-  broadcast: z.enum(['DIRECT', 'TOR']),
+  broadcast: z.enum(['DIRECT', 'TOR']).default('DIRECT'),
   /** ON keeps the request text in the encrypted audit log; OFF (default) keeps only a keyed hash of it. */
   transcripts: z.enum(['OFF', 'ON']),
 });
 export type Privacy = z.infer<typeof Privacy>;
+
+export const PRE_SIGN_SIMULATION = ['AUTO', 'ON', 'OFF'] as const;
+export type PreSignSimulation = (typeof PRE_SIGN_SIMULATION)[number];
+
+export const TRAFFIC_JITTER = ['OFF', 'ON'] as const;
+export type TrafficJitter = (typeof TRAFFIC_JITTER)[number];
 
 export const UserSettings = z
   .strictObject({
@@ -48,6 +54,10 @@ export const UserSettings = z
     permission: z.enum(PERMISSION_PRESETS),
     limits: z.array(TokenLimitSetting).min(1),
     privacy: Privacy,
+    /** Pre-sign simulation via eth_simulateV1: AUTO (default: local only), ON (always), OFF (never). */
+    preSignSimulation: z.enum(PRE_SIGN_SIMULATION).default('AUTO'),
+    /** Bounded pre-read and pre-broadcast timing jitter on non-local tiers (always on when broadcast=TOR). */
+    trafficJitter: z.enum(TRAFFIC_JITTER).optional(),
     /** TOR only: the local SOCKS proxy, e.g. socks5h://127.0.0.1:9050. */
     tor_proxy: z.string().regex(/^socks5h?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/).optional(),
   })

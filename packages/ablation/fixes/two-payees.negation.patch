@@ -1,0 +1,30 @@
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 943457d..062108c 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -852,19 +852,12 @@ export class DeterministicResolver {
+         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
+         ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
+       ].map((a) => a.toLowerCase()));
+-      for (const h of intake.handles) {
+-        let named: string | undefined;
+-        if (h.kind === 'ADDRESS') named = h.value;
+-        else if (h.kind === 'CONTACT') {
+-          const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+-          if (m.length === 1) named = m[0]!.address;
+-        }
+-        const n = named?.toLowerCase();
+-        if (n && n !== chosen && !notPayees.has(n)) {
+-          conflict('recipient');
+-          break;
+-        }
+-      }
++      const negated = new Set(intake.handles.flatMap((h) => {
++        if (h.kind !== 'ADDRESS') return [];
++        const i = intake.text.indexOf(h.id);
++        return i >= 0 && /\b(?:not|never|instead of)\s+(?:to\s+)?$/i.test(intake.text.slice(0, i)) ? [h.value.toLowerCase()] : [];
++      }));
++      if (negated.has(chosen)) conflict('recipient');
+     }
+ 
+     // 5. Resolve Amount

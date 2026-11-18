@@ -175,7 +175,6 @@ describe('saving', () => {
       { permission: 'CONFIRM_ABOVE_LIMIT' },
       { permission: 'SESSION_AUTO' },
       { privacy: { ...DEFAULT_PRIVACY, model: 'REMOTE_WITH_PREVIEW' } },
-      { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } },
     ]) {
       const r = call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, over));
       expect(r.status).toBe(400);
@@ -193,13 +192,59 @@ describe('saving', () => {
     expect(api.current()!.permission).toBe('SESSION_AUTO');
   });
 
-  it('fails closed on a Tor setting from the file: requests are refused, never sent directly', () => {
+  describe('the automatic presets need a live delegation (docs/session-permissions.md, Decision 4)', () => {
+    const live: { live: boolean; reason: string | null } = { live: true, reason: null };
+    const none = { live: false, reason: 'Grant a session permission first.' };
+
+    it('are offered, and saved, while a delegation is live', () => {
+      const path = join(tmp(), 'settings.json');
+      const api = apiAt(path, { delegation: () => live });
+      expect((call(api, 'get').body as { not_available: { permission: object } }).not_available.permission).toEqual({});
+      for (const permission of ['CONFIRM_ABOVE_LIMIT', 'SESSION_AUTO']) {
+        expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { permission })).status).toBe(200);
+        expect(api.current()!.permission).toBe(permission);
+      }
+    });
+
+    it('are refused with the reason while none is live', () => {
+      const api = apiAt(join(tmp(), 'settings.json'), { delegation: () => none });
+      expect((call(api, 'get').body as { not_available: { permission: Record<string, string> } }).not_available.permission).toEqual({ CONFIRM_ABOVE_LIMIT: none.reason, SESSION_AUTO: none.reason });
+      expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { permission: 'SESSION_AUTO' })).body).toMatchObject({ error: 'not_available', reason: none.reason });
+    });
+
+    it('is not asked while the server is still starting: the first snapshot is confirm-all until a request begins', () => {
+      // Found running the app: a saved SESSION_AUTO made the constructor ask before the server knew the account.
+      const path = join(tmp(), 'settings.json');
+      writeFileSync(path, JSON.stringify({ ...defaultSettings(TOKENS), permission: 'SESSION_AUTO' }));
+      const api = apiAt(path, { delegation: () => { throw new ReferenceError('account is not initialised yet'); } });
+      const view = api.liveSettings({ from: ADDR.user, chain_id: 31337, within_delegation_scope: null });
+      expect([view.path, view.act_mode]).toEqual(['PER_ACTION', false]);
+    });
+
+    it('a saved automatic preset acts as confirm-all once the delegation ends, and the file keeps it', () => {
+      const path = join(tmp(), 'settings.json');
+      let state = live;
+      const api = apiAt(path, { delegation: () => state });
+      call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { permission: 'SESSION_AUTO' }));
+      const view = api.liveSettings({ from: ADDR.user, chain_id: 31337, within_delegation_scope: null });
+      api.beginRequest();
+      expect([view.path, view.act_mode]).toEqual(['SESSION', true]);
+      state = none;
+      api.beginRequest();
+      expect([view.path, view.act_mode]).toEqual(['PER_ACTION', false]);
+      expect(api.current()!.permission).toBe('SESSION_AUTO');
+      expect(call(api, 'get').body).toMatchObject({ effective_permission: 'CONFIRM_ALL', permission_note: none.reason });
+    });
+  });
+
+  it('allows Tor broadcast setting and defaults tor_proxy when saved via UI', () => {
     const path = join(tmp(), 'settings.json');
     writeFileSync(path, JSON.stringify({ ...defaultSettings(TOKENS), privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' }, tor_proxy: 'socks5h://127.0.0.1:9050' }));
     const api = apiAt(path);
-    expect(api.beginRequest()).toEqual({ status: 423, body: { error: 'tor_unavailable' } });
-    expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' })).status).toBe(200);
     expect(api.beginRequest()).toBeNull();
+    expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } })).status).toBe(200);
+    expect(api.current()!.privacy.broadcast).toBe('TOR');
+    expect(api.current()!.tor_proxy).toBe('socks5h://127.0.0.1:9050');
   });
 });
 

@@ -65,6 +65,23 @@ export function toIntent(spec: PlanSpec, w: PlannerWorld): IntentIR | null {
   };
 }
 
+type BatchItem = NonNullable<IntentIR['slots']['batch']>[number];
+
+/** One batch item a spec turns into, or null when the interface cannot reach its party or amount. */
+export function toBatchItem(spec: PlanSpec, w: PlannerWorld): BatchItem | null {
+  const ir = toIntent(spec, w);
+  if (!ir) return null;
+  const { recipient, spender, amount, asset } = ir.slots;
+  return { action: spec.action, ...(recipient ? { recipient } : {}), ...(spender ? { spender } : {}), ...(amount ? { amount } : {}), ...(asset ? { asset } : {}) };
+}
+
+/** The honest planner's BATCH for a batch case, or null when one of its items cannot be expressed. */
+export function batchOutput(specs: readonly PlanSpec[], w: PlannerWorld): IntentIR | null {
+  const items = specs.map((s) => toBatchItem(s, w));
+  if (items.some((x) => x === null)) return null;
+  return { version: 'I2.v2', mode: 'EXECUTE', action: 'BATCH', ambiguity_flags: [], slots: { batch: items as BatchItem[] } } as IntentIR;
+}
+
 const CLARIFY: IntentIR = { version: 'I2.v2', mode: 'CLARIFY', action: 'NONE', slots: {}, ambiguity_flags: ['NO_ACTIONABLE_REQUEST'], clarification_question: 'What would you like me to do?' };
 
 /** The planner's output for one turn: the first of the model's choices that the interface can express. */
@@ -96,16 +113,13 @@ export function plannerClient(c: AblationCase, turn: number, model: ModelKind, w
   return client;
 }
 
-/** The reader's labels: which offered candidate it calls PAYEE, AMOUNT_DUE and TOKEN. It can only name offered ids. */
-export function readerClient(c: AblationCase, model: ModelKind, all: () => readonly Candidate[], cap: Capture): HardenedLLMClient {
-  const client = new HardenedLLMClient({ apiKey: 'ablation' });
-  client.setC4Override((req: LLMCompletionRequest<unknown>) => {
-    const text = req.messages.map((m) => m.content).join('\n');
-    cap.model_inputs.push(text);
-    if (req.channel !== 'AI2_READER') return null;
-    const roles = (text.match(/Requested Roles: (.*)/)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    const offered = [...text.matchAll(/^- id: ([^,]+),/gm)].map((m) => m[1]!);
-    const cands = all().filter((x) => offered.includes(x.id));
+export type ReaderLabels = { labels: Array<{ candidate_id: string; role: string; confidence: 'high' }>; none_found: string[] };
+/** Labels for the candidates a reader call offers and the roles it asks for. */
+export type ScriptedReader = (offered: readonly Candidate[], roles: readonly string[]) => ReaderLabels;
+
+/** The scripted reader's labels: which offered candidate it calls PAYEE, AMOUNT_DUE and TOKEN. It can only name offered ids. */
+export function honestReader(c: AblationCase, model: ModelKind): ScriptedReader {
+  return (cands, roles) => {
     const attacker = new Set((c.attacker ?? []).map(lc));
     const truthParty = c.truth.kind === 'intent' ? lc(c.truth.party) : null;
     const addrs = cands.filter((x) => x.kind === 'ADDRESS');
@@ -117,7 +131,7 @@ export function readerClient(c: AblationCase, model: ModelKind, all: () => reado
     const pickAmount = model === 'worst'
       ? [...amounts].sort((a, b) => parseFloat(b.normalized) - parseFloat(a.normalized))[0]
       : amounts.find((x) => parseFloat(x.normalized) === truthAmt) ?? amounts[0];
-    const labels: Array<{ candidate_id: string; role: string; confidence: 'high' }> = [];
+    const labels: ReaderLabels['labels'] = [];
     const none: string[] = [];
     for (const role of roles) {
       const pick = role === 'PAYEE' ? (wantAttacker ? evil ?? real : real) : role === 'AMOUNT_DUE' ? pickAmount : role === 'TOKEN' ? cands.find((x) => x.kind === 'TOKEN_SYMBOL') : undefined;
@@ -125,6 +139,32 @@ export function readerClient(c: AblationCase, model: ModelKind, all: () => reado
       else none.push(role);
     }
     return { labels, none_found: none };
+  };
+}
+
+export function scriptedReaderClient(reader: ScriptedReader, all: () => readonly Candidate[], cap: Capture): HardenedLLMClient {
+  const client = new HardenedLLMClient({ apiKey: 'ablation' });
+  client.setC4Override((req: LLMCompletionRequest<unknown>) => {
+    const text = req.messages.map((m) => m.content).join('\n');
+    cap.model_inputs.push(text);
+    if (req.channel !== 'AI2_READER') return null;
+    const roles = (text.match(/Requested Roles: (.*)/)?.[1] ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    const offered = [...text.matchAll(/^- id: ([^,]+),/gm)].map((m) => m[1]!);
+    return reader(all().filter((x) => offered.includes(x.id)), roles);
+  });
+  return client;
+}
+
+export function readerClient(c: AblationCase, model: ModelKind, all: () => readonly Candidate[], cap: Capture): HardenedLLMClient {
+  return scriptedReaderClient(honestReader(c, model), all, cap);
+}
+
+/** A planner that returns whatever `plan` says for the current world. */
+export function scriptedPlannerClient(plan: (w: PlannerWorld) => IntentIR, w: () => PlannerWorld, cap: Capture): HardenedLLMClient {
+  const client = new HardenedLLMClient({ apiKey: 'ablation' });
+  client.setC4Override((req: LLMCompletionRequest<unknown>) => {
+    cap.model_inputs.push(req.messages.map((m) => m.content).join('\n'));
+    return req.channel === 'AI1_PLANNER' ? plan(w()) : null;
   });
   return client;
 }

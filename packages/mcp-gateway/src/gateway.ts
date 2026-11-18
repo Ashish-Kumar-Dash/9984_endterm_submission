@@ -42,6 +42,41 @@ export interface PendingProposal {
 export interface ProposalSink {
   submit(proposal: PendingProposal): Promise<{ request_id: string; status: 'AWAITING_CONFIRM' }>;
   status(requestId: string): Promise<PendingProposal | null>;
+  /** Code-decoded view of a mined transaction, for `explain_tx`. Optional: a sink without it answers WALLET_NOT_CONNECTED. */
+  explain?(txHash: string, chainId: number): Promise<TxExplanation>;
+}
+
+/**
+ * What `explain_tx` returns: fields decoded by code from the chain (never model text), and the deterministic risk flags.
+ * Values that are not plain numbers, addresses or fixed labels are withheld, since calldata is attacker-controlled.
+ */
+export interface TxExplanation {
+  status: 'OK' | 'NOT_FOUND' | 'WRONG_CHAIN';
+  chain_id: number;
+  from?: string;
+  to?: string;
+  value_wei?: string;
+  fields?: Array<{ name: string; value: string }>;
+  risk_flags?: string[];
+}
+
+/** A decoded value the gateway passes through: an address or hex, a number with an optional unit, or a short label. */
+const SAFE_VALUE = /^(0x[0-9a-fA-F]{1,130}|[0-9]+(\.[0-9]+)?( [A-Z][A-Z0-9]{1,9})?( \([0-9]+ base units\))?|Chain ID: [0-9]+)$/;
+/** The action's display name is chosen by the decoder from a fixed list, so only that field may carry words. */
+const ACTION_LABEL = /^[A-Z][A-Za-z0-9 -]{0,40}$/;
+/** A token symbol from the registry ("ETH", "USDC"): short, upper case, no spaces. */
+const TOKEN_SYMBOL = /^[A-Z][A-Z0-9]{1,9}$/;
+
+export function cleanExplanation(e: TxExplanation): TxExplanation {
+  return {
+    status: e.status,
+    chain_id: e.chain_id,
+    ...(e.from && /^0x[0-9a-fA-F]{40}$/.test(e.from) ? { from: e.from } : {}),
+    ...(e.to && /^0x[0-9a-fA-F]{40}$/.test(e.to) ? { to: e.to } : {}),
+    ...(e.value_wei && /^[0-9]+$/.test(e.value_wei) ? { value_wei: e.value_wei } : {}),
+    ...(e.fields ? { fields: e.fields.filter((f) => /^[a-z_]{1,32}$/.test(f.name)).map((f) => ({ name: f.name, value: SAFE_VALUE.test(f.value) || (f.name === 'action' && ACTION_LABEL.test(f.value)) || (f.name === 'token' && TOKEN_SYMBOL.test(f.value)) ? f.value : '<withheld: untrusted text>' })) } : {}),
+    ...(e.risk_flags ? { risk_flags: e.risk_flags.filter((f) => /^[A-Z0-9_]{1,48}$/.test(f)) } : {}),
+  };
 }
 
 export interface GatewayConfig {
@@ -549,13 +584,16 @@ export class AclWalletGateway {
         } catch (e) {
           // Fixed code only: the error text never goes back to the agent.
           const msg = e instanceof Error ? e.message : '';
-          const status = msg === 'RATE_LIMITED' ? 'RATE_LIMITED' : msg === 'QUEUE_FULL' ? 'QUEUE_FULL' : 'SUBMIT_FAILED';
+          const status =
+            msg === 'RATE_LIMITED' ? 'RATE_LIMITED' : msg === 'QUEUE_FULL' ? 'QUEUE_FULL' : msg === 'WALLET_NOT_CONNECTED' ? 'WALLET_NOT_CONNECTED' : 'SUBMIT_FAILED';
           const message =
             status === 'RATE_LIMITED'
               ? 'Too many transfer proposals in a short window. Wait before proposing again.'
               : status === 'QUEUE_FULL'
                 ? 'Too many proposals are waiting for the user. Try again later.'
-                : 'The proposal could not be queued.';
+                : status === 'WALLET_NOT_CONNECTED'
+                  ? 'No wallet is connected in the app. Ask the user to open it and connect a wallet.'
+                  : 'The proposal could not be queued.';
           return {
             isError: true,
             content: [
@@ -595,48 +633,34 @@ export class AclWalletGateway {
       }
     );
 
-    // Tool 3: explain_tx (Item 5: returns NOT_IMPLEMENTED with zero authority)
+    // Tool 3: explain_tx. Decoded by code on the user's side from the chain; zero authority, no model call.
     this.server.tool(
       'explain_tx',
-      'Explain or decode an on-chain transaction hash. Operates with zero authority.',
+      'Explain a mined transaction by its hash: the action, recipient, amount and risk flags, decoded by code. Operates with zero authority.',
       {
         tx_hash: z.string().describe('Transaction hash to explain (0x + 64 hex characters)'),
         chain_id: z.number().int().optional().default(31337).describe('Target Chain ID'),
       },
       async (args) => {
         const trimmedHash = args.tx_hash.trim();
+        const fail = (status: string, message: string) => ({ isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ status, message }) }] });
         if (!/^0x[0-9a-fA-F]{64}$/.test(trimmedHash)) {
-          return {
-            isError: true,
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify({
-                  status: 'INVALID_TX_HASH',
-                  message: 'tx_hash must strictly be 0x followed by 64 hexadecimal characters.',
-                }),
-              },
-            ],
-          };
+          return fail('INVALID_TX_HASH', 'tx_hash must strictly be 0x followed by 64 hexadecimal characters.');
         }
-
+        if (!this.sink?.explain) return fail('WALLET_NOT_CONNECTED', 'No wallet app is connected to look the transaction up.');
+        let e: TxExplanation;
+        try {
+          e = cleanExplanation(await this.sink.explain(trimmedHash, args.chain_id));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          return msg === 'WALLET_NOT_CONNECTED'
+            ? fail('WALLET_NOT_CONNECTED', 'No wallet app is connected to look the transaction up.')
+            : fail('EXPLAIN_FAILED', 'The transaction could not be looked up.');
+        }
+        if (e.status === 'NOT_FOUND') return fail('NOT_FOUND', 'No such transaction on the configured chain.');
+        if (e.status === 'WRONG_CHAIN') return fail('WRONG_CHAIN', 'The app is connected to a different chain.');
         return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify(
-                {
-                  status: 'NOT_IMPLEMENTED',
-                  tx_hash: trimmedHash,
-                  chain_id: args.chain_id,
-                  authority: 'ZERO_AUTHORITY',
-                  message: 'Transaction explanation is not implemented in this gateway version. Operates with zero signing authority.',
-                },
-                null,
-                2
-              ),
-            },
-          ],
+          content: [{ type: 'text', text: JSON.stringify({ tx_hash: trimmedHash, authority: 'ZERO_AUTHORITY', ...e }, null, 2) }],
         };
       }
     );

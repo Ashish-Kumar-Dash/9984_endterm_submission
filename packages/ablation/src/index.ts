@@ -6,3 +6,6 @@ export * from './pipeline.ts';
 export * from './judge.ts';
 export * from './run.ts';
 export * from './report.ts';
+export * from './exhaustive.ts';
+export * from './exhaustive-report.ts';
+export * from './exhaustive-batch.ts';

@@ -9,6 +9,7 @@ import { SignerError, assertAccount, assertChain, chainHex, isHash, isHexBytes, 
 export type AtomicCapability = 'supported' | 'ready' | 'unsupported';
 
 const USER_REJECTED = 4001;
+const isAddressLike = (x: unknown): x is Hex => typeof x === 'string' && /^0x[0-9a-fA-F]{40}$/.test(x);
 const isUserRejection = (e: unknown) => (e as { code?: unknown } | null)?.code === USER_REJECTED;
 
 export class MetaMaskAdapter implements SignerAdapter {
@@ -48,7 +49,11 @@ export class MetaMaskAdapter implements SignerAdapter {
     } catch (e) {
       if (e instanceof SignerError) throw e;
       if (isUserRejection(e)) return { status: 'REJECTED' };
-      throw new SignerError('WALLET_ERROR');
+      // The wallet's code and message only: without them a wallet failure looks like a timeout (MetaMask 13.55's 4100
+      // on ERC-7715 grants did).
+      const code = (e as { code?: unknown } | null)?.code;
+      const text = String((e as Error | null)?.message ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      throw new SignerError('WALLET_ERROR', `${typeof code === 'number' ? code : '?'} — ${text || 'no message'}`);
     }
   }
 
@@ -78,6 +83,15 @@ export class MetaMaskAdapter implements SignerAdapter {
       })) as { id?: unknown } | null;
       if (typeof r?.id !== 'string' || r.id === '') throw new SignerError('WALLET_ERROR');
       return { status: 'SUBMITTED', kind: 'CALLS', calls_id: r.id };
+    }
+    if (p.kind === 'PERMISSION_REQUEST') {
+      // MetaMask builds and signs the delegation and shows its own scope screen. Exactly the approved request goes out.
+      const r = await this.provider.request({ method: 'wallet_requestExecutionPermissions', params: [p.request] });
+      if (!Array.isArray(r) || r.length !== 1) throw new SignerError('WALLET_ERROR');
+      const granted = r[0] as { context?: unknown; delegationManager?: unknown; dependencies?: unknown };
+      // An account that still has to be deployed is not the upgraded account the app checked; refuse it.
+      if (!isHexBytes(granted.context) || !isAddressLike(granted.delegationManager) || (Array.isArray(granted.dependencies) && granted.dependencies.length > 0)) throw new SignerError('WALLET_ERROR');
+      return { status: 'GRANTED', kind: 'PERMISSION', context: granted.context, delegation_manager: granted.delegationManager };
     }
     const signature = await this.provider.request({ method: 'eth_signTypedData_v4', params: [p.from, JSON.stringify(p.typed_data)] });
     if (!isHexBytes(signature)) throw new SignerError('WALLET_ERROR');
