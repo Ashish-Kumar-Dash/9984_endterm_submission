@@ -133,16 +133,24 @@ otherwise public endpoints are used.
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
 gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
 
-*Verified chain state (Tier 1).* Without the Helios light client the gateway falls back to public Sepolia nodes and
-marks their answers `UNVERIFIED`: they are keyless and there are five of them with automatic failover, but nothing
-proves what they return. Helios verifies state against consensus proofs. The repo ships it:
+*Checked chain state, with nothing to install.* Without Helios the gateway uses public Sepolia nodes (Tier 2) and
+**cross-checks** them by default (header: `Tier 2 (cross-checked)`): every balance, nonce, code, `eth_call` and
+receipt read is asked of two independent providers at the same time, and if they disagree nothing is answered and
+the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
+This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
+also sees the addresses you read ([Privacy](#privacy-who-sees-what)). Code: `packages/egress/src/crossCheck.ts`;
+tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
+unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
+differ between nodes, and MetaMask shows the fee before you sign.
 
-```bash
-docker compose --profile helios up -d
-```
-
-Or install the binary (`cargo install --git https://github.com/a16z/helios helios`, or `heliosup`) and put it on
-`PATH` or in `~/.helios/bin/`. The server logs the tier it reached at start, and the header shows it.
+*Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
+the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
+`heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
+Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
+404 to the light-client bootstrap Helios needs. Known issue (2026-11-18): Helios 0.12.0, tested through its npm build,
+syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be
+relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
+connected to the app.
 
 *MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
 MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
@@ -338,7 +346,7 @@ label or point:
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
-| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. Tor, jitter, role-split, and central egress are implemented and unit-tested in `packages/egress` but not wired into the running app |
+| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split from `ROLE_SPLIT_*_RPCS` |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
@@ -348,14 +356,14 @@ Every party the system sends data to, what it receives, and where that is enforc
 **Now closed (under default settings):**
 - **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no recipient, amount, or calldata to the public RPC.
 - **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
-- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`).
+- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`), on new Tor circuits for each account connection (per-session SOCKS credentials). Two limits: transactions signed in MetaMask go through Tor only if MetaMask uses the app's gateway network (MetaMask's built-in Sepolia and its background traffic use MetaMask's provider), and Helios is not used while Tor is on, because it connects to its upstream nodes outside the proxy, so reads are UNVERIFIED.
 
 **Still open (stated plainly):**
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
 - **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
 - **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
 - **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
-- **Unverified RPC answers without Helios:** without the Helios binary, Tier 2 public Sepolia nodes are marked `UNVERIFIED`.
+- **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
 | Party | Sees | Never sees | Enforced by |
@@ -364,7 +372,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`) | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
@@ -378,7 +386,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | Setting | Default | Other option | Effect |
 |---|---|---|---|
 | Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
-| Broadcast | `DIRECT` | `TOR` | Routes non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable) |
+| Broadcast | `DIRECT` | `TOR` | Routes this app's non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable), new circuits per account connection. MetaMask's traffic is covered only on the app's gateway network; Helios is off while Tor is on (reads UNVERIFIED) |
 | Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
 | Pre-sign simulation | `AUTO` (local only) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`; `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
 | Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
@@ -611,9 +619,12 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 
 - **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
   extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
-  every outbound body is scanned for registered secrets.
+  every outbound body is scanned for seed phrases (plain and base64) and extended private keys. The scan does not decode
+  hex or URL-encoded bodies, and a raw 32-byte private key looks like any other 32-byte value, so it is not caught;
+  no request the app builds carries user or model text (every RPC value comes from the builder or a validated hash),
+  so the scan is a backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
-  nodes with circuit breakers (UNVERIFIED), and a local fallback. A tier serving the wrong chain is refused, and the
+  nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
 - **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
   ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
@@ -721,12 +732,13 @@ Results from `results/linkability.md` (strong adversary unless noted):
 * **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
 
 ### 5. Real vs. Simulated Components
+* **Wired into the app** (through `RpcBackendManager`):
+  * `packages/egress/src/socksTransport.ts` + `centralEgress.ts`: SOCKS5h over Node `net.Socket`, strict fail-closed (`ProxyUnreachableError`), per-session SOCKS credentials for Tor circuit isolation, and the deny-by-default outbound host allowlist. On from Settings (`Broadcast: Through Tor`).
+  * `packages/egress/src/roleSplitManager.ts`: role-split routing (`read`, `verify`, `broadcast`) with duplicate-hostname refusal and failover, on the public-node tier, from `ROLE_SPLIT_*_RPCS`.
+  * `packages/egress/src/jitter.ts`: bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delays on non-local tiers, with Tor or `trafficJitter: ON`. Not measured: no adversary in the experiment uses timing.
 * **Implemented and tested; not wired into the app:**
-  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. Implemented and unit-tested; not wired into the running app.
-  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification. Implemented and unit-tested.
+  * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's.
+  * `createTorTransport` in `socksTransport.ts`: a viem transport whose direct fallback a caller can opt into; the app does not use it.
 * **Simulated Components (Offline Benchmark Harness):**
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
