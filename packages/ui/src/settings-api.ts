@@ -13,25 +13,28 @@
  *   request says `confirm_raise`, which the panel sends only after showing the old and new values.
  * - Options that cannot work yet are refused even when posted directly (`NOT_AVAILABLE`). A value already in the file
  *   (set with `pnpm settings`) is kept as it is, so saving limits does not silently change the preset.
+ * - The automatic presets (CONFIRM_ABOVE_LIMIT, SESSION_AUTO) are offered only while a session delegation is live
+ *   (`delegation`, docs/session-permissions.md). Without one, a saved automatic preset stays in the file but acts as
+ *   CONFIRM_ALL, and the panel says why: it fails closed and never rewrites the user's file.
  */
 import { renameSync } from 'node:fs';
 import { formatUnits } from 'viem';
 import { z } from 'zod';
 import type { Settings } from '@acl/orchestrator';
 import {
-  DEFAULT_PRIVACY, PERMISSION_PRESETS, Privacy, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
-  type PermissionPreset, type TokenChoice, type TokenLimitSetting,
+  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, TRAFFIC_JITTER, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
+  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting, type TrafficJitter,
 } from '@acl/settings';
 
 export type Reply = { status: number; body: unknown };
 
-const NO_DELEGATION = 'Automatic signing needs a session delegation in your wallet, and the app does not set one up yet.';
+const NO_DELEGATION = 'Automatic signing needs a live session permission. Grant one in the chat, for example "let the session spend up to 20 USDC a day for 30 days".';
 
 /** Options shown in the panel but not offered, with the reason. The API refuses a change to any of them. */
 export const NOT_AVAILABLE = {
   permission: { CONFIRM_ABOVE_LIMIT: NO_DELEGATION, SESSION_AUTO: NO_DELEGATION } as Partial<Record<PermissionPreset, string>>,
   model: { REMOTE_WITH_PREVIEW: 'The app only runs the model on this computer; there is no remote provider with a preview step yet.' } as Partial<Record<Privacy['model'], string>>,
-  broadcast: { TOR: 'There is no Tor connection built in yet, so transactions cannot be sent through Tor.' } as Partial<Record<Privacy['broadcast'], string>>,
+  broadcast: {} as Partial<Record<Privacy['broadcast'], string>>,
 };
 
 /** Why `daily_remaining` may be higher than the user expects. Shown in the panel. */
@@ -61,6 +64,11 @@ export interface SettingsApiOptions {
   spentToday?: () => ReadonlyMap<string, bigint>;
   /** Called after every successful write, so the server can apply what the view cannot (the audit log's options). */
   onSaved?: (next: UserSettings) => void;
+  /**
+   * Whether a session delegation is live for the connected account (granted, not revoked, not expired, the session
+   * key open). Absent: never, so the automatic presets stay unavailable.
+   */
+  delegation?: () => { live: boolean; reason: string | null };
 }
 
 /** The safe defaults: confirm everything, the suggested limits per token, local model, direct broadcast, no transcripts. */
@@ -74,6 +82,8 @@ export function defaultSettings(tokens: readonly TokenChoice[]): UserSettings {
       return { token: t.token, symbol: t.symbol, decimals: t.decimals, per_tx: per, daily, hard_cap: daily, approve_max: per };
     }),
     privacy: DEFAULT_PRIVACY,
+    preSignSimulation: 'AUTO',
+    trafficJitter: 'OFF',
   });
 }
 
@@ -88,6 +98,8 @@ const SaveBody = z.strictObject({
   /** Whole units as typed ("100", "0.25"); stored in base units. Tokens not listed keep what the file has. */
   limits: z.array(z.strictObject({ token: z.string().min(1).max(64), per_tx: z.string().max(40), daily: z.string().max(40) })).max(32),
   privacy: Privacy,
+  preSignSimulation: z.enum(PRE_SIGN_SIMULATION).optional(),
+  trafficJitter: z.enum(TRAFFIC_JITTER).optional(),
   confirm_raise: z.boolean().optional(),
 });
 
@@ -102,7 +114,9 @@ export class SettingsApi {
     this.opts = opts;
     this.state = this.read();
     // Nothing sent yet, and the caller's log may not exist yet; `beginRequest` reads spentToday before every request.
+    // Nor does the caller know the account yet, so this first snapshot has no live delegation (confirm everything).
     this.refresh(new Map());
+    this.started = true;
   }
 
   private read(): State {
@@ -124,13 +138,42 @@ export class SettingsApi {
       return;
     }
     const s = this.state.settings;
-    const p = policySettings(s, (token) => spent.get(token.toLowerCase()) ?? 0n);
+    // An automatic preset with no live delegation runs as CONFIRM_ALL: nothing goes to the session path.
+    const effective = s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? { ...s, permission: 'CONFIRM_ALL' as const } : s;
+    const p = policySettings(effective, (token) => spent.get(token.toLowerCase()) ?? 0n);
     this.snap = Object.freeze({
       path: p.path,
       act_mode: p.act_mode,
       limits: Object.freeze(p.limits.map((l) => Object.freeze({ ...l }))),
       privacy: Object.freeze({ transcripts: s.privacy.transcripts, broadcast: s.privacy.broadcast }),
     });
+  }
+
+  /** Set once the constructor is done: the first snapshot is taken before the caller can answer `delegation`. */
+  private started = false;
+
+  /** Fails closed: not live while starting, or when the caller cannot answer. */
+  private delegationLive(): boolean {
+    if (!this.started) return false;
+    try {
+      return this.opts.delegation?.().live === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** NOT_AVAILABLE, with the automatic presets offered while a delegation is live. */
+  private notAvailable() {
+    let d: { live: boolean; reason: string | null } = { live: false, reason: null };
+    if (this.started) {
+      try {
+        d = this.opts.delegation?.() ?? d;
+      } catch {
+        // fails closed, as delegationLive
+      }
+    }
+    const reason = d.reason ?? NO_DELEGATION;
+    return { ...NOT_AVAILABLE, permission: d.live ? {} : { CONFIRM_ABOVE_LIMIT: reason, SESSION_AUTO: reason } } as typeof NOT_AVAILABLE;
   }
 
   /** The saved settings, or null while the file is invalid. */
@@ -156,7 +199,6 @@ export class SettingsApi {
    */
   beginRequest(): Reply | null {
     if (this.state.kind === 'invalid') return { status: 423, body: { error: 'settings_invalid' } };
-    if (this.state.settings.privacy.broadcast === 'TOR') return { status: 423, body: { error: 'tor_unavailable' } };
     this.refresh();
     return null;
   }
@@ -195,7 +237,8 @@ export class SettingsApi {
   }
 
   private view() {
-    const common = { path: this.opts.path, not_available: NOT_AVAILABLE, spent_today_note: SPENT_TODAY_NOTE };
+    const notAvailable = this.notAvailable();
+    const common = { path: this.opts.path, not_available: notAvailable, spent_today_note: SPENT_TODAY_NOTE };
     if (this.state.kind === 'invalid') return { status: 'invalid' as const, error: this.state.error, ...common };
     const s = this.state.settings;
     const spent = this.spent();
@@ -203,7 +246,13 @@ export class SettingsApi {
       status: 'ok' as const,
       saved: this.state.saved,
       permission: s.permission,
+      // What requests run with now, and why it differs from the saved preset.
+      effective_permission: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? 'CONFIRM_ALL' : s.permission,
+      permission_note: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? (notAvailable.permission as Partial<Record<string, string>>)[s.permission] ?? null : null,
       privacy: s.privacy,
+      preSignSimulation: s.preSignSimulation ?? 'AUTO',
+      trafficJitter: s.trafficJitter ?? 'OFF',
+      tor_proxy: s.tor_proxy ?? 'socks5h://127.0.0.1:9050',
       tokens: this.opts.tokens.map((t) => {
         const l = s.limits.find((x) => x.token.toLowerCase() === t.token.toLowerCase());
         const used = spent.get(t.token.toLowerCase()) ?? 0n;
@@ -243,7 +292,7 @@ export class SettingsApi {
       ['model', input.privacy.model, prev.privacy.model],
       ['broadcast', input.privacy.broadcast, prev.privacy.broadcast],
     ] as const) {
-      const reason = (NOT_AVAILABLE[field] as Partial<Record<string, string>>)[value];
+      const reason = (this.notAvailable()[field] as Partial<Record<string, string>>)[value];
       if (reason && value !== before) return { status: 400, body: { error: 'not_available', field, value, reason } };
     }
 
@@ -273,7 +322,9 @@ export class SettingsApi {
       permission: input.permission,
       limits,
       privacy: input.privacy,
-      ...(input.privacy.broadcast === 'TOR' && prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
+      preSignSimulation: input.preSignSimulation ?? prev.preSignSimulation ?? 'AUTO',
+      trafficJitter: input.trafficJitter ?? prev.trafficJitter ?? 'OFF',
+      ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
     const next = parsed.data;

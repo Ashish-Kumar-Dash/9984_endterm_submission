@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import * as readline from 'node:readline';
 
 describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
-  it('Speaks framed JSON-RPC 2.0 over stdio with clean stdout (zero non-JSON bytes)', { timeout: 35000 }, async () => {
+  it('Speaks framed JSON-RPC 2.0 over stdio with clean stdout (zero non-JSON bytes)', { timeout: 180_000 }, async () => {
     const entryPath = path.resolve('packages/mcp-gateway/src/index.ts');
     const tsxCli = path.resolve('node_modules/tsx/dist/cli.mjs');
     const child = spawn(process.execPath, [tsxCli, entryPath], {
@@ -27,7 +27,7 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
       if (line.trim()) stderrLines.push(line.trim());
     });
 
-    const waitForLines = (count: number, timeoutMs = 25000): Promise<void> =>
+    const waitForLines = (count: number, timeoutMs = 150_000): Promise<void> =>
       new Promise((resolve, reject) => {
         if (stdoutLines.length >= count) return resolve();
         const timer = setTimeout(
@@ -44,20 +44,9 @@ describe('MCP Gateway Stdio Protocol & Stream Purity Test', () => {
         rlStdout.on('line', check);
       });
 
-    // Wait until gateway is ready on stdio (allow 30s under full CPU test load on Windows)
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Timeout waiting for gateway handshake readiness: ' + stderrLines.join('\n'))), 30000);
-      const check = () => {
-        if (stderrLines.some((l) => l.includes('Ready for client handshake'))) {
-          clearTimeout(timer);
-          rlStderr.off('line', check);
-          resolve();
-        }
-      };
-      rlStderr.on('line', check);
-      check();
-    });
-
+    // No fixed wait for start-up: stdin is a pipe, so requests written now are read once the gateway listens. Each wait
+    // below is generous because under full-suite load starting tsx alone can take tens of seconds; what this test checks
+    // is that stdout carries only JSON-RPC frames, not how fast the gateway starts.
     // Helper to send JSON-RPC message
     const send = (msg: Record<string, unknown>) => {
       child.stdin.write(JSON.stringify(msg) + '\n');

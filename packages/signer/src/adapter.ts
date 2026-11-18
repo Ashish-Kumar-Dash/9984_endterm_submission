@@ -8,7 +8,7 @@
  * The payload passed in must be the one `RequestFlow.sendToWallet` returned, so it has already been checked against the
  * approved digest. This file has no Node imports: the MetaMask path runs in the browser.
  */
-import type { PolicyStatus, UnsignedPayload } from '@acl/interfaces';
+import type { PolicyStatus, RenderModel, UnsignedPayload } from '@acl/interfaces';
 import { toHex, type Hex } from 'viem';
 
 /** EIP-1193: a wallet provider, or a JSON-RPC client with the same shape. */
@@ -28,6 +28,8 @@ export interface SignRequest {
   approval_digest: Hex;
   /** Required on the session path. */
   policy_snapshot?: PolicySnapshot;
+  /** The session path: what was verified and bound into the digest, so [S] can recompute it itself. */
+  render_model?: RenderModel;
 }
 
 export type SignOutcome =
@@ -36,6 +38,11 @@ export type SignOutcome =
   /** `tx_hash`: the one transaction the batch landed in, once the wallet reports it (`wallet_getCallsStatus`). */
   | { status: 'SUBMITTED'; kind: 'CALLS'; calls_id: string; tx_hash?: Hex }
   | { status: 'SIGNED'; kind: 'TYPED_DATA'; signature: Hex }
+  /**
+   * ERC-7715: the wallet granted a permission. `context` is the encoded delegation it built and signed; K6 decodes it
+   * and checks it is inside the approved scope before anything is stored.
+   */
+  | { status: 'GRANTED'; kind: 'PERMISSION'; context: Hex; delegation_manager: Hex }
   /** The user declined in the wallet. */
   | { status: 'REJECTED' }
   /**
@@ -49,13 +56,18 @@ export const SIGNER_ERRORS = [
 ] as const;
 export type SignerErrorCode = (typeof SIGNER_ERRORS)[number];
 
-/** Carries a fixed code only: wallet error text is untrusted and may hold request data, so it is never passed on. */
+/**
+ * The message is the fixed code only. `detail` is the wallet's own code and text: untrusted, shown to the user under
+ * "More info" and nowhere else (never sent to the server or the model, never used in logic).
+ */
 export class SignerError extends Error {
   readonly code: SignerErrorCode;
+  readonly detail?: string;
 
-  constructor(code: SignerErrorCode) {
+  constructor(code: SignerErrorCode, detail?: string) {
     super(code);
     this.code = code;
+    this.detail = detail;
   }
 }
 

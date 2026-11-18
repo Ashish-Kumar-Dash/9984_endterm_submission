@@ -1,0 +1,24 @@
+diff --git a/packages/sanitizer/src/unicode.ts b/packages/sanitizer/src/unicode.ts
+index a4c5723..8921585 100644
+--- a/packages/sanitizer/src/unicode.ts
++++ b/packages/sanitizer/src/unicode.ts
+@@ -42,6 +42,7 @@ export function normaliseWorkingCopy(input: string): NormaliseResult {
+   let zeroWidth, bidi, tag, variationSelectors;
+   [text, tag] = strip(text, TAG);
+   [text, variationSelectors] = strip(text, VARIATION);
++  text = text.replace(/\u202E([^\u202C\n]*)\u202C?/gu, (_m, run: string) => [...run].reverse().join(''));
+   [text, bidi] = strip(text, BIDI);
+   [text, zeroWidth] = strip(text, ZERO_WIDTH);
+   text = text.replace(SPACES, ' ').replace(LINE_BREAKS, '\n');
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 943457d..fe96866 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -127,7 +127,6 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
+     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
+     // A direction override shows "0.5" for the stored "5.0", or an address in reverse: what the user saw is not
+     // what was parsed, for amounts and addresses alike.
+-    if (flag === 'BIDI_REMOVED' && (hasAmountSlot || hasPartySlot)) return true;
+     if (
+       (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') &&
+       hasAmountSlot
