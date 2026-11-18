@@ -274,8 +274,7 @@ works and what does not; "verified" notes say how it was checked for this README
   no builder for `GRANT_PERMISSION` (it is denied), and the automatic-signing presets are disabled in Settings.
 - [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
   re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
-- [ ] **Pre-sign simulation of state changes.** Not in the app. The verifier decodes the calldata twice (K1) and binds
-  the digest (K5), but no fork simulation runs, so the state-diff and event checks (K2, K3) see an empty diff.
+- [x] **Pre-sign simulation of state changes.** `eth_simulateV1` pre-sign simulation computes balance diffs and events; opt-in (`preSignSimulation`: AUTO / ON / OFF, default AUTO: local only) and skipped by default on non-local RPCs; when skipped, K2/K3 report "not run" (`SKIPPED`), not PASS.
 
 **Queries, settings and what is out of scope**
 
@@ -324,11 +323,11 @@ label or point:
 | [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
 | [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
-| [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 have no simulation input yet |
+| [9] verifier K1–K6 | `verifier` | K1, K4, K5 before signing; K6 after mining. K2 and K3 run pre-sign simulation via `eth_simulateV1` when enabled (default AUTO: local only), reporting SKIPPED when not run |
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil). Session-key signer built, not wired |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, per run) |
-| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway and three-tier RPC backend. Tor is not wired |
+| [13] egress | `egress`, `sepolia-layer` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. Tor, jitter, role-split, and central egress are implemented and unit-tested in `packages/egress` but not wired into the running app |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
@@ -345,7 +344,7 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway on 127.0.0.1:8545 | Your IP, the addresses and contracts read (balances of a fixed token set, receipts, transactions to explain), all Chainlink price feeds of the chain at once | Request text, contact names, the reason for a payment, keys; a request body holding a registered secret is refused | `@acl/egress`: Host and Origin checks, method allowlist, DLP scan, egress records. Tier 1 Helios verifies answers when installed; otherwise Tier 2 public Sepolia nodes, marked UNVERIFIED |
+| **RPC node**, through the local gateway on 127.0.0.1:8545 | Your IP, the addresses and contracts read (balances of a fixed token set, receipts, transactions to explain), all Chainlink price feeds of the chain at once. Before approval: the RPC node can see `eth_estimateGas`, `eth_call` (allowances and balances), and `eth_simulateV1` (when pre-sign simulation is enabled); requests the user later rejects have already sent them | Request text, contact names, the reason for a payment, keys; a request body holding a registered secret is refused | `@acl/egress`: Host and Origin checks, default-deny method allowlist (`ALLOWED_RPC_METHODS`), DLP scan, egress records. Tier 1 Helios verifies answers when installed; otherwise Tier 2 public Sepolia nodes, marked UNVERIFIED |
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
@@ -636,7 +635,7 @@ requests fail or ask.
 2. **R16 blocks a correct invoice when two contacts have near-identical names.** The vendor cross-check fails if *any*
    fuzzy-matching contact has another address, even when the best match agrees.
 3. **ENS names don't resolve in the app.** No lookup source is wired into the resolver; names get a question.
-4. **No fork simulation.** K2 and K3 run on an empty diff; the assertion contract is not used by the default app.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
 5. **Clarification questions don't say which value is the problem.** The fixed R8 text covers every conflict; the dev
    trace page shows the flag.
 6. **Session permissions and automatic signing are not reachable** from the app (no builder, presets disabled).
@@ -690,12 +689,12 @@ Results from `results/linkability.md` (strong adversary unless noted):
 * **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
 
 ### 5. Real vs. Simulated Components
-* **Real Implementations (Production Access Layer):**
-  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. **Active by default** with graceful fallback (`fallbackOnUnreachable: true`) so user transactions are never blocked if the Tor daemon is offline.
-  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover.
-  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist.
-  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. **Active by default** (`JITTER_ENABLED=true`) to obfuscate traffic analysis.
-  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification.
+* **Implemented and tested; not wired into the app:**
+  * `packages/egress/src/socksTransport.ts`: Real SOCKS5h protocol implementation using Node `net.Socket` with `ProxyUnreachableError` fail-closed enforcement and Viem custom transport hook. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/roleSplitManager.ts`: Real role-split routing (`read`, `verify`, `broadcast`) with duplicate hostname collision detection and sequential failover. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/centralEgress.ts`: Real central outbound dispatcher with strict deny-by-default domain allowlist. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/jitter.ts`: Real bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delay manager. Implemented and unit-tested; not wired into the running app.
+  * `packages/egress/src/canaryDetector.ts`: Real 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification. Implemented and unit-tested.
 * **Simulated Components (Offline Benchmark Harness):**
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.

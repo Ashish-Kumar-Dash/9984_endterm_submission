@@ -26,9 +26,9 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; privacy: Privacy; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
-interface Draft { permission: Preset; privacy: Privacy; limits: Record<string, { per_tx: string; daily: string }> }
+interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; limits: Record<string, { per_tx: string; daily: string }> }
 
 const PRESETS: ReadonlyArray<[Preset, string, string]> = [
   ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
@@ -65,7 +65,7 @@ async function post(token: string, route: string, body: unknown = {}): Promise<{
 }
 
 function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
-  return { permission: s.permission, privacy: { ...s.privacy }, limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
+  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
 export function Settings({ token, open, onClose, onNewConversation }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void }) {
@@ -113,7 +113,7 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
         .map((t) => ({ token: t.token, ...draft.limits[t.token]! }))
         // A token left empty keeps what the file has (or stays without a limit).
         .filter((l) => l.per_tx.trim() !== '' || l.daily.trim() !== '');
-      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, ...(confirmRaise ? { confirm_raise: true } : {}) });
+      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, ...(confirmRaise ? { confirm_raise: true } : {}) });
       if (r.status === 200) {
         const transcriptsChanged = draft.privacy.transcripts !== loaded.privacy.transcripts;
         const next = r.body.settings as Loaded;
@@ -231,6 +231,12 @@ export function Settings({ token, open, onClose, onNewConversation }: { token: s
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'ON'} label="Keep it, encrypted" text="What you type is kept in the encrypted audit log; seed phrases and keys are still removed." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'ON' } })} />
                       <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
+                    </Group>
+                    <Group label="Pre-sign transaction simulation">
+                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (local upstreams only)" text="Simulates only on local upstreams (Anvil). Skipped on public or light-client networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
+                      <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'ON'} label="Always simulate" text="Simulate on all networks before asking for confirmation." onSelect={() => setDraft({ ...draft, preSignSimulation: 'ON' })} />
+                      {draft.preSignSimulation === 'ON' && <p className="text-xs text-warn">Sends the full transaction (to, value, data) to the RPC node before you approve, including payments you later reject.</p>}
+                      <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'OFF'} label="Never simulate" text="Never send transaction details for simulation before approval." onSelect={() => setDraft({ ...draft, preSignSimulation: 'OFF' })} />
                     </Group>
                   </div>
                 </Section>
