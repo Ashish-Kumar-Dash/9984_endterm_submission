@@ -49,8 +49,11 @@ export const IntentIRGrammar = z.strictObject({
       amount: z.union([pat(`\\$amt_${N}`), z.literal('unlimited'), pat(WORDS)]).nullable(),
       period: z.enum(PLANNER_PERIODS).nullable(),
     }).nullable(),
-    /** Unix seconds; the resolver reads Number(expiry). Not corroborated against the user's text (review item). */
-    expiry: pat('[1-9][0-9]{0,9}').nullable(),
+    /**
+     * How long a GRANT_PERMISSION lasts: the duration handle [1a] made of the user's "30 days", or a period word the
+     * user typed ("a week"). Never digits from the model; the resolver checks the words are in the user's text.
+     */
+    expiry: z.union([pat(`\\$amt_${N}`), pat('((a|an|one) )?(hour|day|week|month)')]).nullable(),
     subject: z.discriminatedUnion('kind', [handle('hash|doc'), docRole('PAYEE|AMOUNT_DUE|SUBTOTAL|TAX|TOKEN|CHAIN|VENDOR_NAME')]).nullable(),
     batch: z.array(batchItemGrammar).max(16).nullable(),
   }),
@@ -67,6 +70,7 @@ export function referencedHandles(intent: IntentIR): string[] {
   const s = intent.slots;
   for (const r of [s.recipient, s.amount, s.asset, s.spender, s.subject]) if (r && r.kind !== 'literal' && r.kind !== 'symbol') take(r.value);
   if (s.limit?.amount?.startsWith('$')) take(s.limit.amount);
+  if (s.expiry?.startsWith('$')) take(s.expiry);
   if (s.batch) {
     for (const item of s.batch) {
       for (const r of [item.recipient, item.amount, item.asset, item.spender]) {
@@ -98,6 +102,7 @@ export function checkIntentAgainstIntake(intent: IntentIR, intake: SanitizedInta
   if (s.spender) expect(s.spender.value, s.spender.kind === 'doc_role' ? ['DOC'] : party);
   if (s.amount && s.amount.kind !== 'literal') expect(s.amount.value, s.amount.kind === 'doc_role' ? ['DOC'] : ['AMOUNT']);
   if (s.limit?.amount?.startsWith('$')) expect(s.limit.amount, ['AMOUNT']);
+  if (s.expiry?.startsWith('$')) expect(s.expiry, ['AMOUNT']);
   if (s.asset?.kind === 'doc_role') expect(s.asset.value, ['DOC']);
   if (s.subject) expect(s.subject.value, s.subject.kind === 'doc_role' ? ['DOC'] : ['TX_HASH', 'DOC']);
   if (s.batch) {

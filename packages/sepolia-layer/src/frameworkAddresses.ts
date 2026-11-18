@@ -48,13 +48,14 @@ export class UnverifiedFrameworkContractError extends Error {
  * Any contract with address `null` or marked UNVERIFIED must throw when resolved.
  */
 export const OFFICIAL_SEPOLIA_FRAMEWORK_REGISTRY: Record<string, FrameworkContractMetadata> = {
-  // Core Singleton DelegationManager - verified from repo config (networks.ts line 143) and Sepolia deployment
+  // The DelegationManager the app uses: v1.3.0, the same address as DelegationManager_v1_3. An earlier entry here,
+  // 0xDb6f1920A889355780Af7570498428a801B65896, has no code on Sepolia (eth_getCode, 2026-11-17).
   DelegationManager: {
     name: 'DelegationManager',
-    address: getAddress('0xDb6f1920A889355780Af7570498428a801B65896'),
-    source: 'packages/config/src/networks.ts (line 143) & official MetaMask Sepolia deployment',
+    address: getAddress('0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3'),
+    source: 'MetaMask Delegation Framework v1.3.0 Deployments.md; code checked on Sepolia; packages/builder/src/permission.ts',
     confidence: 'HIGH (VERIFIED)',
-    notes: 'Canonical Sepolia DelegationManager configured for this project.',
+    notes: 'Canonical Sepolia DelegationManager (v1.3.0).',
   },
 
   // Alternative v1.3.0 Singleton Deployment

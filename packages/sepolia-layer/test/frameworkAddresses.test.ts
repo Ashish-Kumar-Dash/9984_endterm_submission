@@ -15,7 +15,7 @@ import type { EIP1193Provider } from '../src/capabilities.ts';
 describe('MetaMask Framework Address Resolution (frameworkAddresses.ts)', () => {
   it('resolves canonical DelegationManager on Sepolia', () => {
     const addr = getFrameworkAddress('DelegationManager', SEPOLIA_CHAIN_ID);
-    expect(addr).toBe('0xDb6f1920A889355780Af7570498428a801B65896');
+    expect(addr).toBe('0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3');
     expect(addr).toBe(getAddress(addr));
   });
 
@@ -78,7 +78,7 @@ describe('MetaMask Framework Address Resolution (frameworkAddresses.ts)', () => 
 
   it('returns all verified framework addresses excluding unverified entries', () => {
     const all = getAllVerifiedFrameworkAddresses(SEPOLIA_CHAIN_ID);
-    expect(all.DelegationManager).toBe('0xDb6f1920A889355780Af7570498428a801B65896');
+    expect(all.DelegationManager).toBe('0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3');
     expect(all.DelegationManager_v1_3).toBe('0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3');
     expect(all.AllowedTargetsEnforcer).toBeDefined();
 
