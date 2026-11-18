@@ -295,7 +295,7 @@ flowchart TD
 
   Contract Name              | Address                                     | Code Length | Code Hash
   --------------------------------------------------------------------------------------------------------------
-  DelegationManager          | 0xDb6f1920A889355780Af7570498428a801B65896  | ... B       | 0x... [OK]
+  DelegationManager          | 0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3  | ... B       | 0x... [OK]
   DelegationManager_v1_3     | 0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3  | ... B       | 0x... [OK]
   AllowedTargetsEnforcer     | 0x7F20f61b1f09b08D970938F6fa563634d65c4EeB  | ... B       | 0x... [OK]
   AllowedMethodsEnforcer     | 0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5  | ... B       | 0x... [OK]

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { z } from 'zod';
-import type { PendingProposal, ProposalSink } from './gateway.ts';
+import type { PendingProposal, ProposalSink, TxExplanation } from './gateway.ts';
 import { QueueFullError } from './sink.ts';
 
 export const GATEWAY_TOKEN_HEADER = 'x-acl-gateway-token';
@@ -25,6 +25,7 @@ const ProposalBody = z.strictObject({
   created_at: z.number(),
 });
 
+const ExplainBody = z.strictObject({ tx_hash: z.string().regex(/^0x[0-9a-fA-F]{64}$/), chain_id: z.number().int().positive() });
 const StatusBody = z.strictObject({
   request_id: z.string().min(1).max(128),
 });
@@ -71,7 +72,7 @@ export interface ProposalBridgeServer {
 
 /**
  * Loopback-only, token-authenticated HTTP listener on the user's side that accepts proposals
- * from the stdio MCP gateway process. Exposes ONLY submit and status — never confirm or sign.
+ * from the stdio MCP gateway process. Exposes ONLY submit, status and a read-only explain — never confirm or sign.
  */
 export async function startProposalBridgeServer(opts: {
   sink: ProposalSink;
@@ -118,6 +119,7 @@ export async function startProposalBridgeServer(opts: {
         if (e instanceof QueueFullError || (e instanceof Error && e.message === 'QUEUE_FULL')) {
           return reply(res, 429, { error: 'QUEUE_FULL' });
         }
+        if (e instanceof Error && e.message === 'WALLET_NOT_CONNECTED') return reply(res, 503, { error: 'WALLET_NOT_CONNECTED' });
         return reply(res, 502, { error: 'SUBMIT_FAILED' });
       }
     }
@@ -128,6 +130,18 @@ export async function startProposalBridgeServer(opts: {
       const status = await opts.sink.status(parsed.data.request_id);
       if (!status) return reply(res, 404, { error: 'NOT_FOUND' });
       return reply(res, 200, status);
+    }
+
+    if (req.url === '/explain') {
+      const parsed = ExplainBody.safeParse(body);
+      if (!parsed.success) return reply(res, 400, { error: 'INVALID_REQUEST' });
+      if (!opts.sink.explain) return reply(res, 503, { error: 'WALLET_NOT_CONNECTED' });
+      try {
+        return reply(res, 200, await opts.sink.explain(parsed.data.tx_hash, parsed.data.chain_id));
+      } catch (e) {
+        if (e instanceof Error && e.message === 'WALLET_NOT_CONNECTED') return reply(res, 503, { error: 'WALLET_NOT_CONNECTED' });
+        return reply(res, 502, { error: 'EXPLAIN_FAILED' });
+      }
     }
 
     return reply(res, 404, { error: 'NOT_FOUND' });
@@ -204,6 +218,21 @@ export class HttpProposalSink implements ProposalSink {
     if (res.status === 404) return null;
     if (!res.ok) throw new Error('STATUS_FAILED');
     return (await res.json()) as PendingProposal;
+  }
+
+  async explain(txHash: string, chainId: number): Promise<TxExplanation> {
+    const res = await fetch(`${this.baseUrl}/explain`, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'content-type': 'application/json',
+        [GATEWAY_TOKEN_HEADER]: this.token,
+      },
+      body: JSON.stringify({ tx_hash: txHash, chain_id: chainId }),
+    });
+    const data = (await res.json()) as TxExplanation & { error?: string };
+    if (!res.ok) throw new Error(data.error ?? 'EXPLAIN_FAILED');
+    return data;
   }
 }
 

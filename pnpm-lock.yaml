@@ -420,6 +420,9 @@ importers:
 
   packages/signer:
     dependencies:
+      '@acl/builder':
+        specifier: workspace:*
+        version: link:../builder
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -432,6 +435,9 @@ importers:
 
   packages/ui:
     dependencies:
+      '@acl/builder':
+        specifier: workspace:*
+        version: link:../builder
       '@acl/config':
         specifier: workspace:*
         version: link:../config
@@ -462,6 +468,9 @@ importers:
       '@acl/signer':
         specifier: workspace:*
         version: link:../signer
+      '@acl/verifier':
+        specifier: workspace:*
+        version: link:../verifier
       '@acl/wallet-access-layer':
         specifier: workspace:*
         version: link:../wallet-access-layer

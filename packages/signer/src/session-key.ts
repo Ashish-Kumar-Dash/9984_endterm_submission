@@ -1,14 +1,19 @@
 /**
- * Session path (§5.12). The session key lives in BC2's separate signer process; this client only asks it to sign and
- * broadcasts what comes back. Nothing here can see the key.
+ * Session path (§5.12). The session key lives in the separate signer process [S] (signerWorker.ts); this adapter only
+ * asks it to sign and broadcasts what comes back. Nothing here can see the key.
+ *
+ * It reads the transaction fields [S] cannot (nonce, gas, gas price) from the node. They are not part of what was
+ * approved and cannot change the call: [S] signs exactly the payload's one call, and the signed bytes are compared
+ * with the payload again here before anything is broadcast.
  */
 import { isAddressEqual, parseTransaction, type Hex } from 'viem';
-import { SignerError, assertChain, isHash, isHexBytes, type Eip1193, type PolicySnapshot, type SignOutcome, type SignRequest, type SignerAdapter } from './adapter.ts';
+import { SignerError, assertChain, isHash, isHexBytes, rpcCall, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from './adapter.ts';
 import type { UnsignedPayload } from '@acl/interfaces';
+import type { RedemptionRequest } from './session-worker-core.ts';
 
-/** BC2's signer process [S]. It re-checks the digest and the delegation scope itself and never logs its arguments. */
+/** [S]. It re-checks the digest and the policy snapshot itself and never logs its arguments. */
 export interface SignerProcessClient {
-  signRedemption(payload: UnsignedPayload, approval_digest: Hex, policy_snapshot: PolicySnapshot): Promise<{ raw_tx: Hex }>;
+  signRedemption(request: RedemptionRequest): Promise<{ raw_tx: Hex }>;
 }
 
 export class SessionKeyAdapter implements SignerAdapter {
@@ -21,13 +26,33 @@ export class SessionKeyAdapter implements SignerAdapter {
     this.rpc = rpc;
   }
 
-  async sign({ payload, approval_digest, policy_snapshot }: SignRequest): Promise<SignOutcome> {
-    // A redemption is one call to the DelegationManager. TODO(decision): BC2 to confirm once the session path exists.
+  async sign({ payload, approval_digest, policy_snapshot, render_model }: SignRequest): Promise<SignOutcome> {
+    // A redemption is one call to the DelegationManager.
     if (payload.kind !== 'TX') throw new SignerError('UNSUPPORTED_KIND');
-    if (policy_snapshot?.status !== 'ALLOW_AUTO' || !policy_snapshot.within_delegation_scope) throw new SignerError('POLICY_REFUSED');
+    if (policy_snapshot?.status !== 'ALLOW_AUTO' || !policy_snapshot.within_delegation_scope || !render_model) throw new SignerError('POLICY_REFUSED');
     await assertChain(this.rpc, payload.chain_id);
 
-    const { raw_tx } = await this.client.signRedemption(payload, approval_digest, policy_snapshot);
+    const call = payload.calls[0]!;
+    let tx: RedemptionRequest['tx'];
+    try {
+      const [nonce, gas, gasPrice] = (await Promise.all([
+        this.rpc.request({ method: 'eth_getTransactionCount', params: [payload.from, 'pending'] }),
+        this.rpc.request({ method: 'eth_estimateGas', params: [{ from: payload.from, ...rpcCall(call) }] }),
+        this.rpc.request({ method: 'eth_gasPrice' }),
+      ])) as [Hex, Hex, Hex];
+      // A little headroom over the estimate: the period enforcer writes its state on the first redemption.
+      tx = { nonce: Number(BigInt(nonce)), gas: ((BigInt(gas) * 12n) / 10n).toString(), gas_price: BigInt(gasPrice).toString() };
+    } catch {
+      // eth_estimateGas reverts when a caveat would: nothing to sign.
+      throw new SignerError('WALLET_ERROR');
+    }
+
+    let raw_tx: Hex;
+    try {
+      ({ raw_tx } = await this.client.signRedemption({ payload, approval_digest, policy_snapshot, render_model, tx }));
+    } catch {
+      throw new SignerError('POLICY_REFUSED');
+    }
     if (!isHexBytes(raw_tx)) throw new SignerError('WALLET_ERROR');
     assertRawMatches(raw_tx, payload);
 

@@ -36,6 +36,9 @@ export interface Turn {
   errorDetail?: string | null;
   /** How the user answered this turn's FX conversion confirmation prompt. */
   fxAnswer?: 'yes' | 'no';
+  /** Label of the clarification option clicked by the user. */
+  clarificationAnswer?: string;
+  clarificationCancelled?: boolean;
 }
 
 /** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
@@ -257,6 +260,40 @@ export function App() {
     }
   }, [client, follow, patch]);
 
+  const answerClarification = useCallback(async (
+    turn: Turn,
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry',
+    candidateId: string,
+    label: string,
+  ) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.answerClarification(turn.id, slot, candidateId);
+      patch(turn.id, (t) => ({ ...t, clarificationAnswer: label }));
+      setNotice(null);
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: `Selected: ${label}`, pasted: false }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      void follow(request_id, 0);
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That clarification is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
+  const cancelClarification = useCallback(async (turn: Turn) => {
+    if (!client) return false;
+    try {
+      await client.cancelClarification(turn.id);
+      patch(turn.id, (t) => ({ ...t, clarificationCancelled: true }));
+      setNotice(null);
+      return true;
+    } catch {
+      setNotice('Could not reach the local server.');
+      return false;
+    }
+  }, [client, patch]);
+
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
     // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
@@ -292,6 +329,14 @@ export function App() {
       return false;
     }
   }, [client, follow, commands, docs, turns, answerHash]);
+
+  /** A request one of the app's own buttons started (Settings, Permissions): shown and followed like a typed one. */
+  const startedByApp = useCallback((request_id: string, label: string) => {
+    setTurns((ts) => [...ts, { id: request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: true, error: null }]);
+    setSelected(request_id);
+    setNotice(null);
+    void follow(request_id, 0);
+  }, [follow]);
 
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
@@ -625,7 +670,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {gatewayOffer && session && (
@@ -649,7 +694,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
-      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
+      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }

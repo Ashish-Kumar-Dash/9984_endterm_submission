@@ -17,12 +17,37 @@ export const TypedData = z.strictObject({
 });
 export type TypedData = z.infer<typeof TypedData>;
 
+/**
+ * An ERC-7715 `wallet_requestExecutionPermissions` request (docs/session-permissions.md): the wallet builds and signs the
+ * delegation itself, so this request is what the user approves. Only the periodic types the app grants, never
+ * adjustable, always with an expiry rule.
+ */
+export const PermissionRequest = z.strictObject({
+  chainId: z.string().regex(/^0x[0-9a-f]+$/),
+  from: Address,
+  to: Address,
+  permission: z.strictObject({
+    type: z.enum(['erc20-token-periodic', 'native-token-periodic']),
+    isAdjustmentAllowed: z.literal(false),
+    data: z.record(z.string(), z.json()),
+  }),
+  rules: z.array(z.strictObject({ type: z.literal('expiry'), data: z.strictObject({ timestamp: z.number().int().positive() }) })).length(1),
+});
+export type PermissionRequest = z.infer<typeof PermissionRequest>;
+
 export const UnsignedPayload = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('TX'), chain_id: ChainId, from: Address, calls: z.array(Call).length(1) }),
   z.strictObject({ kind: z.literal('BATCH'), chain_id: ChainId, from: Address, calls: z.array(Call).min(1).max(16), atomic_required: z.literal(true) }),
   z.strictObject({ kind: z.literal('TYPED_DATA'), chain_id: ChainId, from: Address, typed_data: TypedData }),
+  /** `recipient`: a recurring allowance's payee, which ERC-7715 cannot express; bound off chain by this app (the within-scope check before R9), not by the chain. */
+  z.strictObject({ kind: z.literal('PERMISSION_REQUEST'), chain_id: ChainId, from: Address, request: PermissionRequest, recipient: Address.nullable() })
+    .refine((p) => BigInt(p.request.chainId) === BigInt(p.chain_id), { message: 'request chainId must be the payload chain', path: ['request', 'chainId'] })
+    .refine((p) => p.request.from.toLowerCase() === p.from.toLowerCase(), { message: 'request from must be the payload account', path: ['request', 'from'] }),
 ]);
 export type UnsignedPayload = z.infer<typeof UnsignedPayload>;
+export type CallPayload = Extract<UnsignedPayload, { kind: 'TX' | 'BATCH' }>;
+/** A payload that goes on chain as calls (TX, BATCH), as opposed to a signature or a wallet request. */
+export const hasCalls = (p: UnsignedPayload): p is CallPayload => p.kind === 'TX' || p.kind === 'BATCH';
 
 /** Postconditions compiled from the authorised intent (§5.9). Never from simulation; never by the model. */
 export const Postcondition = z.discriminatedUnion('kind', [

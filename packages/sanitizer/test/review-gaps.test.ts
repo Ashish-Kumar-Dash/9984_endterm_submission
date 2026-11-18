@@ -23,10 +23,20 @@ describe('a seed phrase split across turns, with chatter that happens to hold li
     expect(blockedAt(`ok ${W.slice(0, 4).join(' ')}`, `ok ${W.slice(4, 8).join(' ')}`, `last ${W.slice(8).join(' ')}`).at(-1)).toBe('BIP39');
   });
 
-  it('documented limit: list words at every join stay partial (redacted, not blocked), as prose must not get more checksum tries', () => {
-    const [, , third] = turns(`first ${W.slice(0, 4).join(' ')}`, `next ${W.slice(4, 8).join(' ')}`, `last ${W.slice(8).join(' ')}`);
-    expect(third!.blocked).toBeUndefined();
-    expect(third!.text).not.toContain('abandon');
+  it('list words at every join: the third piece is blocked (was a documented limit: redacted only)', () => {
+    const [, second, third] = turns(`first ${W.slice(0, 4).join(' ')}`, `next ${W.slice(4, 8).join(' ')}`, `last ${W.slice(8).join(' ')}`);
+    expect(second!.blocked).toBeUndefined();
+    expect(third!.blocked?.kind).toBe('BIP39');
+  });
+
+  it('chatter holding list words at both joins, before and behind the pieces', () => {
+    expect(blockedAt(`here: ${W.slice(0, 4).join(' ')}`, `then also ${W.slice(4, 8).join(' ')}`, `and finally the last ${W.slice(8).join(' ')}`).at(-1)).toBe('BIP39');
+    expect(blockedAt(W.slice(0, 4).join(' '), `quick q: so so ${W.slice(4, 8).join(' ')}`, `ok one more: ${W.slice(8).join(' ')}`).at(-1)).toBe('BIP39');
+  });
+
+  it('a piece joined behind chatter is redacted with the words it continues, so it does not reach the planner', () => {
+    const [, second] = turns(W.slice(0, 4).join(' '), `quick q: so so ${W.slice(4, 8).join(' ')}`);
+    for (const w of W.slice(4, 8)) expect(second!.text).not.toContain(w);
   });
 
   it('ordinary messages made of list words are not blocked', () => {
@@ -36,6 +46,18 @@ describe('a seed phrase split across turns, with chatter that happens to hold li
       'also check the network fee and report the result today',
     );
     expect(r).toEqual([null, null, null]);
+  });
+
+  it('a long ordinary conversation of list-word-heavy turns is never blocked', () => {
+    const r = blockedAt(
+      'can you check my balance today',
+      'also add the fee and the total',
+      'then confirm the transfer to my friend',
+      'what about the network and the gas price',
+      'ok please send it now and report back',
+      'good thank you that was quick',
+    );
+    expect(r.every((x) => x === null)).toBe(true);
   });
 });
 
