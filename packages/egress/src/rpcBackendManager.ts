@@ -161,6 +161,10 @@ export class RpcBackendManager {
     return { ...this.status };
   }
 
+  getActiveTier(): import('./types.ts').TierNumber | null {
+    return this.status.tier;
+  }
+
   getActiveInternalUrl(): string {
     return this.activeInternalUrl;
   }

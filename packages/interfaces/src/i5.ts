@@ -93,7 +93,8 @@ export const SimulatedBundle = z
     const k4Skippable = b.payload.kind === 'TYPED_DATA' || b.atomic_capability === 'unsupported';
     if (b.checks.K4 === 'SKIPPED' && !k4Skippable) issue('K4 cannot be skipped on an atomic-capable transaction path', ['checks', 'K4']);
     if (b.payload.kind === 'BATCH' && b.assertion_spec === null) issue('an atomic batch must carry its assertion spec (K4)', ['assertion_spec']);
-    const mustPass = (['K1', 'K2', 'K3', 'K5'] as const).every((k) => b.checks[k] === 'PASS') && (b.checks.K4 === 'PASS' || (b.checks.K4 === 'SKIPPED' && k4Skippable));
+    const k23Valid = (b.checks.K2 === 'PASS' && b.checks.K3 === 'PASS') || (b.checks.K2 === 'SKIPPED' && b.checks.K3 === 'SKIPPED');
+    const mustPass = b.checks.K1 === 'PASS' && k23Valid && b.checks.K5 === 'PASS' && (b.checks.K4 === 'PASS' || (b.checks.K4 === 'SKIPPED' && k4Skippable));
     if (b.verified !== mustPass) issue(`verified must be ${mustPass} given K1–K5`, ['verified']);
     const keys = b.decoded.map((f) => f.key);
     if (new Set(keys).size !== keys.length) issue('decoded keys must be unique', ['decoded']);
