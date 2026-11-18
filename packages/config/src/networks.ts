@@ -130,11 +130,16 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   rpcUrl: process.env.EGRESS_RPC_URL || 'http://127.0.0.1:8545',
   heliosInternalRpcUrl: process.env.HELIOS_INTERNAL_RPC_URL || 'http://127.0.0.1:8546',
   upstreamExecutionRpcUrl:
-    process.env.SEPOLIA_RPC_URL || 'https://ethereum-sepolia-rpc.publicnode.com',
-  fallbackExecutionRpcUrls: [
-    'https://sepolia.drpc.org',
-    'https://public.1rpc.io/sepolia',
-  ],
+    process.env.LOCAL_EXECUTION_RPC_URL ||
+    process.env.SEPOLIA_RPC_URL ||
+    process.env.ETHEREUM_RPC_URL ||
+    'https://ethereum-sepolia-rpc.publicnode.com',
+  fallbackExecutionRpcUrls: process.env.FALLBACK_RPC_URLS
+    ? process.env.FALLBACK_RPC_URLS.split(',').map((s) => s.trim())
+    : [
+        'https://sepolia.drpc.org',
+        'https://public.1rpc.io/sepolia',
+      ],
   consensusRpcUrl:
     process.env.SEPOLIA_CONSENSUS_RPC_URL ||
     'https://ethereum-sepolia-beacon-api.publicnode.com',
