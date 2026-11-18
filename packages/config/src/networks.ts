@@ -135,7 +135,7 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
     process.env.ETHEREUM_RPC_URL ||
     'https://ethereum-sepolia-rpc.publicnode.com',
   fallbackExecutionRpcUrls: process.env.FALLBACK_RPC_URLS
-    ? process.env.FALLBACK_RPC_URLS.split(',').map((s) => s.trim())
+    ? process.env.FALLBACK_RPC_URLS.split(',').map((s: string) => s.trim())
     : [
         'https://sepolia.drpc.org',
         'https://public.1rpc.io/sepolia',
