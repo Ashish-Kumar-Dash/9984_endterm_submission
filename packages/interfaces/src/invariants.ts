@@ -26,6 +26,7 @@ export const ACTION_REQUIRES: Record<IntentAction, ActionRequirement> = {
   REVOKE_PERMISSION: { slots: [],            amount: false, approval: false, permission: true },
   EXPLAIN_TX:        { slots: [],            amount: false, approval: false, permission: false },
   EXPLAIN_SIGNATURE: { slots: [],            amount: false, approval: false, permission: false },
+  BATCH:             { slots: [],            amount: false, approval: false, permission: false },
   NONE:              { slots: [],            amount: false, approval: false, permission: false },
 };
 
