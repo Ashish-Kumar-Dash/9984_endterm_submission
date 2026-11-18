@@ -1,6 +1,7 @@
 import http from 'node:http';
 import net from 'node:net';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -42,6 +43,20 @@ export const ANVIL_HEX_CHAIN_ID = '0x7a69';
 export function isLocalTier(tier: TierNumber | null | undefined): boolean {
   return tier === 3;
 }
+
+/** A URL on this machine. CentralEgress never sends these through the SOCKS proxy. */
+function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+/** Why Tier 1 is not used while Tor is on: Helios makes its own upstream connections, outside the SOCKS proxy. */
+const HELIOS_BYPASSES_TOR =
+  'Tor is on: Helios connects to its upstream nodes itself, outside Tor, which would show them your IP. Reads use public nodes through Tor (UNVERIFIED) instead.';
 
 /**
  * Redacts full URLs in logs and errors (§5.14).
@@ -257,6 +272,7 @@ export class RpcBackendManager {
       this.status.torStatus = 'off';
     }
     this.status.roleSplitActive = this.roleSplitManager !== null;
+    this.newCircuitSession();
 
     // Initialize per-endpoint circuit breakers for Tier 2
     for (const ep of this.config.tier2PublicRpc.endpoints) {
@@ -280,6 +296,15 @@ export class RpcBackendManager {
     return this.centralEgress;
   }
 
+  /**
+   * Starts a new Tor circuit session: fresh random SOCKS credentials, so Tor (IsolateSOCKSAuth, on by default) puts
+   * the requests that follow on circuits of their own, not shared with earlier ones. Called at start and by the app
+   * on every account connect and disconnect, so two accounts on one machine do not share an exit.
+   */
+  newCircuitSession(): void {
+    this.centralEgress.setCircuitIsolation({ username: `acl-${randomBytes(8).toString('hex')}`, password: randomBytes(8).toString('hex') });
+  }
+
   updatePrivacyTransport(opts: { torEnabled: boolean; torProxyUrl?: string; jitterEnabled: boolean }): void {
     const proxyUrl = opts.torProxyUrl ?? `socks5h://127.0.0.1:${this.config.tor.socksPort}`;
     this.centralEgress.updateProxyConfig({
@@ -289,6 +314,12 @@ export class RpcBackendManager {
       fallbackOnUnreachable: false,
     });
     this.jitterManager.setEnabled(opts.jitterEnabled || opts.torEnabled);
+    // Helios keeps syncing over its own direct connections while it runs, so it stops as soon as Tor is chosen; the
+    // next request moves to Tier 2 through Tor (executeWithFailover).
+    if (opts.torEnabled && this.heliosProcess) {
+      this.heliosProcess.kill();
+      this.heliosProcess = null;
+    }
     if (!opts.torEnabled) {
       this.status = { ...this.status, torStatus: 'off' };
     } else if (this.status.torStatus === 'off') {
@@ -420,6 +451,10 @@ export class RpcBackendManager {
   // Tier 1: Helios (verified)
   // =========================================================================
   private async tryActivateTier1(reason?: string): Promise<boolean> {
+    if (this.centralEgress.getProxyConfig().enabled) {
+      console.warn(`[RpcBackendManager] ${HELIOS_BYPASSES_TOR}`);
+      return false;
+    }
     const heliosBin = this.config.tier1Helios.binaryPath || findBinary('helios');
     if (!heliosBin || !existsSync(heliosBin)) {
       console.warn('[RpcBackendManager] Helios binary not found on PATH or ~/.helios/bin/helios; skipping Tier 1.');
@@ -865,6 +900,11 @@ export class RpcBackendManager {
     bodyStr: string,
     requests: any[]
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
+    // Tor was switched on while Helios served: leave Tier 1 before anything else is sent through it.
+    if (this.status.tier === 1 && this.centralEgress.getProxyConfig().enabled) {
+      await this.handleActiveFailure(HELIOS_BYPASSES_TOR);
+    }
+
     let attempts = 0;
     const maxAttempts = 3;
     const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
@@ -905,7 +945,9 @@ export class RpcBackendManager {
           timeoutMs,
         });
 
-        if (this.centralEgress.getProxyConfig().enabled) {
+        // Only a request that actually went through the proxy shows Tor as working: a loopback backend is reached
+        // directly, whatever the proxy setting.
+        if (this.centralEgress.getProxyConfig().enabled && !isLoopbackUrl(targetUrl)) {
           this.status = { ...this.status, torStatus: 'connected' };
         }
 

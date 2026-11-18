@@ -1,0 +1,164 @@
+/**
+ * What Tor covers in the egress gateway: Helios is never used while Tor is on (it would connect upstream outside the
+ * proxy), the Tor status says "connected" only after a request really went through the proxy, and proxied requests
+ * carry per-session SOCKS credentials so Tor isolates their circuits.
+ */
+import { spawn } from 'node:child_process';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CentralEgress, RpcBackendManager } from '../src/index.ts';
+
+async function closedPort(): Promise<number> {
+  return new Promise((r) => {
+    const s = createNetServer();
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address() as AddressInfo;
+      s.close(() => r(port));
+    });
+  });
+}
+
+async function mockRpc(chainIdHex: string) {
+  const methods: string[] = [];
+  const server = createHttpServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c as Buffer));
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      methods.push(body.method);
+      const result = body.method === 'eth_chainId' ? chainIdHex : body.method === 'eth_blockNumber' ? '0x10' : '0x1';
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
+    });
+  });
+  const port = await new Promise<number>((r) => server.listen(0, '127.0.0.1', () => r((server.address() as AddressInfo).port)));
+  return { server, url: `http://127.0.0.1:${port}`, methods };
+}
+
+/**
+ * A SOCKS5 server that records the auth methods each client offers and the username it sends (RFC 1929), then
+ * refuses the CONNECT. `acceptAuth: false` picks NO_AUTH, as a proxy without authentication would.
+ */
+async function recordingSocks(acceptAuth: boolean) {
+  const offered: number[][] = [];
+  const usernames: string[] = [];
+  let connects = 0;
+  const refuse = (sock: Socket) => sock.once('data', () => {
+    connects++;
+    sock.end(Buffer.from([0x05, 0x01, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+  });
+  const server = createNetServer((sock: Socket) => {
+    sock.once('data', (hello) => {
+      const methods = [...hello.subarray(2, 2 + hello[1]!)];
+      offered.push(methods);
+      if (acceptAuth && methods.includes(0x02)) {
+        sock.write(Buffer.from([0x05, 0x02]));
+        sock.once('data', (auth) => {
+          usernames.push(auth.subarray(2, 2 + auth[1]!).toString('utf8'));
+          sock.write(Buffer.from([0x01, 0x00]));
+          refuse(sock);
+        });
+      } else {
+        sock.write(Buffer.from([0x05, 0x00]));
+        refuse(sock);
+      }
+    });
+  });
+  const port = await new Promise<number>((r) => server.listen(0, '127.0.0.1', () => r((server.address() as AddressInfo).port)));
+  return { server, port, offered, usernames, connects: () => connects };
+}
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()!();
+});
+
+describe('Tor coverage in the egress gateway', () => {
+  it('never tries Helios while Tor is on, and serves from the next tier instead', async () => {
+    const execution = await mockRpc('0xaa36a7');
+    const publicNode = await mockRpc('0xaa36a7');
+    cleanups.push(() => execution.server.close(), () => publicNode.server.close());
+    const m = new RpcBackendManager({
+      tierOrder: [1, 2],
+      // Any existing file passes the "binary installed" check; Tier 1 must refuse before it is used.
+      tier1Helios: { binaryPath: process.execPath, executionRpcUrls: [execution.url] },
+      tier2PublicRpc: { endpoints: [publicNode.url], timeoutMs: 1000 },
+      tor: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${await closedPort()}`, strictFailClosed: true },
+    });
+    await m.start();
+    cleanups.push(() => m.stop());
+    expect(execution.methods).not.toContain('eth_getProof');
+    expect(m.getStatus().tier).toBe(2);
+  });
+
+  it('when Tor is switched on while Helios serves, stops Helios and serves the next request from the next tier', async () => {
+    const helios = await mockRpc('0xaa36a7');
+    const publicNode = await mockRpc('0xaa36a7');
+    cleanups.push(() => helios.server.close(), () => publicNode.server.close());
+    const m = new RpcBackendManager({ tierOrder: [1, 2], tier2PublicRpc: { endpoints: [publicNode.url], timeoutMs: 1000 } });
+    // Helios as start() leaves it once healthy: a running process, Tier 1 active, its local RPC as the backend.
+    const fakeHelios = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1e6)'], { stdio: 'ignore' });
+    cleanups.push(() => fakeHelios.kill());
+    const internal = m as unknown as { heliosProcess: unknown; activeInternalUrl: string; status: Record<string, unknown> };
+    internal.heliosProcess = fakeHelios;
+    internal.activeInternalUrl = helios.url;
+    internal.status = { ...internal.status, tier: 1, mode: 'HELIOS', trust: 'VERIFIED', healthy: true, chainId: 11155111 };
+    const exited = new Promise((r) => fakeHelios.once('exit', r));
+
+    // A local proxy URL that accepts nothing: Tier 2's mock is on loopback, so it is reached without the proxy.
+    m.updatePrivacyTransport({ torEnabled: true, torProxyUrl: `socks5h://127.0.0.1:${await closedPort()}`, jitterEnabled: false });
+    await exited;
+    const res = await m.dispatch(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }));
+    expect(res.status).toBe(200);
+    expect(m.getStatus().tier).toBe(2);
+    expect(helios.methods).toHaveLength(0);
+    expect(publicNode.methods).toContain('eth_blockNumber');
+  });
+
+  it('does not report Tor as connected after a request that reached a loopback backend directly', async () => {
+    const rpc = await mockRpc('0xaa36a7');
+    cleanups.push(() => rpc.server.close());
+    const m = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: [rpc.url], timeoutMs: 1000 } });
+    await m.start();
+    cleanups.push(() => m.stop());
+    m.updatePrivacyTransport({ torEnabled: true, torProxyUrl: `socks5h://127.0.0.1:${await closedPort()}`, jitterEnabled: false });
+    expect(await m.probeTorStatus()).toBe('unreachable');
+    const res = await m.dispatch(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }));
+    expect(res.status).toBe(200);
+    expect(m.getStatus().torStatus).toBe('unreachable');
+  });
+
+  it('sends per-session SOCKS credentials: the same within a session, new after newCircuitSession', async () => {
+    const socks = await recordingSocks(true);
+    cleanups.push(() => socks.server.close());
+    const m = new RpcBackendManager({
+      tierOrder: [2],
+      tier2PublicRpc: { endpoints: ['https://rpc-a.example.test'], timeoutMs: 1000 },
+      tor: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${socks.port}`, strictFailClosed: true },
+    });
+    const egress = m.getCentralEgress();
+    const send = () => egress.dispatch('https://rpc-a.example.test/', { method: 'POST', body: '{}', timeoutMs: 1000 }).catch(() => null);
+    await send();
+    await send();
+    m.newCircuitSession();
+    await send();
+    expect(socks.offered.every((methods) => methods.includes(0x02))).toBe(true);
+    expect(socks.usernames).toHaveLength(3);
+    expect(socks.usernames[0]).toBe(socks.usernames[1]);
+    expect(socks.usernames[2]).not.toBe(socks.usernames[0]);
+  });
+
+  it('still works with a SOCKS proxy that takes no authentication', async () => {
+    const socks = await recordingSocks(false);
+    cleanups.push(() => socks.server.close());
+    const egress = new CentralEgress({
+      allowedHosts: ['rpc-a.example.test'],
+      proxyConfig: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${socks.port}`, fallbackOnUnreachable: false },
+    });
+    egress.setCircuitIsolation({ username: 'acl-test', password: 'x' });
+    await egress.dispatch('https://rpc-a.example.test/', { method: 'POST', body: '{}', timeoutMs: 1000 }).catch(() => null);
+    expect(socks.usernames).toHaveLength(0);
+    expect(socks.connects()).toBe(1);
+  });
+});

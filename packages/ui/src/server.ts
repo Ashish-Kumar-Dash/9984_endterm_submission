@@ -1105,6 +1105,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = null;
     await useSessionKeyFor(null);
+    // New Tor circuits for whoever connects next, so the next account's RPC traffic does not share this one's exit.
+    backendManager?.newCircuitSession();
     batchAccount = null;
     delegatorReady = false;
     orchestrator = null;
@@ -1121,6 +1123,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (busy) return conflict;
     account = getAddress(input.address);
     await useSessionKeyFor(account);
+    backendManager?.newCircuitSession();
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
     delegatorReady = await isMetaMaskSmartAccount(account as Hex);
     orchestrator = orchestratorFor(account);
