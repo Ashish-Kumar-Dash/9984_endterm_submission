@@ -193,9 +193,8 @@ export class SettingsApi {
   }
 
   /**
-   * Called before each request. Refuses (423) while the file is invalid, or while it asks for Tor, which does not exist
-   * yet: sending directly instead would break the user's choice, so it fails closed. Otherwise takes the snapshot this
-   * request runs with.
+   * Called before each request. Refuses (423) while the file is invalid. Otherwise takes the snapshot this request runs
+   * with. (Tor itself fails closed in the egress gateway: an unreachable proxy refuses the request, never sends direct.)
    */
   beginRequest(): Reply | null {
     if (this.state.kind === 'invalid') return { status: 423, body: { error: 'settings_invalid' } };

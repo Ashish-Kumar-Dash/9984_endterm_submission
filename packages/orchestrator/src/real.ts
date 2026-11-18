@@ -33,12 +33,14 @@ import {
   checkQuoteSlippage,
   fetchChainlinkFxQuotes,
   isQuoteFresh,
+  populateEnsRegistry,
   resubstituteUntrustedPlaceholders,
   runAccessLayer,
   sanitizeBundleWithPlaceholders,
   type Candidate,
   type ChainlinkReadClient,
   type ClarificationResolution,
+  type EnsLookupClient,
   type FxQuote,
   type HardenedLLMClient,
   type NormalisedDoc,
@@ -194,6 +196,10 @@ export interface RealOptions {
   fxClient?: ChainlinkReadClient;
   /** Optional custom FX quote fetcher override (e.g. for tests or custom chain feeds). */
   fxQuotesFetcher?: (chainId: number) => Promise<Record<string, FxQuote>>;
+  /** Optional client for live on-chain ENS name resolution. */
+  ensClient?: EnsLookupClient;
+  /** Optional custom ENS resolver override (e.g. for tests). */
+  ensResolver?: (name: string, chainId: number) => Promise<string | null>;
   /** The model behind the quarantined explainer [4b]. Defaults to the planner's client; absent means deterministic narrative. */
   explainerClient?: HardenedLLMClient;
   /** K1's second calldata decoder. Absent means Foundry `cast` in a subprocess (the default); tests pass `decodeWithEthers`. */
@@ -235,8 +241,36 @@ export function createReal(opts: RealOptions): Components {
       : opts.fxClient
         ? await fetchChainlinkFxQuotes(opts.fxClient, chainId)
         : undefined;
+    let dynamicEnsRegistry: Record<string, string> = { ...opts.resolverEnv.ensRegistry };
+    const ensNames: string[] = [];
+    for (const h of intake.handles) {
+      if (h.kind === 'ENS') ensNames.push(h.value);
+    }
+    for (const c of candidates) {
+      if (c.kind === 'ENS' && c.normalized) ensNames.push(c.normalized);
+      else if (typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')) ensNames.push(c.raw);
+    }
+    if (ensNames.length > 0) {
+      if (opts.ensResolver) {
+        for (const name of ensNames) {
+          const lower = name.toLowerCase().trim();
+          if (!dynamicEnsRegistry[lower]) {
+            try {
+              const addr = await opts.ensResolver(lower, chainId);
+              if (addr) dynamicEnsRegistry[lower] = addr;
+            } catch {
+              // fail closed to ENS_NOT_FOUND
+            }
+          }
+        }
+      } else if (opts.ensClient) {
+        dynamicEnsRegistry = await populateEnsRegistry(opts.ensClient, ensNames, chainId, dynamicEnsRegistry);
+      }
+    }
+
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
+      ensRegistry: dynamicEnsRegistry,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
     const resolved = await runAccessLayer(intake, docs, candidates, ctx.turn, {
