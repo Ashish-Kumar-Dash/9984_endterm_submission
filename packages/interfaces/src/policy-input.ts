@@ -102,6 +102,8 @@ export const PolicyInput = z.strictObject({
   lookalike_domain: z.boolean(),
   /** R11: first-time recipient (warning only). */
   first_time_recipient: z.boolean(),
+  /** The recipient or spender is a contact saved from pasted text, whatever named it (warning only). Absent = no. */
+  saved_from_paste: z.boolean().optional(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */
   contract_unknown: z.boolean(),
   /** R10: disclosure policy. */
