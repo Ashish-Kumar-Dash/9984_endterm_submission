@@ -55,11 +55,12 @@ to set a limit in settings.
 | Setting | Options | Where it is enforced |
 | --- | --- | --- |
 | Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
-| Broadcast | `DIRECT` (default), `TOR` | `broadcastRoute(settings)` gives the SOCKS proxy (`socks5h://127.0.0.1:9050` by default). Tor without a proxy fails closed; it never falls back to direct. The audit log records `via` on every broadcast. |
+| Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, all non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. |
+| Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
+| Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `isLocalTier(tier)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream tier is local (`tier === 3`, local Anvil). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
-**Not done yet:** the RPC transport that dials through the SOCKS proxy. The setting, its validation and the fail-closed
-route exist, but no Tor client is wired in. Until it is, the `TOR` setting should not be offered in a demo.
+The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). Without opt-in role split (`ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` with at least two distinct provider hostnames), a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.
 
 ## Your preferences (R18)
 

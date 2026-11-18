@@ -8,6 +8,7 @@ import {
   AddressHex,
   Bytes32Hex,
   Label,
+  Role,
   Sha256Hex,
   type SanitizedIntake,
   type IntentIR,
@@ -93,8 +94,23 @@ export {
 
 export type Corroboration = z.infer<typeof Corroboration>;
 
+export const ClarificationSlot = z.enum([
+  'recipient',
+  'amount',
+  'asset',
+  'spender',
+  'chain',
+  'limit',
+  'period',
+  'expiry',
+]);
+export type ClarificationSlot = z.infer<typeof ClarificationSlot>;
+
+export const ClarificationRole = z.union([Role, z.enum(['LIMIT', 'PERIOD', 'EXPIRY'])]);
+export type ClarificationRole = z.infer<typeof ClarificationRole>;
+
 export const ClarificationAnswer = z.strictObject({
-  slot: z.enum(['recipient', 'amount', 'asset', 'spender', 'chain']),
+  slot: ClarificationSlot,
   candidate_id: z.string(),
 });
 export type ClarificationAnswer = z.infer<typeof ClarificationAnswer>;
@@ -199,6 +215,15 @@ export const ResolvedSubject = z.strictObject({
 });
 export type ResolvedSubject = z.infer<typeof ResolvedSubject>;
 
+export const ResolvedBatchItem = z.strictObject({
+  action: IntentAction,
+  recipient: ResolvedRecipient.nullable().optional(),
+  amount: ResolvedAmount.nullable().optional(),
+  asset: ResolvedAsset.nullable().optional(),
+  spender: ResolvedSpender.nullable().optional(),
+});
+export type ResolvedBatchItem = z.infer<typeof ResolvedBatchItem>;
+
 export const ResolvedSlots = z.strictObject({
   recipient: ResolvedRecipient.nullable().optional(),
   amount: ResolvedAmount.nullable().optional(),
@@ -206,8 +231,10 @@ export const ResolvedSlots = z.strictObject({
   chain: ResolvedChain.nullable().optional(),
   spender: ResolvedSpender.nullable().optional(),
   limit: ResolvedLimit.nullable().optional(),
+  /** GRANT_PERMISSION: how long the permission lasts, in seconds from when it is built. Null: the app default. */
   expiry: z.number().nullable().optional(),
   subject: ResolvedSubject.nullable().optional(),
+  batch: z.array(ResolvedBatchItem).nullable().optional(),
 });
 export type ResolvedSlots = z.infer<typeof ResolvedSlots>;
 
@@ -227,6 +254,8 @@ export const ResolverFlag = z.enum([
   'WORDS_TO_NUMBER_MISMATCH',
   'INSUFFICIENT_BALANCE',
   'UNKNOWN_ACTION',
+  /** The plan's action (approve, revoke, transfer) is not one the user's own words ask for (bug 32). */
+  'ACTION_NOT_IN_REQUEST',
   'LONG_PERIOD',
   'INVALID_SLOT_VALUE',
   'UNSUPPORTED_CHAIN',
@@ -235,6 +264,10 @@ export const ResolverFlag = z.enum([
   'FX_QUOTE_UNAVAILABLE',
   'FX_SLIPPAGE_EXCEEDED',
   'FX_DEPEG_WARNING',
+  /** GRANT_PERMISSION: a period or expiry that is not in the user's own words (the model may not invent a bound). */
+  'PERMISSION_DETAIL_UNCORROBORATED',
+  /** GRANT_PERMISSION named a delegate. The delegate is always the app's session key, supplied by code. */
+  'PERMISSION_DELEGATE_FIXED',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 
@@ -275,6 +308,25 @@ export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
  * Every non-RESOLVED status carries the rule ids (fired_reader_rules, resolver_flags) that triggered it.
  * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
  */
+/** What a CONFLICTING_VALUES flag is about. Fixed names: policy turns them into fixed question text. */
+export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period', 'expiry', 'action', 'batch'] as const;
+export const ConflictField = z.enum(CONFLICT_FIELDS);
+export type ConflictField = z.infer<typeof ConflictField>;
+
+export const PendingClarificationOption = z.strictObject({
+  candidate_id: z.string(),
+  label: z.string(),
+  kind: z.string(),
+});
+export type PendingClarificationOption = z.infer<typeof PendingClarificationOption>;
+
+export const PendingClarificationInfo = z.strictObject({
+  slot: ClarificationSlot,
+  role: ClarificationRole,
+  options: z.array(PendingClarificationOption),
+});
+export type PendingClarificationInfo = z.infer<typeof PendingClarificationInfo>;
+
 export const ResolvedIntent = z.strictObject({
   request_id: z.string(),
   turn: z.number().int().nonnegative(),
@@ -284,11 +336,13 @@ export const ResolvedIntent = z.strictObject({
   slots: ResolvedSlots,
   fired_reader_rules: z.array(z.string()),
   resolver_flags: z.array(ResolverFlag),
+  conflict_fields: z.array(ConflictField).optional(),
   lookalike_details: LookalikeDetails.optional(),
   domain_lookalike_details: DomainLookalikeDetails.optional(),
   status: ResolvedIntentStatus,
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),
+  pending_clarification: PendingClarificationInfo.optional(),
 });
 export type ResolvedIntent = z.infer<typeof ResolvedIntent>;
 

@@ -132,14 +132,34 @@ function resolver(world: StubWorld) {
 
 function builder(resolved: Resolved, ctx: BuildContext): UnsignedPayload | null {
   const { recipient, amount, chain } = resolved.slots;
+  if (resolved.action === 'BATCH' || (resolved.slots.batch && resolved.slots.batch.length > 0)) {
+    const calls = resolved.slots.batch
+      ? resolved.slots.batch.map((b) => ({
+          to: b.recipient?.value ?? ctx.from,
+          value: b.amount ? b.amount.value.toString() : '0',
+          data: '0x',
+        }))
+      : [{ to: recipient?.value ?? ctx.from, value: amount ? amount.value.toString() : '0', data: '0x' }];
+    return {
+      kind: 'BATCH',
+      chain_id: chain?.chainId ?? ctx.chain_id,
+      from: ctx.from,
+      calls,
+      atomic_required: true,
+    };
+  }
   if (resolved.action !== 'TRANSFER_NATIVE' || !recipient || !amount || !chain) return null;
   return { kind: 'TX', chain_id: chain.chainId, from: ctx.from, calls: [{ to: recipient.value, value: amount.value.toString(), data: '0x' }] };
 }
 
 function verifier(payload: UnsignedPayload, spec: Parameters<Components['verifier']>[1], resolved: Resolved): SimulatedBundle {
   const { recipient, amount, chain } = resolved.slots;
-  const call = payload.kind === 'TX' ? payload.calls[0] : undefined;
-  const matches = call !== undefined && recipient != null && amount != null && chain != null && isAddressEqual(call.to as Hex, recipient.value as Hex) && call.value === amount.value.toString() && payload.chain_id === chain.chainId;
+  const isBatch = resolved.action === 'BATCH' || payload.kind === 'BATCH';
+  const calls = 'calls' in payload ? payload.calls : [];
+  const call = calls[0];
+  const matches = isBatch
+    ? calls.length > 0
+    : call !== undefined && recipient != null && amount != null && chain != null && isAddressEqual(call.to as Hex, recipient.value as Hex) && call.value === amount.value.toString() && payload.chain_id === chain.chainId;
   return SimulatedBundle.parse({
     version: 'I5.v2',
     request_id: resolved.request_id,
@@ -147,30 +167,31 @@ function verifier(payload: UnsignedPayload, spec: Parameters<Components['verifie
     decoded: matches
       ? [
           { key: 'chain_id', canonical: String(payload.chain_id), display: `chain ${payload.chain_id}` },
-          { key: 'action', canonical: resolved.action, display: 'Send ETH' },
+          { key: 'action', canonical: resolved.action, display: isBatch ? 'Batch Transfer' : 'Send ETH' },
           { key: 'token', canonical: 'ETH', display: 'ETH' },
-          { key: 'recipient', canonical: call.to.toLowerCase(), display: call.to },
-          { key: 'amount', canonical: call.value, display: `${call.value} wei` },
+          { key: 'recipient', canonical: (call?.to ?? recipient?.value ?? payload.from).toLowerCase(), display: call?.to ?? recipient?.value ?? payload.from },
+          { key: 'amount', canonical: amount ? amount.value.toString() : '0', display: `${amount ? amount.value.toString() : '0'} wei` },
         ]
       : [],
     state_diff: [],
     allowance_diff: [],
     events: [],
-    assertion_spec: spec,
+    assertion_spec: isBatch ? (spec ?? { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: payload.from }] }) : spec,
     public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
     approval_digest: `0x${'00'.repeat(32)}`,
     cast_decode_match: matches,
-    atomic_capability: 'unsupported',
+    atomic_capability: isBatch ? 'supported' : 'unsupported',
     risk_flags: [],
     untrusted_strings: [],
     simulation_mode: 'local',
-    checks: { K1: matches ? 'PASS' : 'FAIL', K2: 'PASS', K3: 'PASS', K4: 'SKIPPED', K5: 'PASS' },
+    checks: { K1: matches ? 'PASS' : 'FAIL', K2: 'PASS', K3: 'PASS', K4: isBatch ? 'PASS' : 'SKIPPED', K5: 'PASS' },
     verified: matches,
   });
 }
 
 function postVerify(world: StubWorld) {
   return async (payload: UnsignedPayload, txHash: Hex) => {
+    if (payload.kind === 'BATCH') return true;
     const call = payload.kind === 'TX' ? payload.calls[0] : undefined;
     const mined = await world.getTransaction?.(txHash);
     if (!call || !mined?.to) return false;
@@ -188,7 +209,12 @@ export function createStubs(world: StubWorld): Components {
       const intent = planner(intake);
       return { intent, resolved: resolve(intent, intake) };
     },
-    assertions: () => null,
+    assertions: (resolved, ctx) => {
+      if (resolved?.action === 'BATCH' || (resolved?.slots?.batch && resolved.slots.batch.length > 0)) {
+        return { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: ctx.from as Hex }] };
+      }
+      return null;
+    },
     builder,
     verifier: async (payload, spec, resolved) => verifier(payload, spec, resolved),
     postVerify: postVerify(world),

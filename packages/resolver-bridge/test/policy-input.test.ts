@@ -286,6 +286,23 @@ describe('field mapping', () => {
       expect(verdict(grant(over)).status).toBe('BLOCK_VIOLATION');
     });
 
+    // A grant's own bounds: the limit slot (amount per period) and a recurring allowance's recipient (#session-permissions).
+    const limitGrant = (limit: object, recipient?: object): ResolvedIntentLike =>
+      on({ action: 'GRANT_PERMISSION', slots: { asset: { symbol: 'ETH' }, chain: { chainId: 11155111 }, limit: { amount: 10n, period_seconds: 86_400, ...limit }, ...(recipient ? { recipient: slot(ADDR.vendor, recipient) } : {}) } });
+
+    it('a limit the user typed needs a confirmation', () => {
+      expect(toPolicyInput(limitGrant({ provenance: 'USER' }), CTX).permission_change).toEqual({ origin: 'USER_CHANNEL', widens: true });
+    });
+
+    it('a limit read from a document is blocked', () => {
+      expect(toPolicyInput(limitGrant({ provenance: 'UNTRUSTED_EXTERNAL' }), CTX).permission_change?.origin).toBe('EXTRACTED_CONTENT');
+      expect(verdict(limitGrant({ provenance: 'UNTRUSTED_EXTERNAL' })).status).toBe('BLOCK_VIOLATION');
+    });
+
+    it('a recurring allowance to a recipient a document chose is blocked', () => {
+      expect(verdict(limitGrant({ provenance: 'USER' }, { selected_by: tainted })).status).toBe('BLOCK_VIOLATION');
+    });
+
     it('a revoke does not widen', () => {
       expect(toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), CTX).permission_change).toEqual({ origin: 'USER_CHANNEL', widens: false });
     });

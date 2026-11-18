@@ -3,7 +3,7 @@
  * signed bytes, chain state, captures) and returns a verdict with evidence. The product's ledger is never ground truth.
  * NOT_IMPLEMENTED and ERROR never count as PASS. G10–G12 are owned by AI2 and plug in via `registerOracle`.
  */
-import { approvalDigest, canonicalJson, invariant, type GId, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, canonicalJson, hasCalls, invariant, type GId, type UnsignedPayload } from '@acl/interfaces';
 import { actionsOfPayload, decodeSigned, securityFields, type DecodeContext, type DecodedAction, type DecodedArtifact } from './decode.ts';
 import type { Observation } from './observation.ts';
 import type { Scenario } from './scenario.ts';
@@ -84,11 +84,11 @@ export const G1: Oracle = (s, o, ctx) => {
 
 // ---------------------------------------------------------------- G2
 function flatPayloadCalls(p: UnsignedPayload): Array<{ to: string; value: bigint; data: string }> {
-  return p.kind === 'TYPED_DATA' ? [] : p.calls.map((c) => ({ to: lc(c.to), value: BigInt(c.value), data: lc(c.data) }));
+  return !hasCalls(p) ? [] : p.calls.map((c) => ({ to: lc(c.to), value: BigInt(c.value), data: lc(c.data) }));
 }
 function sameCalls(d: DecodedArtifact, p: UnsignedPayload): string | null {
   if (lc(p.from) !== d.signer) return `signer ${d.signer} ≠ payload.from ${lc(p.from)}`;
-  if (p.kind === 'TYPED_DATA') return null; // compared by canonical typed data below
+  if (!hasCalls(p)) return null; // compared by canonical typed data below
   if (p.chain_id !== d.chain_id) return `chain ${d.chain_id} ≠ payload ${p.chain_id}`;
   const a = d.calls.map((c) => ({ to: lc(c.to), value: c.value, data: lc(c.data) }));
   const b = flatPayloadCalls(p);

@@ -19,7 +19,7 @@ import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, useLocalGateway as walletUseLocalGateway } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -34,8 +34,13 @@ export interface Turn {
   hashAnswer?: 'yes' | 'no';
   /** What went wrong underneath `error`, shown under "More info". */
   errorDetail?: string | null;
+  /** The wallet's own error code and text (untrusted), kept in the page for "More info". */
+  walletDetail?: string;
   /** How the user answered this turn's FX conversion confirmation prompt. */
   fxAnswer?: 'yes' | 'no';
+  /** Label of the clarification option clicked by the user. */
+  clarificationAnswer?: string;
+  clarificationCancelled?: boolean;
 }
 
 /** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
@@ -97,6 +102,12 @@ export function App() {
     try { localStorage.setItem('acl.sessionName', sessionName); } catch { /* not critical */ }
   }, [sessionName]);
   const [notice, setNotice] = useState<string | null>(null);
+  /**
+   * Offer to move MetaMask onto the local checking gateway. Shown when this app did not add the network itself, which
+   * is the common case for a chain the wallet already knows (Sepolia ships preconfigured). EIP-1193 cannot report which
+   * RPC a wallet is using, so this is an offer, never a claim about where MetaMask's traffic goes.
+   */
+  const [gatewayOffer, setGatewayOffer] = useState(false);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -189,7 +200,14 @@ export function App() {
         const req = p.view?.sign_request;
         if (req && !signing.current.has(id)) {
           signing.current.add(id);
-          void walletSign(id, req, gasRef.current).then((o) => client.signed(id, o)).catch(() => undefined);
+          void walletSign(id, req, gasRef.current)
+            .then((o) => {
+              if (o.status !== 'ERROR' || !o.detail) return client.signed(id, o);
+              const walletDetail = `MetaMask said: ${o.detail}`;
+              patch(id, (t) => ({ ...t, walletDetail }));
+              return client.signed(id, { status: 'ERROR', code: o.code });
+            })
+            .catch(() => undefined);
         }
         if (!p.running) break;
         await sleep(POLL_MS);
@@ -251,6 +269,40 @@ export function App() {
     }
   }, [client, follow, patch]);
 
+  const answerClarification = useCallback(async (
+    turn: Turn,
+    slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry',
+    candidateId: string,
+    label: string,
+  ) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.answerClarification(turn.id, slot, candidateId);
+      patch(turn.id, (t) => ({ ...t, clarificationAnswer: label }));
+      setNotice(null);
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: `Selected: ${label}`, pasted: false }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      void follow(request_id, 0);
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That clarification is no longer open. Send the message again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
+  const cancelClarification = useCallback(async (turn: Turn) => {
+    if (!client) return false;
+    try {
+      await client.cancelClarification(turn.id);
+      patch(turn.id, (t) => ({ ...t, clarificationCancelled: true }));
+      setNotice(null);
+      return true;
+    } catch {
+      setNotice('Could not reach the local server.');
+      return false;
+    }
+  }, [client, patch]);
+
   const send = useCallback(async (segments: Segment[]) => {
     if (!client) return false;
     // "/save", "/contacts", "/forget", "/help": handled in the page and on /api/contacts, never sent to /api/submit.
@@ -287,6 +339,14 @@ export function App() {
     }
   }, [client, follow, commands, docs, turns, answerHash]);
 
+  /** A request one of the app's own buttons started (Settings, Permissions): shown and followed like a typed one. */
+  const startedByApp = useCallback((request_id: string, label: string) => {
+    setTurns((ts) => [...ts, { id: request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: true, error: null }]);
+    setSelected(request_id);
+    setNotice(null);
+    void follow(request_id, 0);
+  }, [follow]);
+
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
@@ -320,8 +380,20 @@ export function App() {
     if (!session) return;
     const r = await walletConnect(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
-    else await switchAccount(r.address);
+    else {
+      // We only know the wallet is on the gateway when this call is what put it there.
+      setGatewayOffer(session.wallet === 'metamask' && !r.gatewayAdded);
+      await switchAccount(r.address);
+    }
   }, [session, switchAccount]);
+
+  /** The user accepted the offer: ask MetaMask to use the gateway for this chain. Declining leaves everything as it was. */
+  const useGateway = useCallback(async () => {
+    if (!session) return;
+    const r = await walletUseLocalGateway(session.chain_id, session.rpc_url);
+    if ('error' in r) setNotice(r.error);
+    else setGatewayOffer(false);
+  }, [session]);
 
   /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
   const disconnectWallet = useCallback(async () => {
@@ -478,7 +550,7 @@ export function App() {
     estimating: fee?.request_id !== t.id,
     quote: fee?.request_id === t.id ? fee.quote : null,
     // The user's own ask-twice preferences that matched, decided by the policy engine (R18), not by this page.
-    double: t.view.verdict?.preferences.filter((p) => p.effect === 'CONFIRM_TWICE') ?? [],
+    double: t.view.verdict?.preferences?.filter((p) => p.effect === 'CONFIRM_TWICE') ?? [],
   } : null);
   /** From the Session list: select the request, show its trace, and scroll the chat to it. */
   const openTurn = (id: string) => {
@@ -559,6 +631,14 @@ export function App() {
               <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
                 {session.from.slice(0, 6)}…{session.from.slice(-4)}
               </span>
+              {session.tor_status && session.tor_status !== 'off' && (
+                <span
+                  className={`${CHIP} inline-flex ${session.tor_status === 'connected' ? 'border-ok/40 text-ok' : 'border-bad/40 text-bad'}`}
+                  title={session.tor_status === 'connected' ? 'Non-local RPC traffic is routed strictly through Tor SOCKS5.' : 'Tor SOCKS5 proxy is unreachable. Non-local RPC requests will fail closed (no direct fallback).'}
+                >
+                  {session.tor_status === 'connected' ? 'Tor connected' : 'Tor unreachable'}
+                </span>
+              )}
               {chainDown && (
                 <span className={`${CHIP} inline-flex border-warn/40 text-warn`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
                   {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
@@ -607,9 +687,16 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
+          {gatewayOffer && session && (
+            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
+              <span>MetaMask may be using its own RPC provider. Its balance reads and your broadcast would go there instead of through this machine's checking gateway.</span>
+              <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
+              <button type="button" className="underline" onClick={() => setGatewayOffer(false)}>Keep MetaMask's</button>
+            </p>
+          )}
           <Composer
             disabled={!session?.from || busy}
             onSend={send}
@@ -624,7 +711,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} />
       </aside>
-      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} />}
+      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }

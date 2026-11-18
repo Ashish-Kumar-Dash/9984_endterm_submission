@@ -294,13 +294,23 @@ export function decide(
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
   const named = new Map<ContactRef, boolean>();
+  // By name: only the best-matching contact names the vendor (and any tied with it). With "shivam" and "shivam2" both
+  // saved, an invoice from Shivam scores both above the threshold; counting the weaker one blocked a correct payment.
+  const nameScore = new Map<ContactRef, number>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
-      if (bestWindowSimilarity(line.raw, contact.label) < VENDOR_MATCH_THRESHOLD) continue;
+      const score = bestWindowSimilarity(line.raw, contact.label);
+      if (score < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
-      named.set(contact, true);
+      nameScore.set(contact, Math.max(score, nameScore.get(contact) ?? 0));
     }
   }
+  // A tie goes to the longest name: "shivam" also matches inside "shivam2" with a perfect score, but "shivam2" is the
+  // more specific match for an invoice from shivam2.
+  const bestName = Math.max(0, ...nameScore.values());
+  const tied = [...nameScore].filter(([, score]) => score >= bestName - 1e-9).map(([c]) => c);
+  const longest = Math.max(0, ...tied.map((c) => c.label.trim().length));
+  for (const contact of tied) if (contact.label.trim().length === longest) named.set(contact, true);
   // By saved domain: any visible block except a customer line, since a footer email names the vendor as well as a
   // heading does. The saved domain or a subdomain of it names the contact; a look-alike of it (R17's test) imitates it.
   const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => extractDomains(b.text).map((d) => d.host));
