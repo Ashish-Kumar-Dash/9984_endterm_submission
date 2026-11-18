@@ -15,8 +15,10 @@ import { resolve } from 'node:path';
 import { loadRepoEnv } from '../src/env.ts';
 import { networkForExit, type Network } from '../src/network-switch.ts';
 import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
+import { ensureTor } from './tor.ts';
 
 loadRepoEnv();
+ensureTor().catch(() => {});
 
 const RPC = 'http://127.0.0.1:8545';
 const argv = process.argv.slice(2);
