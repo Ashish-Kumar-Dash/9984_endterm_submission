@@ -30,7 +30,7 @@ export interface ResolvedIntentLike {
     recipient?: SlotLike | null | undefined;
     spender?: SlotLike | null | undefined;
     amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
-    asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
+    asset?: { symbol: string; contractAddress?: string | undefined; decimals?: number | undefined } | null | undefined;
     chain?: { chainId: number } | null | undefined;
     /** GRANT_PERMISSION: the amount per period. Its provenance counts for R6 like an amount's. */
     limit?: { amount?: bigint | undefined; period_seconds?: number | undefined; provenance?: string | undefined } | null | undefined;
