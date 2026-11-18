@@ -483,6 +483,12 @@ const FIELD_LABEL: Record<string, string> = {
   delegate: 'Signs for you', period_cap: 'Limit', period: 'Period', expiry: 'Until', verifying_contract: 'Enforced by',
 };
 
+/** A batch shows one row per action (`item_1`, `item_2`, ...), each a full payment or approval. */
+const fieldLabel = (key: string): string => {
+  const item = /^item_(\d+)$/.exec(key);
+  return item ? `Step ${item[1]}` : FIELD_LABEL[key] ?? key;
+};
+
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
 function source(f: RenderField): string {
   const s = f.source;
@@ -527,7 +533,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
           <div key={f.key} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
-            <dt className="text-sm text-ink-3">{FIELD_LABEL[f.key] ?? f.key}</dt>
+            <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
             <dd className={`col-start-2 text-xs sm:col-start-3 sm:text-right ${f.untrusted ? 'text-warn' : 'text-ink-3'}`}>{source(f)}</dd>
           </div>
