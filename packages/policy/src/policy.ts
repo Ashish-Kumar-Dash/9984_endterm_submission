@@ -179,7 +179,7 @@ function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
   const w: PolicyVerdict['warnings'] = [];
   if (pi.first_time_recipient) w.push('R11_FIRST_TIME_RECIPIENT');
   if (pi.reader_rules_fired.includes('P1_HIDDEN_ONLY')) w.push('HIDDEN_PAYMENT_DETAILS');
-  if (sensitive(pi).some(({ slot }) => slot.label === 'ADDRESS_BOOK_FROM_EXTERNAL')) w.push('ADDRESS_BOOK_FROM_EXTERNAL');
+  if (pi.saved_from_paste || sensitive(pi).some(({ slot }) => slot.label === 'ADDRESS_BOOK_FROM_EXTERNAL')) w.push('ADDRESS_BOOK_FROM_EXTERNAL');
   return w;
 }
 
