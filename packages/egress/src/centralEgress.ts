@@ -46,6 +46,8 @@ export class CentralEgress {
   private proxyConfig: SocksProxyConfig;
   private attemptLogs: EgressAttemptLog[] = [];
   private onEgressRecord?: (rec: EgressRecord) => void;
+  /** SOCKS credentials sent with every proxied request unless a request names its own: Tor isolates circuits by them. */
+  private isolation: { username: string; password?: string } | undefined;
 
   constructor(config: CentralEgressConfig) {
     this.allowedHosts = new Set(
@@ -61,6 +63,10 @@ export class CentralEgress {
 
   attachEgressRecorder(record: (rec: EgressRecord) => void): void {
     if (!this.onEgressRecord) this.onEgressRecord = record;
+  }
+
+  setCircuitIsolation(credentials: { username: string; password?: string } | undefined): void {
+    this.isolation = credentials;
   }
 
   updateProxyConfig(proxyConfig: SocksProxyConfig): void {
@@ -120,7 +126,7 @@ export class CentralEgress {
     // 2. Dispatch helper with optional SOCKS5 or direct Agent
     const executeRequest = (useProxy: boolean): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> => {
       const agent = useProxy && this.proxyConfig?.enabled
-        ? createSocksAgent(this.proxyConfig, options.sessionCredentials, isHttps)
+        ? createSocksAgent(this.proxyConfig, options.sessionCredentials ?? this.isolation, isHttps)
         : undefined;
 
       return new Promise((resolve, reject) => {
