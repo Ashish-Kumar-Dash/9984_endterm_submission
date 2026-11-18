@@ -25,6 +25,8 @@ export interface KnownDomain {
   label: string;
   /** The name is a common word: only look-alike characters are flagged, never typos or added words. */
   generic?: boolean;
+  /** For a generic name: words of its own a phishing site adds ("live" for Ledger Live), on top of WALLET_WORDS. */
+  words?: readonly string[];
 }
 
 /** Well-known dApp, wallet and explorer sites. A starting list, extended through `trusted` in settings. */
@@ -68,8 +70,8 @@ export const KNOWN_DAPP_DOMAINS: readonly KnownDomain[] = [
   { domain: 'reown.com', label: 'Reown' },
   { domain: 'coinbase.com', label: 'Coinbase' },
   { domain: 'binance.com', label: 'Binance' },
-  { domain: 'kraken.com', label: 'Kraken', generic: true },
-  { domain: 'ledger.com', label: 'Ledger', generic: true },
+  { domain: 'kraken.com', label: 'Kraken', generic: true, words: ['login'] },
+  { domain: 'ledger.com', label: 'Ledger', generic: true, words: ['live'] },
   { domain: 'trezor.io', label: 'Trezor' },
 ];
 
@@ -212,18 +214,20 @@ export const DOMAIN_RULE = {
 /* The check                                                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
-/** Words a phishing site adds to a wallet or exchange name. */
-const WALLET_WORDS = ['live', 'wallet', 'app', 'connect', 'support', 'verify', 'secure', 'login', 'claim', 'airdrop'].map(skeleton);
+/** Words a phishing site adds to any wallet or exchange name. Ordinary words (app, live, login) would flag real sites. */
+const WALLET_WORDS = ['wallet', 'connect', 'claim', 'airdrop', 'verify'];
 
 function reasonFor(c: Split, cSkel: { name: string; reg: string }, k: KnownDomain): DomainLookalikeReason | null {
   const ks = split(k.domain);
   const kName = skeleton(ks.name);
   if (cSkel.reg === skeleton(ks.registrable)) return 'HOMOGLYPH';
-  // A common-word brand counts only next to a wallet word: "ledger-live.com", "safewallet.app", never "safe-travel.com".
+  // A common-word brand counts only next to a wallet word: "safe-wallet.app", "safewallet.app", never "safe-travel.com"
+  // or "connectbase.com" (glued, only the brand first).
   if (k.generic) {
+    const added = [...WALLET_WORDS, ...(k.words ?? [])].map(skeleton);
     const words = c.name.split('-').map(skeleton);
-    const glued = WALLET_WORDS.some((w) => cSkel.name === kName + w || cSkel.name === w + kName);
-    return glued || (words.includes(kName) && words.some((w) => WALLET_WORDS.includes(w))) ? 'BRAND_PLUS_WORDS' : null;
+    const glued = added.some((w) => cSkel.name === kName + w);
+    return glued || (words.includes(kName) && words.some((w) => added.includes(w))) ? 'BRAND_PLUS_WORDS' : null;
   }
   if (cSkel.name === kName) return 'OTHER_TLD';
   if (kName.length >= DOMAIN_RULE.typoMinLength && editDistance(cSkel.name, kName) <= (kName.length >= DOMAIN_RULE.twoEditsFrom ? 2 : 1)) return 'TYPO';

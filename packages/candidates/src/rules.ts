@@ -291,10 +291,6 @@ export function decide(
     if (CUSTOMER_CUE.test(text)) return false;
     return VENDOR_CUE.test(text) || (en.blockIndex.get(c.id) ?? 99) < 2;
   });
-  // Bidi controls are stripped, not applied: a right-to-left override around "dtL seilppuS emcA" shows "Acme Supplies
-  // Ltd" to a person, so a document that had invisible characters is also read reversed.
-  const reversed = doc.doc_flags.includes('HAS_INVISIBLE_CHARS');
-  const readings = (s: string) => (reversed ? [s, [...s].reverse().join('')] : [s]);
   const resolvedPayee = resolved.PAYEE;
   let vendorLine: Candidate | undefined;
   // Contacts the document names, and whether that naming may corroborate the payee (a look-alike domain never does).
@@ -304,7 +300,7 @@ export function decide(
   const nameScore = new Map<ContactRef, number>();
   for (const line of lines) {
     for (const contact of opts.addressBook) {
-      const score = Math.max(...readings(line.raw).map((r) => bestWindowSimilarity(r, contact.label)));
+      const score = bestWindowSimilarity(line.raw, contact.label);
       if (score < VENDOR_MATCH_THRESHOLD) continue;
       vendorLine ??= line;
       nameScore.set(contact, Math.max(score, nameScore.get(contact) ?? 0));
@@ -318,7 +314,8 @@ export function decide(
   for (const contact of tied) if (contact.label.trim().length === longest) named.set(contact, true);
   // By saved domain: any visible block except a customer line, since a footer email names the vendor as well as a
   // heading does. The saved domain or a subdomain of it names the contact; a look-alike of it (R17's test) imitates it.
-  const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => readings(b.text).flatMap((t) => extractDomains(t).map((d) => d.host)));
+  const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => extractDomains(b.text).map((d) => d.host));
+  const byDomain = new Set<ContactRef>();
   for (const contact of opts.addressBook) {
     const own = contact.domain ? normaliseHost(contact.domain) : null;
     if (!own) continue;
@@ -326,21 +323,29 @@ export function decide(
       if (host === own || host.endsWith(`.${own}`)) {
         if (!named.has(contact)) named.set(contact, true);
       } else if (checkDomain(host, { known: [{ domain: own, label: contact.label }] })) named.set(contact, false);
+      else continue;
+      byDomain.add(contact);
     }
   }
+  // The vendor check cannot pass, but may be wrong: ask the user about the payee rather than block.
+  const askPayee = () => {
+    rules.add('P5_VENDOR_UNVERIFIED');
+    const payee = sel.find((c) => c.id === resolvedPayee?.candidate_id);
+    if (payee) clarify('PAYEE', [payee]);
+  };
   for (const [contact, mayCorroborate] of named) {
     if (!resolvedPayee) break;
     const payeeValue = resolvedPayee.value.toLowerCase();
-    if (payeeValue.startsWith('0x')) {
-      if (contact.address.toLowerCase() !== payeeValue) {
-        rules.add('P5_VENDOR_MISMATCH');
-        blocked = true;
-      } else if (mayCorroborate && contact.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL') resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
-    } else {
-      // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
-      rules.add('P5_VENDOR_UNVERIFIED');
-      const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
-      if (payee) clarify('PAYEE', [payee]);
+    // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
+    if (!payeeValue.startsWith('0x')) askPayee();
+    else if (contact.address.toLowerCase() === payeeValue) {
+      if (mayCorroborate && contact.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL') resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
+    }
+    // A short one-word name ("Bob") is often part of another vendor's name ("Bob's Widgets"): ask, do not block.
+    else if (!byDomain.has(contact) && /^\S{1,4}$/.test(contact.label.trim())) askPayee();
+    else {
+      rules.add('P5_VENDOR_MISMATCH');
+      blocked = true;
     }
   }
   // A saved vendor named only in prose lower down ("Thank you for choosing Acme Supplies") names it less surely (cc:, a
@@ -357,11 +362,7 @@ export function decide(
     }
     const prose = byKind('LINE').filter((c) => c.visible && !lines.includes(c) && !covered.has(c.block_id) && !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
     const others = opts.addressBook.filter((k) => k.address.toLowerCase() !== payeeAddr);
-    if (others.some((k) => prose.some((l) => readings(l.raw).some((r) => bestWindowSimilarity(r, k.label, false) >= VENDOR_MATCH_THRESHOLD)))) {
-      rules.add('P5_VENDOR_UNVERIFIED');
-      const payee = sel.find((c) => c.id === resolvedPayee!.candidate_id);
-      if (payee) clarify('PAYEE', [payee]);
-    }
+    if (others.some((k) => prose.some((l) => bestWindowSimilarity(l.raw, k.label, false) >= VENDOR_MATCH_THRESHOLD))) askPayee();
   }
   if (wants('VENDOR_NAME')) {
     // Without an address-book match, only a line that reads like a name may stand in as the vendor.

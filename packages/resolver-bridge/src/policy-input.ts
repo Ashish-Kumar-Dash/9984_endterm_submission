@@ -48,7 +48,7 @@ export interface ResolvedIntentLike {
   conflict_fields?: readonly string[] | undefined;
   /** The counterparty is this contact, saved from pasted text (warning only). */
   pasted_contact_label?: string | undefined;
-  status:'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
+  status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
 /**
