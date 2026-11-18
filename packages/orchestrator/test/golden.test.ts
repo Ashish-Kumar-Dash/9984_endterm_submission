@@ -11,12 +11,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADDR } from '@acl/interfaces';
 import { normaliseDocument } from '@acl/docnorm';
 import { enumerate } from '@acl/candidates';
-import { evaluatePolicy } from '@acl/policy';
+import { evaluatePolicies } from '@acl/policy';
 import { compileAndBuildAction } from '@acl/builder';
 
 vi.mock('@acl/policy', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@acl/policy')>();
-  return { ...mod, evaluatePolicy: vi.fn(mod.evaluatePolicy) };
+  // The pipeline's policy seam: every check (before build, after verify, at confirm) goes through evaluatePolicies.
+  return { ...mod, evaluatePolicies: vi.fn(mod.evaluatePolicies) };
 });
 import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
@@ -554,7 +555,7 @@ describe('policy seam & throw hardening', () => {
   });
 
   it('pipeline.submit ends in DENIED when pre-builder evaluatePolicy itself throws', async () => {
-    vi.mocked(evaluatePolicy).mockImplementationOnce(() => {
+    vi.mocked(evaluatePolicies).mockImplementationOnce(() => {
       throw new Error('simulated evaluatePolicy failure (pre-builder)');
     });
     const { orchestrator } = setup(SETTINGS, WORLD);
@@ -564,8 +565,8 @@ describe('policy seam & throw hardening', () => {
   });
 
   it('pipeline.submit ends in DENIED when post-verifier evaluatePolicy itself throws', async () => {
-    const orig = (await vi.importActual<typeof import('@acl/policy')>('@acl/policy')).evaluatePolicy;
-    vi.mocked(evaluatePolicy)
+    const orig = (await vi.importActual<typeof import('@acl/policy')>('@acl/policy')).evaluatePolicies;
+    vi.mocked(evaluatePolicies)
       .mockImplementationOnce((pi) => orig(pi))
       .mockImplementationOnce(() => {
         throw new Error('simulated evaluatePolicy failure (post-verifier)');

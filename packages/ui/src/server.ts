@@ -50,7 +50,7 @@ import { loadRepoEnv } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
-import { entryFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
@@ -728,8 +728,8 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
   const done = await o.autoRedeem(s, signer);
   if (account) {
     const shown = { ...s, pending: { payload: s.auto.payload, assertion_spec: null, render_model: s.auto.render_model, digest: s.auto.digest } };
-    const entry = await entryFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => null);
-    if (entry) vault.history.record(entry);
+    const entries = await entriesFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => []);
+    for (const entry of entries) vault.history.record(entry);
   }
   return done;
 }
@@ -1233,8 +1233,9 @@ async function handler(path: string, body: string): Promise<Reply> {
       const done = agent ? (agent as Submission) : await o.confirm(s, signer);
       const sender = account;
       if (sender) {
-        const entry = await entryFor(s, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => null);
-        if (entry) vault.history.record(entry);
+        // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
+        const entries = await entriesFor(s, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
+        for (const entry of entries) vault.history.record(entry);
       }
       return done;
     });
