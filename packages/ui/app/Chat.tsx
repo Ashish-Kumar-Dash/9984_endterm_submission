@@ -197,7 +197,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       const reason = lastReason(turn);
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
-      const mine = v.verdict?.preferences.filter((p) => p.effect === 'BLOCK') ?? [];
+      const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
@@ -323,6 +323,7 @@ function MoreInfo({ turn }: { turn: Turn }) {
   const reason = lastReason(turn);
   const rows: Array<[string, string]> = [];
   if (turn.errorDetail) rows.push(['Error', turn.errorDetail]);
+  if (turn.walletDetail) rows.push(['Wallet', turn.walletDetail]);
   if (v?.state) rows.push(['Stopped at', v.state]);
   if (reason) rows.push(['Reason code', reason]);
   if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);
@@ -366,6 +367,7 @@ export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; s
 
 const DENIALS: Record<string, string> = {
   BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
+  BATCH_NOT_ATOMIC: 'Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask's settings and reconnect). On this account, send them one at a time. Nothing was signed.',
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
   NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
@@ -466,7 +468,13 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   return (
     <p className="flex gap-2 text-ink-2" aria-live="polite">
       <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
-      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : (
+      {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : q.is_upper_bound ? (
+        <span>
+          Network fee at <span className="capitalize">{fee.gas}</span> speed: up to <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
+          {q.max_wei !== q.likely_wei && <> (at most <span className="font-mono">{eth(q.max_wei)} ETH</span>)</>}
+          <span className="text-ink-3"> (up to {BigInt(q.gas_units).toLocaleString()} gas; exact estimate runs after Confirm). Not part of what you approve.</span>
+        </span>
+      ) : (
         <span>
           Network fee at <span className="capitalize">{fee.gas}</span> speed: about <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
           {q.max_wei !== q.likely_wei && <>, at most <span className="font-mono">{eth(q.max_wei)} ETH</span></>}
@@ -481,6 +489,12 @@ const FIELD_LABEL: Record<string, string> = {
   chain_id: 'Network', action: 'Action', recipient: 'Recipient', spender: 'Spender', amount: 'Amount', token: 'Token', asset: 'Asset',
   // Session permissions: the scope, all from code (docs/session-permissions.md).
   delegate: 'Signs for you', period_cap: 'Limit', period: 'Period', expiry: 'Until', verifying_contract: 'Enforced by',
+};
+
+/** A batch shows one row per action (`item_1`, `item_2`, ...), each a full payment or approval. */
+const fieldLabel = (key: string): string => {
+  const item = /^item_(\d+)$/.exec(key);
+  return item ? `Step ${item[1]}` : FIELD_LABEL[key] ?? key;
 };
 
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
@@ -527,7 +541,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
           <div key={f.key} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
-            <dt className="text-sm text-ink-3">{FIELD_LABEL[f.key] ?? f.key}</dt>
+            <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
             <dd className={`col-start-2 text-xs sm:col-start-3 sm:text-right ${f.untrusted ? 'text-warn' : 'text-ink-3'}`}>{source(f)}</dd>
           </div>

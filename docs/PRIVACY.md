@@ -88,10 +88,7 @@ What links, and why:
   (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
   block time; that linked IP to address for over 95% of users
   ([Time Tells All](https://arxiv.org/abs/2508.21440)) **[source]**. Not measured on our traffic.
-- **Transaction details reach the RPC node before approval (gas estimate, allowance read, optional simulation).** Fee
-  estimation (`eth_estimateGas`), allowance reads (`eth_call`), and pre-sign simulation (`eth_simulateV1`, when enabled)
-  transmit transaction parameters (to, value, calldata) to the upstream RPC node before the user confirms. A request that
-  the user rejects has already leaked these parameters to the node **[code]**.
+- **Transaction details before approval (non-local tiers vs opt-in simulation).** On non-local tiers with default settings (`preSignSimulation: AUTO`), pre-sign simulation (`eth_simulateV1`) is skipped and `/api/fee` shows a static gas upper bound priced against generic `eth_feeHistory` — so `eth_estimateGas` is not called until after the user presses Confirm, and a rejected request leaks no recipient, amount, or calldata to the RPC node **[code]**. Allowance reads (`/api/allowances`) only run when explicitly requested by a panel, not per chat request **[code]**. If the user sets `preSignSimulation: ON` on a non-local tier, `eth_simulateV1` sends transaction parameters before confirmation.
 - **MetaMask's provider.** On Sepolia MetaMask broadcasts through its own RPC unless you point it at the gateway
   (`docs/user-settings.md` §4) **[code]**.
 - **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
@@ -116,9 +113,10 @@ What links, and why:
 | Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
 | Identity at rest | Audit log in SQLCipher with a fresh key each run; request text kept only as an HMAC unless transcripts are on | **[code]** |
 | Network: which account | Nothing yet. Tor and provider splitting do not hide it **[measured]**. It needs reads that do not name the account: a local node, private information retrieval, or decoys drawn from active accounts | Not built |
-| Network: IP | Tor broadcast exists in settings but is not wired; the panel shows it disabled | Not built |
-| Network: timing | Polling block headers on a jittered schedule instead of one receipt | Not built |
-| Network: pre-approval leakage | Pre-sign simulation is opt-in (default AUTO: local only); skipped on public RPCs | **[code]** in settings, server.ts |
+| Network: IP | Opt-in Tor (`Broadcast: Through Tor`) routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with strict fail-closed (`fallbackOnUnreachable: false`) via `CentralEgress` + `socksTransport` | **[code]** in settings, `CentralEgress`, `RpcBackendManager` |
+| Network: timing | Bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) jitter on non-local tiers when `TOR` or `trafficJitter: ON` is enabled; never delays local Anvil | **[code]** in `JitterManager`, `RpcBackendManager` |
+| Network: role split | Opt-in via `ROLE_SPLIT_*_RPCS` (requires >=2 distinct provider hostnames; refuses overlapping hosts). Without it, one provider sees both reads and broadcasts; even with it, the broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager` |
+| Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm | **[code]** in `settings`, `ports.ts`, `server.ts` |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
 
 The two network rows that matter most are honest gaps: against an RPC provider, this system is linkable in every

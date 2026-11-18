@@ -22,8 +22,8 @@ import { formatUnits } from 'viem';
 import { z } from 'zod';
 import type { Settings } from '@acl/orchestrator';
 import {
-  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
-  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting,
+  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, TRAFFIC_JITTER, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
+  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting, type TrafficJitter,
 } from '@acl/settings';
 
 export type Reply = { status: number; body: unknown };
@@ -34,7 +34,7 @@ const NO_DELEGATION = 'Automatic signing needs a live session permission. Grant 
 export const NOT_AVAILABLE = {
   permission: { CONFIRM_ABOVE_LIMIT: NO_DELEGATION, SESSION_AUTO: NO_DELEGATION } as Partial<Record<PermissionPreset, string>>,
   model: { REMOTE_WITH_PREVIEW: 'The app only runs the model on this computer; there is no remote provider with a preview step yet.' } as Partial<Record<Privacy['model'], string>>,
-  broadcast: { TOR: 'There is no Tor connection built in yet, so transactions cannot be sent through Tor.' } as Partial<Record<Privacy['broadcast'], string>>,
+  broadcast: {} as Partial<Record<Privacy['broadcast'], string>>,
 };
 
 /** Why `daily_remaining` may be higher than the user expects. Shown in the panel. */
@@ -83,6 +83,7 @@ export function defaultSettings(tokens: readonly TokenChoice[]): UserSettings {
     }),
     privacy: DEFAULT_PRIVACY,
     preSignSimulation: 'AUTO',
+    trafficJitter: 'OFF',
   });
 }
 
@@ -98,6 +99,7 @@ const SaveBody = z.strictObject({
   limits: z.array(z.strictObject({ token: z.string().min(1).max(64), per_tx: z.string().max(40), daily: z.string().max(40) })).max(32),
   privacy: Privacy,
   preSignSimulation: z.enum(PRE_SIGN_SIMULATION).optional(),
+  trafficJitter: z.enum(TRAFFIC_JITTER).optional(),
   confirm_raise: z.boolean().optional(),
 });
 
@@ -197,7 +199,6 @@ export class SettingsApi {
    */
   beginRequest(): Reply | null {
     if (this.state.kind === 'invalid') return { status: 423, body: { error: 'settings_invalid' } };
-    if (this.state.settings.privacy.broadcast === 'TOR') return { status: 423, body: { error: 'tor_unavailable' } };
     this.refresh();
     return null;
   }
@@ -250,6 +251,8 @@ export class SettingsApi {
       permission_note: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? (notAvailable.permission as Partial<Record<string, string>>)[s.permission] ?? null : null,
       privacy: s.privacy,
       preSignSimulation: s.preSignSimulation ?? 'AUTO',
+      trafficJitter: s.trafficJitter ?? 'OFF',
+      tor_proxy: s.tor_proxy ?? 'socks5h://127.0.0.1:9050',
       tokens: this.opts.tokens.map((t) => {
         const l = s.limits.find((x) => x.token.toLowerCase() === t.token.toLowerCase());
         const used = spent.get(t.token.toLowerCase()) ?? 0n;
@@ -320,7 +323,8 @@ export class SettingsApi {
       limits,
       privacy: input.privacy,
       preSignSimulation: input.preSignSimulation ?? prev.preSignSimulation ?? 'AUTO',
-      ...(input.privacy.broadcast === 'TOR' && prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
+      trafficJitter: input.trafficJitter ?? prev.trafficJitter ?? 'OFF',
+      ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
     const next = parsed.data;

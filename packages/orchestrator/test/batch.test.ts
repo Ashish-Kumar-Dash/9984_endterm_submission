@@ -309,7 +309,8 @@ describe('Orchestrator Batch / Multi-Transaction Pipeline', () => {
     const orchestrator = new Orchestrator({
       registry,
       log,
-      settings: SETTINGS,
+      // A batch is only sent from a smart account with the assertion contract; a plain account is refused (BATCH_NOT_ATOMIC).
+      settings: { ...SETTINGS, assertion_contract: '0x8888888888888888888888888888888888888888', atomic_supported: true },
       rpc: mockRpc as any,
     });
 

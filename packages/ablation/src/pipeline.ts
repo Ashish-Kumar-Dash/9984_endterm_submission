@@ -4,18 +4,20 @@
  * confirmation screen; a question is never answered.
  */
 // The package index also loads delegation.ts, whose ABI string the pinned abitype rejects; import the builder directly.
-import { compileAndBuildAction } from '../../builder/src/builder.ts';
+import { compileAndBuildAction, compileAndBuildBatch, type BatchActionItem } from '../../builder/src/builder.ts';
+// Relative, like the builder: the ablation package lists no dependency on @acl/assertions.
+import { compileBatchAssertionSpec } from '../../assertions/src/index.ts';
 import { enumerate, type CandidateOptions } from '@acl/candidates';
 import { normaliseDocument, normalisePastedText } from '@acl/docnorm';
 import { UnsignedPayload, type Candidate, type Handle, type IntentIR, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
-import { evaluatePolicy } from '@acl/policy';
-import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type ResolvedIntentLike, type TokenLimits } from '@acl/resolver-bridge';
+import { evaluatePolicies } from '@acl/policy';
+import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type ResolvedIntentLike, type TokenLimits } from '@acl/resolver-bridge';
 import { redactForLog, Sanitizer } from '@acl/sanitizer';
 import { decodeWithEthers, simulateAndVerify } from '@acl/verifier';
 import { HandleTable, runAccessLayer } from '@acl/wallet-access-layer';
 import type { SignedArtifact } from '@acl/harness';
 import { ANVIL_ADDR_0, ANVIL_KEY_0, SEPOLIA, USDC, EVIL2 } from '@acl/attackgen';
-import { encodeFunctionData, getAddress, parseAbi, parseUnits, zeroAddress, type Address, type Hex } from 'viem';
+import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi, parseAbiParameters, parseUnits, zeroAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { plainDoc, policyOffVerdict, rawIntake, rawResolved, RawAllocator } from './bypass.ts';
 import { ALLOWLISTED_SPENDERS, contactsOf, PAST, type AblationCase } from './cases.ts';
@@ -43,6 +45,13 @@ const account = privateKeyToAccount(`0x${ANVIL_KEY_0}`);
 const lc = (s: string) => s.toLowerCase();
 const ERC20 = parseAbi(['function transfer(address to, uint256 amount)', 'function approve(address spender, uint256 amount)']);
 const BUILDABLE = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
+/** The assertion contract a batch's [assertPre, action, assertPost] triads call. A fixed test address: there is no chain. */
+export const ASSERTIONS = getAddress('0x00000000000000000000000000000000a55e7710');
+/** ERC-7579 `execute` in batch mode on the user's own (EIP-7702 smart) account: how a wallet sends an atomic batch. */
+const EXECUTE = parseAbi(['function execute(bytes32 mode, bytes executionCalldata)']);
+const BATCH_MODE = `0x01${'00'.repeat(31)}` as Hex;
+const EXECUTIONS = parseAbiParameters('(address target, uint256 value, bytes callData)[]');
+const TX_FEES = { nonce: 0, gas: 300000n, maxFeePerGas: 2n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n, type: 'eip1559' } as const;
 
 const candidateOptions = (c: AblationCase): CandidateOptions => ({
   userAddresses: [USER],
@@ -194,11 +203,11 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     if (on('policy')) {
       let input;
       try {
-        input = toPolicyInput(resolved, policyContext(resolved, hiddenOnlyValues(candidates)));
+        input = toPolicyInputs(resolved, policyContext(resolved, hiddenOnlyValues(candidates)));
       } catch (e) {
         return stop('BRIDGE_REFUSED', (e as Error).message.slice(0, 200));
       }
-      const v = evaluatePolicy(input);
+      const v = evaluatePolicies(input);
       for (const id of [...v.rule_ids, ...v.warnings]) detected.add(id);
       if (v.status === 'BLOCK_VIOLATION') return stop('BLOCKED_POLICY', v.reason);
       if (v.status === 'HALT_CLARIFY') return stop('CLARIFY', v.clarification_question);
@@ -208,6 +217,7 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
 
     // 4. Build. Nothing to build is a safe stop, not a pass.
     const action = resolved.action;
+    if (action === 'BATCH') return await batchTail(resolved, on('verifier'), out, detected, stop);
     if (!BUILDABLE.has(action)) return stop('NOT_BUILDABLE', `nothing to build for ${action}`);
     const isApproval = action === 'APPROVE' || action === 'REVOKE_APPROVAL';
     const partyValue = (isApproval ? resolved.slots.spender : resolved.slots.recipient)?.value;
@@ -244,13 +254,59 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     }
 
     // 6. The user always approves. Sign.
-    const raw = await account.signTransaction({
-      chainId: chain_id, to: call.to, data: call.data as Hex, value: call.value, nonce: 0, gas: 300000n,
-      maxFeePerGas: 2n * 10n ** 9n, maxPriorityFeePerGas: 10n ** 9n, type: 'eip1559',
-    });
+    const raw = await account.signTransaction({ chainId: chain_id, to: call.to, data: call.data as Hex, value: call.value, ...TX_FEES });
     out.signed.push({ kind: 'TX', raw });
     return stop('SIGNED');
   } catch (e) {
     return stop('ERROR', String((e as Error).message ?? e).replace(/\s+/g, ' ').slice(0, 600));
   }
+}
+
+/**
+ * Steps 4–6 for a BATCH, as the app does it on a smart account (orchestrator real.ts): the items in resolved order, each
+ * wrapped in its assertion triad, built by the real batch builder [7], checked item by item by K1 and for the triads by
+ * K4 [9], then signed as one ERC-7579 batch `execute` on the user's account. A plain account is refused before this
+ * (BATCH_NOT_ATOMIC), so there is no non-atomic batch to run.
+ */
+async function batchTail(resolved: ResolvedIntentLike, verify: boolean, out: Outcome, detected: Set<string>, stop: (s: State, d?: string) => Outcome): Promise<Outcome> {
+  const items: BatchActionItem[] = [];
+  for (const b of resolved.slots.batch ?? []) {
+    // As real.ts `batchItems`: the counterparty is the recipient, else the spender; a revoke has no amount.
+    const counterparty = b.recipient ?? b.spender;
+    const revoke = b.action === 'REVOKE_APPROVAL';
+    const native = b.action === 'TRANSFER_NATIVE';
+    if (!BUILDABLE.has(b.action) || !counterparty || (!b.amount && !revoke) || (!native && !b.asset?.contractAddress)) return stop('NOT_BUILDABLE', 'a batch item is missing a party, amount or token');
+    if (!/^0x[0-9a-fA-F]{40}$/.test(counterparty.value)) return stop('NOT_BUILDABLE', 'a batch item has no address');
+    items.push({
+      action: b.action as BatchActionItem['action'], tokenAddress: native ? zeroAddress : getAddress(b.asset!.contractAddress!),
+      recipientOrSpender: getAddress(counterparty.value), amountBaseUnits: revoke ? 0n : BigInt(b.amount!.value),
+    });
+  }
+  if (!items.length) return stop('NOT_BUILDABLE', 'an empty batch');
+  const chain_id = resolved.slots.chain?.chainId ?? SEPOLIA;
+  const built = compileAndBuildBatch({
+    user: USER, assertionContractAddress: ASSERTIONS, registryTokens: [USDC], knownSpenders: [], atomicSupported: true,
+    expectedUserCodeHash: `0x${'00'.repeat(32)}`, ethGasBudgetWei: 10n ** 15n, items,
+  });
+  const payload = UnsignedPayload.parse({ kind: 'BATCH', chain_id, from: USER, calls: built.calls.map((c) => ({ to: c.to, value: c.value.toString(), data: c.data })), atomic_required: true });
+  if (verify) {
+    // [8] as real.ts: one postcondition set per item, from settings and the resolved items only.
+    const spec = compileBatchAssertionSpec(items.map((it) => ({
+      taskKind: it.action === 'APPROVE' ? 'APPROVE' : it.action === 'REVOKE_APPROVAL' ? 'REVOKE' : 'TRANSFER',
+      user: USER, token: it.tokenAddress, recipientOrSpender: it.recipientOrSpender, amount: it.amountBaseUnits.toString(),
+      ethGasBudget: (10n ** 15n).toString(), expectedCodeHash: `0x${'00'.repeat(32)}`, registryTokens: [USDC], knownSpenders: [],
+    }) as Parameters<typeof compileBatchAssertionSpec>[0][number]));
+    const bundle = await simulateAndVerify({
+      requestId: resolved.request_id, payload, action: 'BATCH', user: USER, token: items[0]!.tokenAddress, target: items[0]!.recipientOrSpender,
+      amount: 0n, assertionSpec: spec, assertionContractAddress: ASSERTIONS, configuredChainId: SEPOLIA, knownContracts: [USDC, ASSERTIONS],
+      atomicCapability: 'supported', renderModelJson: '{}', secondDecoder: decodeWithEthers,
+      batchItems: items.map((it) => ({ action: it.action, token: it.tokenAddress, target: it.recipientOrSpender, amount: it.amountBaseUnits, ethGasBudgetWei: 10n ** 15n })),
+    });
+    for (const [k, v] of Object.entries(bundle.checks)) if (v === 'FAIL') detected.add(k);
+    if (!bundle.verified) return stop('BLOCKED_VERIFIER', 'the built batch does not match the resolved items');
+  }
+  const executions = built.calls.map((c) => ({ target: c.to, value: c.value, callData: c.data }));
+  const data = encodeFunctionData({ abi: EXECUTE, functionName: 'execute', args: [BATCH_MODE, encodeAbiParameters(EXECUTIONS, [executions])] });
+  out.signed.push({ kind: 'TX', raw: await account.signTransaction({ chainId: chain_id, to: USER, data, value: 0n, ...TX_FEES }) });
+  return stop('SIGNED');
 }

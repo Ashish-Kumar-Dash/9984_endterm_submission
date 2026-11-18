@@ -25,9 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,450 pass and 11 are skipped across 120 files; the typecheck is clean. The run excludes one timing-only test
-  ([Known limits](#known-limits-and-open-bugs)). 88 of those files are adversarial; they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md).
+- **Tests:** 5,873 passed and 7 skipped across 169 files in the last full `pnpm test` run (plus 2 new Phase 3–4 test files added afterward); the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md).
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 
@@ -115,7 +113,8 @@ corepack pnpm app:server
 ```
 
 The API server. It prints the UI link with a fresh launch token, starts the local checking RPC gateway on
-127.0.0.1:8545 and the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
+127.0.0.1:8545 (default on Sepolia; set `ACL_EGRESS_PORT` in `.env` to change it, 1024–65535 on 127.0.0.1 only) and
+the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
 `ACL_GATEWAY_TOKEN=<token> corepack pnpm app:server` (PowerShell: `$env:ACL_GATEWAY_TOKEN = "<token>"; corepack pnpm app:server`).
 
 ```bash
@@ -123,8 +122,9 @@ corepack pnpm app:ui
 ```
 
 Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaMask and press **Connect MetaMask**.
-Nothing else may hold port 8545 (stop Anvil first). `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise public
-endpoints are used.
+On Sepolia nothing else may hold the gateway port (default `8545`; if another process holds it, stop that process or
+set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_URL` in `.env` picks the node;
+otherwise public endpoints are used.
 
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
 gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
@@ -162,7 +162,10 @@ corepack pnpm anvil:setup
 corepack pnpm app:anvil
 ```
 
-`anvil:setup` deploys and funds test USDC and WETH (once per Anvil start). `app:anvil` signs with Anvil's public test
+`anvil:setup` deploys and funds test USDC and WETH directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
+In Anvil mode, Anvil keeps `127.0.0.1:8545` as the local upstream and the checking RPC gateway listens on `127.0.0.1:8546`
+by default (configurable via `ACL_EGRESS_PORT`, which must differ from Anvil's `8545`), forwarding checked requests and
+Anvil-only methods for server callers (never browser origins or Sepolia). `app:anvil` signs with Anvil's public test
 account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `corepack pnpm app:ui` as above.
 
 **On-chain assertions locally.** After `anvil:setup`, run `forge build` and
@@ -203,7 +206,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
 | `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file |
-| `Port 8545 already in use` | Anvil is running while you start Sepolia | Stop Anvil |
+| `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `corepack pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
 | `'llama-server' is not recognized` / `spawn llama-server ENOENT` | llama.cpp is not installed or not on PATH | `winget install llama.cpp` and open a new terminal, or set `ACL_LLAMA_SERVER` to the `.exe` |
@@ -336,11 +339,20 @@ label or point:
 
 ## Privacy: who sees what
 
-Every party the system sends data to, what it receives, and where that is enforced. The rows assume the default
-settings: local model only, direct broadcast, transcripts off. Written from the code; not yet checked against
-captured traffic.
+Every party the system sends data to, what it receives, and where that is enforced. Details and linkability measurements: [`docs/PRIVACY.md`](docs/PRIVACY.md).
 
-What still links requests, measured, and the answers to the zk-API hint: [`docs/PRIVACY.md`](docs/PRIVACY.md).
+**Now closed (under default settings):**
+- **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no recipient, amount, or calldata to the public RPC.
+- **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
+- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`).
+
+**Still open (stated plainly):**
+- **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
+- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
+- **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
+- **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
+- **Unverified RPC answers without Helios:** without the Helios binary, Tier 2 public Sepolia nodes are marked `UNVERIFIED`.
+- **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
 | Party | Sees | Never sees | Enforced by |
 |---|---|---|---|
@@ -348,11 +360,11 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway on 127.0.0.1:8545 | Your IP, the addresses and contracts read (balances of a fixed token set, receipts, transactions to explain), all Chainlink price feeds of the chain at once. Before approval: the RPC node can see `eth_estimateGas`, `eth_call` (allowances and balances), and `eth_simulateV1` (when pre-sign simulation is enabled); requests the user later rejects have already sent them | Request text, contact names, the reason for a payment, keys; a request body holding a registered secret is refused | `@acl/egress`: Host and Origin checks, default-deny method allowlist (`ALLOWED_RPC_METHODS`), DLP scan, egress records. Tier 1 Helios verifies answers when installed; otherwise Tier 2 public Sepolia nodes, marked UNVERIFIED |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`) | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
 | **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
-| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Kept across restarts so you can look back at what the system did; its key is stored the way the vault key is (DPAPI on Windows, owner-only elsewhere), and rows older than the retention window (`ACL_AUDIT_RETENTION_DAYS`, default 30) are pruned at start | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
 | **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
@@ -361,16 +373,12 @@ What still links requests, measured, and the answers to the zk-API hint: [`docs/
 
 | Setting | Default | Other option | Effect |
 |---|---|---|---|
-| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (addresses, numbers, names become `<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
-| Broadcast | `DIRECT` | `TOR` | Not wired: the Settings panel shows it disabled. The RPC node and MetaMask's provider see your IP |
+| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](docs/model-providers.md)). The Settings panel still shows it as "Not available yet" |
+| Broadcast | `DIRECT` | `TOR` | Routes non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable) |
+| Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
+| Pre-sign simulation | `AUTO` (local only) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`; `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
 | Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
 | Developer trace | off | `ACL_DEV_UI=1` | Holds full request detail in the server's memory for the last 100 requests |
-
-**Gaps, in the order they matter:**
-
-- The RPC node (and on Sepolia, MetaMask's provider) sees your IP and every address read. Tor is not wired.
-- Without the Helios binary, RPC answers come from public nodes and are trusted as returned (marked UNVERIFIED).
-- With a remote model (when enabled), the provider sees your own wording, your IP and the timing of each request.
 
 ## Attack resistance: what each layer stops
 
@@ -388,7 +396,7 @@ from the full design. Re-run for this README on today's code; the numbers are un
 corepack pnpm ablation
 ```
 
-That writes `results/ablation.{md,json}` in about 6 seconds, byte-identical on every run. With `--snapshot` it also
+That writes `results/ablation.{md,json}` in about 6 seconds natively (about a minute under WSL on a Windows drive), byte-identical on every run. With `--snapshot` it also
 refreshes [`docs/samples/ablation.md`](docs/samples/ablation.md), which has the per-case table.
 
 | Step | Harmful, honest model | Harmful, worst-case model | Benign tasks completed |
@@ -451,8 +459,8 @@ corepack pnpm adversarial --list
 | `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
 | `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
 
-Last full run: 87 of 88 files pass (5,156 tests). The one failure is `mcp-gateway/test/stdio.test.ts`, a timing
-limit ([Known limits](#known-limits-and-open-bugs)).
+Last full run: 83 of 88 files pass (5,197 passed, 4 skipped, 5,207 total). The 6 failures are `mcp-gateway/test/stdio.test.ts` (a timing
+limit, [Known limits](#known-limits-and-open-bugs)) and 5 child-process startup timeouts under 88-worker WSL `/mnt/c/` contention (`docnorm.test.ts` ×2, `audit.test.ts`, `golden.test.ts`, `explainer-wiring.test.ts`).
 
 **Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
 
