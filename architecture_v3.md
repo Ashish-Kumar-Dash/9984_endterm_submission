@@ -93,11 +93,11 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | [6] policy | `policy` | `src/policy.ts` | wired |
 | [7] builder | `builder` | `src/builder.ts` | wired |
 | [8] assertions | `assertions` | `src/index.ts`, `contracts/OutcomeAssertions.sol` | built; inactive in the app (§8.2) |
-| [9] verifier | `verifier` | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts` | wired; no simulation input (§8.3) |
+| [9] verifier | `verifier` | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts` | wired; pre-sign simulation via `eth_simulateV1` opt-in (`preSignSimulation`: AUTO/ON/OFF, default AUTO: local only); K2/K3 report SKIPPED when skipped |
 | [10] state machine, pipeline | `orchestrator` | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts` | wired |
 | [11] signers | `signer` | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts` | MetaMask and Anvil wired; session key not wired |
 | [12] audit log, vault | `orchestrator` | `src/audit.ts`, `src/audit-store.ts`, `src/vault.ts`, `src/document-store.ts`, `src/history-store.ts` | wired |
-| [13] egress | `egress`, `sepolia-layer` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/internal-port.ts` | wired (no Tor) |
+| [13] egress | `egress`, `sepolia-layer` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny exact-match method allowlist; Tor, jitter, role-split, and central egress implemented and unit-tested in `egress`, not wired into running app |
 | settings | `settings` | `src/settings.ts`, `src/first-run.ts` | wired |
 | MCP gateway | `mcp-gateway` | `src/gateway.ts`, `src/http-sink.ts`, `src/orchestrator-sink.ts` | wired |
 | contracts | `interfaces` | `src/i1.ts` … `src/i5.ts`, `src/policy-input.ts`, `src/digest.ts`, `src/invariants.ts` | — |
@@ -724,8 +724,8 @@ atomically. The server sets `atomic_supported: false`, because a MetaMask EOA ca
 | Check | Implementation | In the app |
 |---|---|---|
 | **K1** independent decode | Native: exact recipient, value and empty calldata. ERC-20: target is the token, value 0, and the 4-byte selector must be the one the resolved action needs (approve and transfer decode to the same arguments). The calldata is decoded with viem, and again by a second decoder: Foundry `cast calldata-decode` in a subprocess (registry signatures only, `ETH_RPC_URL` stripped, no network), or ethers when passed. Both must equal the resolved recipient or spender and amount (0 for revoke). Typed data: viem `hashTypedData` and ethers `TypedDataEncoder.hash` must agree | runs |
-| **K2** state diff | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget | runs on an **empty** diff (no simulation is wired) |
-| **K3** events | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer | runs on an **empty** event list |
+| **K2** state diff | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget | runs via `eth_simulateV1` when enabled (default: local only); reports `SKIPPED` when skipped |
+| **K3** events | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer | runs via `eth_simulateV1` when enabled (default: local only); reports `SKIPPED` when skipped |
 | **K4** assertion present | A batch of exactly `[assertPre, action, assertPost]` calling the assertion contract, matching the compiled spec | `SKIPPED`, accepted only when atomic batching is unsupported |
 | **K5** digest | `computeK5ApprovalDigest` over the decoded action | always `PASS` (computed) |
 | **K6** after mining | `verifyK6MinedTransaction`: chain id, to, value and input of the mined transaction equal the approved single call; for batches, the decoded smart-account calls one by one | runs for single transactions; batches and typed data fail closed (no K6 evidence yet) |
@@ -996,7 +996,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
    the resolver flags `CONFLICTING_VALUES`. Saying "in ETH" works around it.
 2. **ENS names do not resolve:** no lookup source is injected (`ResolverEnvironment.ensRegistry` is empty;
    `resolver-bridge/src/query-hygiene.ts` has CCIP-Read-free viem parameters but is unused at runtime).
-3. **No simulation:** K2 and K3 see empty diffs; on-chain assertions are inactive (no atomic batching with a MetaMask EOA).
+3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are inactive (no atomic batching with a MetaMask EOA).
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
    `explain_tx` over MCP is not implemented.
 5. **Session permissions and automatic signing are not reachable:** no builder for `GRANT_PERMISSION` /
@@ -1054,7 +1054,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 16 | §5.7 | Combination informal | `combineOutcomes` (D-009): baseline confirm, escalate to max, only R9 lowers; I4 self-checks |
 | 17 | §5.7 | — | Policy runs three times (before build, after verify, at confirm) |
 | 18 | §5.9 | Assertions in every signed batch | Compiled only with an assertion contract and an atomic-batch wallet; the MetaMask EOA path is simulation-only and says so |
-| 19 | §5.10 | Fork simulation feeds K2/K3 | No simulation is wired; K2/K3 run on empty input |
+| 19 | §5.10 | Fork simulation feeds K2/K3 | Pre-sign simulation (`eth_simulateV1`) implemented and wired; opt-in via `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`) |
 | 20 | §5.12 | Session key for T4 | Built, not wired; presets disabled |
 | 21 | §5.13 | One audit log | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime |
 | 22 | §5.14 | Helios behind the egress gateway | Three-tier backend: Helios when available, else public nodes marked `UNVERIFIED`, else local; Tor not wired |
