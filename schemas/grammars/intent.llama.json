@@ -26,6 +26,7 @@
         "REVOKE_PERMISSION",
         "EXPLAIN_TX",
         "EXPLAIN_SIGNATURE",
+        "BATCH",
         "NONE"
       ]
     },
@@ -340,6 +341,229 @@
               "type": "null"
             }
           ]
+        },
+        "batch": {
+          "anyOf": [
+            {
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "TRANSFER_NATIVE",
+                      "TRANSFER_ERC20",
+                      "APPROVE",
+                      "REVOKE_APPROVAL",
+                      "GRANT_PERMISSION",
+                      "REVOKE_PERMISSION",
+                      "EXPLAIN_TX",
+                      "EXPLAIN_SIGNATURE",
+                      "BATCH",
+                      "NONE"
+                    ]
+                  },
+                  "recipient": {
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "handle"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^\\$(contact|addr|ens)_[1-9][0-9]{0,5}$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "doc_role"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(PAYEE)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "amount": {
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "handle"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^\\$(amt)_[1-9][0-9]{0,5}$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "doc_role"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(AMOUNT_DUE|SUBTOTAL|TAX)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "literal"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^[a-z]{2,12}([ -][a-z]{2,12}){0,5}$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "asset": {
+                    "anyOf": [
+                      {
+                        "oneOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "symbol"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^[A-Z][A-Z0-9]{1,11}$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "doc_role"
+                              },
+                              "value": {
+                                "type": "string",
+                                "pattern": "^\\$doc_[1-9][0-9]{0,5}\\.(TOKEN)$"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "spender": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "handle"
+                          },
+                          "value": {
+                            "type": "string",
+                            "pattern": "^\\$(contact|addr|ens)_[1-9][0-9]{0,5}$"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "action",
+                  "recipient",
+                  "amount",
+                  "asset",
+                  "spender"
+                ],
+                "additionalProperties": false
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -350,7 +574,8 @@
         "spender",
         "limit",
         "expiry",
-        "subject"
+        "subject",
+        "batch"
       ],
       "additionalProperties": false
     },
