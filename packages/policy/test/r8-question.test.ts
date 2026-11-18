@@ -48,4 +48,18 @@ describe('R8 says which value it asks about', () => {
   it('a question from a rule that comes first in the order still wins', () => {
     expect(ask({ drift: 'ONCE', recipient: null })).toBe('A value is different from what you said earlier. Which one should be used?');
   });
+
+  it('clarification_hint never changes Decision outcome and only supplies fallback question text', () => {
+    const withoutHint = evaluatePolicy({ ...BASE, ambiguity_flags: ['RESOLVER_HALT'] });
+    const withHint = evaluatePolicy({ ...BASE, ambiguity_flags: ['RESOLVER_HALT'], clarification_hint: 'Confirm FX quote?' });
+    expect(withHint.status).toBe(withoutHint.status);
+    expect(withHint.rule_ids).toEqual(withoutHint.rule_ids);
+    expect(withHint.outcomes).toEqual(withoutHint.outcomes);
+    expect(withHint.warnings).toEqual(withoutHint.warnings);
+    expect(withHint.clarification_question).toBe('Confirm FX quote?');
+    // On a non-halting input, clarification_hint has zero effect on status or question.
+    const okBase = evaluatePolicy(BASE);
+    const okHint = evaluatePolicy({ ...BASE, clarification_hint: 'Ignored hint' });
+    expect(okHint).toEqual(okBase);
+  });
 });
