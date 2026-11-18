@@ -15,7 +15,6 @@
     "./config": "./src/config.ts",
     "./deployments": "./src/deployments.ts",
     "./frameworkAddresses": "./src/frameworkAddresses.ts",
-    "./delegation": "./src/delegation.ts",
     "./helios": "./src/helios.ts",
     "./listener": "./src/listener.ts",
     "./smoke": "./src/smoke/index.ts"
