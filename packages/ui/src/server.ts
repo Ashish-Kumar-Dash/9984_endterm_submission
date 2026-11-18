@@ -326,6 +326,18 @@ function beginRequest() {
   return userSettings.beginRequest() ?? preferences.beginRequest();
 }
 
+/** Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot. */
+async function withAdmission<T = Reply>(
+  run: () => T | Promise<T>,
+  opts: { checkChain?: boolean; stateOk?: boolean } = {},
+): Promise<Reply | T> {
+  if (busy || opts.stateOk === false) return conflict;
+  if (opts.checkChain !== false && !(await onConfiguredChain())) return wrongChain;
+  const refused = beginRequest();
+  if (refused) return refused;
+  return run();
+}
+
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
 
@@ -1044,7 +1056,6 @@ async function handler(path: string, body: string): Promise<Reply> {
   // Revoke: a disableDelegation transaction from the account, built by code and confirmed in the wallet like any other.
   if (path === '/api/permissions/revoke') {
     if (!orchestrator || !account) return bad;
-    if (busy) return conflict;
     const input = parse(RevokePermission, body.trim() || '{}');
     if (!input) return bad;
     const requestedId = input.id as Hex | undefined;
@@ -1053,15 +1064,14 @@ async function handler(path: string, body: string): Promise<Reply> {
       ? liveList.find((r) => r.id.toLowerCase() === requestedId.toLowerCase())
       : liveList[0];
     if (!target) return notFound;
-    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'REVOKE_PERMISSION', permission_id: target.id }) } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startAppRequest(orchestrator!, { kind: 'REVOKE_PERMISSION', permission_id: target.id }) } }));
   }
 
   // Fund the session key with ETH for gas (Decision 5): an ordinary transfer from the account, confirmed by the user.
   if (path === '/api/permissions/fund') {
     const input = parse(Fund, body);
     if (!input || !orchestrator || !sessionSigner) return bad;
-    if (busy) return conflict;
-    return { status: 200, body: { request_id: startAppRequest(orchestrator, { kind: 'FUND_SESSION_KEY', amount_wei: parseEther(input.eth) }) } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startAppRequest(orchestrator!, { kind: 'FUND_SESSION_KEY', amount_wei: parseEther(input.eth) }) } }));
   }
 
   // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
@@ -1122,13 +1132,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const attachments = attachmentsFor(vault.documents, docIds);
     if (!attachments) return notFound;
     const o = orchestrator;
-    if (busy || !o) return conflict;
+    if (!o) return conflict;
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
-    if (!(await onConfiguredChain())) return wrongChain;
-    const refused = beginRequest();
-    if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } }));
   }
 
   if (path === '/api/answer-hash') {
@@ -1144,9 +1151,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    const refused = beginRequest();
-    if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } }));
   }
 
   if (path === '/api/answer-fx') {
@@ -1161,9 +1166,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input.confirm) return { status: 200, body: { request_id: null } };
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    const refused = beginRequest();
-    if (refused) return refused;
-    return { status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }));
   }
 
   if (path === '/api/answer-clarification') {
@@ -1172,13 +1175,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
     const o = orchestrator;
-    if (busy || !o || job.submission?.flow.state !== 'CLARIFYING') return conflict;
-    if (!(await onConfiguredChain())) return wrongChain;
+    if (!o || job.submission?.flow.state !== 'CLARIFYING') return conflict;
     const attachments = attachmentsFor(vault.documents, job.documents);
     if (!attachments) return notFound;
-    const refused = userSettings.beginRequest();
-    if (refused) return refused;
-    return {
+    return withAdmission(() => ({
       status: 200,
       body: {
         request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
@@ -1186,7 +1186,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           continueJob: job,
         }),
       },
-    };
+    }));
   }
 
   if (path === '/api/cancel-clarification') {
@@ -1216,13 +1216,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const s = job.submission;
     const o = job.o;
-    if (busy || !s || s.flow.state !== 'VERIFIED') return conflict;
-    // As for a new request: re-verification must run on the configured chain, with the current settings snapshot.
-    if (!(await onConfiguredChain())) return wrongChain;
-    const refused = beginRequest();
-    if (refused) return refused;
-    runInBackground(job, input.request_id, 'resume', () => o.resume(s));
-    return { status: 200, body: { ok: true } };
+    return withAdmission(() => {
+      runInBackground(job, input.request_id, 'resume', () => o.resume(s!));
+      return { status: 200, body: { ok: true } };
+    }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
   if (path === '/api/confirm' || path === '/api/reject') {
@@ -1234,35 +1231,35 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const s = job.submission;
     const o = job.o;
-    if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
     if (path === '/api/reject') {
+      if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
       return { status: 200, body: { ok: true } };
     }
-    const refused = beginRequest();
-    if (refused) return refused;
-    if (wallet === 'metamask') job.wallet = new BrowserWallet();
-    // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
-    const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
-    const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
-    runInBackground(job, job.logicalRequestId, 'confirm', async () => {
-      // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
-      // step, so `busy` is already set and a second click cannot slip in while it is fetched.
-      if (job.wallet) job.minBlock = await client.getBlockNumber();
-      const agent = isAgentProposal && proposalSink ? await proposalSink.confirm(input.request_id, signer) : undefined;
-      if (isAgentProposal && !agent) throw new Error('Agent proposal is no longer awaiting confirmation.');
-      const done = agent ? (agent as Submission) : await o.confirm(s, signer);
+    return withAdmission(async () => {
+      if (wallet === 'metamask') job.wallet = new BrowserWallet();
+      // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
+      const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
+      const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
+      runInBackground(job, job.logicalRequestId, 'confirm', async () => {
+        // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
+        // step, so `busy` is already set and a second click cannot slip in while it is fetched.
+        if (job.wallet) job.minBlock = await client.getBlockNumber();
+        const agent = isAgentProposal && proposalSink ? await proposalSink.confirm(input.request_id, signer) : undefined;
+        if (isAgentProposal && !agent) throw new Error('Agent proposal is no longer awaiting confirmation.');
+        const done = agent ? (agent as Submission) : await o.confirm(s!, signer);
       const sender = account;
       if (sender) {
         // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
-        const entries = await entriesFor(s, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
+        const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
         for (const entry of entries) vault.history.record(entry);
       }
       return done;
     });
     return { status: 200, body: { ok: true } };
+    }, { stateOk: Boolean(s && s.flow.state === 'AWAITING_CONFIRM') });
   }
 
   if (path === '/api/signed') {
@@ -1326,8 +1323,11 @@ const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_O
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
     if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
-    // The user's blocks are unknown while the preferences file is unreadable: refuse rather than skip them.
-    if (!preferences.usable()) throw new Error('PREFERENCES_INVALID');
+    const refused = await withAdmission(() => null);
+    if (refused) {
+      const code = refused === conflict ? 'BUSY' : refused === wrongChain ? 'WRONG_CHAIN' : String((refused.body as { error?: string }).error ?? 'ADMISSION_REFUSED').toUpperCase();
+      throw new Error(code);
+    }
     const res = await proposalSink.submit(proposal);
     const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
