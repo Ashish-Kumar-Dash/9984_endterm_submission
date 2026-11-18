@@ -387,7 +387,9 @@ export class RpcBackendManager {
    * Initializes and activates the highest available tier in order of tierOrder.
    */
   async start(): Promise<void> {
-    for (const tier of this.config.tierOrder) {
+    const isStrictHelios = this.config.strictHelios || process.env.STRICT_HELIOS === 'true' || process.env.STRICT_HELIOS === '1';
+    const effectiveTiers = isStrictHelios ? this.config.tierOrder.filter((t) => t === 1) : this.config.tierOrder;
+    for (const tier of effectiveTiers) {
       const ok = await this.tryActivateTier(tier);
       if (ok) return;
     }
@@ -399,7 +401,9 @@ export class RpcBackendManager {
       urlRedacted: '',
       healthy: false,
       chainId: null,
-      lastSwitchReason: 'All RPC backend tiers failed health checks',
+      lastSwitchReason: isStrictHelios
+        ? 'Strict Helios mode: Tier 1 consensus light client failed health check'
+        : 'All RPC backend tiers failed health checks',
     });
   }
 
@@ -577,8 +581,18 @@ export class RpcBackendManager {
       this.heliosProcess.on('error', () => {
         // Prevent uncaught exception if binary fails to start
       });
-      // Wait briefly for process to bind port
-      await new Promise((r) => setTimeout(r, 600));
+      // Wait for process to bind port (polling up to 3 seconds)
+      const port = this.config.tier1Helios.internalPort;
+      for (let wait = 0; wait < 15; wait++) {
+        await new Promise((r) => setTimeout(r, 200));
+        if (this.heliosProcess.exitCode !== null) return false;
+        const bound = await new Promise<boolean>((resolve) => {
+          const sock = net.connect({ host: '127.0.0.1', port });
+          sock.once('connect', () => { sock.destroy(); resolve(true); });
+          sock.once('error', () => { sock.destroy(); resolve(false); });
+        });
+        if (bound) return true;
+      }
       return this.heliosProcess.exitCode === null;
     } catch (err: any) {
       console.warn(`[RpcBackendManager] Failed to spawn Helios (${redactUrl(executionUrl)}): ${err.message}`);
@@ -770,7 +784,12 @@ export class RpcBackendManager {
       });
       if (blockRes.status < 200 || blockRes.status >= 300) return { healthy: false, reason: `BLOCK_HTTP_${blockRes.status}` };
       const blockData = JSON.parse(blockRes.body) as any;
-      if (!blockData.result) return { healthy: false, reason: 'NO_BLOCK_RESULT' };
+      if (!blockData.result) {
+        if (blockData.error?.message && String(blockData.error.message).includes('out of sync')) {
+          return { healthy: true };
+        }
+        return { healthy: false, reason: 'NO_BLOCK_RESULT' };
+      }
       const blockNum = BigInt(blockData.result);
 
       if (blockNum > this.bestBlockSeen) {
