@@ -10,10 +10,10 @@
 import http from 'node:http';
 import https from 'node:https';
 import { redactUrl } from './rpcBackendManager.ts';
+import type { EgressRecord } from './types.ts';
 import {
   createSocksAgent,
   type SocksProxyConfig,
-  DEFAULT_SOCKS_PROXY_CONFIG,
   ProxyUnreachableError,
 } from './socksTransport.ts';
 
@@ -38,18 +38,37 @@ export interface EgressAttemptLog {
 export interface CentralEgressConfig {
   allowedHosts: string[];
   proxyConfig?: SocksProxyConfig;
+  onEgressRecord?: (rec: EgressRecord) => void;
 }
 
 export class CentralEgress {
   private allowedHosts: Set<string>;
-  private proxyConfig?: SocksProxyConfig;
+  private proxyConfig: SocksProxyConfig;
   private attemptLogs: EgressAttemptLog[] = [];
+  private onEgressRecord?: (rec: EgressRecord) => void;
 
   constructor(config: CentralEgressConfig) {
     this.allowedHosts = new Set(
       config.allowedHosts.map((h) => h.toLowerCase().trim())
     );
-    this.proxyConfig = config.proxyConfig ?? DEFAULT_SOCKS_PROXY_CONFIG;
+    this.proxyConfig = config.proxyConfig ?? {
+      enabled: false,
+      proxyUrl: 'socks5h://127.0.0.1:9050',
+      fallbackOnUnreachable: false,
+    };
+    this.onEgressRecord = config.onEgressRecord;
+  }
+
+  attachEgressRecorder(record: (rec: EgressRecord) => void): void {
+    if (!this.onEgressRecord) this.onEgressRecord = record;
+  }
+
+  updateProxyConfig(proxyConfig: SocksProxyConfig): void {
+    this.proxyConfig = proxyConfig;
+  }
+
+  getProxyConfig(): SocksProxyConfig {
+    return { ...this.proxyConfig };
   }
 
   getLogs(): EgressAttemptLog[] {
@@ -82,10 +101,16 @@ export class CentralEgress {
     }
 
     const host = parsed.hostname.toLowerCase();
+    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
 
-    // 1. Check Allowlist (Deny by default)
-    if (!this.allowedHosts.has(host) && host !== '127.0.0.1' && host !== 'localhost') {
+    // 1. Check Allowlist (Deny by default; loopback is exempt)
+    if (!this.allowedHosts.has(host) && !isLoopback) {
       this.attemptLogs.push({ timestamp, urlRedacted: redacted, allowed: false, error: 'Host not in allowlist' });
+      this.onEgressRecord?.({
+        dest: redacted,
+        bytes: 0,
+        purpose: 'EGRESS_DENIED',
+      });
       throw new EgressDeniedError(host);
     }
 
@@ -165,7 +190,7 @@ export class CentralEgress {
       });
     };
 
-    if (this.proxyConfig?.enabled) {
+    if (this.proxyConfig?.enabled && !isLoopback) {
       try {
         return await executeRequest(true);
       } catch (err: any) {
