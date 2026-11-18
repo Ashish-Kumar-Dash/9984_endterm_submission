@@ -16,6 +16,8 @@ import {
 import { compileAndBuildBatch } from '@acl/builder';
 import { compileBatchAssertionSpec } from '@acl/assertions';
 import type { SignerAdapter, SignOutcome } from '@acl/signer';
+import { DeterministicResolver, HandleTable, IntentIR, SanitizedIntake } from '@acl/wallet-access-layer';
+import { matchingDelegationScope } from '../src/permissions.ts';
 
 const KEY = 'ab'.repeat(32);
 const ALICE = ADDR.alice;
@@ -326,4 +328,32 @@ describe('Orchestrator Batch / Multi-Transaction Pipeline', () => {
     expect(confirmRes.tx_hash).toBe(fakeTxHash);
     expect(confirmRes.post_verified).toBe(true);
   });
+});
+
+// Reviewer probe: a planner that puts a list under TRANSFER_ERC20 must not become "10 USDC to Alice", auto-signed by the session key.
+it('a batch under a single-transfer action asks, and the session key never matches it', async () => {
+  const A = '0x1111111111111111111111111111111111111111', B = '0x2222222222222222222222222222222222222222';
+  const USDC = '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238';
+  const SESSION = '0x9999999999999999999999999999999999999999';
+  const intake = SanitizedIntake.parse({ version: 'I1.v2', request_id: 'r1', turn: 1, text: 'Send $amt_1 to $contact_1 and $amt_2 to $contact_2',
+    handles: [
+      { id: '$amt_1', kind: 'AMOUNT', raw: '5 USDC', decimal: '5', unit: 'USDC', label: 'USER' },
+      { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+      { id: '$amt_2', kind: 'AMOUNT', raw: '5 USDC', decimal: '5', unit: 'USDC', label: 'USER' },
+      { id: '$contact_2', kind: 'CONTACT', contact_id: 'bob', display_label: 'Bob', label: 'ADDRESS_BOOK' },
+    ], pending_questions: [], flags: [] });
+  const ht = new HandleTable('s'); ht.ingestIntake(intake);
+  const item = (c: string, a: string) => ({ action: 'TRANSFER_ERC20', recipient: { kind: 'handle', value: c }, amount: { kind: 'handle', value: a }, asset: { kind: 'symbol', value: 'USDC' }, spender: null });
+  const intent = IntentIR.parse({ version: 'I2.v2', _slot_verification: 'x', mode: 'EXECUTE', action: 'TRANSFER_ERC20',
+    slots: { recipient: null, amount: null, asset: null, chain: 'sepolia', spender: null, limit: null, expiry: null, subject: null,
+      batch: [item('$contact_1', '$amt_1'), item('$contact_2', '$amt_2')] }, ambiguity_flags: [], clarification_question: null });
+  const r = new DeterministicResolver({ addressBook: [{ contact_id: 'alice', label: 'Alice', address: A }, { contact_id: 'bob', label: 'Bob', address: B }], configuredChain: 'sepolia', pastCounterparties: [A, B] })
+    .resolve(intent, intake, ht);
+  expect(r.resolver_flags).toContain('CONFLICTING_VALUES');
+  expect(r.conflict_fields).toContain('action');
+  expect(r.slots.recipient ?? null).toBeNull();
+  expect(r.slots.amount ?? null).toBeNull();
+  const rec: any = { id: '0x01', chain_id: 11155111, account: A, via: 'TYPED_DATA', scope: { delegator: A, delegate: SESSION, token: USDC, recipient: null, period_amount: 20_000_000n, period_seconds: 86400, start: 0, expiry: 9e9, chain_id: 11155111 }, delegation: {}, recipient_onchain: true };
+  const perms: any = { sessionAddress: () => SESSION, available: async () => 20_000_000n };
+  expect((await matchingDelegationScope(r as any, [rec], perms)).within).toBe(false);
 });

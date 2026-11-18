@@ -309,7 +309,7 @@ export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
  * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
  */
 /** What a CONFLICTING_VALUES flag is about. Fixed names: policy turns them into fixed question text. */
-export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period', 'expiry'] as const;
+export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period', 'expiry', 'action'] as const;
 export const ConflictField = z.enum(CONFLICT_FIELDS);
 export type ConflictField = z.infer<typeof ConflictField>;
 
