@@ -7,7 +7,7 @@ import { DEFAULT_PRIVACY, PrivacySettingError, UserSettings, assertModelProvider
 const ETH = { token: 'ETH' as const, symbol: 'ETH', decimals: 18, per_tx: '100', daily: '500', hard_cap: '500', approve_max: '100' };
 const USDC = { token: ADDR.usdc, symbol: 'USDC', decimals: 6, per_tx: '100000000', daily: '500000000', hard_cap: '500000000', approve_max: '100000000' };
 const settings = (permission: PermissionPreset, over: Partial<UserSettings> = {}): UserSettings => ({
-  version: 'US.v1', permission, limits: [{ ...ETH, ...(permission === 'CONFIRM_ABOVE_LIMIT' ? { auto_sign_max: '10' } : {}) }, USDC], privacy: DEFAULT_PRIVACY, ...over,
+  version: 'US.v1', permission, limits: [{ ...ETH, ...(permission === 'CONFIRM_ABOVE_LIMIT' ? { auto_sign_max: '10' } : {}) }, USDC], privacy: DEFAULT_PRIVACY, preSignSimulation: 'AUTO', ...over,
 });
 
 const slot = (value: string, pasted = false) => ({ value, provenance: 'ADDRESS_BOOK' as const, selected_by: null, pasted });

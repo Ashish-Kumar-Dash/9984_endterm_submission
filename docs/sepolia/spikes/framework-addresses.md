@@ -15,7 +15,7 @@ In strict adherence to `AGENTS.md`:
 
 | Contract | Sepolia Address | Source Path / URL | Confidence | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **DelegationManager (Active)** | `0xDb6f1920A889355780Af7570498428a801B65896` | `packages/config/src/networks.ts` (L143), `packages/harness/test/blockchain-harness.test.ts` (L45) | **HIGH (VERIFIED)** | Primary Sepolia DelegationManager deployed and configured across the project. |
+| **DelegationManager (Active)** | `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` | `packages/builder/src/permission.ts` (`DELEGATION_FRAMEWORK`) | **HIGH (VERIFIED)** | v1.3.0. The earlier entry `0xDb6f1920A889355780Af7570498428a801B65896` has no code on Sepolia (checked 2026-11-17). |
 | **DelegationManager (v1.3.0)** | `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` | [MetaMask Delegation Framework v1.3.0 Deployments](https://github.com/MetaMask/delegation-framework/blob/main/documents/Deployments.md) | **HIGH (VERIFIED)** | Canonical deterministic CREATE2 singleton factory deployment for v1.3.0. |
 | **MultiSigDeleGatorImpl** | `0x56a9EdB16a0105eb5a4C54f4C062e2868844f3A7` | [MetaMask Delegation Framework v1.3.0 Deployments](https://github.com/MetaMask/delegation-framework/blob/main/documents/Deployments.md) | **MEDIUM (DOCS)** | MultiSig DeleGator implementation. |
 | **HybridDeleGatorImpl** | `0x48dBe696A4D990079e039489bA2053B36E8FFEC4` | [MetaMask Delegation Framework v1.3.0 Deployments](https://github.com/MetaMask/delegation-framework/blob/main/documents/Deployments.md) | **MEDIUM (DOCS)** | Hybrid DeleGator implementation. |

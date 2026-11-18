@@ -1,4 +1,5 @@
-import { type Address, type Hex, decodeFunctionData, decodeAbiParameters, parseAbiParameters, parseAbi } from 'viem';
+import { type Address, type Hex, decodeFunctionData, decodeAbiParameters, isAddressEqual, parseAbiParameters, parseAbi, recoverTypedDataAddress } from 'viem';
+import type { UnsignedPayload } from '@acl/interfaces';
 import type { CallObject } from '../../builder/src/builder.ts';
 
 const ERC7579_BATCH_ABI = parseAbi([
@@ -112,3 +113,18 @@ export function verifyK6MinedTransaction(
   return { k6Pass: true };
 }
 
+
+/**
+ * K6 for typed data, which never lands on chain: the signature must recover, over exactly the approved typed data, to
+ * the account it was asked of. The wallet adapter checks this too, but it runs in the browser; this is the server's
+ * own check, so a page that reports any signature cannot mark the request verified.
+ */
+export async function verifyK6TypedDataSignature(payload: UnsignedPayload, signature: Hex): Promise<boolean> {
+  if (payload.kind !== 'TYPED_DATA') return false;
+  try {
+    const signer = await recoverTypedDataAddress({ ...(payload.typed_data as Parameters<typeof recoverTypedDataAddress>[0]), signature });
+    return isAddressEqual(signer, payload.from as Address);
+  } catch {
+    return false;
+  }
+}

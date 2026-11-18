@@ -429,7 +429,7 @@ describe('MCP Gateway Security Test Suite (Phases 1 & 2)', () => {
   // --------------------------------------------------------------------------
   // TEST 12: Zero Prompt-Injection Reflection on explain_tx and get_request_status
   // --------------------------------------------------------------------------
-  it('Test 12: explain_tx returns NOT_IMPLEMENTED with zero authority, and get_request_status does not reflect', async () => {
+  it('Test 12: explain_tx without a wallet app answers WALLET_NOT_CONNECTED, and get_request_status does not reflect', async () => {
     // 12a: Malformed tx_hash in explain_tx
     const badTx = await (gateway.server as any)._registeredTools['explain_tx'].handler({
       tx_hash: '0xinvalid_injection_payload',
@@ -440,14 +440,13 @@ describe('MCP Gateway Security Test Suite (Phases 1 & 2)', () => {
     assert.equal(JSON.parse(rawTxText).status, 'INVALID_TX_HASH');
     assert.ok(!rawTxText.includes('invalid_injection_payload'), 'Must not echo bad tx_hash');
 
-    // 12b: Valid tx_hash in explain_tx returns NOT_IMPLEMENTED (Item 5)
+    // 12b: a valid tx_hash with a sink that cannot look transactions up (no wallet app behind it)
     const validTx = await (gateway.server as any)._registeredTools['explain_tx'].handler({
       tx_hash: '0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef',
       chain_id: 31337,
     });
-    const parsedValidTx = JSON.parse(validTx.content[0].text);
-    assert.equal(parsedValidTx.status, 'NOT_IMPLEMENTED');
-    assert.equal(parsedValidTx.authority, 'ZERO_AUTHORITY');
+    assert.equal(validTx.isError, true);
+    assert.equal(JSON.parse(validTx.content[0].text).status, 'WALLET_NOT_CONNECTED');
 
     // 12c: Unknown request_id in get_request_status
     const notFound = await (gateway.server as any)._registeredTools['get_request_status'].handler({
