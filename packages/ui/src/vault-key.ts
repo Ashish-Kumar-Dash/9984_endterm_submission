@@ -20,6 +20,10 @@ export function vaultPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ACL_VAULT ?? join(homedir(), '.acl', 'vault.db');
 }
 
+export function auditLogPath(env: NodeJS.ProcessEnv = process.env): string {
+  return env.ACL_AUDIT ?? join(process.cwd(), '.demo', 'ui-audit.db');
+}
+
 export const keyPathFor = (vault: string) => `${vault}.key`;
 
 /** The key-file format (DPAPI on Windows, owner-only hex elsewhere), shared with the session key in [S]. */
