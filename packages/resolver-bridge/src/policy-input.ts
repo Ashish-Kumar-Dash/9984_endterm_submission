@@ -32,6 +32,13 @@ export interface ResolvedIntentLike {
     amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
     asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
     chain?: { chainId: number } | null | undefined;
+    batch?: Array<{
+      action: string;
+      recipient?: SlotLike | null | undefined;
+      spender?: SlotLike | null | undefined;
+      amount?: (Omit<SlotLike, 'value'> & { value: bigint }) | null | undefined;
+      asset?: { symbol: string; contractAddress?: string | undefined } | null | undefined;
+    }> | null | undefined;
   };
   fired_reader_rules: readonly string[];
   resolver_flags: readonly string[];
