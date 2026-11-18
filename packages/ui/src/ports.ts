@@ -115,6 +115,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
 
   const roleSplit = !opts.isAnvil ? roleSplitFromEnv(process.env) : null;
 
+  const strictHelios = process.env.STRICT_HELIOS === '1' || process.env.STRICT_HELIOS === 'true';
   const managerConfig: RpcInputConfig = opts.isAnvil
     ? {
         tierOrder: [3],
@@ -128,7 +129,8 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         ...opts.backendConfig,
       }
     : {
-        tierOrder: [1, 2],
+        tierOrder: strictHelios ? [1] : [1, 2],
+        strictHelios,
         exposedPort: opts.egressPort,
         uiOrigin: opts.uiOrigin,
         metamaskOrigin,
