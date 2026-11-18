@@ -22,6 +22,7 @@ pnpm-lock.yaml.bak
 dist/
 out/
 cache/
+.cache/
 artifacts/
 
 # Foundry / Solc
