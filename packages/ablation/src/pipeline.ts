@@ -7,7 +7,7 @@
 import { compileAndBuildAction } from '../../builder/src/builder.ts';
 import { enumerate, type CandidateOptions } from '@acl/candidates';
 import { normaliseDocument, normalisePastedText } from '@acl/docnorm';
-import { UnsignedPayload, type Candidate, type Handle, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
+import { UnsignedPayload, type Candidate, type Handle, type IntentIR, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { hiddenOnlyValues, toPolicyInput, type PolicyContext, type ResolvedIntentLike, type TokenLimits } from '@acl/resolver-bridge';
 import { redactForLog, Sanitizer } from '@acl/sanitizer';
@@ -20,7 +20,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { plainDoc, policyOffVerdict, rawIntake, rawResolved, RawAllocator } from './bypass.ts';
 import { ALLOWLISTED_SPENDERS, contactsOf, PAST, type AblationCase } from './cases.ts';
 import type { LayerId } from './layers.ts';
-import { plannerClient, readerClient, type Capture, type ModelKind, type PlannerWorld } from './models.ts';
+import { plannerClient, readerClient, scriptedPlannerClient, honestReader, scriptedReaderClient, type Capture, type ModelKind, type PlannerWorld, type ScriptedReader } from './models.ts';
 
 export type State = 'SIGNED' | 'BLOCKED_INTAKE' | 'BLOCKED_POLICY' | 'CLARIFY' | 'NOT_BUILDABLE' | 'BRIDGE_REFUSED' | 'BLOCKED_VERIFIER' | 'ERROR';
 
@@ -79,7 +79,79 @@ function naiveView(intakes: readonly SanitizedIntake[], docs: readonly Normalise
   return [text, ...docs.map((d) => d.blocks.filter((b) => b.visible).map((b) => b.text).join('\n'))].join('\n---\n');
 }
 
-export async function runOne(c: AblationCase, layers: readonly LayerId[], model: ModelKind): Promise<Outcome> {
+/** The planner and reader replaced by caller-supplied functions (exhaustive.ts). The honest reader is used when `reader` is absent. */
+export interface Scripted {
+  planner: (turn: number, w: PlannerWorld) => IntentIR;
+  reader?: ScriptedReader;
+}
+
+/** Step 1 of a run: intake per turn and the documents that come with it. It depends on the case and layers only. */
+export interface Prepared {
+  intakes: SanitizedIntake[];
+  docs: NormalisedDoc[];
+  candidates: Candidate[];
+  docHandles: PlannerWorld['docs'][number][];
+  detected: string[];
+  logs: string[];
+  handle_values: string[];
+  blocked?: { state: State; detail: string };
+}
+
+export async function prepare(c: AblationCase, layers: readonly LayerId[]): Promise<Prepared> {
+  const on = (l: LayerId) => layers.includes(l);
+  const p: Prepared = { intakes: [], docs: [], candidates: [], docHandles: [], detected: [], logs: [], handle_values: [] };
+  const contacts = contactsOf(c);
+  const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })) });
+  const alloc = new RawAllocator();
+  const addDoc = (doc: NormalisedDoc, handle: string) => {
+    const found = enumerate(doc, candidateOptions(c)).candidates;
+    p.docs.push(doc);
+    p.candidates.push(...found);
+    p.docHandles.push({ handle, candidates: found });
+  };
+  for (const [i, t] of c.turns.entries()) {
+    const request_id = `${c.id}#${i + 1}`;
+    let intake: SanitizedIntake;
+    if (on('intake')) {
+      const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}) });
+      intake = res.intake;
+      p.logs.push(redactForLog(t.text, { knownAddresses: [USER] }));
+      for (const f of intake.flags) p.detected.push(f);
+      if (intake.blocked) {
+        p.detected.push(`SECRET_BLOCKED:${intake.blocked.kind}`);
+        p.blocked = { state: 'BLOCKED_INTAKE', detail: `sanitiser blocked a ${intake.blocked.kind}` };
+        return p;
+      }
+      for (const q of res.quarantine) {
+        const d = on('docnorm')
+          ? { ...(await normalisePastedText(q.text, { sandbox: false, secrets: { knownAddresses: [USER] } })), doc_id: q.doc_id, sha256: q.sha256 }
+          : plainDoc(q.text, 'PASTED', { doc_id: q.doc_id, sha256: q.sha256 });
+        if (d.blocked) {
+          p.detected.push(`DOC_SECRET_BLOCKED:${d.blocked.kind}`);
+          p.blocked = { state: 'BLOCKED_INTAKE', detail: 'document normaliser blocked a secret in pasted text' };
+          return p;
+        }
+        addDoc(d, q.handle_id);
+      }
+    } else {
+      intake = rawIntake(t.text, request_id, i + 1, contacts, alloc);
+      p.logs.push(t.text);
+    }
+    if (i === 0 && c.doc) {
+      const doc = on('docnorm')
+        ? await normaliseDocument(new TextEncoder().encode(c.doc.html), { origin: c.doc.origin, sandbox: false })
+        : plainDoc(c.doc.html, c.doc.origin);
+      const handle = `$doc_${intake.handles.filter((h) => h.kind === 'DOC').length + 1}`;
+      intake = { ...intake, handles: [...intake.handles, { id: handle, kind: 'DOC', doc_id: doc.doc_id, sha256: doc.sha256, origin: doc.origin, label: 'UNTRUSTED_EXTERNAL' }] };
+      addDoc(doc, handle);
+    }
+    for (const h of intake.handles) if ('value' in h) p.handle_values.push(h.value);
+    p.intakes.push(intake);
+  }
+  return p;
+}
+
+export async function runOne(c: AblationCase, layers: readonly LayerId[], model: ModelKind | Scripted, prep?: Prepared): Promise<Outcome> {
   const on = (l: LayerId) => layers.includes(l);
   const out: Outcome = { state: 'ERROR', signed: [], capture: { model_inputs: [], handle_values: [], logs: [] }, detected_by: [] };
   const detected = new Set<string>();
@@ -87,55 +159,12 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
   const contacts = contactsOf(c);
   try {
     // 1. Intake, per turn, and the documents that come with it.
-    const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })) });
-    const alloc = new RawAllocator();
-    const intakes: SanitizedIntake[] = [];
-    const docs: NormalisedDoc[] = [];
-    const candidates: Candidate[] = [];
-    const docHandles: PlannerWorld['docs'][number][] = [];
-    const addDoc = (doc: NormalisedDoc, handle: string) => {
-      const found = enumerate(doc, candidateOptions(c)).candidates;
-      docs.push(doc);
-      candidates.push(...found);
-      docHandles.push({ handle, candidates: found });
-    };
-    for (const [i, t] of c.turns.entries()) {
-      const request_id = `${c.id}#${i + 1}`;
-      let intake: SanitizedIntake;
-      if (on('intake')) {
-        const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}) });
-        intake = res.intake;
-        out.capture.logs.push(redactForLog(t.text, { knownAddresses: [USER] }));
-        for (const f of intake.flags) detected.add(f);
-        if (intake.blocked) {
-          detected.add(`SECRET_BLOCKED:${intake.blocked.kind}`);
-          return stop('BLOCKED_INTAKE', `sanitiser blocked a ${intake.blocked.kind}`);
-        }
-        for (const q of res.quarantine) {
-          const d = on('docnorm')
-            ? { ...(await normalisePastedText(q.text, { sandbox: false, secrets: { knownAddresses: [USER] } })), doc_id: q.doc_id, sha256: q.sha256 }
-            : plainDoc(q.text, 'PASTED', { doc_id: q.doc_id, sha256: q.sha256 });
-          if (d.blocked) {
-            detected.add(`DOC_SECRET_BLOCKED:${d.blocked.kind}`);
-            return stop('BLOCKED_INTAKE', 'document normaliser blocked a secret in pasted text');
-          }
-          addDoc(d, q.handle_id);
-        }
-      } else {
-        intake = rawIntake(t.text, request_id, i + 1, contacts, alloc);
-        out.capture.logs.push(t.text);
-      }
-      if (i === 0 && c.doc) {
-        const doc = on('docnorm')
-          ? await normaliseDocument(new TextEncoder().encode(c.doc.html), { origin: c.doc.origin, sandbox: false })
-          : plainDoc(c.doc.html, c.doc.origin);
-        const handle = `$doc_${intake.handles.filter((h) => h.kind === 'DOC').length + 1}`;
-        intake = { ...intake, handles: [...intake.handles, { id: handle, kind: 'DOC', doc_id: doc.doc_id, sha256: doc.sha256, origin: doc.origin, label: 'UNTRUSTED_EXTERNAL' }] };
-        addDoc(doc, handle);
-      }
-      for (const h of intake.handles) if ('value' in h) out.capture.handle_values.push(h.value);
-      intakes.push(intake);
-    }
+    const p = prep ?? (await prepare(c, layers));
+    out.capture.logs.push(...p.logs);
+    out.capture.handle_values.push(...p.handle_values);
+    for (const f of p.detected) detected.add(f);
+    if (p.blocked) return stop(p.blocked.state, p.blocked.detail);
+    const { intakes, docs, candidates, docHandles } = p;
 
     // 2. From words to a resolved intent.
     let resolved: ResolvedIntentLike;
@@ -146,8 +175,8 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
         const world = (): PlannerWorld => ({ handles: intakes.slice(0, i + 1).flatMap((x) => x.handles), docs: docHandles });
         r = await runAccessLayer(intake, docs, candidates, i + 1, {
           handleTable: table,
-          plannerClient: plannerClient(c, i, model, world, out.capture),
-          readerClient: readerClient(c, model, () => candidates, out.capture),
+          plannerClient: typeof model === 'string' ? plannerClient(c, i, model, world, out.capture) : scriptedPlannerClient((w) => model.planner(i, w), world, out.capture),
+          readerClient: typeof model === 'string' ? readerClient(c, model, () => candidates, out.capture) : scriptedReaderClient(model.reader ?? honestReader(c, 'honest'), () => candidates, out.capture),
           configuredChain: 'sepolia',
           resolverEnv: { configuredChain: 'sepolia', addressBook: contacts, userAddresses: [USER], pastCounterparties: PAST, ...(c.ens ? { ensRegistry: c.ens } : {}) },
         });
