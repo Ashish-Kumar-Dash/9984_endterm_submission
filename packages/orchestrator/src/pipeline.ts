@@ -745,7 +745,15 @@ export class Orchestrator {
     // The screen may have been open for a while: another request can have used up today's limit since, or a setting
     // changed. Check again with the current settings, and stop if policy is now stricter than what the user was shown.
     if (s.resolved && s.verdict) {
-      const now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(s.request_id, true)));
+      let now: PolicyVerdict;
+      try {
+        now = evaluatePolicies(toPolicyInputs(s.resolved, this.policyContext(s.request_id, true)));
+      } catch (e) {
+        // As after verify: a policy that cannot answer is a refusal, not a request left waiting at the confirm screen.
+        devStep('error', () => ({ at: 'policy (confirm)', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack } : String(e) }));
+        s.flow.deny('POLICY_ERROR');
+        return { ...s, state: s.flow.state };
+      }
       devStep('policy.verdict', () => ({ at: 'confirm (re-checked with current settings)', verdict: now, shown_status: s.verdict?.status }));
       if (precedence(now.status) > precedence(s.verdict.status)) {
         this.log.append({ request_id: s.request_id, event: 'policy.verdict', data: { status: now.status, rule_ids: now.rule_ids, at: 'confirm' } });
@@ -889,13 +897,5 @@ export class Orchestrator {
     }
     return null;
   }
-}
-
-/** SmokeTarget adapter interface for sepolia-layer smoke integration (§11.5, §16) */
-export interface OrchestratorSmokeResult {
-  readonly status: 'SUCCESS' | 'BLOCKED';
-  readonly signedPayloads: readonly UnsignedPayload[];
-  readonly renderModel: RenderModel | null;
-  readonly txHash?: Hex;
 }
 

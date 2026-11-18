@@ -12,7 +12,6 @@
     "@acl/lookalike": "workspace:*",
     "@adraffy/ens-normalize": "^1.11.1",
     "@noble/hashes": "^2.4.0",
-    "@scure/base": "^2.4.0",
     "@scure/bip39": "^2.4.0",
     "viem": "^2.57.16"
   }
