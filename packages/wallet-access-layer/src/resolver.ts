@@ -28,6 +28,7 @@ import {
   IntentAction,
   joinLabels,
 } from './types.ts';
+import { VENDOR_NAMED_FLAG } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import {
@@ -41,7 +42,7 @@ import {
   isQuoteFresh,
   makeFxQuoteKey,
 } from './fx.ts';
-import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, parseDomainDocFlag, type KnownAddress } from '@acl/lookalike';
+import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, type DomainLookalikeMatch, type KnownAddress } from '@acl/lookalike';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
   ethereum: { chainId: 1, name: 'ethereum' },
@@ -63,6 +64,7 @@ export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
 export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   LOOKALIKE_ADDRESS: 'BLOCK',
   LOOKALIKE_DOMAIN: 'BLOCK', // signing modes only; an explanation may still talk about the site
+  LOOKALIKE_LINK_IN_DOC: 'INFO', // a warning on the confirmation screen (policy)
   INVALID_SLOT_VALUE: 'BLOCK',
   UNSUPPORTED_CHAIN: 'BLOCK',
   UNKNOWN_ACTION: 'BLOCK',
@@ -204,9 +206,13 @@ export interface ResolverEnvironment {
   userAddresses?: string[];
   userAddress?: string;
   ensRegistry?: Record<string, string>;
+  /** Addresses the user has paid in transfers they signed. Never incoming senders: address-poisoning dust would
+   *  then vouch for the attacker (a past counterparty counts as known, even for a contact saved from a paste). */
   pastCounterparties?: Array<{ label: string; address: string } | string>;
   /** Sites the user trusts (settings): never flagged by R17. */
   trustedDomains?: string[];
+  /** Text of this request's documents, hidden blocks too: their links count for R17 even when [4] never read them. */
+  attachedDocText?: readonly string[];
   tokenRegistry?: TokenInfo[];
   accountBalances?: Record<string, bigint>;
   onStateQuery?: (queryType: 'ENS' | 'BALANCE' | 'ALLOWANCE' | 'NONCE', key: string) => void;
@@ -390,33 +396,34 @@ export function detectAddressLookalike(
 }
 
 /**
- * Phishing-site detector (R17): the user's own words first, then the documents' LOOKALIKE_DOMAIN flags (set by [1c]
- * with the shared rule in @acl/lookalike). The message names only the bundled site, never a document's host.
+ * Phishing-site detector (R17): the user's own words first, then the text of the request's documents, whether [4] read
+ * them or not (the shared rule in @acl/lookalike). The message names only the bundled site, never a document's host.
  */
 export function detectDomainLookalike(
   intake: Pick<SanitizedIntake, 'text'>,
-  extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>,
+  docText: readonly string[] = [],
   trustedDomains: readonly string[] = [],
 ): DomainLookalikeDetails | undefined {
-  const details = (m: NonNullable<ReturnType<typeof parseDomainDocFlag>>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
+  const details = (m: Pick<DomainLookalikeMatch, 'known' | 'reason'>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
     resembled_domain: m.known.domain,
     resembled_label: m.known.label,
     reason: m.reason,
     found_in,
     ...(host ? { host } : {}),
-    message: domainLookalikeMessage(m),
+    message: domainLookalikeMessage(m, found_in === 'DOCUMENT'),
     trusted_sites_link: '/settings/trusted-sites',
   });
   const typed = findDomainLookalikes(intake.text, { trusted: trustedDomains })[0];
   if (typed) return details(typed.match, 'USER', typed.match.host);
-  // Trusted sites were already left out when the document was read (CandidateOptions.trustedDomains).
-  for (const ext of Object.values(extractions)) {
-    for (const f of ext.doc_flags) {
-      const m = parseDomainDocFlag(f);
-      if (m) return details(m, 'DOCUMENT');
-    }
-  }
-  return undefined;
+  const linked = docText.flatMap((t) => findDomainLookalikes(t, { trusted: trustedDomains }))[0];
+  return linked && details(linked.match, 'DOCUMENT');
+}
+
+/** The saved contact a document names while paying another address (P5's VENDOR_NAMED doc flag), if any. */
+export function namedVendor(extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>, addressBook: readonly ContactRef[] = []): ContactRef | undefined {
+  const prefix = `${VENDOR_NAMED_FLAG}:`;
+  const id = Object.values(extractions).flatMap((e) => e.doc_flags).find((f) => f.startsWith(prefix))?.slice(prefix.length);
+  return addressBook.find((c) => c.contact_id === id);
 }
 
 export function levenshteinDistance(a: string, b: string): number {
@@ -478,6 +485,7 @@ function clarificationTemplate(
   extractions: Record<string, QuarantinedExtraction>,
   resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
   conflictFields: ReadonlySet<ConflictField> = new Set(),
+  vendor?: ContactRef,
 ): string {
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
@@ -489,6 +497,7 @@ function clarificationTemplate(
   if (flags.has('ACTION_NOT_IN_REQUEST')) return 'Your message does not say whether to send, approve or revoke. Please say which one you want.';
   if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
+  if (rules.has('P5_VENDOR_UNVERIFIED') && vendor) return `The document mentions your saved contact "${vendor.label}" but asks to pay a different address. Who should be paid?`;
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
   if (rules.has('P3_AMOUNT_CONFLICT')) return 'The document shows conflicting amounts. Please select the intended amount.';
   if (rules.has('P4_EIP681_MISMATCH')) return "The document's payment link disagrees with its text. Please review the payee and amount.";
@@ -632,9 +641,11 @@ export class DeterministicResolver {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
 
-    // R17: a look-alike of a known dApp or wallet site in the user's words or a document.
-    const domainLookalike = detectDomainLookalike(intake, extractions, this.env.trustedDomains);
-    if (domainLookalike) resolverFlags.add('LOOKALIKE_DOMAIN');
+    // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
+    // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
+    const domainLookalike = detectDomainLookalike(intake, this.env.attachedDocText, this.env.trustedDomains);
+    const linkOnly = domainLookalike?.found_in === 'DOCUMENT' && (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20');
+    if (domainLookalike) resolverFlags.add(linkOnly ? 'LOOKALIKE_LINK_IN_DOC' : 'LOOKALIKE_DOMAIN');
 
     // 1. Propagate reader rules from QuarantinedExtraction
     for (const [docHandle, ext] of Object.entries(extractions)) {
@@ -820,8 +831,19 @@ export class DeterministicResolver {
       ...(this.env.pastCounterparties ?? []),
       ...ownAddrs.map((a) => ({ label: 'USER_OWN_ADDRESS', address: a })),
     ];
+    // A contact saved from pasted text is not a known counterparty: the paste may have been the attacker's.
+    // The same address saved by hand too, or paid before, is known.
+    const vouched = new Set([
+      ...(this.env.addressBook ?? []).filter((c) => c.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL').map((c) => c.address),
+      ...(this.env.pastCounterparties ?? []).map((item) => (typeof item === 'string' ? item : item.address)),
+    ].map((a) => a.toLowerCase()));
+    const pastedContacts = new Map(
+      (this.env.addressBook ?? [])
+        .filter((c) => c.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL' && !vouched.has(c.address.toLowerCase()))
+        .map((c) => [c.address.toLowerCase(), c.label]),
+    );
     const knownAddressesLower = new Set(
-      knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()),
+      knownLookalikePool.map((item) => (typeof item === 'string' ? item : item.address).toLowerCase()).filter((a) => !pastedContacts.has(a)),
     );
     const knownEnsList = Object.keys(this.env.ensRegistry ?? {});
 
@@ -988,6 +1010,7 @@ export class DeterministicResolver {
 
     let resolvedRecipient = resolveParty(intent.slots.recipient);
     let resolvedSpender = resolveParty(intent.slots.spender);
+    const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
     // "send 20 USDC to Acme Supplies <look-alike>" pays the contact, and the poisoned paste would go unreported.
@@ -1001,6 +1024,19 @@ export class DeterministicResolver {
           break;
         }
       }
+    }
+
+    // "pay this invoice from Acme" names the saved "Acme Supplies Ltd" by its first word (the sanitiser matches whole
+    // names only, so there is no handle): a document that pays someone else conflicts with it. Only the word after
+    // from/by/for counts, so "pay the best bill" never names "Best Buy".
+    const docParty = resolvedRecipient ?? resolvedSpender;
+    if (docParty?.selected_by) {
+      const typed = new Set([...intake.text.toLowerCase().matchAll(/(?<![\p{L}\p{N}])(?:from|by|for)\s+([\p{L}\p{N}]+)/gu)].map((m) => m[1]));
+      const named = (this.env.addressBook ?? []).filter((c) => {
+        const words = c.label.trim().toLowerCase().split(/\s+/);
+        return words.length > 1 && words[0]!.length >= 4 && typed.has(words[0]!);
+      });
+      if (named.some((c) => c.address.toLowerCase() !== docParty.value.toLowerCase())) conflict('recipient');
     }
 
     // Two different payees in one message ask, whichever one the plan picked: "send 0.01 ETH to Alice" followed by
@@ -1701,18 +1737,22 @@ export class DeterministicResolver {
       clarifyReasons.push('Intent mode is CLARIFY');
     }
 
+    // Kept when the user picks the document's payee over the contact it mentions, so the screen still warns (P5).
+    const vendor = namedVendor(extractions, this.env.addressBook);
+    const party = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
+    const vendorLabel = vendor && party && party !== vendor.address.toLowerCase() ? vendor.label : undefined;
     if (blockReasons.length > 0) {
       status = 'BLOCK_VIOLATION';
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      clarificationQuestion = clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+      clarificationQuestion = (domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
         recipient: resolvedRecipient,
         amount: resolvedAmount,
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
-      }, conflictFields);
+      }, conflictFields, vendor);
     }
 
     const slots: ResolvedSlots = {
@@ -1739,6 +1779,8 @@ export class DeterministicResolver {
       ...(conflictFields.size ? { conflict_fields: [...conflictFields] } : {}),
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
+      ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
+      ...(vendorLabel ? { vendor_contact_label: vendorLabel } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,

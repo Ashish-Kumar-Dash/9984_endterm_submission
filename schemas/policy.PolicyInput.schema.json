@@ -754,6 +754,15 @@
     "first_time_recipient": {
       "type": "boolean"
     },
+    "saved_from_paste": {
+      "type": "boolean"
+    },
+    "vendor_name_match": {
+      "type": "boolean"
+    },
+    "lookalike_link": {
+      "type": "boolean"
+    },
     "contract_unknown": {
       "type": "boolean"
     },

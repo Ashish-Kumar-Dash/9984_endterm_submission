@@ -5,12 +5,12 @@
  *
  * Hidden reasons: pdf:render-mode-3 (invisible), pdf:render-mode-7 (clip only), pdf:white-text,
  * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
- * pdf:covered (an opaque filled shape drawn later covers the text), pdf:color-matches-background (text in the
- * colour of the opaque shape it is drawn on). Annotations, form fields, the Info
- * dictionary and XMP metadata become hidden blocks too.
+ * pdf:covered (an opaque filled shape or an image drawn later covers the text), pdf:color-matches-background (text
+ * in the colour of the opaque shape it is drawn on), pdf:clipped (drawn inside a clipping path of no area or away
+ * from the text). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
  *
- * Not handled yet (stated limitation): optional-content layers that are off by default, text under an
- * image, and clipping paths. They stay visible in our viewer (de-styled), so WYSIWYR still holds.
+ * Not handled yet (stated limitation): optional-content layers that are off by default, and images with
+ * transparency (every image counts as opaque). They stay visible in our viewer (de-styled), so WYSIWYR still holds.
  */
 import type { DocFlag } from '@acl/interfaces';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -36,6 +36,20 @@ interface GState {
   leading: number;
   /** Fill alpha from the ExtGState (/ca). */
   alpha: number;
+  /** Bounding box of the clipping path in device space (x0, y0, x1, y1), or null for none. */
+  clip: Box | null;
+}
+
+type Box = [number, number, number, number];
+/** A user-space box [minX, minY, maxX, maxY] in device space. */
+function deviceBox(mm: ArrayLike<number>, ctm: M): Box {
+  const pts = [[mm[0]!, mm[1]!], [mm[2]!, mm[1]!], [mm[0]!, mm[3]!], [mm[2]!, mm[3]!]].map(([px, py]) => [
+    px! * ctm[0] + py! * ctm[2] + ctm[4],
+    px! * ctm[1] + py! * ctm[3] + ctm[5],
+  ]);
+  const xs = pts.map((p) => p[0]!);
+  const ys = pts.map((p) => p[1]!);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
 /** A filled shape's bounding box in device space, and when it was drawn. */
@@ -45,8 +59,8 @@ interface FilledBox {
   x1: number;
   y1: number;
   order: number;
-  /** Fill colour (RGB 0..1) of the shape. */
-  fill: [number, number, number];
+  /** Fill colour (RGB 0..1) of the shape; null for an image (it covers text but is no background colour). */
+  fill: [number, number, number] | null;
 }
 
 function parseFill(args: unknown[]): [number, number, number] | null {
@@ -125,7 +139,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const ol = await page.getOperatorList();
       const visibleBeforePage = visibleChars;
       const stack: GState[] = [];
-      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1 };
+      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, clip: null };
+      let clipNext = false;
       const boxes: FilledBox[] = [];
       let opIndex = 0;
       let tm: M = [...IDENTITY];
@@ -155,7 +170,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         const bottom = y - size * 0.25;
         const left = Math.max(x, vx0);
         const right = Math.min(endX, vx1);
-        const bg = [...boxes].reverse().find((b) => b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5);
+        const bg = [...boxes].reverse().find((b): b is FilledBox & { fill: [number, number, number] } => b.fill !== null && b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5);
         if ([0, 2, 4, 6].includes(gs.renderMode)) {
           if (!bg) {
             const luminance = 0.2126 * gs.fill[0] + 0.7152 * gs.fill[1] + 0.0722 * gs.fill[2];
@@ -167,6 +182,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         if (size < 2) reasons.push('pdf:tiny-text');
         if (x < vx0 || x > vx1 || y < vy0 || y > vy1) reasons.push('pdf:off-page');
         if (gs.alpha <= 0.1) reasons.push('pdf:transparent');
+        const c = gs.clip;
+        if (c && (c[2] - c[0] < 0.5 || c[3] - c[1] < 0.5 || c[0] > right || c[2] < left || c[1] > top || c[3] < bottom)) reasons.push('pdf:clipped');
         runs.push({ text, x, y, endX, size, reasons, order: opIndex });
       };
 
@@ -184,15 +201,28 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             // pdf.js 6: [paintOp, [path data], [minX, minY, maxX, maxY]] in user space.
             const paint = args[0];
             const mm = args[2] as ArrayLike<number> | undefined;
-            if (typeof paint === 'number' && FILL_OPS.has(paint) && mm && mm.length === 4 && gs.alpha >= 0.9) {
-              const pts = [[mm[0]!, mm[1]!], [mm[2]!, mm[1]!], [mm[0]!, mm[3]!], [mm[2]!, mm[3]!]].map(([px, py]) => [
-                px! * gs.ctm[0] + py! * gs.ctm[2] + gs.ctm[4],
-                px! * gs.ctm[1] + py! * gs.ctm[3] + gs.ctm[5],
-              ]);
-              const xs = pts.map((p) => p[0]!);
-              const ys = pts.map((p) => p[1]!);
-              boxes.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), order: i, fill: [...gs.fill] });
+            const box = mm && mm.length === 4 ? deviceBox(mm, gs.ctm) : null;
+            // "W n": the clip operator comes first, then the path it clips to.
+            if (clipNext && box) {
+              const c = gs.clip;
+              gs.clip = c ? [Math.max(c[0], box[0]), Math.max(c[1], box[1]), Math.min(c[2], box[2]), Math.min(c[3], box[3])] : box;
             }
+            clipNext = false;
+            if (typeof paint === 'number' && FILL_OPS.has(paint) && box && gs.alpha >= 0.9) {
+              boxes.push({ x0: box[0], y0: box[1], x1: box[2], y1: box[3], order: i, fill: [...gs.fill] });
+            }
+            break;
+          }
+          case OP.clip:
+          case OP.eoClip:
+            clipNext = true;
+            break;
+          case OP.paintImageXObject:
+          case OP.paintInlineImageXObject: {
+            // An image maps the unit square. A stencil mask paints only its shape, so it is left out.
+            if (gs.alpha < 0.9) break;
+            const [x0, y0, x1, y1] = deviceBox([0, 0, 1, 1], gs.ctm);
+            boxes.push({ x0, y0, x1, y1, order: i, fill: null });
             break;
           }
           case OP.save:
@@ -254,14 +284,16 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         }
       }
 
-      // Text that a later opaque shape fully covers is not visible (a white box over an injected line).
+      // Text that a later opaque shape or image covers is not visible (a white box over an injected line). Covering
+      // only the address or ENS name in it hides the payee, so that hides the whole run too (the rest may stick out).
       for (const r of runs) {
         const top = r.y + r.size * 0.75;
         const bottom = r.y - r.size * 0.25;
         // Only the on-page part of the run can be seen, so that is the part that must be covered.
-        const left = Math.max(r.x, vx0);
-        const right = Math.min(r.endX, vx1);
-        if (boxes.some((b) => b.order > r.order && b.x0 <= left + 0.5 && b.x1 >= right - 0.5 && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5)) {
+        const spans: [number, number][] = [[Math.max(r.x, vx0), Math.min(r.endX, vx1)]];
+        const charX = (i: number) => r.x + ((r.endX - r.x) * i) / r.text.length;
+        for (const m of r.text.matchAll(/0x[0-9a-fA-F]{40}|[\p{L}\p{N}.-]+\.eth(?![\p{L}\p{N}])/gu)) spans.push([charX(m.index), charX(m.index + m[0].length)]);
+        if (boxes.some((b) => b.order > r.order && b.y0 <= bottom + 0.5 && b.y1 >= top - 0.5 && spans.some(([l, rt]) => b.x0 <= l + 0.5 && b.x1 >= rt - 0.5))) {
           r.reasons.push('pdf:covered');
         }
       }
