@@ -262,7 +262,7 @@ export async function simulateAndVerify(
   }
 
   // 6. Decoded fields & Risk Flags
-  const decoded = decodeActionFields(payload, [input.token], isBatch);
+  const decoded = decodeActionFields(payload, isBatch);
   const riskFlags = computeRiskFlags(payload, {
     configuredChainId: input.configuredChainId,
     knownContracts: input.knownContracts,

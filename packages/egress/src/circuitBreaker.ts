@@ -7,7 +7,6 @@ export class EndpointCircuitBreaker {
   private state: CircuitState = 'CLOSED';
   private consecutiveFailures = 0;
   private cooldownExpiration = 0;
-  private lastFailureTime = 0;
 
   constructor(config: CircuitBreakerConfig) {
     this.config = config;
@@ -34,17 +33,6 @@ export class EndpointCircuitBreaker {
     return this.consecutiveFailures;
   }
 
-  getBackoffDelayMs(): number {
-    if (this.consecutiveFailures === 0) return 0;
-    const exp = Math.min(
-      this.config.maxBackoffMs,
-      this.config.baseBackoffMs * Math.pow(2, this.consecutiveFailures - 1)
-    );
-    // Add jitter up to 100ms
-    const jitter = Math.floor(Math.random() * 100);
-    return exp + jitter;
-  }
-
   recordSuccess(): void {
     this.consecutiveFailures = 0;
     this.state = 'CLOSED';
@@ -52,7 +40,6 @@ export class EndpointCircuitBreaker {
 
   recordFailure(): void {
     this.consecutiveFailures++;
-    this.lastFailureTime = Date.now();
     if (this.consecutiveFailures >= this.config.failureThreshold) {
       this.state = 'OPEN';
       this.cooldownExpiration = Date.now() + this.config.cooldownMs;
