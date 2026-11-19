@@ -24,8 +24,8 @@ export interface TokenLimits {
 
 export type GatewaySpendingLimits =
   | {
-      [token: string]: TokenLimits;
-    }
+    [token: string]: TokenLimits;
+  }
   | TokenLimits;
 
 export interface PendingProposal {
