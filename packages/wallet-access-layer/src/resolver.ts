@@ -28,7 +28,7 @@ import {
   IntentAction,
   joinLabels,
 } from './types.ts';
-import { VENDOR_NAMED_FLAG } from '@acl/interfaces';
+import { VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import {
@@ -55,6 +55,15 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   // request naming "anvil" still gets UNSUPPORTED_CHAIN, like any chain that is not the configured one.
   anvil: { chainId: 31337, name: 'anvil' },
 };
+
+/** The first network other than the active one that a document names (what P6_CHAIN fired on), if any. */
+export function docChainId(extractions: Record<string, Pick<QuarantinedExtraction, 'candidates'>>, activeChainId: number): number | undefined {
+  for (const c of Object.values(extractions).flatMap((e) => e.candidates)) {
+    const id = !c.visible ? NaN : c.kind === 'CHAIN' ? Number(c.normalized) : c.kind === 'EIP681' ? Number(c.normalized.match(/@(\d+)/)?.[1]) : NaN;
+    if (Number.isInteger(id) && id !== activeChainId) return id;
+  }
+  return undefined;
+}
 
 export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
 
@@ -486,6 +495,7 @@ function clarificationTemplate(
   resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
   conflictFields: ReadonlySet<ConflictField> = new Set(),
   vendor?: ContactRef,
+  chains: readonly [doc: string, active: string] = ['another network', 'the current network'],
 ): string {
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
@@ -518,7 +528,7 @@ function clarificationTemplate(
     return 'No fresh on-chain FX rate is available to convert USD to the target token. Please specify the token amount directly.';
   }
   if (rules.has('P6_USD')) return 'The document uses US dollars, which is not a token. Please clarify the asset.';
-  if (rules.has('P6_CHAIN')) return 'The document specifies a different chain than the active configuration. Please clarify the target chain.';
+  if (rules.has('P6_CHAIN')) return `This invoice names ${chains[0]}, but you are on ${chains[1]}. Pay on ${chains[1]} instead?`;
   if (rules.has('P6_DOC_TOKEN_IGNORED')) {
     return clarifying('TOKEN')
       ? 'The document names its own token contract, which is never used. Please select the intended token.'
@@ -1741,6 +1751,9 @@ export class DeterministicResolver {
     const vendor = namedVendor(extractions, this.env.addressBook);
     const party = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
     const vendorLabel = vendor && party && party !== vendor.address.toLowerCase() ? vendor.label : undefined;
+    // Kept once the user chose to pay on the active network anyway, so the screen still warns (P6).
+    const docChain = docChainId(extractions, configuredChainId);
+    const docChainLabel = docChain === undefined ? undefined : chainLabel(docChain);
     if (blockReasons.length > 0) {
       status = 'BLOCK_VIOLATION';
       blockReason = blockReasons[0]!;
@@ -1752,7 +1765,7 @@ export class DeterministicResolver {
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
-      }, conflictFields, vendor);
+      }, conflictFields, vendor, [docChainLabel ?? 'another network', chainLabel(configuredChainId)]);
     }
 
     const slots: ResolvedSlots = {
@@ -1781,6 +1794,7 @@ export class DeterministicResolver {
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
       ...(vendorLabel ? { vendor_contact_label: vendorLabel } : {}),
+      ...(docChainLabel ? { doc_chain_label: docChainLabel } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,
