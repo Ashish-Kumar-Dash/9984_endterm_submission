@@ -107,7 +107,7 @@ What links, and why:
 | Channel | Protection | Status |
 |---|---|---|
 | Prompt content | Model on this machine by default; `LOCAL_ONLY` refuses a provider that leaves it | **[code]** |
-| Prompt content | The model never sees an address, amount or key, only handles (`$addr_1`, `$amt_1`); secrets block the request | **[code]**; secret leakage tested by `pnpm test:canary` |
+| Prompt content | The model never sees an address, amount or key, only handles (`$addr_1`, `$amt_1`); secrets block the request | **[code]**; runtime secret isolation tested by `attackgen` (`c1-secrets.test.ts`, `leak.test.ts`); `pnpm test:canary` tests `canaryDetector.ts` (not wired into runtime) |
 | Prompt content (remote model) | Values and contact labels become aliases (`<ADDR_1>`, `<NAME_1>`), and the user approves a preview of the exact body | **[code]** in the model client only; not offered by the app |
 | Identity on chain | Native transfers carry empty calldata; ERC-20 calldata has a fixed length; policy R10 blocks notes in calldata | **[code]** |
 | Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
