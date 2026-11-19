@@ -144,7 +144,7 @@ const r15: Rule = (pi) => (pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION
 const r16: Rule = (pi) => (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH') ? [fire('R16', 'BLOCK_VIOLATION', 'The document names a saved contact but asks to pay a different address.')] : []);
 
 /** The resolver's message names the real site; this text stays fixed, like every verdict text here. */
-const r17: Rule = (pi) => (pi.lookalike_domain ? [fire('R17', 'BLOCK_VIOLATION', 'A link looks like a known site but is a different one. If you trust it, add it to your trusted sites in settings.')] : []);
+const r17: Rule = (pi) => (pi.lookalike_domain ? [fire('R17', 'BLOCK_VIOLATION', 'A link looks like a known site but is a different one. Do not open it or connect your wallet there.')] : []);
 
 /**
  * Actions that move value to a counterparty. Revoking an approval only lowers exposure, so no preference ever stops it
