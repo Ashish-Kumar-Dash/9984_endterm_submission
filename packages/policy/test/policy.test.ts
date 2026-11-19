@@ -94,7 +94,7 @@ describe('each rule', () => {
     expect(evaluatePolicy(on({ lookalike_of_known: true })).reason).toMatch(/address-book screen/);
   });
 
-  it('R17 warns off the site (the trusted-sites hint is the resolver's, for a typed link), and does not block an explanation', () => {
+  it('R17 warns off the site (the resolver gives the trusted-sites hint for a typed link), and does not block an explanation', () => {
     expect(evaluatePolicy(on({ lookalike_domain: true })).reason).toMatch(/Do not open it/);
     expect(evaluatePolicy(on({ mode: 'EXPLAIN', action: 'EXPLAIN_TX', lookalike_domain: true })).rule_ids).not.toContain('R17');
   });
