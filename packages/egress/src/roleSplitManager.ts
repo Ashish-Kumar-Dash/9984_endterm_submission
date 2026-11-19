@@ -63,6 +63,8 @@ export class RoleSplitManager {
   routeMethod(method: string): RpcRole {
     switch (method) {
       case 'eth_sendRawTransaction':
+      case 'eth_getTransactionReceipt':
+      case 'eth_getTransactionByHash':
         return 'broadcast';
       case 'eth_estimateGas':
       case 'eth_gasPrice':
@@ -70,7 +72,7 @@ export class RoleSplitManager {
       case 'eth_feeHistory':
         return 'verify';
       default:
-        // eth_getBalance, eth_getTransactionCount, eth_call, eth_blockNumber, etc.
+        // eth_getBalance, eth_getTransactionCount, eth_getCode, eth_call, eth_blockNumber, etc.
         return 'read';
     }
   }
