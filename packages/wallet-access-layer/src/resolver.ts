@@ -42,7 +42,7 @@ import {
   isQuoteFresh,
   makeFxQuoteKey,
 } from './fx.ts';
-import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, parseDomainDocFlag, type KnownAddress } from '@acl/lookalike';
+import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, type DomainLookalikeMatch, type KnownAddress } from '@acl/lookalike';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
   ethereum: { chainId: 1, name: 'ethereum' },
@@ -64,6 +64,7 @@ export type PolicySeverity = 'BLOCK' | 'CLARIFY' | 'INFO';
 export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   LOOKALIKE_ADDRESS: 'BLOCK',
   LOOKALIKE_DOMAIN: 'BLOCK', // signing modes only; an explanation may still talk about the site
+  LOOKALIKE_LINK_IN_DOC: 'INFO', // a warning on the confirmation screen (policy)
   INVALID_SLOT_VALUE: 'BLOCK',
   UNSUPPORTED_CHAIN: 'BLOCK',
   UNKNOWN_ACTION: 'BLOCK',
@@ -395,16 +396,15 @@ export function detectAddressLookalike(
 }
 
 /**
- * Phishing-site detector (R17): the user's own words first, then the documents' LOOKALIKE_DOMAIN flags (set by [1c]
- * with the shared rule in @acl/lookalike). The message names only the bundled site, never a document's host.
+ * Phishing-site detector (R17): the user's own words first, then the text of the request's documents, whether [4] read
+ * them or not (the shared rule in @acl/lookalike). The message names only the bundled site, never a document's host.
  */
 export function detectDomainLookalike(
   intake: Pick<SanitizedIntake, 'text'>,
-  extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>,
-  trustedDomains: readonly string[] = [],
   docText: readonly string[] = [],
+  trustedDomains: readonly string[] = [],
 ): DomainLookalikeDetails | undefined {
-  const details = (m: NonNullable<ReturnType<typeof parseDomainDocFlag>>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
+  const details = (m: Pick<DomainLookalikeMatch, 'known' | 'reason'>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
     resembled_domain: m.known.domain,
     resembled_label: m.known.label,
     reason: m.reason,
@@ -415,13 +415,6 @@ export function detectDomainLookalike(
   });
   const typed = findDomainLookalikes(intake.text, { trusted: trustedDomains })[0];
   if (typed) return details(typed.match, 'USER', typed.match.host);
-  // Trusted sites were already left out when the document was read (CandidateOptions.trustedDomains).
-  for (const ext of Object.values(extractions)) {
-    for (const f of ext.doc_flags) {
-      const m = parseDomainDocFlag(f);
-      if (m) return details(m, 'DOCUMENT');
-    }
-  }
   const linked = docText.flatMap((t) => findDomainLookalikes(t, { trusted: trustedDomains }))[0];
   return linked && details(linked.match, 'DOCUMENT');
 }
@@ -648,9 +641,11 @@ export class DeterministicResolver {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
 
-    // R17: a look-alike of a known dApp or wallet site in the user's words or a document.
-    const domainLookalike = detectDomainLookalike(intake, extractions, this.env.trustedDomains, this.env.attachedDocText);
-    if (domainLookalike) resolverFlags.add('LOOKALIKE_DOMAIN');
+    // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
+    // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
+    const domainLookalike = detectDomainLookalike(intake, this.env.attachedDocText, this.env.trustedDomains);
+    const linkOnly = domainLookalike?.found_in === 'DOCUMENT' && (intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20');
+    if (domainLookalike) resolverFlags.add(linkOnly ? 'LOOKALIKE_LINK_IN_DOC' : 'LOOKALIKE_DOMAIN');
 
     // 1. Propagate reader rules from QuarantinedExtraction
     for (const [docHandle, ext] of Object.entries(extractions)) {
@@ -1751,7 +1746,7 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      clarificationQuestion = clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+      clarificationQuestion = (domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
         recipient: resolvedRecipient,
         amount: resolvedAmount,
         asset: resolvedAsset,

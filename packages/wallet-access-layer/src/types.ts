@@ -245,6 +245,8 @@ export const ResolverFlag = z.enum([
   'LOOKALIKE_ADDRESS',
   /** The user's words or a document name a site that imitates a known dApp or wallet site (R17). */
   'LOOKALIKE_DOMAIN',
+  /** A document in a transfer request links to such a site, but the transfer does not use it: a warning, not R17. */
+  'LOOKALIKE_LINK_IN_DOC',
   'FIRST_TIME_RECIPIENT',
   'NON_REGISTRY_TOKEN',
   'MISSING_REQUIRED_SLOT',
