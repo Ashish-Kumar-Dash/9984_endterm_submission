@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-16T18:54:14.338Z",
+  "timestamp": "2026-11-19T04:43:05.114Z",
   "seedsRun": 10,
   "userCount": 20,
   "sessionsPerUser": 5,
@@ -383,20 +383,20 @@
         "stdDev": 0
       },
       "recall": {
-        "mean": 1,
+        "mean": 0.1551,
         "stdDev": 0
       },
       "f1": {
-        "mean": 1,
+        "mean": 0.2686,
         "stdDev": 0
       },
       "ari": {
-        "mean": 1,
+        "mean": 0.2588,
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 1,
-        "stdDev": 0
+        "mean": 0.4545,
+        "stdDev": 0.0522
       },
       "latencyP50": {
         "mean": 1,
@@ -407,7 +407,7 @@
         "stdDev": 0
       },
       "overhead": {
-        "mean": 1,
+        "mean": 1.1,
         "stdDev": 0
       },
       "failures": {

@@ -5,6 +5,7 @@ import {
   RpcBackendManager,
   roleSplitFromEnv,
   startCheckingRpcListener,
+  DEFAULT_ROLE_SPLIT,
   type EgressRecord,
   type RpcInputConfig,
 } from '@acl/egress';
@@ -115,7 +116,8 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     );
   }
 
-  const roleSplit = !opts.isAnvil ? roleSplitFromEnv(process.env) : null;
+  const disableRoleSplit = process.env.ROLE_SPLIT === 'off' || process.env.ROLE_SPLIT_DISABLE === '1';
+  const roleSplit = !opts.isAnvil && !disableRoleSplit ? (roleSplitFromEnv(process.env) ?? DEFAULT_ROLE_SPLIT) : null;
 
   const strictHelios = process.env.STRICT_HELIOS === '1' || process.env.STRICT_HELIOS === 'true';
   const managerConfig: RpcInputConfig = opts.isAnvil
