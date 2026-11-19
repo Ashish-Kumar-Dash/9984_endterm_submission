@@ -116,7 +116,8 @@
           "R11_FIRST_TIME_RECIPIENT",
           "HIDDEN_PAYMENT_DETAILS",
           "VENDOR_NAME_MATCH",
-          "ADDRESS_BOOK_FROM_EXTERNAL"
+          "ADDRESS_BOOK_FROM_EXTERNAL",
+          "LOOKALIKE_LINK"
         ]
       }
     }

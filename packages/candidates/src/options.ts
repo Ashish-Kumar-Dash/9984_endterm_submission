@@ -14,6 +14,8 @@ export interface ContactRef {
   /** The vendor's website or email domain ("acme.com"), if the user saved one. A document that uses it, or a
    *  look-alike of it, names this contact for P5. */
   domain?: string;
+  /** ADDRESS_BOOK_FROM_EXTERNAL: saved from pasted text, so its address never corroborates a payee. */
+  provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL';
 }
 
 export interface CandidateOptions {

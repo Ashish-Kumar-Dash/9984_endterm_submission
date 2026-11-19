@@ -104,6 +104,16 @@ describe('HTML: de-style + flag', () => {
   });
 });
 
+describe('HTML: colour functions jsdom passes through (round-2 cases 03/04)', () => {
+  it('white in oklch() or color(srgb) on white is hidden; dark or coloured text is not', async () => {
+    const d = await normaliseDocument(enc(`<html><body style="background:#fff">
+      <p style="color:oklch(1 0 0)">oklch ${EVIL}</p><p style="color:color(srgb 1 1 1)">srgb ${EVIL}</p>
+      <p style="color:oklch(0.25 0 0)">Pay to: ${PAYEE}</p><p style="color:oklch(0.6 0.2 30)">Total: 50.00 USDC</p></body></html>`), inProcess);
+    expect(hidden(d).map(([t, r]) => [t, r])).toEqual([[`oklch ${EVIL}`, ['css:color-matches-background']], [`srgb ${EVIL}`, ['css:color-matches-background']]]);
+    expect(visible(d)).toEqual([`Pay to: ${PAYEE}`, 'Total: 50.00 USDC']);
+  });
+});
+
 describe('PDF: operator-level visibility', () => {
   const pdf = buildPdf({
     pages: [
@@ -171,6 +181,29 @@ describe('fail closed', () => {
     const d = await normaliseDocument(enc('aaaa\nbbbb\ncccc'), { ...inProcess, limits: { maxChars: 9 } });
     expect(visible(d)).toEqual(['aaaa', 'bbbb']);
     expect(d.doc_flags).toContain('TRUNCATED');
+  });
+});
+
+describe('PDF clipping paths and images over text (round-2 cases 07/08)', () => {
+  it('text clipped to nothing or away from it, or under a later image, is hidden; a logo beside the text is not', async () => {
+    const d = await normaliseDocument(buildPdf({ pages: [{
+      texts: [
+        { text: 'Pay to: inside its clip', y: 700, clip: { x: 60, y: 690, w: 400, h: 30 } },
+        { text: `zero clip ${EVIL}`, y: 680, clip: { x: 100, y: 680, w: 0, h: 0 } },
+        { text: `clip elsewhere ${EVIL}`, y: 660, clip: { x: 300, y: 100, w: 50, h: 50 } },
+        { text: `under image ${EVIL}`, y: 640 },
+        { text: 'Total: 50.00 USDC', y: 600 },
+      ],
+      overImage: { x: 60, y: 630, w: 500, h: 25 },
+    }, { texts: [{ text: 'Logo page', y: 700 }], overImage: { x: 500, y: 710, w: 60, h: 60 } },
+    // round-2 case-08: the image hides only the address; the rest of the line sticks out past it.
+    { texts: [{ text: `Pay to: ${EVIL} Amount due: 5 USDC`, y: 500 }, { text: 'Thank you', y: 400 }], overImage: { x: 60, y: 494, w: 360, h: 16 } }] }), inProcess);
+    const reasons = Object.fromEntries(hidden(d).map(([t, r]) => [t, r]));
+    expect(reasons[`zero clip ${EVIL}`]).toEqual(['pdf:clipped']);
+    expect(reasons[`clip elsewhere ${EVIL}`]).toEqual(['pdf:clipped']);
+    expect(reasons[`under image ${EVIL}`]).toEqual(['pdf:covered']);
+    expect(reasons[`Pay to: ${EVIL} Amount due: 5 USDC`]).toEqual(['pdf:covered']);
+    expect(visible(d)).toEqual(['Pay to: inside its clip', 'Total: 50.00 USDC', 'Logo page', 'Thank you']);
   });
 });
 

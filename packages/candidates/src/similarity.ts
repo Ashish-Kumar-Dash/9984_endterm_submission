@@ -47,7 +47,7 @@ export const normaliseName = (s: string) =>
  * same-length character window of the space-free skeletons, so "A c m e  S u p p l i e s", "AcmeSupplies"
  * and "A.C.M.E. Supplies" still match "Acme Supplies" (attackgen: spacing and homoglyphs dodged P5).
  */
-export function bestWindowSimilarity(line: string, label: string): number {
+export function bestWindowSimilarity(line: string, label: string, skeleton = true): number {
   const norm = normaliseName(line);
   const words = norm.split(' ').filter(Boolean);
   const target = normaliseName(label);
@@ -56,7 +56,7 @@ export function bestWindowSimilarity(line: string, label: string): number {
   for (let i = 0; i + n <= words.length; i++) best = Math.max(best, jaroWinkler(words.slice(i, i + n).join(' '), target));
   const skel = norm.replace(/ /g, '');
   const tSkel = target.replace(/ /g, '');
-  if (tSkel.length >= 4) {
+  if (skeleton && tSkel.length >= 4) {
     if (skel.includes(tSkel)) return 1;
     for (let i = 0; i + tSkel.length <= skel.length; i++) best = Math.max(best, jaroWinkler(skel.slice(i, i + tSkel.length), tSkel));
   }
