@@ -16,6 +16,7 @@ import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
 import { isCrossChecked, isHashLookup, isHeadRelative, pinToBlock, sameAnswer } from './crossCheck.ts';
+import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
@@ -202,6 +203,7 @@ export interface RpcBackendManagerOptions {
   rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
   clock?: Clock;
   prng?: Mulberry32;
+  decoyPadder?: DecoyPadder;
 }
 
 /**
@@ -239,12 +241,14 @@ export class RpcBackendManager {
   private readonly centralEgress: CentralEgress;
   private readonly jitterManager: JitterManager;
   private readonly roleSplitManager: RoleSplitManager | null;
+  private readonly decoyPadder: DecoyPadder;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = RpcBackendConfigSchema.parse(userConfig);
     this.onBackendSwitch = options.onBackendSwitch;
     this.onEgressRecord = options.onEgressRecord;
     this.rawTxValidator = options.rawTxValidator;
+    this.decoyPadder = options.decoyPadder ?? new DecoyPadder();
 
     const torProxyUrl = this.config.tor.proxyUrl ?? `socks5h://127.0.0.1:${this.config.tor.socksPort}`;
     const proxyConfig: SocksProxyConfig = {
@@ -295,6 +299,10 @@ export class RpcBackendManager {
 
   getCentralEgress(): CentralEgress {
     return this.centralEgress;
+  }
+
+  getDecoyPadder(): DecoyPadder {
+    return this.decoyPadder;
   }
 
   /**
@@ -912,7 +920,37 @@ export class RpcBackendManager {
       }
     }
 
-    // 4. Execute request with sequential failover
+    // 4. Active Decoy Reads (§PHASE 2B.5):
+    // For single-address reads (eth_getBalance, eth_getTransactionCount, eth_getCode) on non-local Tier 2,
+    // pad to a batch of k (default 8) active Sepolia accounts, execute, and demux only the real response.
+    const isSinglePadCandidate =
+      !Array.isArray(rpcPayload) &&
+      this.config.decoy.enabled &&
+      !isLocalTier(this.status.tier) &&
+      this.status.tier === 2 &&
+      this.decoyPadder.isCandidate(rpcPayload);
+
+    if (isSinglePadCandidate) {
+      const padded = this.decoyPadder.pad(rpcPayload, this.config.decoy.k);
+      const batchBody = JSON.stringify(padded.batch);
+      const res = await this.executeWithFailover(batchBody, padded.batch);
+      if (res.status >= 200 && res.status < 300) {
+        try {
+          const parsed = JSON.parse(res.body);
+          const single = this.decoyPadder.demux(parsed, padded.realId);
+          return {
+            status: res.status,
+            body: JSON.stringify(single),
+            headers: res.headers,
+          };
+        } catch {
+          return res;
+        }
+      }
+      return res;
+    }
+
+    // 5. Execute request with sequential failover
     return this.executeWithFailover(bodyStr, requests);
   }
 
@@ -951,7 +989,7 @@ export class RpcBackendManager {
         this.onEgressRecord({
           dest: redactUrl(targetUrl),
           bytes: Buffer.byteLength(bodyStr),
-          purpose: requests.map((r: any) => r.method).join(','),
+          purpose: Array.from(new Set(requests.map((r: any) => r.method))).join(','),
         });
       }
 
@@ -984,10 +1022,23 @@ export class RpcBackendManager {
           continue;
         }
 
+        // Keep the active decoy pool fresh by harvesting active senders/recipients from block responses
+        if (requests.some((r: any) => r?.method === 'eth_getBlockByNumber')) {
+          try {
+            const data = JSON.parse(res.body);
+            const block = Array.isArray(data) ? data[0]?.result : data?.result;
+            if (block?.transactions) {
+              this.decoyPadder.getPool().ingestBlock(block);
+            }
+          } catch {
+            // non-fatal
+          }
+        }
+
         if (crossChecking) {
           const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early);
           if (!checked.ok) {
-            console.warn(`[RpcBackendManager] Cross-check failed (${requests.map((r: any) => r?.method).join(',')}): ${checked.reason}`);
+            console.warn(`[RpcBackendManager] Cross-check failed (${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}): ${checked.reason}`);
             return {
               status: 503,
               body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: checked.reason } }),
@@ -1062,7 +1113,8 @@ export class RpcBackendManager {
   private askWitness(bodyStr: string, requests: any[], primaryUrl: string, timeoutMs: number): { url: string; answer: Promise<unknown> } | null {
     const url = this.witnessesFor(primaryUrl)[0];
     if (!url) return null;
-    const purpose = `cross-check:${requests.filter((r) => isCrossChecked(r?.method)).map((r) => r.method).join(',')}`;
+    const uniqueMethods = Array.from(new Set(requests.filter((r) => isCrossChecked(r?.method)).map((r) => r.method))).join(',');
+    const purpose = `cross-check:${uniqueMethods}`;
     return { url, answer: this.rpcJson(url, bodyStr, timeoutMs, purpose).catch((err: unknown) => err) };
   }
 
@@ -1112,7 +1164,8 @@ export class RpcBackendManager {
       return head ? 'head' : 'agree';
     };
 
-    const purpose = `cross-check:${checked.map((r) => r.method).join(',')}`;
+    const uniqueChecked = Array.from(new Set(checked.map((r) => r.method))).join(',');
+    const purpose = `cross-check:${uniqueChecked}`;
     for (const witness of this.witnessesFor(primaryUrl)) {
       try {
         const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose);

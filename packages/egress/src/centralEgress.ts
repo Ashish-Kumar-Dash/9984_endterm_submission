@@ -138,6 +138,9 @@ export class CentralEgress {
             path: parsed.pathname + parsed.search,
             method: options.method || 'GET',
             headers: {
+              ...(!options.headers || !Object.keys(options.headers).some((k) => k.toLowerCase() === 'user-agent')
+                ? { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36' }
+                : {}),
               ...options.headers,
               ...(options.body ? { 'content-length': Buffer.byteLength(options.body) } : {}),
             },
