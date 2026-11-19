@@ -82,6 +82,8 @@ export interface StartEgressGatewayOptions {
   launchToken: string;
   internalSecret: string;
   secretsToBlock?: string[];
+  /** Addresses whose private keys the egress DLP refuses: the connected account and the session key. */
+  dlpKnownAddresses?: () => Iterable<string>;
   onEgressRecord: (rec: EgressRecord) => void;
   /** Sees the wallet extension's own RPC requests (wallet-route.ts). */
   onExtensionRpc?: (method: string, params: unknown) => void;
@@ -152,6 +154,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     launchToken: opts.launchToken,
     internalSecret: opts.internalSecret,
     secretsToBlock: opts.secretsToBlock ?? [],
+    ...(opts.dlpKnownAddresses ? { dlpKnownAddresses: opts.dlpKnownAddresses } : {}),
     onEgressRecord: opts.onEgressRecord,
     onExtensionRpc: opts.onExtensionRpc,
     backendManager,
