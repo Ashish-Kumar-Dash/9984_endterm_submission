@@ -344,14 +344,14 @@ label or point:
 | [4] reader | `wallet-access-layer` + `candidates` | Yes (rules decide; the model is asked only when they are unsure) |
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
-| [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
+| [6] policy R1–R18 | `policy` | Yes, three times: before build, after verify, at confirm |
 | [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke; session permission grant, revoke and redemption |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1–K4 before signing (`SimulatedBundle`); K5 (`approvalDigest` in `@acl/interfaces`) enforced solely by [10] `RequestFlow` and [S]; K6 checks `chainId`, `from`, `to`, `value`, `input`, and optional `max_fee_cap_wei` after mining. K2 and K3 run pre-sign simulation via `eth_simulateV1` when enabled (default AUTO: local only), including multi-item batches, reporting `SKIPPED` whenever simulation is not run |
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments; requires EIP-7702 smart account — run `pnpm anvil:smart-account` on Anvil) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, persisted across restarts with 30-day retention) |
-| [13] egress | `egress` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split from `ROLE_SPLIT_*_RPCS` |
+| [13] egress | `egress` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split active by default on Sepolia (`DEFAULT_ROLE_SPLIT`, overridable via `ROLE_SPLIT_*_RPCS`); active decoy reads (`DecoyPadder`, `k=8`) on Tier 2 |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
@@ -365,8 +365,8 @@ Every party the system sends data to, what it receives, and where that is enforc
 
 **Still open (stated plainly):**
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
-- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
-- **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
+- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (role split is on by default on Sepolia via `DEFAULT_ROLE_SPLIT` so read nodes do not see broadcasts, though colluding providers or custom overlapping `ROLE_SPLIT_*_RPCS` can still correlate).
+- **Decoy scope limits:** `DecoyPadder` (`k=8` active Sepolia accounts with sticky session cohorts) pads single-request `eth_getBalance`/`eth_getTransactionCount`/`eth_getCode` calls on Tier 2; it does not cover Tier 1 (Helios), already-batched requests, `eth_call`, or `eth_getLogs`.
 - **MetaMask's own services:** signing is refused until MetaMask's RPC traffic is seen at the local gateway, but MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
 - **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
@@ -529,14 +529,14 @@ written as `\uXXXX` escapes.
 | `lookalike` | R15, R17 | The one address-poisoning rule and the look-alike site rule, shared by the reader and the resolver |
 | `wallet-access-layer` | [2]–[5] | Handle table, planner, reader wiring, explainer, resolver, FX conversion, model client and providers; `runAccessLayer()` |
 | `resolver-bridge` | [5]→[6] | Turns the resolver's output into the policy's `PolicyInput`, keeping taint and `pasted` |
-| `policy` | [6] | R1–R17 as pure functions; the verdict and its fixed question text |
+| `policy` | [6] | R1–R18 as pure functions; the verdict and its fixed question text |
 | `builder` | [7] | Deterministic viem builders: native transfer, ERC-20 transfer, approve, revoke |
 | `assertions` | [8] | Assertion compiler and the `OutcomeAssertions` Solidity contract |
 | `verifier` | [9] | K1–K6: calldata decoded twice (viem and `cast`), state-diff and event checks, digest, post-mining check |
 | `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `sepolia-layer` | [13] support | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `experiments/sepolia-layer` | non-runtime | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
