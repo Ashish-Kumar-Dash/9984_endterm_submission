@@ -25,7 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 6,002 passed, 6 failed, and 19 skipped across 185 files (177 passed, 5 failed, 3 skipped) in the 2026-11-19 `corepack pnpm test` run (`wsl`, Node v24.15.0); `corepack pnpm typecheck` (`tsc -p tsconfig.json`) currently **fails with 5 errors** (see [Known limits and failures](#known-limits-and-open-bugs)). 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Tests:** 6,008 passed and 19 skipped across 185 files (182 passed, 3 Anvil-gated files skipped) in the 2026-11-19 `corepack pnpm test` run (`wsl`, Node v24.15.0); `corepack pnpm typecheck` (`tsc -p tsconfig.json`) is clean (0 errors). 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 - **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
@@ -706,16 +706,10 @@ Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AU
 
 ## Known limits and open bugs
 
-**Real failures observed in the 2026-11-19 verification run (`wsl`, Node v24.15.0):**
+**Recent fix & environment notes:**
 
-1. **`corepack pnpm typecheck` fails with 5 TypeScript errors:** `packages/orchestrator/src/pipeline.ts(9,50)` (`TS2307: Cannot find module '@acl/lookalike'`) and `packages/verifier/src/simulateAndVerify.ts(105,128,201,217)` (`TS2304: Cannot find name 'Hex'`, `TS2554: Expected 1-2 arguments, but got 3`). *Fix:* not yet implemented.
-2. **`corepack pnpm test` has 6 failing tests across 5 files (6,002 passed, 6 failed, 19 skipped across 185 files):**
-   - `packages/orchestrator/test/approvals.test.ts:97`: `a revoke reaches the confirmation screen as approve(spender, 0) on the token` failed (`expected 'batch' to be 'revoke_approval'`). *Cause:* `RenderModel` action field mismatch; *fix:* not yet implemented.
-   - `packages/orchestrator/test/invoice-eth.test.ts:183`: `case-08: the token and the transfer kind read from an invoice are marked as from the document` failed (`field('action')` / `field('token')` returned `undefined`). *Cause:* `RenderModel` field provenance projection; *fix:* not yet implemented.
-   - `packages/orchestrator/test/session-permissions.test.ts:246`: `the Fund button sends ETH from the account to the session key` failed (`fields(s).amount` returned `undefined`). *Cause:* `RenderModel` amount field missing on fund flow; *fix:* not yet implemented.
-   - `packages/wallet-access-layer/test/ens.test.ts:24,36`: 2 tests failed because `resolveEnsName` (`ens.ts:54`) now passes `gatewayUrls: []` to disable CCIP-Read, while the test mocks did not expect `gatewayUrls: []`. *Fix:* test expectation update needed.
-   - `test/adversarial/manifest.test.ts:25`: `README.md is the generated output of the manifest` failed due to drift on `rpcBackendManager.test.ts`. *Fix:* regenerate manifest README.
-3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
+- The accidental revert in `b351a111` caused 5 TypeScript errors and 6 test failures, and was restored in `d1d31ff` (alongside `32c544b` and `6d7b251`).
+- **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
 
