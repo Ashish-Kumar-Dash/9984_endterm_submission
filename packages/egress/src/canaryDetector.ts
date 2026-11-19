@@ -1,5 +1,7 @@
 /**
+ * @internal Test-only / campaign fixture detector.
  * Cross-Egress Canary & Secret Leak Detector (§PHASE 2B.5).
+ * Not wired into runtime `server.ts` (real runtime secrets are blocked by `SecretRegistry` + `containsSecret`).
  *
  * Scans all outbound channels (RPC observer logs, calldata, prompts sent to model, application logs)
  * to verify that planted canary secrets never leak.

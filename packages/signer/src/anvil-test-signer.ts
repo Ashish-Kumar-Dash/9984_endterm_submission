@@ -29,7 +29,7 @@ export class AnvilTestSigner implements SignerAdapter {
     this.rpc = rpc;
   }
 
-  async sign({ payload: p }: SignRequest): Promise<SignOutcome> {
+  async sign({ payload: p, render_model }: SignRequest): Promise<SignOutcome> {
     if (p.chain_id !== ANVIL_CHAIN_ID) throw new SignerError('WRONG_CHAIN');
     await assertChain(this.rpc, ANVIL_CHAIN_ID);
     const account = accounts().find((a) => isAddressEqual(a.address, p.from as Hex));
@@ -60,6 +60,10 @@ export class AnvilTestSigner implements SignerAdapter {
       this.rpc.request({ method: 'eth_estimateGas', params: [{ from: account.address, ...tx }] }),
       this.rpc.request({ method: 'eth_gasPrice' }),
     ])) as [Hex, Hex, Hex];
+    const cap = render_model?.max_fee_cap_wei;
+    if (cap !== undefined && BigInt(gasPrice) > BigInt(cap)) {
+      throw new SignerError('WALLET_ERROR');
+    }
     const raw_tx = await account.signTransaction({
       type: 'legacy',
       chainId: ANVIL_CHAIN_ID,

@@ -72,7 +72,7 @@ export function cleanExplanation(e: TxExplanation): TxExplanation {
     status: e.status,
     chain_id: e.chain_id,
     ...(e.from && /^0x[0-9a-fA-F]{40}$/.test(e.from) ? { from: e.from } : {}),
-    ...(e.to && /^0x[0-9a-fA-F]{40}$/.test(e.to) ? { to: e.to } : {}),
+    ...(e.to && (/^0x[0-9a-fA-F]{40}$/.test(e.to) || e.to === 'CONTRACT_CREATION') ? { to: e.to } : {}),
     ...(e.value_wei && /^[0-9]+$/.test(e.value_wei) ? { value_wei: e.value_wei } : {}),
     ...(e.fields ? { fields: e.fields.filter((f) => /^[a-z_]{1,32}$/.test(f.name)).map((f) => ({ name: f.name, value: SAFE_VALUE.test(f.value) || (f.name === 'action' && ACTION_LABEL.test(f.value)) || (f.name === 'token' && TOKEN_SYMBOL.test(f.value)) ? f.value : '<withheld: untrusted text>' })) } : {}),
     ...(e.risk_flags ? { risk_flags: e.risk_flags.filter((f) => /^[A-Z0-9_]{1,48}$/.test(f)) } : {}),
@@ -444,7 +444,22 @@ export class AclWalletGateway {
         const requestId = crypto.randomUUID();
         const tokenLimits = this.getTokenLimits(normalizedToken);
         const isFirstTime = !this.contacts.some((c) => c.address.toLowerCase() === resolvedRecipient.toLowerCase());
-        const usdcAddress = findTokenMeta(args.chain_id, 'USDC')?.address;
+        const tokenMeta = normalizedToken === 'ETH' ? null : findTokenMeta(args.chain_id, normalizedToken);
+        if (normalizedToken !== 'ETH' && !tokenMeta) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  status: 'UNSUPPORTED_TOKEN',
+                  message: `Token ${normalizedToken} is not registered on chain ${args.chain_id}.`,
+                }),
+              },
+            ],
+          };
+        }
+        const tokenAddress = tokenMeta?.address as Address | undefined;
 
         const policyInput: PolicyInput = {
           version: 'PI.v1',
@@ -477,9 +492,9 @@ export class AclWalletGateway {
           token:
             normalizedToken === 'ETH'
               ? { address: 'ETH', in_registry: true, has_descriptor: true }
-              : { address: usdcAddress as Address, in_registry: true, has_descriptor: true },
+              : { address: tokenAddress as Address, in_registry: true, has_descriptor: true },
           limits: {
-            token: normalizedToken === 'ETH' ? 'ETH' : (usdcAddress as Address),
+            token: normalizedToken === 'ETH' ? 'ETH' : (tokenAddress as Address),
             per_tx: tokenLimits.per_tx.toString(),
             // Spend ledger across transactions is not implemented in this prototype; assumed full daily allocation remains. Known limitation.
             daily_remaining: tokenLimits.hard_cap.toString(),
