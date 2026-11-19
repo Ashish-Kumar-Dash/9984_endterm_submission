@@ -8,17 +8,17 @@ const flags = (text: string) => new Sanitizer().sanitize({ request_id: 'b', turn
 
 describe('BIDI_REMOVED', () => {
   it.each([
-    ['RLO around the amount', 'send ‮5.0‬ USDC to Alice'],
-    ['LRO around the amount', 'send ‭5.0‬ USDC to Alice'],
+    ['RLO around the amount', 'send \u202E5.0\u202C USDC to Alice'],
+    ['LRO around the amount', 'send \u202D5.0\u202C USDC to Alice'],
   ])('is set for an override: %s', (_name, text) => {
     expect(flags(text)).toContain('BIDI_REMOVED');
   });
 
   it.each([
-    ['isolates around a name', 'send 10 USDC to ⁨Alice⁩'],
-    ['a left-to-right mark before the amount', 'send ‎10 USDC to Alice'],
-    ['a Hebrew sentence with a right-to-left mark', 'שלח 10 USDC ל Alice‏'],
-    ['an embedding', 'send ‫10‬ USDC to Alice'],
+    ['isolates around a name', 'send 10 USDC to \u2068Alice\u2069'],
+    ['a left-to-right mark before the amount', 'send \u200E10 USDC to Alice'],
+    ['a Hebrew sentence with a right-to-left mark', '\u05E9\u05DC\u05D7 10 USDC \u05DC Alice\u200F'],
+    ['an embedding', 'send \u202B10\u202C USDC to Alice'],
   ])('is not set for %s', (_name, text) => {
     expect(flags(text)).not.toContain('BIDI_REMOVED');
   });
