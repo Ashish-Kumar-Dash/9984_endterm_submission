@@ -8,7 +8,8 @@
  *    - Same IP within temporal window (not a public Tor exit)
  *    - Shared queried address, or the one known sender among several
  *    - Action sequence heuristic (nonce read followed by broadcast)
- *    - Decoy intersection across sessions & activity ranking
+ *    - Same padded address set (a decoy cohort reused across batches names its account's batches)
+ *    - Activity ranking: top-1 guess in a padded batch is its most frequently seen address
  * 3. Collusion Variant: Merges logs across all observers.
  *
  * HARD RULE: Strictly consumes ProviderViewRecord[] only.
@@ -121,7 +122,8 @@ export function runWeakAdversary(records: ProviderViewRecord[]): AdversaryCluste
  * - IP temporal window (15 minutes), skipped for public Tor exits
  * - Queried address co-occurrence, attributing a multi-address request to its one known sender
  * - Nonce-then-broadcast sequence pattern
- * - Decoy intersection across sessions
+ * - Identical padded address set (same decoy cohort)
+ * - Top-1 guess in a padded batch: its most frequently seen address
  */
 export function runStrongAdversary(
   records: ProviderViewRecord[],
@@ -210,7 +212,21 @@ export function runStrongAdversary(
     }
   }
 
-  // Heuristic 5: Decoy Intersection across requests
+  // Heuristic 5: Same padded address set. A batch naming several addresses is padded with decoys; when a wallet reuses
+  // its decoy cohort, every batch it sends names the same set, which links those batches to one account (though not to
+  // which of the addresses it is).
+  const bySet = new Map<string, string[]>();
+  for (const r of records) {
+    if (!r.method.startsWith('batch[') || r.addressParams.length < 2) continue;
+    const key = r.addressParams.map((a) => a.toLowerCase()).sort().join(',');
+    if (!bySet.has(key)) bySet.set(key, []);
+    bySet.get(key)!.push(r.id);
+  }
+  for (const group of bySet.values()) {
+    for (let i = 1; i < group.length; i++) uf.union(group[0]!, group[i]!);
+  }
+
+  // Heuristic 6: Decoy Intersection across requests
   // For requests that have multiple addressParams (decoy-padded reads),
   // count address frequencies per IP or per temporal cluster
   const addressFrequency = new Map<string, number>();
