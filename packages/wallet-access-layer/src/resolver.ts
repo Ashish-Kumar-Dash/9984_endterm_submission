@@ -28,6 +28,7 @@ import {
   IntentAction,
   joinLabels,
 } from './types.ts';
+import { VENDOR_NAMED_FLAG } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import {
@@ -421,6 +422,13 @@ export function detectDomainLookalike(
   return undefined;
 }
 
+/** The saved contact a document names while paying another address (P5's VENDOR_NAMED doc flag), if any. */
+export function namedVendor(extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>, addressBook: readonly ContactRef[] = []): ContactRef | undefined {
+  const prefix = `${VENDOR_NAMED_FLAG}:`;
+  const id = Object.values(extractions).flatMap((e) => e.doc_flags).find((f) => f.startsWith(prefix))?.slice(prefix.length);
+  return addressBook.find((c) => c.contact_id === id);
+}
+
 export function levenshteinDistance(a: string, b: string): number {
   const s1 = a.toLowerCase();
   const s2 = b.toLowerCase();
@@ -480,6 +488,7 @@ function clarificationTemplate(
   extractions: Record<string, QuarantinedExtraction>,
   resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
   conflictFields: ReadonlySet<ConflictField> = new Set(),
+  vendor?: ContactRef,
 ): string {
   const clarifying = (role: string) => Object.values(extractions).some((e) => e.clarify?.role === role);
   const isTransfer = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20';
@@ -491,6 +500,7 @@ function clarificationTemplate(
   if (flags.has('ACTION_NOT_IN_REQUEST')) return 'Your message does not say whether to send, approve or revoke. Please say which one you want.';
   if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
+  if (rules.has('P5_VENDOR_UNVERIFIED') && vendor) return `The document mentions your saved contact "${vendor.label}" but asks to pay a different address. Who should be paid?`;
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
   if (rules.has('P3_AMOUNT_CONFLICT')) return 'The document shows conflicting amounts. Please select the intended amount.';
   if (rules.has('P4_EIP681_MISMATCH')) return "The document's payment link disagrees with its text. Please review the payee and amount.";
@@ -1728,6 +1738,10 @@ export class DeterministicResolver {
       clarifyReasons.push('Intent mode is CLARIFY');
     }
 
+    // Kept when the user picks the document's payee over the contact it mentions, so the screen still warns (P5).
+    const vendor = namedVendor(extractions, this.env.addressBook);
+    const party = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
+    const vendorLabel = vendor && party && party !== vendor.address.toLowerCase() ? vendor.label : undefined;
     if (blockReasons.length > 0) {
       status = 'BLOCK_VIOLATION';
       blockReason = blockReasons[0]!;
@@ -1739,7 +1753,7 @@ export class DeterministicResolver {
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
-      }, conflictFields);
+      }, conflictFields, vendor);
     }
 
     const slots: ResolvedSlots = {
@@ -1767,6 +1781,7 @@ export class DeterministicResolver {
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
+      ...(vendorLabel ? { vendor_contact_label: vendorLabel } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,

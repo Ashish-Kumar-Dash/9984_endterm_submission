@@ -104,6 +104,8 @@ export const PolicyInput = z.strictObject({
   first_time_recipient: z.boolean(),
   /** The recipient or spender is a contact saved from pasted text, whatever named it (warning only). Absent = no. */
   saved_from_paste: z.boolean().optional(),
+  /** A document mentions a saved contact, but the recipient or spender is not its address (warning only). Absent = no. */
+  vendor_name_match: z.boolean().optional(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */
   contract_unknown: z.boolean(),
   /** R10: disclosure policy. */
