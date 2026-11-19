@@ -15,7 +15,7 @@ import { normalize } from 'viem/ens';
 import { getAddress, type Address } from 'viem';
 
 export interface EnsLookupClient {
-  getEnsAddress: (args: { name: string; universalResolverAddress?: Address }) => Promise<Address | null>;
+  getEnsAddress: (args: { name: string; universalResolverAddress?: Address; gatewayUrls?: string[] }) => Promise<Address | null>;
 }
 
 export const SEPOLIA_UNIVERSAL_RESOLVER: Address = '0xeeeeeeee14d718c2b47d9923deab1335e144eeee';
@@ -51,6 +51,7 @@ export async function resolveEnsName(
 
     const resolved = await client.getEnsAddress({
       name: normalized,
+      gatewayUrls: [], // Disable off-chain CCIP-Read gateways (§5.6 query hygiene)
       ...(universalResolverAddress ? { universalResolverAddress } : {}),
     });
 

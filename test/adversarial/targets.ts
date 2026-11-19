@@ -173,7 +173,7 @@ export const TARGETS: AdversarialTarget[] = [
       f('packages/orchestrator/test/local-surface.test.ts', 'Local API: launch token, POST only, 127.0.0.1, body cap, hidden errors; RPC listener; a guarded internal port.'),
       f('packages/egress/test/internal-port.test.ts', 'The Helios internal port refuses any request without the per-launch secret.'),
       f('packages/egress/test/rpcBackendManager.test.ts', '3-tier RPC: wrong chain refused on every tier, stale endpoint skipped, fail closed, DLP canary blocked, no upstream URL in logs.'),
-      f('packages/sepolia-layer/test/listener.test.ts', 'Checking listener: DNS rebinding, unknown Origin, anvil_*/evm_*/debug_* from a browser.'),
+      f('experiments/sepolia-layer/test/listener.test.ts', 'Checking listener: DNS rebinding, unknown Origin, anvil_*/evm_*/debug_* from a browser.'),
       f('packages/ui/test/provenance.test.ts', 'Composer input sources: retyping, deleting, undo or IME never turns a pasted character into a typed one.'),
       f('packages/ui/test/contacts.test.ts', 'Address-book laundering: a pasted contact stays ADDRESS_BOOK_FROM_EXTERNAL through renames; look-alike names refused.'),
       f('packages/ui/test/settings-api.test.ts', 'Settings: only the user changes them, raising a limit needs a confirm, an invalid file refuses every request.'),

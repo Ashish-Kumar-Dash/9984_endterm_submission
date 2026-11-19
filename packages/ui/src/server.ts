@@ -21,13 +21,14 @@
  * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
  * each, never a shared one.
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
-import { computeRiskFlags, decodeActionFields } from '@acl/verifier';
+import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
@@ -418,14 +419,15 @@ const transactionFor = (from: string) => async (hash: Hex) => {
   const sessionBlock = sessionTxs.get(hash.toLowerCase());
   if (sessionBlock !== undefined) {
     if (t.blockNumber === null || t.blockNumber < sessionBlock || !sessionSigner || t.from.toLowerCase() !== sessionSigner.address().toLowerCase()) return null;
-    return { chainId: t.chainId ?? -1, to: t.to, value: t.value, input: t.input };
+    return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input };
   }
   if (wallet === 'metamask') {
     const minBlock = reported.get(hash.toLowerCase());
-    if (minBlock === undefined || t.blockNumber === null || t.blockNumber < minBlock || t.from.toLowerCase() !== from.toLowerCase()) return null;
+    if (minBlock === undefined || t.blockNumber === null || t.blockNumber < minBlock) return null;
   }
+  if (t.from.toLowerCase() !== from.toLowerCase()) return null;
   // The transaction's own chain id, so K6's chain check means something. A legacy pre-EIP-155 tx has none and fails it.
-  return { chainId: t.chainId ?? -1, to: t.to, value: t.value, input: t.input };
+  return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input };
 };
 
 const config: ComponentConfig = {
@@ -602,7 +604,11 @@ if (wallet === 'anvil-test') {
   batchAccount = await batchAccountFor(ADDR.user as Hex, code?.toLowerCase().startsWith('0xef0100') ? 'supported' : undefined);
   console.log(`[ui-server] Anvil test user: ${batchAccount ? 'smart account, on-chain assertions on' : 'plain account, simulation-only'}`);
   delegatorReady = await isMetaMaskSmartAccount(ADDR.user as Hex);
-  if (delegatorReady) console.log('[ui-server] Anvil test user is a MetaMask smart account: session permissions can be granted');
+  if (delegatorReady) {
+    console.log('[ui-server] Anvil test user is a MetaMask smart account: session permissions can be granted');
+  } else {
+    console.log('[ui-server] Anvil test user is a plain EOA (run `pnpm anvil:smart-account` to enable EIP-7702 session permissions and on-chain assertions)');
+  }
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
@@ -1404,6 +1410,7 @@ const bridgeSink: ProposalSink = {
     if (chainId !== network.chainId) return { status: 'WRONG_CHAIN' as const, chain_id: network.chainId };
     const tx = await client.getTransaction({ hash: txHash as Hex }).catch(() => null);
     if (!tx) return { status: 'NOT_FOUND' as const, chain_id: chainId };
+    const isContractCreation = tx.to === null;
     const payload = UnsignedPayload.parse({
       kind: 'TX',
       chain_id: chainId,
@@ -1411,14 +1418,24 @@ const bridgeSink: ProposalSink = {
       calls: [{ to: tx.to ? getAddress(tx.to) : '0x0000000000000000000000000000000000000000', value: tx.value.toString(), data: tx.input }],
     });
     const knownContracts = Object.values(network.registryTokens).map((t) => getAddress(t.address));
+    const fields = decodeActionFields(payload).map((f) => ({
+      name: f.key,
+      value: isContractCreation && (f.key === 'action' || f.key === 'recipient') ? 'CONTRACT_CREATION' : f.display,
+    }));
+    const risk_flags = computeRiskFlags(payload, { configuredChainId: network.chainId, knownContracts });
+    log.append({
+      request_id: randomUUID(),
+      event: 'mcp.explain_tx',
+      data: { tx_hash: txHash, chain_id: chainId, is_contract_creation: isContractCreation, risk_flags },
+    });
     return {
       status: 'OK' as const,
       chain_id: chainId,
       from: getAddress(tx.from),
-      ...(tx.to ? { to: getAddress(tx.to) } : {}),
+      ...(tx.to ? { to: getAddress(tx.to) } : { to: 'CONTRACT_CREATION' }),
       value_wei: tx.value.toString(),
-      fields: decodeActionFields(payload).map((f) => ({ name: f.key, value: f.display })),
-      risk_flags: computeRiskFlags(payload, { configuredChainId: network.chainId, knownContracts }),
+      fields,
+      risk_flags,
     };
   },
 };
@@ -1432,6 +1449,13 @@ try {
 }
 
 console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${network.rpcUrl}, wallet ${wallet}, components ${useStubs ? 'spine-only (--stub)' : 'all real'}${BOOK.length ? `, contacts: ${BOOK.map((c) => c.label).join(', ')}` : ''}`);
+{
+  const castPath = castBinary();
+  const castCheck = spawnSync(castPath, ['--version'], { encoding: 'utf8', timeout: 3000 });
+  if (castCheck.error || castCheck.status !== 0) {
+    console.warn(`[ui-server] WARNING: Foundry 'cast' not found at "${castPath}". ERC-20 transfer/approve/revoke K1 verification will fail closed until Foundry is installed or ACL_CAST_PATH is set.`);
+  }
+}
 console.log(`[ui-server] settings: ${userSettings.describe()}`);
 console.log(`[ui-server] API on 127.0.0.1:${API_PORT}. Open the UI at:\n\n  ${UI_ORIGIN}/#token=${token}\n`);
 if (devUiOn()) console.log(`[ui-server] developer trace page (ACL_DEV_UI=1):

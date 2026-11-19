@@ -75,9 +75,9 @@ const verifier: Components['verifier'] = async (payload, spec, resolved) => Simu
   version: 'I5.v2', request_id: resolved.request_id, payload, decoded: decodeActionFields(payload, [], true),
   state_diff: [], allowance_diff: [], events: [],
   assertion_spec: spec ?? { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: USER as Hex }] },
-  public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'], approval_digest: `0x${'00'.repeat(32)}`,
+  public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
   cast_decode_match: true, atomic_capability: 'supported', risk_flags: [], untrusted_strings: [], simulation_mode: 'local',
-  checks: { K1: 'PASS', K2: 'PASS', K3: 'PASS', K4: 'PASS', K5: 'PASS' }, verified: true,
+  checks: { K1: 'PASS', K2: 'PASS', K3: 'PASS', K4: 'PASS' }, verified: true,
 });
 
 const dirs: string[] = [];

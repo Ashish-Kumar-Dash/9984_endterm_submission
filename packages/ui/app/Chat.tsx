@@ -371,7 +371,7 @@ const DENIALS: Record<string, string> = {
   VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
   NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
-  NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be a MetaMask smart account. Turn on the smart account in MetaMask\'s settings, reconnect, and ask again. Nothing was signed.',
+  NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask\'s settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed.',
   PERMISSION_ALREADY_ACTIVE: 'A session permission is already live for this account. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
   NO_ACTIVE_PERMISSION: 'There is no live session permission to revoke.',
   PERMISSIONS_UNAVAILABLE: 'Session permissions are not set up in this app. Nothing was signed.',
