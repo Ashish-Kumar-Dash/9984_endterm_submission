@@ -362,6 +362,7 @@ Converts fiat USD payment amounts into token base units using on-chain Chainlink
 - **Universal Resolver:** Queries canonical on-chain resolver `0xeeeeeeee14d718c2b47d9923deab1335e144eeee` on Sepolia (11155111) and Mainnet (1).
 - **ENSIP-15 Normalization:** Safe Unicode normalization via `viem/ens.normalize`. Malformed names fail closed and return `null`.
 - **Query Hygiene:** Explicitly sets `gatewayUrls: []` to disable off-chain CCIP-Read gateways, ensuring resolution occurs strictly on-chain and does not leak queries to external web servers.
+- **Payee Uniqueness Integration:** ENS handles (`kind: 'ENS'`) are fully incorporated into the resolver's payee uniqueness checks (P2). If a message or document names an ENS name alongside a contact or address, the resolver enforces payee conflict verification, preventing hidden payee substitution attacks.
 - **Zero-Trust Fallback:** Any revert or network failure returns `null`, prompting user clarification rather than guessing.
 
 ---
@@ -415,13 +416,13 @@ flowchart TD
    - Runs a local Rust Helios light client child process:
      `ethereum --network sepolia --rpc-bind-ip 127.0.0.1 --rpc-port 8546`
    - Syncs consensus proofs directly against Ethereum Beacon nodes.
-   - Bootstraps with a weak-subjectivity checkpoint fetched from `/eth/v1/beacon/headers/finalized`.
+   - Bootstraps with a weak-subjectivity checkpoint fetched via `fetchFinalizedBeaconCheckpointWithFailover` across verified beacon endpoints (`lodestar-sepolia.chainsafe.io`, `beacon.sepolia.0xrpc.io`) to eliminate any single point of failure (SPoF).
    > **Privacy Rule (`HELIOS_BYPASSES_TOR`):** Because Helios makes direct upstream network requests, Tier 1 is paused whenever Tor is active to prevent IP leakage, routing queries to Tier 2 over Tor instead.
 2. **Tier 2: Public Sepolia Pool (`UNVERIFIED` / `CROSS_CHECKED`)**
    - Rotates through keyless public Sepolia RPC endpoints.
    - Protected by `EndpointCircuitBreaker`, which trips on consecutive HTTP errors or timeouts and routes to next endpoint.
    - Validates `eth_chainId` (`11155111`) and monitors `eth_blockNumber` staleness (`maxStaleBlocks: 20`).
-   - Cross-checking ([crossCheck.ts](packages/egress/src/crossCheck.ts)): state reads (`eth_getBalance`, `eth_getCode`, `eth_call`) are queried against two independent providers. If heads differ, queries are pinned to the same block via `pinToBlock`.
+   - Cross-checking ([crossCheck.ts](packages/egress/src/crossCheck.ts)): state reads (`eth_getBalance`, `eth_getCode`, `eth_call`) are queried against two independent providers. If heads differ, queries are pinned to the same block via `pinToBlock`. When role-split is active, witnesses are strictly scoped to the same operational role via `witnessesFor(primaryUrl, role)`.
 3. **Tier 3: Local Anvil (`LOCAL MODE` — Chain ID `31337`)**
    - Local Anvil node spawned with `--hardfork prague --chain-id 31337`.
    - Loads genesis state snapshot if available.
@@ -438,7 +439,8 @@ flowchart TD
 To thwart transaction-profiling attacks on public RPC nodes:
 * For single-address reads (`eth_getBalance`, `eth_getCode`, `eth_getTransactionCount`) on Tier 2, the padder expands the single read into a JSON-RPC batch of $k = 8$ requests.
 * The real address is padded with 7 active Sepolia addresses drawn from an empirical cohort.
-* The batch is dispatched over the wire, and `demux` extracts only the response matching the real request ID.
+* **Uniform Wire ID Guarantee:** All requests in the batch receive uniform, randomized `d_i_<hex>` wire IDs. The user's original request ID is never transmitted over the wire, preventing the remote node from distinguishing the real request by ID format or schema.
+* **Fail-Closed Demuxing:** The gateway demuxes the batch response by matching the internal `batchId`, rewriting the ID back to the caller's original `realId`. If the expected response item is absent, the demuxer fails closed with an explicit error and never falls back to returning an arbitrary decoy response.
 
 ### 7.5 Role-Split RPC Endpoints (`roleSplitManager.ts`)
 
@@ -446,13 +448,16 @@ Partitions RPC requests across distinct provider infrastructure and enforces hos
 
 | Role | Assigned RPC Methods / Operations |
 | :--- | :--- |
-| `read` | `eth_getBalance`, `eth_call`, `eth_getTransactionCount` |
-| `verify` | `eth_getProof`, state validations |
-| `broadcast` | `eth_sendRawTransaction` |
+| `read` | `eth_getBalance`, `eth_call`, `eth_getTransactionCount`, `eth_getCode` |
+| `verify` | `eth_getProof`, `eth_estimateGas`, `eth_feeHistory` |
+| `broadcast` | `eth_sendRawTransaction`, `eth_getTransactionReceipt`, `eth_getTransactionByHash` |
+
+* **Cross-Check Isolation:** In role-split mode, cross-check witnesses are restricted to providers within the same role pool. Read queries and their cross-checks are only sent to read providers; transaction broadcasts and receipt confirmations only query broadcast providers. Read providers never see broadcasts, and broadcast providers never see account balance reads.
+* **User Node Preservation:** If the user explicitly configures a custom RPC endpoint in `tier2PublicRpc.endpoints`, the manager preserves user intent and does not override the custom node with default public role-split endpoints.
 
 ### 7.6 Egress DLP & TOCTOU Gate
 
-* **Data Loss Prevention (DLP):** Outbound JSON-RPC strings pass through `containsSecret(bodyStr)` from `@acl/sanitizer`, detecting and blocking private keys or seed phrases (`403 DLP_BLOCKED_SECRET_IN_EGRESS`).
+* **Data Loss Prevention (DLP):** Outbound JSON-RPC strings pass through comprehensive DLP scanning (`containsSecret` and `detectEncoded` from `@acl/sanitizer`). Detects raw 32-byte private keys matching known addresses, BIP-39 mnemonic seeds in plaintext, base64, URL-encoded (%20 / %2B), and hex-encoded ASCII byte formats, blocking exfiltration with `403 DLP_BLOCKED_SECRET_IN_EGRESS`.
 * **TOCTOU Gate:** When an `eth_sendRawTransaction` request arrives, the gateway decodes the raw signed transaction bytes via `viem.parseTransaction` and re-validates that recipient, value, and calldata match the user-approved payload before dispatching to the network.
 
 ### 7.7 Merkle Patricia Trie Verifier (`merkleVerifier.ts`)
