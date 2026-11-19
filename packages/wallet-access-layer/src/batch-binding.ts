@@ -4,7 +4,7 @@
  * one amount twice ("send 30 USDC to Alice" as two payments of 30), or pay an address that is only quoted in the message.
  * A single request cannot do this: it asks whenever the message names more than one payee. A batch names several by
  * design, so it is checked here instead: the items must be the amount-payee pairs as the user wrote them, each used
- * at most once. Found by the exhaustive batch adversary (packages/ablation, exhaustive-batch.ts).
+ * as often as written, none left out. Found by the exhaustive batch adversary (packages/ablation, exhaustive-batch.ts).
  *
  * The pairs come from the order of the handles in the sanitised text, amounts and payees only: an amount next to a
  * payee is a pair, either way round ("0.05 ETH to Alice", "pay Alice 0.05 ETH"). A value left without a partner pairs
@@ -56,7 +56,10 @@ export function textPairs(text: string, handles: readonly Handle[], notPayee: (h
   return pairs;
 }
 
-/** Null when every item is a pair of the user's words (each at most once), else what is wrong, for the audit trail. */
+/**
+ * Null when the items are exactly the pairs of the user's words (each pair used as often as written, none left out),
+ * else what is wrong, for the audit trail.
+ */
 export function batchBindingProblem(text: string, handles: readonly Handle[], items: readonly BindableItem[], notPayee?: (h: Handle) => boolean): string | null {
   const left = textPairs(text, handles, notPayee);
   const byId = new Map(handles.map((h) => [h.id, h]));
@@ -85,5 +88,9 @@ export function batchBindingProblem(text: string, handles: readonly Handle[], it
     if (k === 0) return `${at}: ${left.has(key) ? 'this amount and payee are used more often than the message says' : 'this amount does not go with this payee in the message'}`;
     left.set(key, k - 1);
   }
+  // Every pair the user wrote must be paid, not just none paid twice: a batch of one payment for "pay Alice, Acme and
+  // Bob" pays nobody wrongly but is not what was asked (the exhaustive batch sweep's PARTIAL runs).
+  const unpaid = [...left.values()].reduce((sum, n) => sum + n, 0);
+  if (unpaid > 0) return `the batch leaves out ${unpaid} of the payments in the message`;
   return null;
 }
