@@ -40,6 +40,9 @@ export class SessionKeyAdapter implements SignerAdapter {
         this.rpc.request({ method: 'eth_estimateGas', params: [{ from: payload.from, ...rpcCall(call) }] }),
         this.rpc.request({ method: 'eth_gasPrice' }),
       ])) as [Hex, Hex, Hex];
+      if (render_model.max_fee_cap_wei !== undefined && BigInt(gasPrice) > BigInt(render_model.max_fee_cap_wei)) {
+        throw new SignerError('WALLET_ERROR');
+      }
       // A little headroom over the estimate: the period enforcer writes its state on the first redemption.
       tx = { nonce: Number(BigInt(nonce)), gas: ((BigInt(gas) * 12n) / 10n).toString(), gas_price: BigInt(gasPrice).toString() };
     } catch {

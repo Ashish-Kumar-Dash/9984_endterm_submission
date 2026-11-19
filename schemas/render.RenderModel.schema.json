@@ -238,6 +238,10 @@
         "TAINT_EXPLICIT",
         "BLIND_CHECK"
       ]
+    },
+    "max_fee_cap_wei": {
+      "type": "string",
+      "pattern": "^\\d+$"
     }
   },
   "required": [
