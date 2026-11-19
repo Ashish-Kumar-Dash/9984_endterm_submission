@@ -106,10 +106,103 @@ function innerKinds(s: string): Block['kind'][] {
   return kinds;
 }
 
+// ---- Decoded views: text encodings a model reads through, but the detectors above do not ----
+//
+// A seed phrase written as "want%20baby%20laugh…" (URL / form encoding), as the hex of its UTF-8 bytes (alone, or as
+// an ABI string argument in calldata), as HTML entities or JSON/JS escapes, reversed, or in ROT13 reached the planner
+// and passed the egress DLP and the log redactor unchanged (privacy audit 2026-11-19). Each view is decoded and checked
+// again. Byte encodings block on a partial phrase too (8 of 12 words leaves ~2^44 guesses) and on a key that appears
+// only once decoded; whole-text transforms (reversal, ROT13) block only on a checksum-valid phrase, so prose cannot
+// trip them. A view's own encodings are read one level further ("%30%78…" is URL-encoded hex).
+//
+// Not covered, by design: arbitrary ciphers (a Caesar shift other than 13, a user-chosen substitution). No detector
+// can enumerate those; what holds there is that the model has no signing authority and no outbound channel of its own.
+
+interface View {
+  text: string;
+  /** Decoded from bytes (percent, hex, entities, escapes), not a whole-text transform. */
+  bytes: boolean;
+  start: number;
+  end: number;
+}
+
+const PCT = /%[0-9A-Fa-f]{2}/;
+const PCT_RUN = /(?:%[0-9A-Fa-f]{2})+/g;
+const HEX_RUN = /(?:0[xX])?([0-9a-fA-F]{48,})/g;
+const ENTITY = /&#(?:(\d{1,7})|[xX]([0-9a-fA-F]{1,6}));?/g;
+// One or more backslashes: inside a JSON body "f" is written "\\u0066".
+const ESCAPE = /\\+(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))/g;
+/** Separators of decoded bytes: controls and broken bytes. A printable piece is what a model would read. */
+const NOT_TEXT = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\uFFFD]+/;
+/** Whole-text transforms run on chat-sized text only (they are three more phrase scans of the whole input). */
+const TRANSFORM_MAX = 16_384;
+const VIEW_DEPTH = 2;
+
+const fromCode = (n: number) => (n <= 0x10ffff && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : '');
+const printablePieces = (s: string) => s.split(NOT_TEXT).filter((p) => p.length >= 16 && /\p{L}{3}/u.test(p));
+
+function decodedViews(text: string, top: boolean): View[] {
+  const whole = (t: string, bytes: boolean): View => ({ text: t, bytes, start: 0, end: text.length });
+  const out: View[] = [];
+  if (PCT.test(text)) {
+    const d = text.replace(PCT_RUN, (r) => Buffer.from(r.replace(/%/g, ''), 'hex').toString('utf8'));
+    if (d !== text) out.push(whole(d, true));
+  }
+  if ((text.match(ENTITY)?.length ?? 0) >= 8) out.push(whole(text.replace(ENTITY, (_m, d?: string, x?: string) => fromCode(d ? Number(d) : parseInt(x!, 16))), true));
+  if ((text.match(ESCAPE)?.length ?? 0) >= 8) {
+    out.push(whole(text.replace(ESCAPE, (_m, b?: string, u?: string, x?: string) => fromCode(parseInt((b ?? u ?? x)!, 16))), true));
+  }
+  for (const m of text.matchAll(HEX_RUN)) {
+    const hex = m[1]!;
+    const start = m.index;
+    const end = start + m[0].length;
+    // An odd-length run has no byte boundary to trust: read it from both nibbles.
+    for (const off of hex.length % 2 ? [0, 1] : [0]) {
+      const decoded = Buffer.from(hex.slice(off, off + ((hex.length - off) & ~1)), 'hex').toString('utf8');
+      for (const piece of printablePieces(decoded)) out.push({ text: piece, bytes: true, start, end });
+    }
+  }
+  if (top && text.length <= TRANSFORM_MAX && /\p{L}{3}/u.test(text)) {
+    out.push(whole([...text].reverse().join(''), false));
+    // Word order reversed, split at every non-letter so a word glued to JSON quoting ("data":"word) is still a word.
+    out.push(whole(text.split(/([^\p{L}]+)/u).reverse().join(''), false));
+    out.push(whole(text.replace(/[a-z]/gi, (c) => String.fromCharCode(((c.toLowerCase().charCodeAt(0) - 97 + 13) % 26) + (c <= 'Z' ? 65 : 97))), false));
+  }
+  return out;
+}
+
+/** Secrets in a view that the text it came from did not already show (a tx hash survives percent-decoding unchanged). */
+function viewKinds(view: View, parent: string): Block['kind'][] {
+  const kinds = new Set<Block['kind']>();
+  const bip = detectBip39(view.text).findings;
+  if (bip.some((f) => f.action === 'BLOCK') || (view.bytes && bip.some((f) => f.kind === 'BIP39_PARTIAL'))) kinds.add('BIP39');
+  if (view.bytes) {
+    const seen = parent.toLowerCase();
+    const fresh = (s: string) => !seen.includes(s.toLowerCase().replace(/^0x/, ''));
+    if ([...findHex32(view.text), ...findPartialHex(view.text)].some((h) => fresh(view.text.slice(h.start, h.end)))) kinds.add('PRIVATE_KEY');
+    if (detectExtendedKeys(view.text).some((f) => f.kind === 'XPRV' && fresh(view.text.slice(f.start, f.end)))) kinds.add('XPRV');
+    if (detectKeystore(view.text).length && !detectKeystore(parent).length) kinds.add('KEYSTORE');
+  }
+  return [...kinds];
+}
+
 /** `bare32`: treat any 32-byte base64 value as a key. On for chat; off for documents and DLP, where content
  *  hashes (e.g. Subresource Integrity "sha256-...") are 32-byte base64 values too. */
 export function detectEncoded(text: string, opts: { bare32?: boolean } = {}): Finding[] {
+  return detectEncodedAt(text, opts, VIEW_DEPTH);
+}
+
+function detectEncodedAt(text: string, opts: { bare32?: boolean }, depth: number): Finding[] {
   const out: Finding[] = [];
+
+  // 5. Decoded views (see above), and one more level of encodings inside a byte view.
+  if (depth > 0) {
+    for (const view of decodedViews(text, depth === VIEW_DEPTH)) {
+      const span = { start: view.start, end: view.end };
+      const kind = viewKinds(view, text)[0] ?? (view.bytes ? detectEncodedAt(view.text, { bare32: false }, depth - 1).find((f) => f.action === 'BLOCK')?.kind : undefined);
+      if (kind) out.push({ kind, action: 'BLOCK', ...span } as Block);
+    }
+  }
 
   // 1. base64 / base64url runs.
   for (const m of text.matchAll(B64_TOKEN)) {
