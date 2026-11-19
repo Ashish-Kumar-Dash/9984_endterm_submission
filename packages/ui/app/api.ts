@@ -185,9 +185,13 @@ export interface Payment {
 }
 
 export class ApiError extends Error {
+  readonly status: number;
   /** The server's error code from the body, e.g. `duplicate_name`, when it sent one. */
-  constructor(readonly status: number, readonly code: string | null = null) {
+  readonly code: string | null;
+  constructor(status: number, code: string | null = null) {
     super(`HTTP ${status}${code ? ` ${code}` : ''}`);
+    this.status = status;
+    this.code = code;
   }
 }
 
