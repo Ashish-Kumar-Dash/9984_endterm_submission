@@ -21,7 +21,6 @@ export const Tier1HeliosConfigSchema = z.object({
     'https://gateway.tenderly.co/public/sepolia',
     'https://rpc.sepolia.ethpandaops.io',
     'https://1rpc.io/sepolia',
-    'https://0xrpc.io/sep',
   ]),
   // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap, which publicnode's beacon API answers 404
   // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it. Fallback consensus endpoints are supported to avoid SPoF.
@@ -42,7 +41,6 @@ export const Tier2PublicRpcConfigSchema = z.object({
     'https://gateway.tenderly.co/public/sepolia',
     'https://rpc.sepolia.ethpandaops.io',
     'https://1rpc.io/sepolia',
-    'https://0xrpc.io/sep',
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
@@ -81,7 +79,9 @@ export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: 
   ],
   broadcast: [
     'https://1rpc.io/sepolia',
-    'https://0xrpc.io/sep',
+    // No batch calls on the keyless plan, so it is not a Tier 2 endpoint (decoy reads are batches); a broadcast and
+    // a receipt lookup are single requests.
+    'https://ethereum-sepolia.gateway.tatum.io',
   ],
 };
 
