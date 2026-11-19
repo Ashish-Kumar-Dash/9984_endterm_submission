@@ -4,7 +4,7 @@
  * Implements:
  * - Pairwise precision, recall, F1 for "same user"
  * - Adjusted Rand Index (ARI) via contingency table
- * - Top-1 guess rate for real address among k decoys
+ * - Top-1 guess rate for the real address among the k addresses of a decoy-padded read batch
  * - Latency p50 / p95
  * - Request overhead
  * - Failure counts
@@ -34,7 +34,8 @@ export function calculateMetrics(
       pairwiseRecall: 1.0,
       pairwiseF1: 1.0,
       adjustedRandIndex: 1.0,
-      top1DecoyGuessRate: 1.0,
+      top1DecoyGuessRate: null,
+      paddedReads: 0,
       latencyP50Ms: 0,
       latencyP95Ms: 0,
       requestsPerRealAction: 1.0,
@@ -75,11 +76,12 @@ export function calculateMetrics(
   // 2. Adjusted Rand Index (ARI)
   const ari = computeARI(reqIds, groundTruth, adversaryResult.requestToCluster);
 
-  // 3. Top-1 Guess Rate for Decoys
+  // 3. Top-1 Guess Rate for Decoys: over decoy-padded read batches only. A gas estimate also names two addresses (from,
+  // to) but is not padded; counting it would mix "who sent this estimate" into "which of the k addresses is real".
   let decoyTrials = 0;
   let decoySuccesses = 0;
   for (const r of records) {
-    if (r.addressParams.length > 1 && groundTruth.has(r.id)) {
+    if (isPaddedRead(r) && groundTruth.has(r.id)) {
       decoyTrials++;
       const trueAddr = groundTruth.get(r.id)!.realAddress.toLowerCase();
       const guessed = adversaryResult.top1Guesses.get(r.id);
@@ -88,7 +90,7 @@ export function calculateMetrics(
       }
     }
   }
-  const top1DecoyGuessRate = decoyTrials > 0 ? decoySuccesses / decoyTrials : 1.0;
+  const top1DecoyGuessRate = decoyTrials > 0 ? decoySuccesses / decoyTrials : null;
 
   // 4. Latency p50 and p95
   const latencies = records.map((r) => r.latencyMs).sort((a, b) => a - b);
@@ -108,12 +110,18 @@ export function calculateMetrics(
     pairwiseRecall: round(recall, 4),
     pairwiseF1: round(f1, 4),
     adjustedRandIndex: round(ari, 4),
-    top1DecoyGuessRate: round(top1DecoyGuessRate, 4),
+    top1DecoyGuessRate: top1DecoyGuessRate === null ? null : round(top1DecoyGuessRate, 4),
+    paddedReads: decoyTrials,
     latencyP50Ms: Math.round(latencyP50Ms),
     latencyP95Ms: Math.round(latencyP95Ms),
     requestsPerRealAction: round(requestsPerRealAction, 2),
     failureCount,
   };
+}
+
+/** A decoy-padded read as the provider logs it: one JSON-RPC batch naming more than one address. */
+export function isPaddedRead(r: ProviderViewRecord): boolean {
+  return r.method.startsWith('batch[') && r.addressParams.length > 1;
 }
 
 /**
