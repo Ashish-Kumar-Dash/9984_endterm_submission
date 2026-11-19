@@ -798,9 +798,20 @@ export class Orchestrator {
       else s.flow.fail('K6_MISMATCH');
       return { ...s, state: s.flow.state, post_verified };
     }
-    // A batch is checked once the wallet names the transaction it landed in. Without that the request stays in
-    // SENT_TO_WALLET rather than claim a result.
-    const tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
+    // A batch is checked once the wallet names the transaction it landed in. If the signer exposes `callsStatus`,
+    // check once so direct MetaMaskAdapter callers resolve CONFIRMED/FAILED rather than stalling in SENT_TO_WALLET.
+    let tx_hash = outcome.status === 'SUBMITTED' ? outcome.tx_hash : undefined;
+    if (!tx_hash && outcome.status === 'SUBMITTED' && outcome.kind === 'CALLS') {
+      const statusFn = (signer as { callsStatus?: (id: string) => Promise<{ status: string; tx_hash?: Hex }> }).callsStatus;
+      if (typeof statusFn === 'function') {
+        const st = await statusFn.call(signer, outcome.calls_id).catch(() => null);
+        if (st?.status === 'CONFIRMED' && st.tx_hash) tx_hash = st.tx_hash;
+        else if (st?.status === 'FAILED') {
+          s.flow.fail('BATCH_FAILED');
+          return { ...s, state: s.flow.state };
+        }
+      }
+    }
     if (!tx_hash) return { ...s, state: s.flow.state };
     return this.settle(s, toSign, tx_hash);
   }

@@ -29,14 +29,17 @@ export async function feesFor(request: Request, mode: GasMode): Promise<{ maxFee
   return { maxPriorityFeePerGas: tip, maxFeePerGas: (BigInt(next) * HEADROOM[mode]) / 4n + tip, baseFeePerGas: BigInt(next) };
 }
 
-/** A provider that adds the chosen fees to `eth_sendTransaction`. If fees cannot be read, the wallet picks its own. */
-export function withGas<P extends { request: Request }>(p: P, mode: GasMode): { request: Request } {
+/** A provider that adds the chosen fees to `eth_sendTransaction` and enforces any approved fee cap on `eth_sendTransaction` and `wallet_sendCalls`. */
+export function withGas<P extends { request: Request }>(p: P, mode: GasMode, maxFeeCapWei?: bigint): { request: Request } {
   return {
     request: async (args) => {
-      if (args.method !== 'eth_sendTransaction' || !Array.isArray(args.params)) return p.request(args);
+      if ((args.method !== 'eth_sendTransaction' && args.method !== 'wallet_sendCalls') || !Array.isArray(args.params)) return p.request(args);
       // Only the fee lookup may fall back. A failed send (e.g. user rejected) must not be retried: that is a second prompt.
       const f = await feesFor((a) => p.request(a), mode).catch(() => null);
-      if (!f) return p.request(args);
+      if (maxFeeCapWei !== undefined && f && f.maxFeePerGas > maxFeeCapWei) {
+        throw new Error('FEE_CAP_EXCEEDED: maxFeePerGas exceeds approved max_fee_cap_wei');
+      }
+      if (args.method === 'wallet_sendCalls' || !f) return p.request(args);
       const [tx, ...rest] = args.params as [Record<string, unknown>, ...unknown[]];
       return p.request({ ...args, params: [{ ...tx, maxFeePerGas: toHex(f.maxFeePerGas), maxPriorityFeePerGas: toHex(f.maxPriorityFeePerGas) }, ...rest] });
     },
@@ -44,8 +47,15 @@ export function withGas<P extends { request: Request }>(p: P, mode: GasMode): { 
 }
 
 /** Legacy gas price for signers that only send type-0 transactions (the Anvil test signer). Pays the max fee. */
-export function withGasPrice<P extends { request: Request }>(p: P, mode: GasMode): { request: Request } {
+export function withGasPrice<P extends { request: Request }>(p: P, mode: GasMode, maxFeeCapWei?: bigint): { request: Request } {
   return {
-    request: (args) => (args.method === 'eth_gasPrice' ? feesFor((a) => p.request(a), mode).then((f) => toHex(f.maxFeePerGas), () => p.request(args)) : p.request(args)),
+    request: (args) => (args.method === 'eth_gasPrice'
+      ? feesFor((a) => p.request(a), mode).then((f) => {
+          if (maxFeeCapWei !== undefined && f.maxFeePerGas > maxFeeCapWei) {
+            throw new Error('FEE_CAP_EXCEEDED: maxFeePerGas exceeds approved max_fee_cap_wei');
+          }
+          return toHex(f.maxFeePerGas);
+        }, () => p.request(args))
+      : p.request(args)),
   };
 }

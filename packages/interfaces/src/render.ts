@@ -33,5 +33,6 @@ export const RenderModel = z.strictObject({
   assertions_plain: z.array(z.string()),
   public_disclosure: z.array(z.string()),
   confirmation: z.enum(CONFIRMATION_KINDS),
+  max_fee_cap_wei: z.string().regex(/^\d+$/).optional(),
 });
 export type RenderModel = z.infer<typeof RenderModel>;

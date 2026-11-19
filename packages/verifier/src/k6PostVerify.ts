@@ -72,13 +72,26 @@ export function decodeMinedBatchCalls(input: Hex): CallObject[] | undefined {
 }
 
 export function verifyK6MinedTransaction(
-  minedTx: { chainId: number; to: Address | null; value: bigint; input: Hex },
+  minedTx: { chainId: number; from?: Address | null; to: Address | null; value: bigint; input: Hex; maxFeePerGas?: bigint | null; effectiveGasPrice?: bigint | null },
   expectedChainId: number,
   expectedCalls: CallObject[],
-  decodedBatchCallsFromSmartAccount?: CallObject[]
+  decodedBatchCallsFromSmartAccount?: CallObject[],
+  expectedFrom?: Address,
+  maxFeeCapWei?: bigint
 ): { k6Pass: boolean; reason?: string } {
   if (minedTx.chainId !== expectedChainId) {
     return { k6Pass: false, reason: 'Mined chainId mismatch' };
+  }
+  if (expectedFrom !== undefined && minedTx.from !== undefined) {
+    if (!minedTx.from || minedTx.from.toLowerCase() !== expectedFrom.toLowerCase()) {
+      return { k6Pass: false, reason: 'Mined sender (from) mismatch' };
+    }
+  }
+  if (maxFeeCapWei !== undefined) {
+    const feePerGas = minedTx.effectiveGasPrice ?? minedTx.maxFeePerGas;
+    if (feePerGas !== undefined && feePerGas !== null && feePerGas > maxFeeCapWei) {
+      return { k6Pass: false, reason: 'FEE_CAP_EXCEEDED: mined fee exceeds approved cap' };
+    }
   }
 
   const batchCalls = decodedBatchCallsFromSmartAccount ?? decodeMinedBatchCalls(minedTx.input);
