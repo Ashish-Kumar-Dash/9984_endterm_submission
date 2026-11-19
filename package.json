@@ -39,6 +39,7 @@
     "ablation:exhaustive": "node packages/ablation/scripts/exhaustive.ts",
     "ablation:exhaustive-batch": "node packages/ablation/scripts/exhaustive-batch.ts",
     "experiment:linkability": "tsx experiments/linkability/runner.ts",
+    "test:helios-live": "tsx scripts/test-helios-live.ts",
     "test:canary": "vitest run packages/egress/test/canary.test.ts",
     "repro-small": "vitest run packages/harness/test/blockchain-harness.test.ts packages/policy/test/policy.test.ts",
     "repro-full": "forge test && vitest run",

@@ -10,7 +10,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
 import { DOC_VERSION, NormalisedDoc, type DocFlag, type DocOrigin, type DocType } from '@acl/interfaces';
-import { documentRedactions, normaliseWorkingCopy, secretKinds, type RedactOptions, type SecretSpan } from '@acl/sanitizer';
+import { documentRedactions, normaliseWorkingCopy, secretKinds, valueFlags, type RedactOptions, type SecretSpan } from '@acl/sanitizer';
 import { extract, type ExtractOutcome } from './extract.ts';
 import type { RawBlock } from './raw.ts';
 import { extractInSandbox, type SandboxLimits } from './sandbox.ts';
@@ -68,7 +68,8 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
   for (const b of outcome.blocks) {
     const n = normaliseWorkingCopy(showRtlOverrides(b.text));
     const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
-    if (removed > 0) flags.add('HAS_INVISIBLE_CHARS');
+    const vFlags = valueFlags(b.text);
+    if (removed > 0 || vFlags.has('MIXED_SCRIPT')) flags.add('HAS_INVISIBLE_CHARS');
     const text = n.text.replace(/[ \t]+/g, ' ').trim();
     if (text) {
       blocks.push({ ...b, text });
