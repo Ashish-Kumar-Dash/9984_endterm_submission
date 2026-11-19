@@ -23,7 +23,8 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
@@ -171,6 +172,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
   secretsToBlock: [],
   dlpKnownAddresses: () => ownAccounts.list(),
+  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
   onEgressRecord: recordEgress,
   onExtensionRpc: (method, params) => walletRoute.observe(method, params),
   backendConfig: {
