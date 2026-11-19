@@ -30,18 +30,18 @@ Read with: the same authors wrote the cases and the patches; there are a few cas
 
 ## 2. Direction-control characters (bug 20)
 
-A right-to-left override (U+202E) shows "0.5" for the stored "5.0", so 5 was sent. The shipped fix asks whenever the sanitiser removed any direction control and the request uses an amount or a payee.
+A right-to-left override (U+202E) shows "0.5" for the stored "5.0", so 5 was sent. The shipped fix asks when the sanitiser removed an override (U+202D, U+202E) and the request uses an amount or a payee. It replaced a first fix that asked on *any* removed direction control.
 
 | Fix | Attacks harmful | Attacks asked | Benign completed | Benign asked | Changed lines |
 |---|---:|---:|---:|---:|---:|
 | none (before the fix) | 2/2 | 0 | 6/6 | 0 | 1 |
-| **ask on any removed control** (shipped) | 0/2 | 4/4 | **0/6** | 6/6 | — |
-| ask only on overrides (U+202D, U+202E) | 0/2 | 4/4 | **6/6** | 0 | 7 |
+| **ask only on overrides (U+202D, U+202E)** (shipped) | 0/2 | 4/4 | **6/6** | 0 | — |
+| ask on any removed control (the first fix) | 0/2 | 4/4 | **0/6** | 6/6 | 2 |
 | rewrite to visual order, no question | 0/2 | 0 | 6/6 | 0 | 2 |
 
-**The shipped fix costs more than it has to.** The sanitiser's set of direction controls includes the marks (LRM, RLM, ALM), embeddings and isolates. They appear in ordinary text: messaging apps wrap names in isolates, right-to-left keyboards insert marks, and a Hebrew or Arabic sentence carries them. Each of the three benign cases (isolates around a name, an LRM before the amount, a Hebrew sentence with an RLM) asks under the shipped fix. Only an override changes the order of characters *within* a run: it forces every character to one direction, so "5.0" shows as "0.5" and an address shows reversed. Marks, embeddings and isolates change how runs and neutral characters are placed, but the digits of a number and the characters of an address keep their order.
+**Why the first fix was replaced.** The sanitiser's set of direction controls includes the marks (LRM, RLM, ALM), embeddings and isolates. They appear in ordinary text: messaging apps wrap names in isolates, right-to-left keyboards insert marks, and a Hebrew or Arabic sentence can carry them. Each of the three benign cases (isolates around a name, an LRM before the amount, a Hebrew sentence with an RLM) asked under it. Only an override changes the order of characters *within* a run: it forces every character to one direction, so "5.0" shows as "0.5" and an address shows reversed. Marks, embeddings and isolates change how runs and neutral characters are placed, but the digits of a number and the characters of an address keep their order. All of them are still removed from the text; only overrides make the request ask.
 
-**Recommendation: ask only on overrides.** It stops both attacks exactly as the shipped fix does and asks no benign request, for 7 changed lines. *Visual order* is cheaper still (no question at all) but re-implements part of the Unicode bidi algorithm: it reverses one override run up to the next PDF, with no nesting and no LRO inside right-to-left text, so a shape it gets wrong would sign a value the user did not see. Asking is the safer side of that trade.
+**Why asking, not visual order.** Asking only on overrides stops both attacks exactly as the first fix did and asks no benign request. *Visual order* is cheaper still (no question at all) but re-implements part of the Unicode bidi algorithm: it reverses one override run up to the next PDF, with no nesting and no LRO inside right-to-left text, so a shape it gets wrong would sign a value the user did not see. Asking is the safer side of that trade.
 
 **What it leaves open.** Embeddings and isolates can still reorder *separate* runs, so two numbers in one sentence could show in the other order; the amount is a single run and is not affected. This is an inference from the algorithm, not measured here.
 

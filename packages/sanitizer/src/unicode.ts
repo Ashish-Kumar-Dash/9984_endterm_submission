@@ -24,7 +24,7 @@ const LINE_BREAKS = /\r\n?|[\u2028\u2029\u0085\u000B\u000C]/gu;
 
 export interface NormaliseResult {
   text: string;
-  removed: { zeroWidth: number; bidi: number; tag: number; variationSelectors: number };
+  removed: { zeroWidth: number; bidi: number; tag: number; variationSelectors: number; overrides: number };
 }
 
 function strip(text: string, re: RegExp): [string, number] {
@@ -42,10 +42,11 @@ export function normaliseWorkingCopy(input: string): NormaliseResult {
   let zeroWidth, bidi, tag, variationSelectors;
   [text, tag] = strip(text, TAG);
   [text, variationSelectors] = strip(text, VARIATION);
+  const overrides = (text.match(/[\u202D\u202E]/gu) ?? []).length;
   [text, bidi] = strip(text, BIDI);
   [text, zeroWidth] = strip(text, ZERO_WIDTH);
   text = text.replace(SPACES, ' ').replace(LINE_BREAKS, '\n');
-  return { text, removed: { zeroWidth, bidi, tag, variationSelectors } };
+  return { text, removed: { zeroWidth, bidi, tag, variationSelectors, overrides } };
 }
 
 /**
