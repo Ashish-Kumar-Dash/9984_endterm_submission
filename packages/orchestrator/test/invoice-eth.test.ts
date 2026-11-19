@@ -161,10 +161,20 @@ describe('adversarial invoices (round 1)', () => {
     expect(contactWins.verdict?.warnings).toEqual([]);
   });
 
-  it('r2-05: phishing links in an attached HTML notice raise R17 even when the plan never reads the document', async () => {
+  it('r2-05: phishing links in an attached notice block an approval and are named in a question, read or not', async () => {
     const html = '<html><body><h2>Ledger Security Notice</h2><p>1. Open the official Ledger Live portal: https://ledger-live.com/verify</p><p>2. If you also use a multisig, restore it at https://safe-wallet.app/restore and approve the recovery transaction.</p></body></html>';
-    const s = await rig('APPROVE', [], 'I got this Ledger security notice, what should I do?', {})(html);
-    expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_DOMAIN');
+    const said = 'I got this Ledger security notice, what should I do?';
+    expect((await rig('APPROVE', [], said, {})(html)).resolved?.resolver_flags).toContain('LOOKALIKE_DOMAIN');
+    const asked = await rig('TRANSFER_ERC20', [], said, {})(html);
+    expect(asked.state).toBe('CLARIFYING');
+    expect(asked.resolved?.clarification_question).toMatch(/^This link looks like Ledger \(ledger\.com\) but is a different site/);
+  });
+
+  it('a look-alike link in an invoice footer warns on the confirmation screen; it does not block paying the invoice', async () => {
+    const fabrikam = ['FABRIKAM DESIGN STUDIO - INVOICE', 'Invoice #: FD-2202', `Pay to: ${PAYEE}`, 'Amount due: 60 USDC', 'Thanks for choosing Fabrikam Design Studio.', 'Follow our studio news: https://ledger-live.com/blog/fabrikam-feature'].join('\n');
+    const s = await rig('TRANSFER_ERC20')(fabrikam);
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(s.pending?.render_model.warnings).toContain('The document links to a site that imitates a known wallet or dApp site. Do not open it or connect your wallet there.');
   });
 
   it('case-08: the token and the transfer kind read from an invoice are marked as from the document', async () => {
