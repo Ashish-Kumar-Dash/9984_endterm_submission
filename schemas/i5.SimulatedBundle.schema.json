@@ -692,10 +692,6 @@
         "minLength": 1
       }
     },
-    "approval_digest": {
-      "type": "string",
-      "pattern": "^0x[0-9a-fA-F]{64}$"
-    },
     "cast_decode_match": {
       "type": "boolean"
     },
@@ -741,7 +737,8 @@
       "type": "string",
       "enum": [
         "fork",
-        "local"
+        "local",
+        "skipped"
       ]
     },
     "checks": {
@@ -778,22 +775,13 @@
             "FAIL",
             "SKIPPED"
           ]
-        },
-        "K5": {
-          "type": "string",
-          "enum": [
-            "PASS",
-            "FAIL",
-            "SKIPPED"
-          ]
         }
       },
       "required": [
         "K1",
         "K2",
         "K3",
-        "K4",
-        "K5"
+        "K4"
       ],
       "additionalProperties": false
     },
@@ -811,7 +799,6 @@
     "events",
     "assertion_spec",
     "public_disclosure",
-    "approval_digest",
     "cast_decode_match",
     "atomic_capability",
     "risk_flags",

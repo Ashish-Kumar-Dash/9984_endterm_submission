@@ -188,28 +188,6 @@ export function verifyK1TypedDataDigest(typedData: {
 }
 
 /**
- * K5 Approval Digest (§5.11):
- * approval_digest = keccak256(canonical(chainId, from, calls[(to, value, data)]) || keccak(assertion_spec) || keccak(render_model))
- */
-export function computeK5ApprovalDigest(
-  chainId: number,
-  from: Address,
-  calls: CallObject[],
-  assertionSpecCanonicalJson: string,
-  renderModelCanonicalJson: string
-): Hex {
-  const encodedCalls = encodeAbiParameters(
-    parseAbiParameters('uint256 chainId, address from, (address to, uint256 value, bytes data)[] calls'),
-    [BigInt(chainId), from, calls]
-  );
-  const callsHash = keccak256(encodedCalls);
-  const assertionHash = keccak256(toBytes(assertionSpecCanonicalJson));
-  const renderHash = keccak256(toBytes(renderModelCanonicalJson));
-
-  return keccak256(concatHex([callsHash, assertionHash, renderHash]));
-}
-
-/**
  * K2 State Diff Verification (§5.10):
  * Authorised effects check — no non-authorised asset decreases, and delta == (after - before).
  */

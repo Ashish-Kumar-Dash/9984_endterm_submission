@@ -178,13 +178,12 @@ function verifier(payload: UnsignedPayload, spec: Parameters<Components['verifie
     events: [],
     assertion_spec: isBatch ? (spec ?? { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: payload.from }] }) : spec,
     public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
-    approval_digest: `0x${'00'.repeat(32)}`,
     cast_decode_match: matches,
     atomic_capability: isBatch ? 'supported' : 'unsupported',
     risk_flags: [],
     untrusted_strings: [],
     simulation_mode: 'local',
-    checks: { K1: matches ? 'PASS' : 'FAIL', K2: 'PASS', K3: 'PASS', K4: isBatch ? 'PASS' : 'SKIPPED', K5: 'PASS' },
+    checks: { K1: matches ? 'PASS' : 'FAIL', K2: 'PASS', K3: 'PASS', K4: isBatch ? 'PASS' : 'SKIPPED' },
     verified: matches,
   });
 }

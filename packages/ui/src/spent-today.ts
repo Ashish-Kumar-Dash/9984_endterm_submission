@@ -1,4 +1,5 @@
 /**
+ * @internal Test-only audit-log helper (runtime server enforces R4 via `vault.history.spentToday()`).
  * What the user already sent today, per token, read back from the audit log. Feeds `daily_remaining` through
  * `policySettings(settings, spentToday)` in @acl/settings.
  *
