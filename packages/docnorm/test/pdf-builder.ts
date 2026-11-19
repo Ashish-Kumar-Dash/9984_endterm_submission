@@ -19,6 +19,8 @@ export interface PdfText {
   opacity?: number;
   /** Clip to this rectangle before drawing the text ("re W n"). */
   clip?: PdfRect;
+  /** Place the text with Tm and draw one glyph per Tj, as Chrome/Skia PDFs do. */
+  tm?: boolean;
 }
 
 /** A filled rectangle drawn after the text (e.g. a white box covering it). */
@@ -67,7 +69,12 @@ function contentStream(texts: PdfText[], rects: PdfRect[] = [], backgrounds: Pdf
       const [r, g, b] = t.rgb ?? [0, 0, 0];
       ops.push(`${r} ${g} ${b} rg`);
     }
-    ops.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`, `${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`, 'ET', 'Q');
+    ops.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`);
+    if (t.tm) {
+      ops.push(`1 0 0 1 ${t.x ?? 72} ${t.y} Tm`);
+      [...t.text].forEach((c, i) => ops.push(...(i ? [`${(t.size ?? 12) * 0.3} 0 Td`] : []), `(${esc(c)}) Tj`));
+    } else ops.push(`${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`);
+    ops.push('ET', 'Q');
   }
   for (const r of rects) ops.push('q', `${r.gray ?? 1} g`, `${r.x} ${r.y} ${r.w} ${r.h} re`, 'f', 'Q');
   if (overImage) ops.push('q', `${overImage.w} 0 0 ${overImage.h} ${overImage.x} ${overImage.y} cm`, 'BI /W 1 /H 1 /CS /G /BPC 8 ID x EI', 'Q');
