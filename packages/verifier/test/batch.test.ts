@@ -102,7 +102,7 @@ describe('Batch Verifier (@acl/verifier)', () => {
       atomic_required: true,
     });
 
-    const fields = decodeActionFields(payload, [USDC], true);
+    const fields = decodeActionFields(payload, true);
     const keys = fields.map((f) => f.key);
     expect(new Set(keys).size).toBe(keys.length); // All unique keys
 
@@ -117,7 +117,7 @@ describe('Batch Verifier (@acl/verifier)', () => {
       atomicSupported: true, expectedUserCodeHash: CODE_HASH, ethGasBudgetWei: 1000000000000000n, items,
     });
     const payload = UnsignedPayload.parse({ kind: 'BATCH', chain_id: 11155111, from: USER, calls: built.calls.map((c) => ({ to: c.to, value: c.value.toString(), data: c.data })), atomic_required: true });
-    const fields = decodeActionFields(payload, [USDC], true);
+    const fields = decodeActionFields(payload, true);
     // Bob and his 100 USDC used to be hidden behind "first recipient: Alice" and one amount for the whole batch.
     expect(fields.map((f) => f.key)).toEqual(['chain_id', 'action', 'item_1', 'item_2']);
     expect(fields.find((f) => f.key === 'item_1')?.canonical).toBe(`transfer_native|eth|${ALICE.toLowerCase()}|50000000000000000`);

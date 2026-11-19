@@ -231,7 +231,6 @@ export function computeRiskFlags(
  */
 export function decodeActionFields(
   payload: UnsignedPayload,
-  _registryTokens?: Address[],
   isBatch?: boolean
 ): DecodedField[] {
   const fields = new Map<SecurityField, DecodedField>();

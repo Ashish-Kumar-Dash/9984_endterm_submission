@@ -72,7 +72,7 @@ const builder: Components['builder'] = (resolved, ctx) => {
 
 /** [9] with the real decoder for the screen's fields; the K checks themselves are the verifier's own tests. */
 const verifier: Components['verifier'] = async (payload, spec, resolved) => SimulatedBundle.parse({
-  version: 'I5.v2', request_id: resolved.request_id, payload, decoded: decodeActionFields(payload, [], true),
+  version: 'I5.v2', request_id: resolved.request_id, payload, decoded: decodeActionFields(payload, true),
   state_diff: [], allowance_diff: [], events: [],
   assertion_spec: spec ?? { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: USER as Hex }] },
   public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],

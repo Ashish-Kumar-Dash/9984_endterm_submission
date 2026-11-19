@@ -16,6 +16,7 @@ export * from './roleSplitManager.ts';
 export * from './jitter.ts';
 export * from './centralEgress.ts';
 export * from './canaryDetector.ts';
+export * from './decoyPadder.ts';
 export {
   RpcBackendManager,
   redactUrl,
