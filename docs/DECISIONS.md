@@ -62,8 +62,8 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 ## D-010 One shared approval-digest implementation, domain-separated
 - §5.11's `canonical(...)` was unspecified. `@acl/interfaces/digest.ts` defines canonical JSON (sorted keys, safe integers
   only, addresses lowercased) and prefixes the tag `EF-AL/approval/v1`. For typed data the core still binds chainId and
-  signer, with the typed-data hash replacing the call list. Verifier (K5), handoff, signer process and harness all use
-  this one function.
+  signer, with the typed-data hash replacing the call list. Handoff (`RequestFlow`), the signer process `[S]`, and
+  the harness all use this one function (K5 lives in `RequestFlow` and `[S]`, not duplicated in the verifier bundle).
 
 ## D-011 PolicyInput defined as the policy engine's input contract
 - The resolved request the R-rules read was not one of the five interfaces. Both H2's engine and the C4 kit need the
