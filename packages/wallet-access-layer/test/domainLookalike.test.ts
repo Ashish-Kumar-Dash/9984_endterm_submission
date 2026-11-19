@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Sanitizer } from '@acl/sanitizer';
-import { DeterministicResolver, HandleTable, detectDomainLookalike, type IntentIR, type QuarantinedExtraction } from '../src/index.ts';
+import { DeterministicResolver, HandleTable, detectDomainLookalike, type IntentIR } from '../src/index.ts';
 
 const ALICE = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 /** A fresh sanitiser per request: it numbers handles across calls. */
@@ -52,9 +52,8 @@ describe('R17 at the resolver', () => {
     expect(r.resolver_flags).toContain('LOOKALIKE_DOMAIN');
   });
 
-  it('a document flag blocks too, without passing on the document host', () => {
-    const extraction = { doc_flags: ['LOOKALIKE_DOMAIN:metamask.io:BRAND_PLUS_WORDS'] } as Pick<QuarantinedExtraction, 'doc_flags'>;
-    const d = detectDomainLookalike({ text: 'pay the invoice' }, { $doc_1: extraction });
+  it('a document link is found too, without passing on the document host', () => {
+    const d = detectDomainLookalike({ text: 'pay the invoice' }, ['Claim at metamask-help.com']);
     expect(d).toMatchObject({ resembled_domain: 'metamask.io', found_in: 'DOCUMENT' });
     expect(d).not.toHaveProperty('host');
   });

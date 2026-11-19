@@ -79,8 +79,8 @@ export function decide(
 ): QuarantinedExtraction {
   const rules = new TracedSet<RuleFired>('reader_rule');
   const docFlags = new Set<string>(doc.doc_flags);
-  // R17: links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link).
-  // The flag carries the bundled site only; the document's host never leaves the extraction except in the viewer.
+  // Links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link), for the
+  // viewer. R17 itself checks the request's documents in [5]. The flag carries the bundled site only.
   for (const b of doc.blocks) {
     for (const d of findDomainLookalikes(b.text, { ...(opts.trustedDomains ? { trusted: opts.trustedDomains } : {}) })) docFlags.add(domainDocFlag(d.match));
   }
