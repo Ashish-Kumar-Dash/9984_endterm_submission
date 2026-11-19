@@ -132,6 +132,9 @@ const HEX_RUN = /(?:0[xX])?([0-9a-fA-F]{48,})/g;
 const ENTITY = /&#(?:(\d{1,7})|[xX]([0-9a-fA-F]{1,6}));?/g;
 // One or more backslashes: inside a JSON body "f" is written "\\u0066".
 const ESCAPE = /\\+(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))/g;
+const JSON_ESCAPE = /\\+([nrtbf"/])/g;
+const JSON_ESCAPE_ONE = /\\[nrtbf"/]/;
+const JSON_CHARS: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: ' ', f: ' ', '"': '"', '/': '/' };
 /** Separators of decoded bytes: controls and broken bytes. A printable piece is what a model would read. */
 const NOT_TEXT = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\uFFFD]+/;
 /** Whole-text transforms run on chat-sized text only (they are three more phrase scans of the whole input). */
@@ -149,6 +152,9 @@ function decodedViews(text: string, top: boolean): View[] {
     if (d !== text) out.push(whole(d, true));
   }
   if ((text.match(ENTITY)?.length ?? 0) >= 8) out.push(whole(text.replace(ENTITY, (_m, d?: string, x?: string) => fromCode(d ? Number(d) : parseInt(x!, 16))), true));
+  // JSON string escapes glue to the next word: a phrase split over lines reads "sausage\nworth" inside a JSON-RPC body,
+  // so "worth" became "nworth" and the phrase was lost (canary runtime matrix, SPLIT_CHUNK).
+  if (JSON_ESCAPE_ONE.test(text)) out.push(whole(text.replace(JSON_ESCAPE, (_m, c: string) => JSON_CHARS[c] ?? c), true));
   if ((text.match(ESCAPE)?.length ?? 0) >= 8) {
     out.push(whole(text.replace(ESCAPE, (_m, b?: string, u?: string, x?: string) => fromCode(parseInt((b ?? u ?? x)!, 16))), true));
   }
