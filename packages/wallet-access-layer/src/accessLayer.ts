@@ -33,7 +33,7 @@ import { HardenedLLMClient } from './llm.ts';
 import { IntentCompiler } from './planner.ts';
 import { QuarantinedReader, type QuarantinedReaderOptions } from './reader.ts';
 import {
-  BUNDLED_CHAINS,
+  configuredChainIdOf,
   DURATION_UNIT_SECONDS,
   DeterministicResolver,
   namedVendor,
@@ -148,7 +148,7 @@ export async function runAccessLayer(
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
   const addressBook = options?.resolverEnv?.addressBook ?? [];
-  const activeChainId = BUNDLED_CHAINS[configuredChain.toLowerCase()]?.chainId ?? 11155111;
+  const activeChainId = configuredChainIdOf(configuredChain);
   // An option code adds to a document's question. Its id is also the handle an answer binds: the sanitiser never mints
   // that form, so no request or document can reuse it.
   //   - a payee question about a document that mentions a saved contact also offers that contact's own address (P5);
@@ -655,7 +655,7 @@ export async function runAccessLayer(
     const src = resolved.slots.amount.source_amount;
     const target = resolved.slots.asset?.symbol ?? resolved.slots.amount.unit;
     const party = (resolved.slots.recipient ?? resolved.slots.spender)?.value;
-    const chainId = resolved.slots.chain?.chainId ?? BUNDLED_CHAINS[configuredChain.toLowerCase()]?.chainId ?? 11155111;
+    const chainId = resolved.slots.chain?.chainId ?? configuredChainIdOf(configuredChain);
     table.setPendingFxQuote(
       makeFxQuoteKey({ chainId, party, assetSymbol: target, usdDecimal: `${src.decimal} ${src.currency.toUpperCase()}` }),
       resolved.slots.amount.fx_quote,

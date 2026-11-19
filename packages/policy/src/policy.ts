@@ -115,6 +115,7 @@ const r9: Rule = (pi) => {
     pi.verifier_passed === true &&
     pi.permission_change === null &&
     !pi.lookalike_link &&
+    !pi.doc_chain_mismatch &&
     (req === null || (
       req.slots.every((s) => pi[s] !== null) &&
       (!req.amount || pi.amount !== null) &&
