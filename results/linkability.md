@@ -1,6 +1,6 @@
 # RPC Unlinkability Adversary Experiment Report
 
-**Timestamp:** 2026-11-19T04:43:05.114Z  
+**Timestamp:** 2026-11-19T17:02:25.557Z  
 **Configuration:** 10 seeds | 20 synthetic users | 5 sessions/user | 10 actions/session  
 
 ## 1. Headline Results Matrix
@@ -16,7 +16,7 @@
 | **D (Role-Split + Tor)** | strong | 100.0% ± 0.0% | 100.0% ± 0.0% | 100.0% ± 0.0% | 1.000 ± 0.000 | 100.0% ± 0.0% | 0.60x | 0.0 |
 | **D (Role-Split + Tor)** | collusion | 100.0% ± 0.0% | 100.0% ± 0.0% | 100.0% ± 0.0% | 1.000 ± 0.000 | 100.0% ± 0.0% | 1.00x | 0.0 |
 | **E (Role-Split + Decoys + Jitter)** | strong | 100.0% ± 0.0% | 0.0% ± 0.0% | 0.0% ± 0.0% | 0.000 ± 0.000 | 0.0% ± 0.0% | 0.60x | 0.0 |
-| **E (Role-Split + Decoys + Jitter)** | collusion | 100.0% ± 0.0% | 15.5% ± 0.0% | 26.9% ± 0.0% | 0.259 ± 0.000 | 45.5% ± 5.2% | 1.10x | 0.0 |
+| **E (Role-Split + Decoys + Jitter)** | collusion | 100.0% ± 0.0% | 15.5% ± 0.0% | 26.9% ± 0.0% | 0.259 ± 0.000 | 26.7% ± 1.1% | 1.10x | 0.0 |
 
 ---
 
