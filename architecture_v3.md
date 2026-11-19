@@ -64,7 +64,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
                                                 │ signable
                           [7] builder + [8] assertions ─► unsigned payload (+ spec)
                                                 │
-                          [9] verifier K1–K5 ─► [6] policy again ─► render model + approval digest
+                          [9] verifier K1–K4 ─► [6] policy again ─► render model + K5 approval digest ([10])
                                                 │
                           [U] confirmation screen ─► user approves the digest
                                                 │ [6] policy re-checked at confirm
@@ -212,7 +212,7 @@ What the confirmation screen shows, as data: `fields[]` (`key`, `canonical`, `di
 `keccak256("EF-AL/approval/v1" ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)))`, where
 `core = canonical(chainId, from, calls[(to, value, data)])` for transactions, or `canonical(chainId, from,
 typedDataHash)` for typed data. Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
-bytes. One implementation is shared by the verifier (K5), the state machine and the harness.
+bytes. One implementation (`approvalDigest` in `@acl/interfaces`) is shared by `[10]` `RequestFlow`, `[S]` `checkRedemption`, and the harness.
 
 ### 3.11 Invariant registry (`invariants.ts`)
 
@@ -698,7 +698,7 @@ Deterministic viem encoding from resolved slots and settings only (I-E2):
 
 Calldata length is fixed per action (68 bytes for ERC-20 calls; a test checks it), so no note or extra data can ride
 along (R10). With an assertion contract and an atomic-batch wallet, it emits a `BATCH`
-`[assertPre, action, assertPost]` instead. `builder/src/delegation.ts` builds ERC-7710 delegations for the Sepolia
+`[assertPre, action, assertPost]` instead. `builder/src/permissions.ts` builds ERC-7710 delegations for the Sepolia
 Delegation Framework (**not wired**).
 
 ### 8.2 [8] Assertions (`assertions`)
