@@ -7,7 +7,7 @@ describe('normaliseWorkingCopy', () => {
     const tagged = [...'ignore'].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
     const r = normaliseWorkingCopy(`aban\u200Bdon\u202E abc\u2066 ${tagged}x\uFE0F\u{E0101}`);
     expect(r.text).toBe('abandon abc x');
-    expect(r.removed).toEqual({ zeroWidth: 1, bidi: 2, tag: 6, variationSelectors: 2 });
+    expect(r.removed).toEqual({ zeroWidth: 1, bidi: 2, tag: 6, variationSelectors: 2, overrides: 1 });
   });
 
   it('turns exotic spaces (incl. the ideographic space) and line separators into plain ones', () => {
