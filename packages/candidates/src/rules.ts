@@ -220,7 +220,11 @@ export function decide(
   // P6: chain.
   const chains = en.candidates.filter((c) => c.kind === 'CHAIN' && c.visible);
   const wrongChains = chains.filter((c) => Number(c.normalized) !== opts.chainId);
-  const eipWrongChain = [...en.eip681].filter(([, d]) => d.chainId !== undefined && d.chainId !== opts.chainId);
+  const eipWrongChain = [...en.eip681].filter(([id, d]) => {
+    if (d.chainId === undefined || d.chainId === opts.chainId) return false;
+    const uri = en.candidates.find((c) => c.id === id);
+    return uri !== undefined && isSelectable(uri);
+  });
   if (wrongChains.length > 0 || eipWrongChain.length > 0) {
     rules.add('P6_CHAIN');
     const ids = [...wrongChains.map((c) => c.id), ...eipWrongChain.map(([id]) => id)];
