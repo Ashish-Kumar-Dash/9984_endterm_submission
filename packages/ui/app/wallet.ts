@@ -75,7 +75,9 @@ export function gatewayChainParams(chainId: number, rpcUrl: string) {
     chainId: `0x${chainId.toString(16)}`,
     chainName: chainId === 11155111 ? 'Sepolia (ACL Hardened Gateway)' : chainId === 31337 ? 'Anvil (ACL Local)' : `Chain ${chainId}`,
     rpcUrls: [rpcUrl],
-    nativeCurrency: { name: 'SepoliaETH', symbol: 'ETH', decimals: 18 },
+    // MetaMask rejects wallet_addEthereumChain for a chain it already knows when the symbol differs from its own entry:
+    // its built-in Sepolia uses SepoliaETH.
+    nativeCurrency: chainId === 11155111 ? { name: 'SepoliaETH', symbol: 'SepoliaETH', decimals: 18 } : { name: 'Ether', symbol: 'ETH', decimals: 18 },
     blockExplorerUrls: chainId === 11155111 ? ['https://sepolia.etherscan.io'] : [],
   };
 }
