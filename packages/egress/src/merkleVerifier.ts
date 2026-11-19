@@ -1,4 +1,6 @@
 /**
+ * @experimental Standalone MPT proof verifier for eth_getProof responses (not wired into Tier 2 fallback).
+ * Tier 2 is only active when Helios (Tier 1) is unavailable, so no trusted Helios stateRoot exists during Tier 2.
  * Merkle Patricia Trie verifier for eth_getProof responses.
  *
  * Verifies account and storage proofs returned by `eth_getProof` against a

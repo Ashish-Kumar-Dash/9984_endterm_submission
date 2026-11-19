@@ -43,7 +43,7 @@ export interface SocksProxyConfig {
 }
 
 export const DEFAULT_SOCKS_PROXY_CONFIG: SocksProxyConfig = {
-  enabled: process.env.TOR_ENABLED !== 'false', // Active by default!
+  enabled: process.env.TOR_ENABLED !== 'false', // Standalone default; RpcBackendManager keeps Tor opt-in (false by default in types.ts)
   proxyUrl: process.env.NETWORK_PROXY || 'socks5h://127.0.0.1:9050',
   timeoutMs: 3000,
   circuitIsolation: true,

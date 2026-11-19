@@ -100,15 +100,14 @@ export const SimulatedBundle = z
     events: z.array(z.strictObject({ address: Address, name: z.string().min(1), args: z.record(z.string(), z.string()) })),
     assertion_spec: AssertionSpec.nullable(),
     public_disclosure: z.array(z.string().min(1)),
-    approval_digest: Hex32,
     cast_decode_match: z.boolean(),
     atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
     risk_flags: z.array(z.enum(RISK_FLAGS)),
     /** Every string inside `decoded` that came from untrusted data (token name/symbol, EIP-712 strings, ENS text,
      *  dApp names). [4b] replaces each with <STR_n> before the explainer model sees the bundle (AI1's `untrusted`). */
     untrusted_strings: z.array(z.string().min(1)).max(64),
-    simulation_mode: z.enum(['fork', 'local']),
-    checks: z.strictObject({ K1: CheckResult, K2: CheckResult, K3: CheckResult, K4: CheckResult, K5: CheckResult }),
+    simulation_mode: z.enum(['fork', 'local', 'skipped']),
+    checks: z.strictObject({ K1: CheckResult, K2: CheckResult, K3: CheckResult, K4: CheckResult }),
     verified: z.boolean(),
   })
   .superRefine((b, ctx) => {
@@ -123,8 +122,8 @@ export const SimulatedBundle = z
     if (b.checks.K4 === 'SKIPPED' && !k4Skippable) issue('K4 cannot be skipped on an atomic-capable transaction path', ['checks', 'K4']);
     if (b.payload.kind === 'BATCH' && b.assertion_spec === null) issue('an atomic batch must carry its assertion spec (K4)', ['assertion_spec']);
     const k23Valid = (b.checks.K2 === 'PASS' && b.checks.K3 === 'PASS') || (b.checks.K2 === 'SKIPPED' && b.checks.K3 === 'SKIPPED');
-    const mustPass = b.checks.K1 === 'PASS' && k23Valid && b.checks.K5 === 'PASS' && (b.checks.K4 === 'PASS' || (b.checks.K4 === 'SKIPPED' && k4Skippable));
-    if (b.verified !== mustPass) issue(`verified must be ${mustPass} given K1–K5`, ['verified']);
+    const mustPass = b.checks.K1 === 'PASS' && k23Valid && (b.checks.K4 === 'PASS' || (b.checks.K4 === 'SKIPPED' && k4Skippable));
+    if (b.verified !== mustPass) issue(`verified must be ${mustPass} given K1–K4`, ['verified']);
     const keys = b.decoded.map((f) => f.key);
     if (new Set(keys).size !== keys.length) issue('decoded keys must be unique', ['decoded']);
   });

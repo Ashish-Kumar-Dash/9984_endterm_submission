@@ -1,5 +1,5 @@
 /**
- * Canonical JSON and the approval digest (§5.11), implemented once and shared by [9] K5, [10] handoff (TOCTOU guard),
+ * Canonical JSON and the approval digest (§5.11), implemented once and shared by [10] handoff (TOCTOU guard),
  * [S] signer process and the harness, so every party computes byte-identical digests (D-010).
  *
  * approval_digest = keccak256( TAG ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)) )

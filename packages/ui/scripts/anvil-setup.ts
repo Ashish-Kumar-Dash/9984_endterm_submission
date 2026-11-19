@@ -67,4 +67,15 @@ for (const t of Object.values(ANVIL_CONFIG.registryTokens)) {
   const hash = await rpc<Hex>('eth_sendTransaction', [{ from: ADDR.user, to: t.address, data }]);
   console.log(`${t.symbol.padEnd(5)} at ${t.address}: minted ${MINT[t.symbol] ?? '1000'} to ${ADDR.user} (${hash})`);
 }
+// Minimal AggregatorV3Interface.latestRoundData() mock returning (1, storage[0], block.timestamp, block.timestamp, 1).
+const MOCK_AGGREGATOR_V3_RUNTIME = '0x60016000526000546020524280604052606052600160805260a06000f3' as Hex;
+const ANVIL_MOCK_FEEDS: ReadonlyArray<{ symbol: string; address: Hex; priceUsd8: bigint }> = [
+  { symbol: 'ETH/USD', address: '0x694AA1769357215DE4FAC081bf1f309aDC325306', priceUsd8: 2500_00000000n },
+  { symbol: 'USDC/USD', address: '0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E', priceUsd8: 1_00000000n },
+];
+for (const f of ANVIL_MOCK_FEEDS) {
+  await rpc('anvil_setCode', [f.address, MOCK_AGGREGATOR_V3_RUNTIME]);
+  await rpc('anvil_setStorageAt', [f.address, toHex(0, { size: 32 }), toHex(f.priceUsd8, { size: 32 })]);
+  console.log(`${f.symbol.padEnd(8)} feed at ${f.address}: \$${Number(f.priceUsd8) / 1e8}`);
+}
 console.log('Anvil is ready.');

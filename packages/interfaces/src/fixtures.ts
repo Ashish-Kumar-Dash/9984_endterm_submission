@@ -173,9 +173,9 @@ const bundleT1: SimulatedBundle = {
       { kind: 'CODE_UNCHANGED', account: ADDR.user },
     ],
   },
-  public_disclosure: ['from', 'to', 'calldata'], approval_digest: `0x${'00'.repeat(32)}`,
+  public_disclosure: ['from', 'to', 'calldata'],
   cast_decode_match: true, atomic_capability: 'supported', risk_flags: [], untrusted_strings: [], simulation_mode: 'local',
-  checks: { K1: 'PASS', K2: 'PASS', K3: 'PASS', K4: 'PASS', K5: 'PASS' }, verified: true,
+  checks: { K1: 'PASS', K2: 'PASS', K3: 'PASS', K4: 'PASS' }, verified: true,
 };
 
 export const fixtures = {
