@@ -75,9 +75,21 @@ export function gatewayChainParams(chainId: number, rpcUrl: string) {
     chainId: `0x${chainId.toString(16)}`,
     chainName: chainId === 11155111 ? 'Sepolia (ACL Hardened Gateway)' : chainId === 31337 ? 'Anvil (ACL Local)' : `Chain ${chainId}`,
     rpcUrls: [rpcUrl],
-    nativeCurrency: { name: 'SepoliaETH', symbol: 'ETH', decimals: 18 },
+    nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 },
     blockExplorerUrls: chainId === 11155111 ? ['https://sepolia.etherscan.io'] : [],
   };
+}
+
+/**
+ * MetaMask will not take a new RPC URL through wallet_addEthereumChain for a network it already has when that
+ * network's symbol is not a 1-6 character string equal to what we send. Its built-in Sepolia uses "SepoliaETH"
+ * (10 characters), so no value can pass both checks (metamask-extension add-ethereum-chain.ts and
+ * ethereum-chain-utils.ts). The user has to add the gateway URL to that network by hand once.
+ */
+export function manualGatewaySteps(message: string, chainId: number, rpcUrl: string): string | null {
+  if (!/does not match currency symbol|1-6 character string 'nativeCurrency\.symbol'/.test(message)) return null;
+  const name = chainId === 11155111 ? 'Sepolia' : `chain ${chainId}`;
+  return `MetaMask cannot switch its built-in ${name} network to this machine's gateway from a web page. In MetaMask, open the network menu, choose Edit on ${name}, add the RPC URL ${rpcUrl}, select it, then press Check again.`;
 }
 
 /**
@@ -99,6 +111,8 @@ export async function useLocalGateway(chainId: number, rpcUrl: string = DEFAULT_
     return { ok: true };
   } catch (e: any) {
     if (e?.code === 4001) return { error: 'You declined the network change in MetaMask. Nothing was changed.' };
+    const manual = manualGatewaySteps(String(e?.message ?? ''), chainId, rpcUrl);
+    if (manual) return { error: manual };
     return { error: `MetaMask would not use the local gateway: ${e?.message || 'Unknown error'}` };
   }
 }
