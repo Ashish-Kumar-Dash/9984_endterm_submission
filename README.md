@@ -131,8 +131,7 @@ set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_UR
 otherwise public endpoints are used.
 
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
-gateway.** Helios is optional (the app tells you which tier it is on); MetaMask on the gateway is required before
-anything is signed, and the app tells you and offers the switch.
+gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
 
 *Checked chain state, with nothing to install.* Without Helios the gateway uses public Sepolia nodes (Tier 2) and
 **cross-checks** them by default (header: `Tier 2 (cross-checked)`): every balance, nonce, code, `eth_call` and
@@ -153,17 +152,13 @@ syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N se
 relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
 connected to the app.
 
-*MetaMask on the gateway (required to sign).* Sepolia is preconfigured in every MetaMask install, so MetaMask
-starts on **its own RPC provider**, and its reads and your broadcast would skip the gateway's checks, DLP scan and
-egress records. EIP-1193 gives a page no way to read which RPC a wallet uses, so the app checks instead: the server
-picks a random address, the page asks MetaMask for its balance, and only if that read reaches the gateway from the
-MetaMask extension is the wallet on the gateway (a web page cannot send an extension Origin). The check runs after
-Connect and again before every signature, and **the server hands nothing to MetaMask to sign until it passes**
-(`/api/confirm` answers 428 `WALLET_NOT_ON_GATEWAY`). The banner's **Use the local gateway** asks MetaMask to add
-chain `11155111` with RPC `http://127.0.0.1:8545`; you can also select that RPC by hand (MetaMask → Networks → Sepolia
-→ edit). Code: `packages/ui/src/wallet-route.ts`; tests: `packages/ui/test/wallet-route.test.ts`. Not covered: turn off
-**MetaMetrics**, **Smart Transactions** and **Token Auto-Detection** yourself, which talk to MetaMask's own services
-whatever the RPC.
+*MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
+MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
+detect this — after you connect it offers **Use the local gateway**, which asks MetaMask to add chain `11155111` with
+RPC `http://127.0.0.1:8545`. You can also add it by hand (MetaMask → Settings → Networks → Add a network manually),
+and while you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
+MetaMask's own services regardless of the RPC.
 
 ### 5. Run on a local Anvil chain
 
@@ -367,7 +362,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
 - **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
 - **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
-- **MetaMask's own services:** signing is refused until MetaMask's RPC traffic is seen at the local gateway, but MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
+- **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
 - **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
@@ -378,7 +373,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
 | **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
-| **MetaMask** | The transaction to sign. It broadcasts through the local gateway: nothing is handed to it to sign until a probe read shows its RPC is the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account), `ui/src/wallet-route.ts` |
+| **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
 | **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
