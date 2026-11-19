@@ -334,11 +334,13 @@ const WHY: Readonly<Record<DomainLookalikeReason, string>> = {
 };
 
 /**
- * The R17 message: names the real site and why the link is not it, and the only way forward if it is legitimate.
- * Fixed text plus the bundled site's name, never the untrusted host, so a document cannot write into it.
+ * The R17 message: names the real site and why the link is not it, and the only way forward if it is legitimate. A link
+ * from a document gets no trusted-sites hint, which would coach the user into trusting a phishing site. Fixed text plus
+ * the bundled site's name, never the untrusted host, so a document cannot write into it.
  */
-export function domainLookalikeMessage(match: Pick<DomainLookalikeMatch, 'known' | 'reason'>): string {
-  return `This link looks like ${match.known.label} (${match.known.domain}) but is a different site: ${WHY[match.reason]}. If it is really the site you meant, add it to your trusted sites in settings.`;
+export function domainLookalikeMessage(match: Pick<DomainLookalikeMatch, 'known' | 'reason'>, fromDocument = false): string {
+  const head = `This link looks like ${match.known.label} (${match.known.domain}) but is a different site: ${WHY[match.reason]}.`;
+  return fromDocument ? `${head} Do not open it.` : `${head} If it is really the site you meant, add it to your trusted sites in settings.`;
 }
 
 /** Doc flag the reader sets for a look-alike link, carrying the bundled domain it imitates (never the untrusted host). */
