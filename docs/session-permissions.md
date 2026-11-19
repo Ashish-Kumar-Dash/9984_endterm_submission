@@ -22,8 +22,8 @@ key leaks.
 
 | Piece | Where | State |
 |---|---|---|
-| ERC-7710 typed data, redemption call, `disableDelegation` call, ERC-7715 request | `packages/builder/src/delegation.ts` | Built, not wired. Caveats in `buildT4MerchantDelegationCaveats` use `OutcomeAssertions` as an enforcer, which is not an `ICaveatEnforcer` |
-| Second caveat encoder (targets, methods, block number, calldata) with N-version digest | `packages/sepolia-layer/src/delegation.ts` | Built, not wired; no amount/period enforcer |
+| ERC-7710 typed data, redemption call, `disableDelegation` call, ERC-7715 request | `packages/builder/src/delegation.ts` (deleted; superseded by `packages/builder/src/calls.ts` / `permissions.ts`) | Removed unused file |
+| Second caveat encoder (targets, methods, block number, calldata) with N-version digest | `experiments/sepolia-layer/src/delegation.ts` | Non-runtime experiment, not wired; no amount/period enforcer |
 | Session key signer process `[S]`, re-checks R9 and the digest | `packages/signer/src/signerWorker.ts`, `processManager.ts`, `session-key.ts` | Built, not wired. Key under a scrypt passphrase KEK; the fork passes the whole `process.env`; `signTransaction` gets no nonce, gas or fees |
 | R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built; `permission_change` set by `resolver-bridge`; `within_delegation_scope` always `null` (`ui/src/server.ts:326`) |
 | `AUTO_REDEEM` state | `packages/orchestrator/src/machine.ts` | Built; nothing reaches it |
