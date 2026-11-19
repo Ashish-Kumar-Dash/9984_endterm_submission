@@ -7,7 +7,7 @@
  *
  * Guards enforced here:
  *   - BLOCKED_SECRET is terminal: nothing after it, and its audit event carries only the secret kind and count.
- *   - VERIFIED needs a verified I5 bundle (K1–K5 pass) for exactly the payload and assertion spec that were prepared.
+ *   - VERIFIED needs a verified I5 bundle (K1–K4 pass) for exactly the payload and assertion spec that were prepared.
  *   - No SENT_TO_WALLET without an approval bound at AWAITING_CONFIRM, and the payload handed to the wallet must
  *     hash to the approved digest (TOCTOU guard, §5.11). A mismatch invalidates the approval.
  *   - Mode EXPLAIN stops at EXPLAINED. Mode PREPARE stops at VERIFIED with a TTL; resume re-verifies from PREPARED.
@@ -54,7 +54,7 @@ export type State = (typeof STATES)[number];
 /**
  * §4.2 edges. Added beyond the diagram, each TODO(decision) for H1:
  *   VERIFIED → PREPARED          resume of a prepared payload (§4.2 text: "re-verified from PREPARED")
- *   PREPARED → DENIED            verifier K1–K5 failed, or the post-verification verdict is not signable
+ *   PREPARED → DENIED            verifier K1–K4 failed, or the post-verification verdict is not signable
  *   AWAITING_CONFIRM → DENIED    the user rejected
  *   SENT_TO_WALLET / AUTO_REDEEM → FAILED   wallet rejected, reverted, or K6 mismatch
  * Without them a failed request would just sit in a non-terminal state.
@@ -180,7 +180,7 @@ export class RequestFlow {
   }
 
   /**
-   * Verifier K1–K5 passed for the prepared payload, the UI built its render model, and policy was re-run with the
+   * Verifier K1–K4 passed for the prepared payload, the UI built its render model, and policy was re-run with the
    * verifier result (R9 needs "verifier passed"). The effective verdict is the stricter of the pre-build and final ones.
    * PREPARE stops here (TTL starts); EXECUTE moves on to AWAITING_CONFIRM, or AUTO_REDEEM only for ALLOW_AUTO.
    */
@@ -189,7 +189,7 @@ export class RequestFlow {
     const bundle = this.parse(SimulatedBundle, input.bundle, 'VERIFIED');
     const rm = this.parse(RenderModel, input.renderModel, 'VERIFIED');
     const final = this.parse(PolicyVerdict, input.verdict, 'VERIFIED');
-    if (!bundle.verified) return this.refuse('verifier did not pass K1–K5', 'VERIFIED');
+    if (!bundle.verified) return this.refuse('verifier did not pass K1–K4', 'VERIFIED');
     if (bundle.request_id !== this.requestId || rm.request_id !== this.requestId) return this.refuse('bundle or render model belongs to another request', 'VERIFIED');
     if (canonicalJson([bundle.payload, bundle.assertion_spec]) !== canonicalJson([this.payload, this.spec]))
       return this.refuse('verified bundle is not the prepared payload', 'VERIFIED');
