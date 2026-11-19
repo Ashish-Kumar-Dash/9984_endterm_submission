@@ -53,4 +53,4 @@ export function combineOutcomes(outcomes: ReadonlyArray<{ rule_id: RuleId; statu
   return outcomes.some((o) => o.rule_id === 'R9' && o.status === 'ALLOW_AUTO') ? 'ALLOW_AUTO' : base;
 }
 
-export const POLICY_WARNINGS = ['R11_FIRST_TIME_RECIPIENT', 'HIDDEN_PAYMENT_DETAILS', 'VENDOR_NAME_MATCH', 'ADDRESS_BOOK_FROM_EXTERNAL'] as const;
+export const POLICY_WARNINGS = ['R11_FIRST_TIME_RECIPIENT', 'HIDDEN_PAYMENT_DETAILS', 'VENDOR_NAME_MATCH', 'ADDRESS_BOOK_FROM_EXTERNAL', 'LOOKALIKE_LINK'] as const;

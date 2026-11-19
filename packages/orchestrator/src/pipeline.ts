@@ -190,6 +190,7 @@ const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string |
   R11_FIRST_TIME_RECIPIENT: () => 'You have never paid this address before.',
   HIDDEN_PAYMENT_DETAILS: () => 'The document hides payment details that differ from the ones it shows.',
   VENDOR_NAME_MATCH: (c) => `The document mentions your saved contact "${c}", but this is not its address.`,
+  LOOKALIKE_LINK: () => 'The document links to a site that imitates a known wallet or dApp site. Do not open it or connect your wallet there.',
   ADDRESS_BOOK_FROM_EXTERNAL: (c) => `${c ? `Contact "${c}"` : 'This contact'} was saved from pasted text: check the address.`,
 };
 
