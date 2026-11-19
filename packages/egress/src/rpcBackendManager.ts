@@ -937,7 +937,7 @@ export class RpcBackendManager {
       if (res.status >= 200 && res.status < 300) {
         try {
           const parsed = JSON.parse(res.body);
-          const single = this.decoyPadder.demux(parsed, padded.realId);
+          const single = this.decoyPadder.demux(parsed, padded);
           return {
             status: res.status,
             body: JSON.stringify(single),
