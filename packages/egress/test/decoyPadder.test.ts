@@ -97,12 +97,12 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
       expect(padded.realId).toBe(42);
       expect(padded.targetAddress).toBe(realReq.params[0]!.toLowerCase());
 
-      const realInBatch = padded.batch.find((r) => r.id === 42);
+      const realInBatch = padded.batch.find((r) => r.id === padded.sentId);
       expect(realInBatch).toBeDefined();
       expect(realInBatch!.params[0]).toBe(realReq.params[0]!.toLowerCase());
       expect(realInBatch!.params[1]).toBe('latest');
 
-      const decoysInBatch = padded.batch.filter((r) => r.id !== 42);
+      const decoysInBatch = padded.batch.filter((r) => r.id !== padded.sentId);
       expect(decoysInBatch).toHaveLength(7);
       for (const d of decoysInBatch) {
         expect(d.method).toBe('eth_getBalance');
@@ -112,26 +112,38 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
       }
     });
 
-    it('demuxes batch response and extracts only the real answer matching realId', () => {
+    it('gives the real request an id the read node cannot tell from the id of a decoy', () => {
+      const padded = padder.pad({ jsonrpc: '2.0', id: 42, method: 'eth_getBalance', params: ['0x95222290DD7878C71B886995F9b5be3266DD4239', 'latest'] }, 8);
+      // The caller's id never leaves the machine; every id is a fresh, distinct safe integer.
+      expect(padded.batch.some((r) => r.id === 42)).toBe(false);
+      expect(new Set(padded.batch.map((r) => r.id)).size).toBe(8);
+      for (const r of padded.batch) {
+        expect(Number.isSafeInteger(r.id)).toBe(true);
+        expect(Object.keys(r).sort()).toEqual(['id', 'jsonrpc', 'method', 'params']);
+      }
+    });
+
+    it('demuxes batch response and extracts only the real answer, under the id of the caller', () => {
+      const padded = { realId: 42, sentId: 777 };
       const batchResponse = [
-        { jsonrpc: '2.0', id: 'd_0_abc', result: '0x10' },
-        { jsonrpc: '2.0', id: 42, result: '0x999999' },
-        { jsonrpc: '2.0', id: 'd_1_def', result: '0x20' },
+        { jsonrpc: '2.0', id: 111, result: '0x10' },
+        { jsonrpc: '2.0', id: 777, result: '0x999999' },
+        { jsonrpc: '2.0', id: 222, result: '0x20' },
       ];
+      expect(padder.demux(batchResponse, padded)).toEqual({ jsonrpc: '2.0', id: 42, result: '0x999999' });
 
-      const single = padder.demux(batchResponse, 42);
-      expect(single).toEqual({ jsonrpc: '2.0', id: 42, result: '0x999999' });
+      // A string caller id is restored as it was
+      expect(padder.demux([{ jsonrpc: '2.0', id: 777, result: '0x456' }], { realId: 'req_123', sentId: 777 })).toEqual({ jsonrpc: '2.0', id: 'req_123', result: '0x456' });
+    });
 
-      // Demux string IDs
-      const stringIdResponse = [
-        { jsonrpc: '2.0', id: 'req_123', result: '0x456' },
-        { jsonrpc: '2.0', id: 'd_0_abc', result: '0x10' },
-      ];
-      expect(padder.demux(stringIdResponse, 'req_123')).toEqual({ jsonrpc: '2.0', id: 'req_123', result: '0x456' });
-
+    it('answers with an error, never the answer for a decoy, when the real answer is missing', () => {
+      const out = padder.demux([{ jsonrpc: '2.0', id: 111, result: '0x10' }, { jsonrpc: '2.0', id: 222, result: '0x20' }], { realId: 42, sentId: 777 });
+      expect(out.id).toBe(42);
+      expect(out.result).toBeUndefined();
+      expect(out.error.code).toBe(-32603);
       // Non-array error response is preserved
       const errorObj = { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Provider rate limited' } };
-      expect(padder.demux(errorObj, 42)).toEqual(errorObj);
+      expect(padder.demux(errorObj, { realId: 42, sentId: 777 })).toEqual(errorObj);
     });
   });
 
@@ -161,7 +173,7 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
             const answers = body.map((r: any) => ({
               jsonrpc: '2.0',
               id: r.id,
-              result: r.id === 101 ? '0x5af3107a4000' : '0x0',
+              result: r.params?.[0] === '0x95222290dd7878c71b886995f9b5be3266dd4239' ? '0x5af3107a4000' : '0x0',
             }));
             res.end(JSON.stringify(answers));
             return;
@@ -200,6 +212,7 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
       expect(receivedBody).toBeDefined();
       expect(Array.isArray(receivedBody)).toBe(true);
       expect(receivedBody).toHaveLength(8);
+      expect(receivedBody.some((r: any) => r.id === 101)).toBe(false);
 
       // Verify client received only their single answer
       const clientAnswer = JSON.parse(dispatchRes.body);
