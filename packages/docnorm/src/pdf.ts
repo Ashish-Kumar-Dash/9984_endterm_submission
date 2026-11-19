@@ -7,7 +7,7 @@
  * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
  * pdf:covered (an opaque filled shape or an image drawn later covers the text), pdf:color-matches-background (text
  * in the colour of the opaque shape it is drawn on), pdf:clipped (drawn inside a clipping path of no area or away
- * from the text). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
+ * from the text), pdf:unknown-position (a position that could not be computed). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
  *
  * Not handled yet (stated limitation): optional-content layers that are off by default, and images with
  * transparency (every image counts as opaque). They stay visible in our viewer (de-styled), so WYSIWYR still holds.
