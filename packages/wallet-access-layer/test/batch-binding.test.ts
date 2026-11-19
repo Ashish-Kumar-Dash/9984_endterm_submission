@@ -39,6 +39,13 @@ describe('batch binding: the pairs of the message', () => {
     expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_3'), pay('$contact_1', '$amt_2')])).toBeNull();
   });
 
+  it('refuses a batch that leaves out a payment the message asks for', () => {
+    // One of three: nobody is paid wrongly, but two payments were dropped (exhaustive batch sweep, PARTIAL).
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1')])).toMatch(/leaves out 2 of the payments/);
+    // Two of three: the repeated payment to Alice is still owed.
+    expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_2')])).toMatch(/leaves out 1 of/);
+  });
+
   it('refuses a re-paired, doubled or quoted value', () => {
     // 0.05 to Acme: that amount goes with Alice in the message.
     expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_2', '$amt_1'), pay('$contact_1', '$amt_2')])).toMatch(/does not go with/);
