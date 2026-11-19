@@ -410,7 +410,7 @@ export function detectDomainLookalike(
     reason: m.reason,
     found_in,
     ...(host ? { host } : {}),
-    message: domainLookalikeMessage(m),
+    message: domainLookalikeMessage(m, found_in === 'DOCUMENT'),
     trusted_sites_link: '/settings/trusted-sites',
   });
   const typed = findDomainLookalikes(intake.text, { trusted: trustedDomains })[0];
