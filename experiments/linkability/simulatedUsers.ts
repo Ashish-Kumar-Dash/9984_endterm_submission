@@ -45,6 +45,10 @@ export class UserSimulator {
     return this.users;
   }
 
+  getDecoyPool(): string[] {
+    return this.decoyPool;
+  }
+
   getDecoys(count: number, excludeAddress: string): string[] {
     const candidates = this.decoyPool.filter(
       (a) => a.toLowerCase() !== excludeAddress.toLowerCase()

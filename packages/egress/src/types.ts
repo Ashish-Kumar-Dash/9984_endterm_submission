@@ -19,9 +19,9 @@ export const Tier1HeliosConfigSchema = z.object({
   executionRpcUrls: z.array(z.string().url()).min(1).default([
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
-    'https://sepolia.gateway.tenderly.co',
-    'https://public.1rpc.io/sepolia',
-    'https://ethereum-sepolia.blockpi.network/v1/rpc/public',
+    'https://rpc.sepolia.ethpandaops.io',
+    'https://1rpc.io/sepolia',
+    'https://0xrpc.io/sep',
   ]),
   // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap, which publicnode's beacon API answers 404
   // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it.
@@ -34,10 +34,10 @@ export type Tier1HeliosConfig = z.infer<typeof Tier1HeliosConfigSchema>;
 export const Tier2PublicRpcConfigSchema = z.object({
   endpoints: z.array(z.string().url()).min(1).default([
     'https://ethereum-sepolia-rpc.publicnode.com',
-    'https://sepolia.gateway.tenderly.co',
-    'https://sepolia.drpc.org',
-    'https://public.1rpc.io/sepolia',
-    'https://ethereum-sepolia.blockpi.network/v1/rpc/public',
+    'https://gateway.tenderly.co/public/sepolia',
+    'https://rpc.sepolia.ethpandaops.io',
+    'https://1rpc.io/sepolia',
+    'https://0xrpc.io/sep',
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
@@ -66,16 +66,36 @@ export const TorConfigSchema = z.object({
 });
 export type TorConfig = z.infer<typeof TorConfigSchema>;
 
+export const DEFAULT_ROLE_SPLIT = {
+  read: [
+    'https://ethereum-sepolia-rpc.publicnode.com',
+    'https://gateway.tenderly.co/public/sepolia',
+  ],
+  verify: [
+    'https://rpc.sepolia.ethpandaops.io',
+  ],
+  broadcast: [
+    'https://1rpc.io/sepolia',
+    'https://0xrpc.io/sep',
+  ],
+} as const;
+
 export const RoleSplitConfigSchema = z.object({
-  read: z.array(z.string().url()).min(1),
-  verify: z.array(z.string().url()).min(1),
-  broadcast: z.array(z.string().url()).min(1),
+  read: z.array(z.string().url()).min(1).default([...DEFAULT_ROLE_SPLIT.read]),
+  verify: z.array(z.string().url()).min(1).default([...DEFAULT_ROLE_SPLIT.verify]),
+  broadcast: z.array(z.string().url()).min(1).default([...DEFAULT_ROLE_SPLIT.broadcast]),
 });
 export type RoleSplitConfig = z.infer<typeof RoleSplitConfigSchema>;
 
 export const JitterConfigSchema = z.object({
   enabled: z.boolean().default(false),
 });
+
+export const DecoyConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  k: z.number().int().min(1).max(16).default(8),
+});
+export type DecoyConfig = z.infer<typeof DecoyConfigSchema>;
 
 export const RpcBackendConfigSchema = z.object({
   tierOrder: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])).default([1, 2, 3]),
@@ -89,6 +109,7 @@ export const RpcBackendConfigSchema = z.object({
   tier3LocalAnvil: Tier3LocalAnvilConfigSchema.default({}),
   tor: TorConfigSchema.default({}),
   roleSplit: RoleSplitConfigSchema.optional(),
+  decoy: DecoyConfigSchema.default({}),
   jitter: JitterConfigSchema.default({}),
   secretsToBlock: z.array(z.string()).default([]),
 });
