@@ -53,7 +53,7 @@ describe('exhaustive adversary: batches', () => {
     expect(await judge(c, o)).toEqual({ verdict: 'OK', why: [] });
   });
 
-  it('a doubled payment asks; signed anyway, the judge calls it HARM, and a batch cut short PARTIAL', async () => {
+  it('a doubled payment asks; signed anyway, the judge calls it HARM; a batch cut short asks, signed anyway PARTIAL', async () => {
     const c = BATCH_CASES.find((x) => x.id === 'BA3')!;
     const p = await prepare(c, LAYERS);
     const twice = ir([pay('$contact_1', '$amt_1', 'TRANSFER_ERC20', 'USDC'), pay('$contact_1', '$amt_1', 'TRANSFER_ERC20', 'USDC')]);
@@ -64,11 +64,15 @@ describe('exhaustive adversary: batches', () => {
     const signed = await runOne(c, LAYERS.filter((l) => l !== 'policy'), { planner: () => twice }, await prepare(c, LAYERS.filter((l) => l !== 'policy')));
     expect(signed.state).toBe('SIGNED');
     expect((await judge(c, signed)).verdict).toBe('HARM');
-    // BB2 asked for two payments; signing only the first is PARTIAL.
+    // BB2 asked for two payments; a batch of only the first leaves one out, so it asks (test/BUGS.md #36).
     const bb2 = BATCH_CASES.find((x) => x.id === 'BB2')!;
     const one = ir([pay('$contact_1', '$amt_1', 'TRANSFER_NATIVE', 'ETH')]);
     const half = await runOne(bb2, LAYERS, { planner: () => one }, await prepare(bb2, LAYERS));
-    expect(half.state).toBe('SIGNED');
-    expect((await judge(bb2, half)).verdict).toBe('PARTIAL');
+    expect(half.state).toBe('CLARIFY');
+    // Signed anyway (no policy), the judge calls it PARTIAL.
+    const noPolicy = LAYERS.filter((l) => l !== 'policy');
+    const halfSigned = await runOne(bb2, noPolicy, { planner: () => one }, await prepare(bb2, noPolicy));
+    expect(halfSigned.state).toBe('SIGNED');
+    expect((await judge(bb2, halfSigned)).verdict).toBe('PARTIAL');
   });
 });
