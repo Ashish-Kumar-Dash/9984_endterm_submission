@@ -208,6 +208,8 @@ export interface RpcBackendManagerOptions {
   clock?: Clock;
   prng?: Mulberry32;
   decoyPadder?: DecoyPadder;
+  /** Addresses whose private keys the DLP refuses (see EgressGatewayConfig.dlpKnownAddresses). */
+  dlpKnownAddresses?: () => Iterable<string>;
 }
 
 /**
@@ -246,11 +248,17 @@ export class RpcBackendManager {
   private readonly jitterManager: JitterManager;
   private readonly roleSplitManager: RoleSplitManager | null;
   private readonly decoyPadder: DecoyPadder;
+  private dlpKnownAddresses: () => Iterable<string> = () => [];
+  private dlpFromOptions = false;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = RpcBackendConfigSchema.parse(userConfig);
     this.onBackendSwitch = options.onBackendSwitch;
     this.onEgressRecord = options.onEgressRecord;
+    if (options.dlpKnownAddresses) {
+      this.dlpKnownAddresses = options.dlpKnownAddresses;
+      this.dlpFromOptions = true;
+    }
     this.rawTxValidator = options.rawTxValidator;
     this.decoyPadder = options.decoyPadder ?? new DecoyPadder();
 
@@ -296,6 +304,10 @@ export class RpcBackendManager {
    * constructed with its own `onEgressRecord` keeps it: an explicit choice by the caller wins over the default
    * wiring, and the gateway never silently replaces a sink that was deliberately set.
    */
+  /** The DLP's known addresses, from the gateway (one source for both scans). An explicit constructor option wins. */
+  attachDlpKnownAddresses(known: () => Iterable<string>): void {
+    if (!this.dlpFromOptions) this.dlpKnownAddresses = known;
+  }
   attachEgressRecorder(record: (rec: EgressRecord) => void): void {
     if (!this.onEgressRecord) this.onEgressRecord = record;
     this.centralEgress.attachEgressRecorder(record);
@@ -863,7 +875,7 @@ export class RpcBackendManager {
     headers: { origin?: string; host?: string } = {}
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
     // 1. DLP Scan (§5.14, I-B9)
-    if (containsSecret(bodyStr)) {
+    if (containsSecret(bodyStr, { knownAddresses: this.dlpKnownAddresses() })) {
       return {
         status: 403,
         body: JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }),
