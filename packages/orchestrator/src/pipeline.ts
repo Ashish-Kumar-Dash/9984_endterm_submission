@@ -189,7 +189,7 @@ function grantLines(bundle: SimulatedBundle): string[] {
 const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string | null) => string> = {
   R11_FIRST_TIME_RECIPIENT: () => 'You have never paid this address before.',
   HIDDEN_PAYMENT_DETAILS: () => 'The document hides payment details that differ from the ones it shows.',
-  VENDOR_NAME_MATCH: () => 'The document names one of your saved contacts: check that the address is theirs.',
+  VENDOR_NAME_MATCH: (c) => `The document mentions your saved contact "${c}", but this is not its address.`,
   ADDRESS_BOOK_FROM_EXTERNAL: (c) => `${c ? `Contact "${c}"` : 'This contact'} was saved from pasted text: check the address.`,
 };
 
@@ -288,7 +288,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     version: 'RM.v1',
     request_id,
     fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
-    warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](resolved.pasted_contact_label ?? contactLabel)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
+    warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](w === 'VENDOR_NAME_MATCH' ? resolved.vendor_contact_label ?? null : resolved.pasted_contact_label ?? contactLabel)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
     assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
       : bundle.assertion_spec

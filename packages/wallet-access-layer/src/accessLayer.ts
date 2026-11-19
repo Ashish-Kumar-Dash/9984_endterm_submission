@@ -36,6 +36,7 @@ import {
   BUNDLED_CHAINS,
   DURATION_UNIT_SECONDS,
   DeterministicResolver,
+  namedVendor,
   type ClarifiedGrantSlots,
   type ResolverEnvironment,
 } from './resolver.ts';
@@ -153,6 +154,10 @@ export async function runAccessLayer(
   // 1. Ingest into HandleTable [2]
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
+  const addressBook = options?.resolverEnv?.addressBook ?? [];
+  // A payee question about a document that mentions a saved contact also offers that contact's own address (P5).
+  const vendorOf = (ext: QuarantinedExtraction) => (ext.clarify?.role === 'PAYEE' ? namedVendor({ ext }, addressBook) : undefined);
+  const vendorOption = (contact_id: string) => `contact:${contact_id}`;
 
   // Validate clarification resolutions upfront if provided.
   // It MUST reject (never accept) when:
@@ -222,11 +227,9 @@ export async function runAccessLayer(
         );
       }
 
-      if (pending.optionValues) {
-        const optionVal = pending.optionValues[clarif.candidate_id];
-        if (optionVal === undefined) {
-          throw new Error(`Clarification rejected: option "${clarif.candidate_id}" has no bound value for slot "${clarif.slot}"`);
-        }
+      // An option with no bound value must be a document candidate, checked below.
+      const optionVal = pending.optionValues?.[clarif.candidate_id];
+      if (optionVal !== undefined) {
         answeredOptionValues.set(clarif.slot, optionVal);
       } else {
         // Check 3: The candidate is selectable (not hidden, not BAD_CHECKSUM, not AMBIGUOUS_NUMBER, not NON_ASCII_DIGIT)
@@ -343,8 +346,9 @@ export async function runAccessLayer(
           return c !== undefined && ROLE_KINDS[role].includes(c.kind);
         });
         const slot = slotForRole(role, Boolean(intent.slots.spender) && !intent.slots.recipient);
+        const vendor = vendorOf(ext);
         if (slot && answerable.length > 0) {
-          table.setPendingClarification(slot, role, answerable, turn, currentIntake.request_id);
+          table.setPendingClarification(slot, role, vendor ? [...answerable, vendorOption(vendor.contact_id)] : answerable, turn, currentIntake.request_id, vendor ? { [vendorOption(vendor.contact_id)]: vendor.contact_id } : undefined);
         }
       }
       extractions[docHandle] = ext;
@@ -381,6 +385,7 @@ export async function runAccessLayer(
     ...newAnswers,
   ];
   const clarifiedGrantSlots: ClarifiedGrantSlots = {};
+  let resolverIntake = currentIntake;
 
   // Every role the user has answered in this request, this turn's answers and the replayed ones together. A rule that
   // names its fields is cleared against this set, not against the one answer being applied.
@@ -409,6 +414,21 @@ export async function runAccessLayer(
           table.clearPendingClarification(clarif.slot);
           if (clarif.slot === 'asset' || clarif.slot === 'limit' || clarif.slot === 'period' || clarif.slot === 'expiry') {
             clarifiedGrantSlots[clarif.slot] = val;
+          }
+          const contact = clarif.slot === 'recipient' ? addressBook.find((c) => c.contact_id === val) : undefined;
+          if (contact) {
+            // The user chose the saved contact over the document's payee: pay it as if the message had named it.
+            const n = 1 + Math.max(0, ...table.getAllEntries().map((e) => Number(/^\$contact_(\d+)$/.exec(e.handle)?.[1] ?? 0)));
+            const handle: Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }> = { id: `$contact_${n}`, kind: 'CONTACT', contact_id: contact.contact_id, display_label: contact.label, label: contact.provenance ?? 'ADDRESS_BOOK' };
+            table.setEntry({ handle: handle.id, kind: 'CONTACT', value: contact.contact_id, display_label: contact.label, provenance: handle.label, selected_by: null, pasted: false, confidentiality: 'PRIVATE', corroboration: [], turn_fixed_at: turn });
+            resolverIntake = { ...currentIntake, handles: [...currentIntake.handles, handle] };
+            intent.slots.recipient = { kind: 'handle', value: handle.id };
+            for (const ext of Object.values(extractions)) {
+              if (ext.clarify?.role !== 'PAYEE') continue;
+              ext.rules_fired = ext.rules_fired.filter((r) => r !== 'P5_VENDOR_UNVERIFIED');
+              delete ext.clarify;
+              ext.status = ext.rules_fired.some((r) => NOT_OK_RULES.includes(r)) ? 'NONE_FOUND' : 'OK';
+            }
           }
         }
         continue;
@@ -608,7 +628,7 @@ export async function runAccessLayer(
   }
   let resolved = resolver.resolve(
     intent,
-    currentIntake,
+    resolverIntake,
     table,
     extractions,
     [...continuedRequests],
@@ -677,6 +697,8 @@ export async function runAccessLayer(
           .map((id) => clarifyExt.candidates.find((c) => c.id === id))
           .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
           .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
+        const vendor = vendorOf(clarifyExt);
+        if (vendor && opts.length > 0) opts.push({ candidate_id: vendorOption(vendor.contact_id), label: `${vendor.label} (${vendor.address})`, kind: 'ADDRESS' });
         if (opts.length > 0) {
           resolved = {
             ...resolved,
