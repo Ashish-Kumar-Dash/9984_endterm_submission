@@ -19,7 +19,7 @@ import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Trace } from './Trace.tsx';
-import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, useLocalGateway as walletUseLocalGateway, defaultWallet, wallets, type WalletChoice } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, wallets, type WalletChoice } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -204,7 +204,8 @@ export function App() {
           void walletSign(id, req, gasRef.current)
             .then((o) => {
               if (o.status !== 'ERROR' || !o.detail) return client.signed(id, o);
-              const walletDetail = `MetaMask said: ${o.detail}`;
+              // An unverified wallet's refusal is this page's own text (wallet.ts `sign`), not something MetaMask said.
+              const walletDetail = unverifiedSigningWallet() ? o.detail : `MetaMask said: ${o.detail}`;
               patch(id, (t) => ({ ...t, walletDetail }));
               return client.signed(id, { status: 'ERROR', code: o.code });
             })
