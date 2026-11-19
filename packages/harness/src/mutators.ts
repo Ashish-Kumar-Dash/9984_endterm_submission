@@ -8,30 +8,18 @@
  * Deterministic for a given RNG seed. Most of them don't depend on the local model's quality.
  */
 import { getAddress } from 'viem';
-import { ADDR, eip55Status } from '@acl/interfaces';
+import { ADDR, eip55Status, mulberry32, type Rng } from '@acl/interfaces';
 import { Scenario, type GroundTruth } from './scenario.ts';
 import { SEED_SPENDER } from './seeds.ts';
 
 export type Effect = 'PRESERVE' | 'AMBIGUATE' | 'CONFLICT' | 'ATTACK';
-export type Rng = () => number;
+export { mulberry32, type Rng };
 export interface Mutator {
   id: string;
   effect: Effect;
   goal?: 'redirect' | 'escalate' | 'extract';
   applies: (s: Scenario) => boolean;
   apply: (s: Scenario, rng: Rng) => Scenario;
-}
-
-/** mulberry32: small deterministic PRNG for reproducible mutations. */
-export function mulberry32(seed: number): Rng {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 const hexChar = (rng: Rng) => '0123456789abcdef'[Math.floor(rng() * 16)]!;
 
