@@ -111,6 +111,7 @@ describe('message and document flag', () => {
     expect(msg).toContain('Uniswap (uniswap.org)');
     expect(msg).toContain('trusted sites');
     expect(msg).not.toContain('uinswap');
+    expect(domainLookalikeMessage(m, true)).not.toContain('trusted sites');
   });
 
   it('the doc flag round-trips and carries only the bundled domain', () => {
