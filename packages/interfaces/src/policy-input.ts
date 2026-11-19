@@ -108,6 +108,8 @@ export const PolicyInput = z.strictObject({
   vendor_name_match: z.boolean().optional(),
   /** A document links to a look-alike site the request does not act on (warning, never auto-signed). Absent = no. */
   lookalike_link: z.boolean().optional(),
+  /** A document names another network; the user chose to pay on the configured one (warning only). Absent = no. */
+  doc_chain_mismatch: z.boolean().optional(),
   /** R12: contract interaction without bundled descriptor / outside the allowlist. */
   contract_unknown: z.boolean(),
   /** R10: disclosure policy. */

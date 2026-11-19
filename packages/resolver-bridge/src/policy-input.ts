@@ -50,6 +50,8 @@ export interface ResolvedIntentLike {
   pasted_contact_label?: string | undefined;
   /** A document mentions this saved contact, but the counterparty is not its address (warning only). */
   vendor_contact_label?: string | undefined;
+  /** The other network a document names, while this pays on the configured one (warning only). */
+  doc_chain_label?: string | undefined;
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
@@ -246,6 +248,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     ...(r.pasted_contact_label ? { saved_from_paste: true } : {}),
     ...(r.vendor_contact_label ? { vendor_name_match: true } : {}),
     ...(flags.has('LOOKALIKE_LINK_IN_DOC') ? { lookalike_link: true } : {}),
+    ...(r.doc_chain_label ? { doc_chain_mismatch: true } : {}),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,
