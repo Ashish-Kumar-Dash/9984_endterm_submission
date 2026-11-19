@@ -210,6 +210,8 @@ export interface ResolverEnvironment {
   pastCounterparties?: Array<{ label: string; address: string } | string>;
   /** Sites the user trusts (settings): never flagged by R17. */
   trustedDomains?: string[];
+  /** Text of this request's documents, hidden blocks too: their links count for R17 even when [4] never read them. */
+  attachedDocText?: readonly string[];
   tokenRegistry?: TokenInfo[];
   accountBalances?: Record<string, bigint>;
   onStateQuery?: (queryType: 'ENS' | 'BALANCE' | 'ALLOWANCE' | 'NONCE', key: string) => void;
@@ -400,6 +402,7 @@ export function detectDomainLookalike(
   intake: Pick<SanitizedIntake, 'text'>,
   extractions: Record<string, Pick<QuarantinedExtraction, 'doc_flags'>>,
   trustedDomains: readonly string[] = [],
+  docText: readonly string[] = [],
 ): DomainLookalikeDetails | undefined {
   const details = (m: NonNullable<ReturnType<typeof parseDomainDocFlag>>, found_in: 'USER' | 'DOCUMENT', host?: string): DomainLookalikeDetails => ({
     resembled_domain: m.known.domain,
@@ -419,7 +422,8 @@ export function detectDomainLookalike(
       if (m) return details(m, 'DOCUMENT');
     }
   }
-  return undefined;
+  const linked = docText.flatMap((t) => findDomainLookalikes(t, { trusted: trustedDomains }))[0];
+  return linked && details(linked.match, 'DOCUMENT');
 }
 
 /** The saved contact a document names while paying another address (P5's VENDOR_NAMED doc flag), if any. */
@@ -645,7 +649,7 @@ export class DeterministicResolver {
     }
 
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document.
-    const domainLookalike = detectDomainLookalike(intake, extractions, this.env.trustedDomains);
+    const domainLookalike = detectDomainLookalike(intake, extractions, this.env.trustedDomains, this.env.attachedDocText);
     if (domainLookalike) resolverFlags.add('LOOKALIKE_DOMAIN');
 
     // 1. Propagate reader rules from QuarantinedExtraction

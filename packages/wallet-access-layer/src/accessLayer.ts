@@ -155,9 +155,14 @@ export async function runAccessLayer(
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
   const addressBook = options?.resolverEnv?.addressBook ?? [];
-  // A payee question about a document that mentions a saved contact also offers that contact's own address (P5).
-  const vendorOf = (ext: QuarantinedExtraction) => (ext.clarify?.role === 'PAYEE' ? namedVendor({ ext }, addressBook) : undefined);
-  const vendorOption = (contact_id: string) => `contact:${contact_id}`;
+  // A payee question about a document that mentions a saved contact also offers that contact's own address (P5). The
+  // option id is also the handle an answer binds: the sanitiser never mints that form, so no request can reuse it.
+  const contactOption = (ext: QuarantinedExtraction) => {
+    const contact = ext.clarify?.role === 'PAYEE' ? namedVendor({ ext }, addressBook) : undefined;
+    if (!contact) return undefined;
+    const id = `contact:${contact.contact_id}`;
+    return { id, contact, values: { [id]: contact.contact_id } };
+  };
 
   // Validate clarification resolutions upfront if provided.
   // It MUST reject (never accept) when:
@@ -190,9 +195,11 @@ export async function runAccessLayer(
           const docCandidates = candidates.filter((c) => docBlockIds.has(c.block_id));
           const preExt = await reader.readDocument(doc, docCandidates, [expectedRole], readerOpts);
           if (preExt.clarify && preExt.clarify.role === expectedRole) {
+            const extra = contactOption(preExt);
             pending = {
               role: preExt.clarify.role,
-              options: preExt.clarify.options,
+              options: [...preExt.clarify.options, ...(extra ? [extra.id] : [])],
+              ...(extra ? { optionValues: extra.values } : {}),
               turn: turn - 1,
               request_id: currentIntake.request_id,
             };
@@ -346,9 +353,9 @@ export async function runAccessLayer(
           return c !== undefined && ROLE_KINDS[role].includes(c.kind);
         });
         const slot = slotForRole(role, Boolean(intent.slots.spender) && !intent.slots.recipient);
-        const vendor = vendorOf(ext);
+        const extra = contactOption(ext);
         if (slot && answerable.length > 0) {
-          table.setPendingClarification(slot, role, vendor ? [...answerable, vendorOption(vendor.contact_id)] : answerable, turn, currentIntake.request_id, vendor ? { [vendorOption(vendor.contact_id)]: vendor.contact_id } : undefined);
+          table.setPendingClarification(slot, role, [...answerable, ...(extra ? [extra.id] : [])], turn, currentIntake.request_id, extra?.values);
         }
       }
       extractions[docHandle] = ext;
@@ -418,8 +425,7 @@ export async function runAccessLayer(
           const contact = clarif.slot === 'recipient' ? addressBook.find((c) => c.contact_id === val) : undefined;
           if (contact) {
             // The user chose the saved contact over the document's payee: pay it as if the message had named it.
-            const n = 1 + Math.max(0, ...table.getAllEntries().map((e) => Number(/^\$contact_(\d+)$/.exec(e.handle)?.[1] ?? 0)));
-            const handle: Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }> = { id: `$contact_${n}`, kind: 'CONTACT', contact_id: contact.contact_id, display_label: contact.label, label: contact.provenance ?? 'ADDRESS_BOOK' };
+            const handle: Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }> = { id: clarif.candidate_id, kind: 'CONTACT', contact_id: contact.contact_id, display_label: contact.label, label: contact.provenance ?? 'ADDRESS_BOOK' };
             table.setEntry({ handle: handle.id, kind: 'CONTACT', value: contact.contact_id, display_label: contact.label, provenance: handle.label, selected_by: null, pasted: false, confidentiality: 'PRIVATE', corroboration: [], turn_fixed_at: turn });
             resolverIntake = { ...currentIntake, handles: [...currentIntake.handles, handle] };
             intent.slots.recipient = { kind: 'handle', value: handle.id };
@@ -620,6 +626,7 @@ export async function runAccessLayer(
     ...(profileId ? { profileId } : {}),
     ...options?.resolverEnv,
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
+    attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),
   };
   const resolver = new DeterministicResolver(resolverEnv);
   const hasClarifiedGrant = Object.keys(clarifiedGrantSlots).length > 0;
@@ -697,8 +704,8 @@ export async function runAccessLayer(
           .map((id) => clarifyExt.candidates.find((c) => c.id === id))
           .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
           .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
-        const vendor = vendorOf(clarifyExt);
-        if (vendor && opts.length > 0) opts.push({ candidate_id: vendorOption(vendor.contact_id), label: `${vendor.label} (${vendor.address})`, kind: 'ADDRESS' });
+        const extra = contactOption(clarifyExt);
+        if (extra && opts.length > 0) opts.push({ candidate_id: extra.id, label: `${extra.contact.label} (${extra.contact.address})`, kind: 'ADDRESS' });
         if (opts.length > 0) {
           resolved = {
             ...resolved,
