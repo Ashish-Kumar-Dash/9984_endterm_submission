@@ -175,7 +175,7 @@ export class Sanitizer {
       });
     if (spoofed) flags.add('HANDLE_TOKEN_NEUTRALISED');
     if (norm.removed.zeroWidth) flags.add('ZERO_WIDTH_REMOVED');
-    if (norm.removed.bidi) flags.add('BIDI_REMOVED');
+    if (norm.removed.overrides) flags.add('BIDI_REMOVED');
     if (norm.removed.tag) flags.add('TAG_CHARS_REMOVED');
     if (norm.removed.variationSelectors) flags.add('VARIATION_SELECTORS_REMOVED');
 
