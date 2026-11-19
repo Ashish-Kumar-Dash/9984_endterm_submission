@@ -66,7 +66,7 @@ export const TorConfigSchema = z.object({
 });
 export type TorConfig = z.infer<typeof TorConfigSchema>;
 
-export const DEFAULT_ROLE_SPLIT = {
+export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: string[] } = {
   read: [
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
@@ -78,7 +78,7 @@ export const DEFAULT_ROLE_SPLIT = {
     'https://1rpc.io/sepolia',
     'https://0xrpc.io/sep',
   ],
-} as const;
+};
 
 export const RoleSplitConfigSchema = z.object({
   read: z.array(z.string().url()).min(1).default([...DEFAULT_ROLE_SPLIT.read]),

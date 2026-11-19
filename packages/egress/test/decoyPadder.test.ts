@@ -95,20 +95,20 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
       const padded = padder.pad(realReq, 8);
       expect(padded.batch).toHaveLength(8);
       expect(padded.realId).toBe(42);
-      expect(padded.targetAddress).toBe(realReq.params[0].toLowerCase());
+      expect(padded.targetAddress).toBe(realReq.params[0]!.toLowerCase());
 
       const realInBatch = padded.batch.find((r) => r.id === 42);
       expect(realInBatch).toBeDefined();
-      expect(realInBatch.params[0]).toBe(realReq.params[0].toLowerCase());
-      expect(realInBatch.params[1]).toBe('latest');
+      expect(realInBatch!.params[0]).toBe(realReq.params[0]!.toLowerCase());
+      expect(realInBatch!.params[1]).toBe('latest');
 
       const decoysInBatch = padded.batch.filter((r) => r.id !== 42);
       expect(decoysInBatch).toHaveLength(7);
       for (const d of decoysInBatch) {
         expect(d.method).toBe('eth_getBalance');
         expect(d.params[1]).toBe('latest');
-        expect(d.params[0]).not.toBe(realReq.params[0].toLowerCase());
-        expect(/^0x[0-9a-fA-F]{40}$/.test(d.params[0])).toBe(true);
+        expect(d.params[0]).not.toBe(realReq.params[0]!.toLowerCase());
+        expect(/^0x[0-9a-fA-F]{40}$/.test(d.params[0]!)).toBe(true);
       }
     });
 
