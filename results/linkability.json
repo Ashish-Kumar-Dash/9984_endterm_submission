@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-19T04:43:05.114Z",
+  "timestamp": "2026-11-19T17:02:25.557Z",
   "seedsRun": 10,
   "userCount": 20,
   "sessionsPerUser": 5,
@@ -395,8 +395,8 @@
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0.4545,
-        "stdDev": 0.0522
+        "mean": 0.2665,
+        "stdDev": 0.0105
       },
       "latencyP50": {
         "mean": 1,
