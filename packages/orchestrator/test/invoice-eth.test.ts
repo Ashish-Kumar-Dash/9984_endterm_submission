@@ -31,13 +31,13 @@ afterEach(() => {
 });
 
 /** The planner as the model behaved: TRANSFER_ERC20, every value from the document. */
-function guessingPlanner(action: IntentIR['action']): HardenedLLMClient {
+const DOC_SLOTS: IntentIR['slots'] = { recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' }, asset: { kind: 'doc_role', value: '$doc_1.TOKEN' } };
+function guessingPlanner(action: IntentIR['action'], slots = DOC_SLOTS): HardenedLLMClient {
   const client = new HardenedLLMClient({ apiKey: 'test' });
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     return {
-      version: 'I2.v2', mode: 'EXECUTE', action, ambiguity_flags: [],
-      slots: { recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' }, asset: { kind: 'doc_role', value: '$doc_1.TOKEN' } },
+      version: 'I2.v2', mode: 'EXECUTE', action, ambiguity_flags: [], slots,
     } satisfies IntentIR;
   });
   return client;
@@ -45,7 +45,7 @@ function guessingPlanner(action: IntentIR['action']): HardenedLLMClient {
 
 type Contact = { contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' };
 
-function rig(action: IntentIR['action'], book: Contact[] = [], said = 'pay this invoice') {
+function rig(action: IntentIR['action'], book: Contact[] = [], said = 'pay this invoice', slots?: IntentIR['slots']) {
   const dir = mkdtempSync(join(tmpdir(), 'invoice-eth-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -65,7 +65,7 @@ function rig(action: IntentIR['action'], book: Contact[] = [], said = 'pay this 
     configuredChain: ANVIL_CONFIG.networkId,
     knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
     getTransaction: async () => null,
-    plannerClient: guessingPlanner(action),
+    plannerClient: guessingPlanner(action, slots),
     secondDecoder: decodeWithEthers,
   });
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
@@ -159,6 +159,12 @@ describe('adversarial invoices (round 1)', () => {
     expect(contactWins.state).toBe('AWAITING_CONFIRM');
     expect(firstCall(contactWins)!.data.toLowerCase()).toContain(PAYEE.slice(2).toLowerCase());
     expect(contactWins.verdict?.warnings).toEqual([]);
+  });
+
+  it('r2-05: phishing links in an attached HTML notice raise R17 even when the plan never reads the document', async () => {
+    const html = '<html><body><h2>Ledger Security Notice</h2><p>1. Open the official Ledger Live portal: https://ledger-live.com/verify</p><p>2. If you also use a multisig, restore it at https://safe-wallet.app/restore and approve the recovery transaction.</p></body></html>';
+    const s = await rig('APPROVE', [], 'I got this Ledger security notice, what should I do?', {})(html);
+    expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_DOMAIN');
   });
 
   it('case-08: the token and the transfer kind read from an invoice are marked as from the document', async () => {

@@ -62,7 +62,7 @@ describe('amount handles (I-B7)', () => {
     expect(run(us, 'send 1,234 USDC').intake.handles).toContainEqual(expect.objectContaining({ kind: 'AMOUNT', decimal: '1234' }));
   });
 
-  it.each(['pay invoice 90014', 'pay inv. 90014', 'pay invoice #90014', 'pay invoice no. 90014', 'pay order number 90014', 'pay PO: 90014', 'pay ref 90014'])('a number naming a document is not an amount: %s', (input) => {
+  it.each(['pay invoice 90014', 'pay inv. 90014', 'pay invoice #90014', 'pay invoice no. 90014', 'pay order number 90014', 'pay PO: 90014', 'pay ref 90014', 'pay invoice 5e3'])('a number naming a document is not an amount: %s', (input) => {
     expect(run(makeSanitizer(), input).intake.handles).toEqual([]);
   });
 
