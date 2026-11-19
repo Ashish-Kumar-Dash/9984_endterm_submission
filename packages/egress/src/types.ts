@@ -24,8 +24,13 @@ export const Tier1HeliosConfigSchema = z.object({
     'https://0xrpc.io/sep',
   ]),
   // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap, which publicnode's beacon API answers 404
-  // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it.
+  // (checked 2026-11-18); ChainSafe's Lodestar endpoint serves it. Fallback consensus endpoints are supported to avoid SPoF.
   consensusRpcUrl: z.string().url().default('https://lodestar-sepolia.chainsafe.io'),
+  consensusRpcUrls: z.array(z.string().url()).min(1).default([
+    'https://lodestar-sepolia.chainsafe.io',
+    'https://sepolia.beaconcha.in',
+    'https://ethereum-sepolia-beacon-api.publicnode.com',
+  ]),
   weakSubjectivityCheckpoint: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional(),
   checkpointTimestamp: z.number().optional(), // Unix seconds or ms
 });

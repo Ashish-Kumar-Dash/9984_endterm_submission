@@ -161,9 +161,13 @@ function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
 }
 
 function buildAllowedHosts(config: RpcBackendConfig): string[] {
+  const consensusUrls = [
+    config.tier1Helios.consensusRpcUrl,
+    ...(config.tier1Helios.consensusRpcUrls ?? []),
+  ];
   const urls = [
     ...config.tier1Helios.executionRpcUrls,
-    config.tier1Helios.consensusRpcUrl,
+    ...consensusUrls,
     ...config.tier2PublicRpc.endpoints,
     ...(config.roleSplit ? [...config.roleSplit.read, ...config.roleSplit.verify, ...config.roleSplit.broadcast] : []),
   ];
@@ -312,6 +316,7 @@ export class RpcBackendManager {
    */
   newCircuitSession(): void {
     this.centralEgress.setCircuitIsolation({ username: `acl-${randomBytes(8).toString('hex')}`, password: randomBytes(8).toString('hex') });
+    this.decoyPadder.resetSessionCohort();
   }
 
   updatePrivacyTransport(opts: { torEnabled: boolean; torProxyUrl?: string; jitterEnabled: boolean }): void {
@@ -486,6 +491,11 @@ export class RpcBackendManager {
     }
 
     const upstreams = this.config.tier1Helios.executionRpcUrls;
+    const consensusEndpoints = [
+      this.config.tier1Helios.consensusRpcUrl,
+      ...(this.config.tier1Helios.consensusRpcUrls ?? []),
+    ].filter((v, i, a) => a.indexOf(v) === i);
+
     for (const upstream of upstreams) {
       // 1. Verify upstream supports eth_getProof
       const supportsProof = await this.checkGetProofSupport(upstream);
@@ -494,32 +504,34 @@ export class RpcBackendManager {
         continue;
       }
 
-      // 2. Spawn Helios process
-      const spawned = await this.spawnHelios(heliosBin, upstream);
-      if (!spawned) continue;
+      for (const consensusUrl of consensusEndpoints) {
+        // 2. Spawn Helios process with this execution upstream and consensus endpoint
+        const spawned = await this.spawnHelios(heliosBin, upstream, consensusUrl);
+        if (!spawned) continue;
 
-      // 3. Health check local Helios endpoint
-      const heliosUrl = `http://127.0.0.1:${this.config.tier1Helios.internalPort}`;
-      const health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
-      if (health.healthy) {
-        this.activeInternalUrl = heliosUrl;
-        this.setStatus({
-          tier: 1,
-          mode: 'HELIOS',
-          trust: 'VERIFIED',
-          urlRedacted: redactUrl(upstream),
-          healthy: true,
-          chainId: SEPOLIA_CHAIN_ID,
-          lastSwitchReason: reason ?? `Activated Tier 1 (Helios verified with upstream ${redactUrl(upstream)})`,
-          warning,
-        });
-        return true;
-      }
+        // 3. Health check local Helios endpoint
+        const heliosUrl = `http://127.0.0.1:${this.config.tier1Helios.internalPort}`;
+        const health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        if (health.healthy) {
+          this.activeInternalUrl = heliosUrl;
+          this.setStatus({
+            tier: 1,
+            mode: 'HELIOS',
+            trust: 'VERIFIED',
+            urlRedacted: redactUrl(upstream),
+            healthy: true,
+            chainId: SEPOLIA_CHAIN_ID,
+            lastSwitchReason: reason ?? `Activated Tier 1 (Helios verified with upstream ${redactUrl(upstream)})`,
+            warning,
+          });
+          return true;
+        }
 
-      // Upstream failed behind Helios, kill and try next
-      if (this.heliosProcess) {
-        this.heliosProcess.kill();
-        this.heliosProcess = null;
+        // Upstream or consensus failed behind Helios, kill and try next
+        if (this.heliosProcess) {
+          this.heliosProcess.kill();
+          this.heliosProcess = null;
+        }
       }
     }
 
@@ -549,7 +561,7 @@ export class RpcBackendManager {
     }
   }
 
-  private async spawnHelios(binPath: string, executionUrl: string): Promise<boolean> {
+  private async spawnHelios(binPath: string, executionUrl: string, consensusUrl?: string): Promise<boolean> {
     if (!existsSync(binPath)) {
       return false;
     }
@@ -559,6 +571,7 @@ export class RpcBackendManager {
       this.heliosProcess = null;
     }
 
+    const consensusRpc = consensusUrl ?? this.config.tier1Helios.consensusRpcUrl;
     const args = [
       'ethereum',
       '--network',
@@ -570,14 +583,14 @@ export class RpcBackendManager {
       '--execution-rpc',
       executionUrl,
       '--consensus-rpc',
-      this.config.tier1Helios.consensusRpcUrl,
+      consensusRpc,
     ];
     // A pinned checkpoint is only usable while it is inside the weak-subjectivity period, so an unpinned config
     // asks the beacon node for the current finalized root instead of shipping a root that goes stale on a shelf
     // (§5.14). If the beacon node cannot be reached, Helios starts without --checkpoint and applies its own default.
     const checkpoint =
       this.config.tier1Helios.weakSubjectivityCheckpoint ??
-      (await fetchFinalizedBeaconCheckpoint(this.config.tier1Helios.consensusRpcUrl, (url) =>
+      (await fetchFinalizedBeaconCheckpoint(consensusRpc, (url) =>
         this.centralEgress.dispatch(url, { method: 'GET', timeoutMs: 4000 })
       ));
     if (checkpoint) {
