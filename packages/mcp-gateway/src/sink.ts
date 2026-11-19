@@ -16,6 +16,7 @@ export interface InMemorySinkOptions {
 }
 
 /**
+ * @internal Test-only in-memory sink (runtime `server.ts` uses `OrchestratorProposalSink`).
  * Holds agent proposals until the user decides. The agent side only sees `ProposalSink` (submit, status).
  * `pending`, `markSent` and `reject` are for the user's confirmation surface and are never exposed as MCP tools.
  */

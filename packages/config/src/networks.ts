@@ -21,7 +21,6 @@ export interface NetworkConfig {
   rpcUrl: string; // Default endpoint (routes through [13] Egress Gateway)
   heliosInternalRpcUrl?: string; // Internal Helios port (127.0.0.1:8546)
   upstreamExecutionRpcUrl?: string; // Upstream Sepolia Execution RPC
-  fallbackExecutionRpcUrls?: string[]; // Upstream fallback Execution RPCs
   consensusRpcUrl?: string; // Upstream Beacon Consensus RPC for Helios
   weakSubjectivityCheckpoint?: string; // Pinned consensus checkpoint root
   explorerUrl?: string;
@@ -38,8 +37,10 @@ export interface NetworkConfig {
 }
 
 /**
- * Deterministic CREATE2 address for OutcomeAssertions across Anvil and Sepolia (§5.9.8).
+ * Deterministic CREATE2 address for OutcomeAssertions on local Anvil (§5.9.8).
  * Factory: 0x4e59b44847b379578588920cA78FbF26c0B4956C | salt: bytes32(0)
+ * Runtime code should always read `network.outcomeAssertionsAddress` from this module
+ * (ANVIL_CONFIG uses this CREATE2 address; SEPOLIA_CONFIG uses the live Sepolia deployment).
  */
 export const DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS: Address =
   '0x29aa2FF7484548305307182604EE39985A1C2928';
@@ -128,12 +129,6 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
     process.env.SEPOLIA_RPC_URL ||
     process.env.ETHEREUM_RPC_URL ||
     'https://ethereum-sepolia-rpc.publicnode.com',
-  fallbackExecutionRpcUrls: process.env.FALLBACK_RPC_URLS
-    ? process.env.FALLBACK_RPC_URLS.split(',').map((s: string) => s.trim())
-    : [
-        'https://sepolia.drpc.org',
-        'https://public.1rpc.io/sepolia',
-      ],
   consensusRpcUrl:
     process.env.SEPOLIA_CONSENSUS_RPC_URL ||
     // publicnode's beacon API answers 404 to light-client bootstrap requests (checked 2026-11-18); Lodestar serves them.

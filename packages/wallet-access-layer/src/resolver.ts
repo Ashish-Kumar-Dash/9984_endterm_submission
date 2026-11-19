@@ -1385,7 +1385,7 @@ export class DeterministicResolver {
     // A list under any other action is not that action: ask, never fold it into one transfer.
     if (resolvedBatch.length > 0 && intent.action !== 'BATCH') conflict('action');
     // Which amount goes to whom: the items must be the amount-payee pairs of the user's words, each used once
-    // (batch-binding.ts). A single request asks on a second payee instead (below); a batch names several by design.
+    // (batch-binding.ts), none left out. A single request asks on a second payee instead (below); a batch names several.
     if (intent.action === 'BATCH' && intent.slots.batch?.length) {
       const notPayees = new Set([...ownAddrs, ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address]))].map((a) => a.toLowerCase()));
       const problem = batchBindingProblem(intake.text, intake.handles, intent.slots.batch, (h) => h.kind === 'ADDRESS' && notPayees.has(h.value.toLowerCase()));

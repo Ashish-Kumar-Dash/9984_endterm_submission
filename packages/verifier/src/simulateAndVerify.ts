@@ -2,14 +2,11 @@ import type { Address, Hex } from 'viem';
 import {
   type UnsignedPayload,
   type AssertionSpec,
-  type RenderModel,
-  approvalDigest as canonicalApprovalDigest,
   SimulatedBundle,
 } from '@acl/interfaces';
 import {
   verifyK1Calldata,
   verifyK1TypedDataDigest,
-  computeK5ApprovalDigest,
   checkK2StateDiff,
   checkK3EventInvariants,
   checkK4AssertionPresent,
@@ -216,52 +213,7 @@ export async function simulateAndVerify(
     k4Result = 'SKIPPED';
   }
 
-  // 5. K5 Approval Digest
-  let approvalDigest: Hex;
-  try {
-    if (input.renderModelJson && input.renderModelJson.trim().startsWith('{')) {
-      const rm = JSON.parse(input.renderModelJson) as RenderModel;
-      approvalDigest = canonicalApprovalDigest(payload, input.assertionSpec, rm);
-    } else {
-      const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
-      const callsForDigest =
-        payload.kind === 'TYPED_DATA'
-          ? []
-          : payload.calls.map((c) => ({
-              to: c.to as Address,
-              value: BigInt(c.value),
-              data: c.data as Hex,
-            }));
-
-      approvalDigest = computeK5ApprovalDigest(
-        input.configuredChainId,
-        input.user,
-        callsForDigest,
-        specJson,
-        input.renderModelJson
-      );
-    }
-  } catch {
-    const specJson = input.assertionSpec ? JSON.stringify(input.assertionSpec) : '{}';
-    const callsForDigest =
-      payload.kind === 'TYPED_DATA'
-        ? []
-        : payload.calls.map((c) => ({
-            to: c.to as Address,
-            value: BigInt(c.value),
-            data: c.data as Hex,
-          }));
-
-    approvalDigest = computeK5ApprovalDigest(
-      input.configuredChainId,
-      input.user,
-      callsForDigest,
-      specJson,
-      input.renderModelJson
-    );
-  }
-
-  // 6. Decoded fields & Risk Flags
+  // 5. Decoded fields & Risk Flags
   const decoded = decodeActionFields(payload, isBatch);
   const riskFlags = computeRiskFlags(payload, {
     configuredChainId: input.configuredChainId,
@@ -274,7 +226,6 @@ export async function simulateAndVerify(
     K2: k2Result,
     K3: k3Result,
     K4: k4Result,
-    K5: 'PASS' as const,
   };
 
   const k23Valid =
@@ -284,7 +235,6 @@ export async function simulateAndVerify(
   const verified =
     checks.K1 === 'PASS' &&
     k23Valid &&
-    checks.K5 === 'PASS' &&
     (checks.K4 === 'PASS' || (checks.K4 === 'SKIPPED' && k4Skippable));
 
   /**
@@ -312,7 +262,6 @@ export async function simulateAndVerify(
     events,
     assertion_spec: input.assertionSpec,
     public_disclosure: input.publicDisclosure || [],
-    approval_digest: approvalDigest,
     cast_decode_match: castDecodeMatch,
     atomic_capability: input.atomicCapability,
     risk_flags: riskFlags,

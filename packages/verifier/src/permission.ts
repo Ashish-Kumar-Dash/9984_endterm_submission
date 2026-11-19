@@ -206,12 +206,17 @@ export async function verifyPermission(input: VerifyPermissionInput): Promise<Si
   const scope = c.kind === 'GRANT' ? c.expected : c.scope;
   // K2: a grant is a signature and moves nothing; a revoke may only cost gas; a redemption moves at most its amount of
   // the user's token (the session key pays the gas).
-  const k2: 'PASS' | 'FAIL' = sim?.reverted ? 'FAIL'
-    : c.kind === 'REDEEM' ? checkK2StateDiff(diff, scope.delegator, scope.token === 'ETH' ? 'ETH' : scope.token, c.transfer.amount)
-      : c.kind === 'REVOKE' ? checkK2StateDiff(diff.filter((d) => d.asset !== 'ETH'), scope.delegator, 'ETH', 0n)
-        : 'PASS';
-  const k3: 'PASS' | 'FAIL' = checkK3EventInvariants((sim?.events ?? []) as Events, c.kind === 'REDEEM' ? (scope.token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20') : undefined);
-  const checks = { K1: k1 ? 'PASS' as const : 'FAIL' as const, K2: k2, K3: k3, K4: 'SKIPPED' as const, K5: 'PASS' as const };
+  const k2: 'PASS' | 'FAIL' | 'SKIPPED' = !sim
+    ? 'SKIPPED'
+    : sim.reverted ? 'FAIL'
+      : c.kind === 'REDEEM' ? checkK2StateDiff(diff, scope.delegator, scope.token === 'ETH' ? 'ETH' : scope.token, c.transfer.amount)
+        : c.kind === 'REVOKE' ? checkK2StateDiff(diff.filter((d) => d.asset !== 'ETH'), scope.delegator, 'ETH', 0n)
+          : 'PASS';
+  const k3: 'PASS' | 'FAIL' | 'SKIPPED' = !sim
+    ? 'SKIPPED'
+    : checkK3EventInvariants((sim.events ?? []) as Events, c.kind === 'REDEEM' ? (scope.token === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20') : undefined);
+  const checks = { K1: k1 ? 'PASS' as const : 'FAIL' as const, K2: k2, K3: k3, K4: 'SKIPPED' as const };
+  const k23Valid = (k2 === 'PASS' && k3 === 'PASS') || (k2 === 'SKIPPED' && k3 === 'SKIPPED');
   return SimulatedBundle.parse({
     version: 'I5.v2',
     request_id: input.requestId,
@@ -227,14 +232,12 @@ export async function verifyPermission(input: VerifyPermissionInput): Promise<Si
       : c.kind === 'GRANT'
         ? ['your address', 'session key address', 'token', 'limit, period and expiry (on chain at the first automatic payment)']
         : ['your address', 'session key address', 'the permission being revoked', 'time', 'gas'],
-    // The flow binds the render model into the real approval digest; here, the decoded payload itself.
-    approval_digest: keccak256(toBytes(canonicalJson(p))),
     cast_decode_match: k1,
     // One transaction, or a signature: never an atomic batch, so no on-chain assertion (K4) can apply.
     atomic_capability: 'unsupported',
     risk_flags: c.kind === 'GRANT' ? ['DELEGATION_GRANT'] : [],
-    simulation_mode: 'local',
+    simulation_mode: sim ? 'local' : 'skipped',
     checks,
-    verified: k1 && k2 === 'PASS' && k3 === 'PASS',
+    verified: k1 && k23Valid,
   });
 }
