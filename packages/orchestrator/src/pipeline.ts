@@ -461,7 +461,8 @@ export class Orchestrator {
       clarifications: input.clarifications ?? [],
       ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
     });
-    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
+    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
     out.intent = intent;
     out.resolved = resolved;
