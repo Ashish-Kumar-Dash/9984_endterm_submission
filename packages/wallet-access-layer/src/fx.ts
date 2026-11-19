@@ -44,6 +44,12 @@ export const CHAINLINK_FEEDS: Record<number, readonly ChainlinkFeedEntry[]> = {
     { symbol: 'ETH', address: '0x694AA1769357215DE4FAC081bf1f309aDC325306', decimals: 8, heartbeatSec: 3600, maxStaleSec: 3900 },
     { symbol: 'USDC', address: '0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E', decimals: 8, heartbeatSec: 86400, maxStaleSec: 87000 },
   ],
+  // Local Anvil (31337) reuses the Sepolia feed addresses so `pnpm anvil:setup` (or an Anvil fork of Sepolia)
+  // serves AggregatorV3Interface.latestRoundData() at the same addresses; fails closed if nothing is etched.
+  31337: [
+    { symbol: 'ETH', address: '0x694AA1769357215DE4FAC081bf1f309aDC325306', decimals: 8, heartbeatSec: 3600, maxStaleSec: 3900 },
+    { symbol: 'USDC', address: '0xA2F78ab2355fe2f984D808B5CeE7FD0A93D5270E', decimals: 8, heartbeatSec: 86400, maxStaleSec: 87000 },
+  ],
 };
 
 /**

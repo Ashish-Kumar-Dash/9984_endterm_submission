@@ -95,9 +95,9 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | [8] assertions | `assertions` | `src/index.ts`, `contracts/OutcomeAssertions.sol` | built; inactive in the app (§8.2) |
 | [9] verifier | `verifier` | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts` | wired; pre-sign simulation via `eth_simulateV1` opt-in (`preSignSimulation`: AUTO/ON/OFF, default AUTO: local only); K2/K3 report SKIPPED when skipped |
 | [10] state machine, pipeline | `orchestrator` | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts` | wired |
-| [11] signers | `signer` | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts` | MetaMask and Anvil wired; session key not wired |
+| [11] signers | `signer` | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts` | MetaMask, Anvil test signer, and session key (`[S]` in its own process, gated on EIP-7702 smart account) wired |
 | [12] audit log, vault | `orchestrator` | `src/audit.ts`, `src/audit-store.ts`, `src/vault.ts`, `src/document-store.ts`, `src/history-store.ts` | wired |
-| [13] egress | `egress`, `sepolia-layer` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; opt-in strict fail-closed `TOR`, bounded `JitterManager`, and opt-in `RoleSplitManager` wired; `canaryDetector` left unwired in runtime (synthetic fixtures only; real secrets covered by `containsSecret` + `secretsToBlock`) |
+| [13] egress | `egress` | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; opt-in strict fail-closed `TOR`, bounded `JitterManager`, and opt-in `RoleSplitManager` wired; `canaryDetector` left unwired in runtime (synthetic fixtures only; real secrets covered by `containsSecret` + `secretsToBlock`) |
 | settings | `settings` | `src/settings.ts`, `src/first-run.ts` | wired |
 | MCP gateway | `mcp-gateway` | `src/gateway.ts`, `src/http-sink.ts`, `src/orchestrator-sink.ts` | wired |
 | contracts | `interfaces` | `src/i1.ts` … `src/i5.ts`, `src/policy-input.ts`, `src/digest.ts`, `src/invariants.ts` | — |
@@ -710,28 +710,28 @@ Delegation Framework (**not wired**).
 - allowance checks (`ALLOWANCE_EQ`, `ALLOWANCE_UNCHANGED`) for approvals;
 - `CODE_UNCHANGED` against the expected code hash (default: the hash of empty code, an account not upgraded by EIP-7702).
 
-`OutcomeAssertions.sol` checks them on chain inside the same atomic batch. It is deployed at a deterministic CREATE2
-address (`assertions/src/create2.ts`; the Sepolia address is in `config/src/networks.ts`).
+`OutcomeAssertions.sol` checks them on chain inside the same atomic batch. Network addresses are maintained in a single
+runtime source of truth (`config/src/networks.ts`: `DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS` for Anvil;
+`SEPOLIA_CONFIG.outcomeAssertionsAddress` for live Sepolia).
 
-**Not active in the app:** the adapter returns a spec only when an assertion contract exists *and* the wallet batches
-atomically. The server sets `atomic_supported: false`, because a MetaMask EOA cannot batch, so every request runs
-"Simulation-only" and the screen says so. `sepolia-layer/src/capabilities.ts` implements EIP-5792 detection (only
-`supported` or `ready` count) but is not consulted yet.
+**Activation in the app:** the adapter returns a spec only when an assertion contract exists *and* the wallet reports
+EIP-5792 atomic capability `supported` (detected by `packages/signer/src/metamask.ts` and `packages/ui/app/wallet.ts`).
+Plain EOAs run in simulation-only mode and the confirmation screen states this.
 
 ### 8.3 [9] Verifier (`verifier`)
 
-`simulateAndVerify` (`src/simulateAndVerify.ts`) runs these checks:
+`simulateAndVerify` (`src/simulateAndVerify.ts`) and `verifyPermission` (`src/permission.ts`) run these checks:
 
 | Check | Implementation | In the app |
 |---|---|---|
 | **K1** independent decode | Native: exact recipient, value and empty calldata. ERC-20: target is the token, value 0, and the 4-byte selector must be the one the resolved action needs (approve and transfer decode to the same arguments). The calldata is decoded with viem, and again by a second decoder: Foundry `cast calldata-decode` in a subprocess (registry signatures only, `ETH_RPC_URL` stripped, no network), or ethers when passed. Both must equal the resolved recipient or spender and amount (0 for revoke). Typed data: viem `hashTypedData` and ethers `TypedDataEncoder.hash` must agree | runs |
-| **K2** state diff | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget | runs via `eth_simulateV1` when enabled (default: local only); reports `SKIPPED` when skipped |
-| **K3** events | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer | runs via `eth_simulateV1` when enabled (default: local only); reports `SKIPPED` when skipped |
-| **K4** assertion present | A batch of exactly `[assertPre, action, assertPost]` calling the assertion contract, matching the compiled spec | `SKIPPED`, accepted only when atomic batching is unsupported |
-| **K5** digest | `computeK5ApprovalDigest` over the decoded action | always `PASS` (computed) |
-| **K6** after mining | `verifyK6MinedTransaction`: chain id, to, value and input of the mined transaction equal the approved single call; for batches, the decoded smart-account calls one by one | runs for single transactions; batches and typed data fail closed (no K6 evidence yet) |
+| **K2** state diff | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget | runs via `eth_simulateV1` when enabled (default: local only), including multi-item batches; reports `SKIPPED` whenever simulation is not run (including `verifyPermission`) |
+| **K3** events | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer | runs via `eth_simulateV1` when enabled (default: local only), including multi-item batches; reports `SKIPPED` whenever simulation is not run (including `verifyPermission`) |
+| **K4** assertion present | A batch of exactly `[assertPre, action, assertPost]` calling the assertion contract, matching the compiled spec | runs on smart accounts; `SKIPPED` only when atomic batching is unsupported |
+| **K5** digest | Canonical `approvalDigest` in `@acl/interfaces` (tag `EF-AL/approval/v1`), binding payload, assertion spec, and `RenderModel` (including optional `max_fee_cap_wei`) | enforced solely by `[10]` `RequestFlow` and `[S]` `checkRedemption` (not duplicated on `SimulatedBundle`) |
+| **K6** after mining | `verifyK6MinedTransaction`: `chainId`, `from`, `to`, `value`, `input`, and optional `max_fee_cap_wei` (`FEE_CAP_EXCEEDED`) equal the approved call(s); for batches, the decoded smart-account calls one by one; for typed-data / ERC-7715 grants, recovered signature / ERC-1271 check | runs for single transactions, smart-account batches, and permission grants |
 
-`verified = K1 ∧ K2 ∧ K3 ∧ K5 ∧ (K4 = PASS ∨ (K4 = SKIPPED ∧ skippable))`. Risk flags (`src/riskFlags.ts`) are computed
+`verified = K1 ∧ K23 ∧ (K4 = PASS ∨ (K4 = SKIPPED ∧ skippable))`. Risk flags (`src/riskFlags.ts`) are computed
 from the payload: unlimited and non-zero approvals, `setApprovalForAll`, permit and Permit2 shapes, 7702 authorizations,
 delegations, unknown verifying contracts, chain mismatch, long deadlines, multicalls, unknown contracts, native value to a
 contract.

@@ -5,8 +5,8 @@
  *   history    the transactions this app sent (history-store.ts)
  *   permissions the session permissions the user granted (permission-store.ts)
  *
- * It is separate from the audit log on purpose: the audit log is per server run and append-only, while the vault is
- * the user's own data, which they can list and delete. The key comes from the caller (the UI server keeps it in a key
+ * It is separate from the audit log on purpose: the audit log is an append-only encrypted ledger persisted across
+ * restarts, while the vault is the user's own data, which they can list and delete. The key comes from the caller (the UI server keeps it in a key
  * file protected by the operating system, vault-key.ts in @acl/ui).
  */
 import Database, { type Db } from 'better-sqlite3-multiple-ciphers';

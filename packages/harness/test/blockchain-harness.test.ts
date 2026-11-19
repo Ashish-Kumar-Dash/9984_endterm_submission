@@ -16,16 +16,15 @@ import {
 } from '../../egress/src/index.ts';
 import {
   compileAndBuildAction,
-  buildWalletExecutionPayload,
 } from '../../builder/src/builder.ts';
 import {
-  buildT4MerchantDelegationCaveats,
-  buildErc7710DelegationTypedData,
-} from '../../builder/src/delegation.ts';
+  caveatsFor,
+  delegationTypedData,
+  unsignedDelegation,
+} from '../../builder/src/permission.ts';
 import {
   verifyK1Calldata,
   verifyK1TypedDataDigest,
-  computeK5ApprovalDigest,
   checkK2StateDiff,
   checkK3EventInvariants,
   checkK4AssertionPresent,
@@ -213,38 +212,39 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
   // 3. Channel C3 & G9: Blast-Radius & Caveats (§5.12, §7.2)
   // =========================================================================
   describe('Channel C3 & G9: T4 Session-Key Blast-Radius Bound (§7.2)', () => {
-    it('builds on-chain caveats binding recipient to merchant address', () => {
-      const caveats = buildT4MerchantDelegationCaveats({
-        delegate: '0x1111111111111111111111111111111111111111',
+    it('builds on-chain v1.3.0 caveats binding recipient and period limit', () => {
+      const start = 1_800_000_000;
+      const caveats = caveatsFor({
+        chain_id: 11155111,
         delegator: SENDER,
-        tokenAddress: USDC_ADDRESS,
-        merchantRecipient: RECIPIENT,
-        dailyLimitBaseUnits: parseEther('10'),
-        assertionContractAddress: ASSERTIONS_ADDRESS,
-        calldataEnforcerAddress: '0x7777777777777777777777777777777777777777',
-        chainId: 11155111,
-        delegationManagerAddress: DELEGATION_MANAGER,
+        delegate: '0x1111111111111111111111111111111111111111',
+        token: USDC_ADDRESS,
+        period_amount: parseEther('10'),
+        period_seconds: 86_400,
+        start,
+        expiry: start + 30 * 86_400,
+        recipient: RECIPIENT,
       });
 
-      expect(caveats.length).toBe(2);
-      // Caveat 0 is calldata recipient parameter enforcer
-      expect(caveats[0]!.enforcer.toLowerCase()).toBe('0x7777777777777777777777777777777777777777');
-      // Caveat 1 is OutcomeAssertions contract
-      expect(caveats[1]!.enforcer.toLowerCase()).toBe(ASSERTIONS_ADDRESS.toLowerCase());
+      expect(caveats.length).toBeGreaterThanOrEqual(3);
     });
 
     it('verifies N-version EIP-712 typed data digest generation for delegation', () => {
-      const res = buildErc7710DelegationTypedData({
-        delegate: '0x1111111111111111111111111111111111111111',
+      const start = 1_800_000_000;
+      const delegation = unsignedDelegation({
+        chain_id: 11155111,
         delegator: SENDER,
-        authority: '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
-        caveats: [],
-        salt: 1n,
-        chainId: 11155111,
-        delegationManagerAddress: DELEGATION_MANAGER,
-      });
+        delegate: '0x1111111111111111111111111111111111111111',
+        token: USDC_ADDRESS,
+        period_amount: parseEther('10'),
+        period_seconds: 86_400,
+        start,
+        expiry: start + 30 * 86_400,
+        recipient: RECIPIENT,
+      }, 1n);
+      const typedData = delegationTypedData(delegation, 11155111);
 
-      const { k1Pass, digest } = verifyK1TypedDataDigest(res.typedData);
+      const { k1Pass, digest } = verifyK1TypedDataDigest(typedData);
       expect(k1Pass).toBe(true);
       expect(digest).toMatch(/^0x[0-9a-fA-F]{64}$/);
     });

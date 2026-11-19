@@ -209,7 +209,6 @@ describe('Batch Verifier (@acl/verifier)', () => {
     expect(bundle.checks.K2).toBe('PASS');
     expect(bundle.checks.K3).toBe('PASS');
     expect(bundle.checks.K4).toBe('PASS');
-    expect(bundle.checks.K5).toBe('PASS');
     expect(bundle.verified).toBe(true);
   });
 });
