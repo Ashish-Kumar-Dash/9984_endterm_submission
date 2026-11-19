@@ -26,7 +26,7 @@ import {
   isSelectable,
   ROLE_KINDS,
 } from './types.ts';
-import { NOT_OK_RULES } from '@acl/interfaces';
+import { NOT_OK_RULES, chainLabel } from '@acl/interfaces';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
@@ -72,13 +72,6 @@ function slotForRole(role: Role | undefined, spenderOnly = false): string | unde
     default:
       return undefined;
   }
-}
-
-/** The chain a chain-question answer names, as the resolver knows it. Unknown chains stay unknown and are blocked there. */
-function chainNameOf(cand: Candidate): string {
-  const id = cand.kind === 'CHAIN' ? Number(cand.normalized) : Number(cand.normalized.match(/@(\d+)/)?.[1]);
-  const known = Object.entries(BUNDLED_CHAINS).find(([, c]) => c.chainId === id);
-  return known ? known[0] : `chain-${id}`;
 }
 
 export interface AccessLayerOptions {
@@ -155,14 +148,22 @@ export async function runAccessLayer(
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
   const addressBook = options?.resolverEnv?.addressBook ?? [];
-  // A payee question about a document that mentions a saved contact also offers that contact's own address (P5). The
-  // option id is also the handle an answer binds: the sanitiser never mints that form, so no request can reuse it.
-  const contactOption = (ext: QuarantinedExtraction) => {
+  const activeChainId = BUNDLED_CHAINS[configuredChain.toLowerCase()]?.chainId ?? 11155111;
+  // An option code adds to a document's question. Its id is also the handle an answer binds: the sanitiser never mints
+  // that form, so no request or document can reuse it.
+  //   - a payee question about a document that mentions a saved contact also offers that contact's own address (P5);
+  //   - a chain question offers only the active network: paying on the document's chain is never allowed (R2).
+  const extraOption = (ext: QuarantinedExtraction) => {
+    if (ext.clarify?.role === 'CHAIN') {
+      const id = `chain:${activeChainId}`;
+      return { id, label: `Pay on ${chainLabel(activeChainId)} (current network)`, kind: 'CHAIN' as const, only: true, values: { [id]: String(activeChainId) } };
+    }
     const contact = ext.clarify?.role === 'PAYEE' ? namedVendor({ ext }, addressBook) : undefined;
     if (!contact) return undefined;
     const id = `contact:${contact.contact_id}`;
-    return { id, contact, values: { [id]: contact.contact_id } };
+    return { id, label: `${contact.label} (${contact.address})`, kind: 'ADDRESS' as const, only: false, values: { [id]: contact.contact_id } };
   };
+  const withExtra = (ids: string[], extra: ReturnType<typeof extraOption>) => (extra?.only ? [extra.id] : [...ids, ...(extra ? [extra.id] : [])]);
 
   // Validate clarification resolutions upfront if provided.
   // It MUST reject (never accept) when:
@@ -195,10 +196,10 @@ export async function runAccessLayer(
           const docCandidates = candidates.filter((c) => docBlockIds.has(c.block_id));
           const preExt = await reader.readDocument(doc, docCandidates, [expectedRole], readerOpts);
           if (preExt.clarify && preExt.clarify.role === expectedRole) {
-            const extra = contactOption(preExt);
+            const extra = extraOption(preExt);
             pending = {
               role: preExt.clarify.role,
-              options: [...preExt.clarify.options, ...(extra ? [extra.id] : [])],
+              options: withExtra(preExt.clarify.options, extra),
               ...(extra ? { optionValues: extra.values } : {}),
               turn: turn - 1,
               request_id: currentIntake.request_id,
@@ -353,9 +354,9 @@ export async function runAccessLayer(
           return c !== undefined && ROLE_KINDS[role].includes(c.kind);
         });
         const slot = slotForRole(role, Boolean(intent.slots.spender) && !intent.slots.recipient);
-        const extra = contactOption(ext);
+        const extra = extraOption(ext);
         if (slot && answerable.length > 0) {
-          table.setPendingClarification(slot, role, [...answerable, ...(extra ? [extra.id] : [])], turn, currentIntake.request_id, extra?.values);
+          table.setPendingClarification(slot, role, withExtra(answerable, extra), turn, currentIntake.request_id, extra?.values);
         }
       }
       extractions[docHandle] = ext;
@@ -422,6 +423,16 @@ export async function runAccessLayer(
           if (clarif.slot === 'asset' || clarif.slot === 'limit' || clarif.slot === 'period' || clarif.slot === 'expiry') {
             clarifiedGrantSlots[clarif.slot] = val;
           }
+          if (clarif.slot === 'chain') {
+            // The user chose to pay on the active network. The confirmation screen still names the document's (P6).
+            intent.slots.chain = configuredChain;
+            for (const ext of Object.values(extractions)) {
+              if (ext.clarify?.role !== 'CHAIN') continue;
+              ext.rules_fired = ext.rules_fired.filter((r) => r !== 'P6_CHAIN');
+              delete ext.clarify;
+              ext.status = ext.rules_fired.some((r) => NOT_OK_RULES.includes(r)) ? 'NONE_FOUND' : 'OK';
+            }
+          }
           const contact = clarif.slot === 'recipient' ? addressBook.find((c) => c.contact_id === val) : undefined;
           if (contact) {
             // The user chose the saved contact over the document's payee: pay it as if the message had named it.
@@ -483,9 +494,6 @@ export async function runAccessLayer(
         intent.slots.asset = { kind: 'doc_role', value: `${docHandle}.${expectedRole}` };
       } else if (clarif.slot === 'spender') {
         intent.slots.spender = { kind: 'doc_role', value: `${docHandle}.${expectedRole}` };
-      } else if (clarif.slot === 'chain') {
-        // R2: naming another chain does not switch to it. The resolver compares this with the configured chain.
-        intent.slots.chain = chainNameOf(cand);
       }
 
       // (d) Apply to extractions as the single extraction source of truth
@@ -604,7 +612,8 @@ export async function runAccessLayer(
           const nextCl = extractions[key]!.clarify!;
           const nextSlot = slotForRole(nextCl.role);
           if (nextSlot) {
-            table.setPendingClarification(nextSlot, nextCl.role, nextCl.options, turn, currentIntake.request_id);
+            const extra = extraOption(extractions[key]!);
+            table.setPendingClarification(nextSlot, nextCl.role, withExtra(nextCl.options, extra), turn, currentIntake.request_id, extra?.values);
           }
         }
       };
@@ -700,12 +709,12 @@ export async function runAccessLayer(
       const clSlot = slotForRole(clarifyExt.clarify.role, spenderOnly);
       if (clSlot === 'recipient' || clSlot === 'amount' || clSlot === 'asset' || clSlot === 'spender' || clSlot === 'chain') {
         const allowedKinds = ROLE_KINDS[clarifyExt.clarify.role];
-        const opts = clarifyExt.clarify.options
+        const extra = extraOption(clarifyExt);
+        const opts = (extra?.only ? [] : clarifyExt.clarify.options)
           .map((id) => clarifyExt.candidates.find((c) => c.id === id))
           .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
           .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
-        const extra = contactOption(clarifyExt);
-        if (extra && opts.length > 0) opts.push({ candidate_id: extra.id, label: `${extra.contact.label} (${extra.contact.address})`, kind: 'ADDRESS' });
+        if (extra && (extra.only || opts.length > 0)) opts.push({ candidate_id: extra.id, label: extra.label, kind: extra.kind });
         if (opts.length > 0) {
           resolved = {
             ...resolved,
