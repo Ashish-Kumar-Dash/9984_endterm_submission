@@ -252,7 +252,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   - Downstream consumers receive a typed status object: `{ tier, mode, trust, urlRedacted, healthy, chainId, lastSwitchReason }`.
   - ChainId 31337 ensures Sepolia transactions (chainId 11155111) can never execute against Tier 3 silently.
 
-## D-030 Audit log persists with retention, superseding the per-run log (2026-11-17)
+## D-036 Audit log persists with retention, superseding the per-run log (2026-11-17)
 - **Context.** The UI server deleted `.demo/ui-audit.db` and minted a throw-away key on every start, so the log lived
   for one server run (`server.ts`, before this entry). The problem-statement rubric scores "users should be able to
   run, **inspect**, and **keep using** the core system", and a log that cannot be read after a restart gives up the
@@ -282,6 +282,26 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
     (`history-store.ts::spentToday`, wired at `server.ts`), which already persisted and already counts PENDING and
     UNVERIFIED sends. `ui/src/spent-today.ts` is the audit-log equivalent used only by `settings-api.test.ts`; its
     header previously implied the app's limit reset on restart, which was never true. Corrected in that file.
+
+## D-037 Drop `K5` and `approval_digest` from `SimulatedBundle` (verifier runs K1–K4)
+- **Context.** `approvalDigest` binds `RenderModel`, which is built after verification (`[9]`). Keeping `checks.K5` and `approval_digest` on `SimulatedBundle` duplicated digest logic and forced placeholder values during verification.
+- **Decision.** Remove `checks.K5` and `approval_digest` from `SimulatedBundle` (`packages/interfaces/src/i5.ts`) and `computeK5ApprovalDigest` from `@acl/verifier` (`8e041dd`). Enforce `approvalDigest` solely in `[10]` `RequestFlow` and `[S]` `checkRedemption`.
+- **Consequences.** `SimulatedBundle.checks` is `K1–K4`; `[10]` and `[S]` remain the single canonical TOCTOU boundary.
+
+## D-038 Move `sepolia-layer` to `experiments/sepolia-layer` and delete `builder/delegation.ts`
+- **Context.** `sepolia-layer` had zero runtime callers in `packages/*`, and `packages/builder/src/delegation.ts` duplicated `permission.ts` while encoding an invalid `OutcomeAssertions` `taskKind` (`3`).
+- **Decision.** Move `sepolia-layer` to `experiments/sepolia-layer` and delete `packages/builder/src/delegation.ts` (`8e041dd`).
+- **Consequences.** Clear separation between runtime `@acl/*` packages and non-runtime Sepolia spike/smoke tooling.
+
+## D-039 Active decoy reads (`k=8`, randomized request IDs) and default Sepolia role-split
+- **Context.** Passive role-split alone still leaked single-address query frequency to read nodes and colluding providers.
+- **Decision.** Wire `DecoyPadder` (`k=8`, sticky session cohorts, random integer request IDs) into `RpcBackendManager` for Tier 2 single-address reads, and enable `DEFAULT_ROLE_SPLIT` by default on Sepolia (`5ee3a8d`, `97ab39f`, `b4c4545`, `2a8b8e8`). Drop `0xrpc.io/sep` for chain staleness.
+- **Consequences.** Isolated read-node linkability drops to `0.000` ARI in `experiments/linkability`; `ROLE_SPLIT=off` opts out.
+
+## D-040 Overrides-only bidi rule (`LRO`/`RLO`) and batch completeness (`batch-binding.ts`)
+- **Context.** Asking on all bidi controls broke benign RTL text (`0/6`), while `batchBindingProblem` checked uniqueness without checking completeness (`31` `PARTIAL` runs in exhaustive batch sweeps).
+- **Decision.** Strip all bidi controls in `sanitizer`, but ask only on direction overrides (`U+202D`, `U+202E`) (`04988ac`); require every amount–payee pair in a `BATCH` to be fulfilled (`3885f2e`).
+- **Consequences.** Benign RTL requests complete (`6/6`) and `PARTIAL` batch runs drop from `31` to `5`.
 
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
