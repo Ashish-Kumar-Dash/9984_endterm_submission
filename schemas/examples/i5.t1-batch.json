@@ -105,7 +105,6 @@
     "to",
     "calldata"
   ],
-  "approval_digest": "0x0000000000000000000000000000000000000000000000000000000000000000",
   "cast_decode_match": true,
   "atomic_capability": "supported",
   "risk_flags": [],
@@ -115,8 +114,7 @@
     "K1": "PASS",
     "K2": "PASS",
     "K3": "PASS",
-    "K4": "PASS",
-    "K5": "PASS"
+    "K4": "PASS"
   },
   "verified": true
 }

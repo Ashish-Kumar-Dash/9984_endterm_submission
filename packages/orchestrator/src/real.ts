@@ -21,10 +21,10 @@ import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
-import type { TokenLimits } from '@acl/resolver-bridge';
+import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
-import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK6MinedTransaction, verifyPermission, type PermissionCheck, type SecondDecoder } from '@acl/verifier';
+import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK1TypedDataDigest, verifyK6MinedTransaction, verifyPermission, type PermissionCheck, type SecondDecoder } from '@acl/verifier';
 import {
   BUNDLED_CHAINS,
   HandleTable,
@@ -251,6 +251,9 @@ export function createReal(opts: RealOptions): Components {
       else if (typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')) ensNames.push(c.raw);
     }
     if (ensNames.length > 0) {
+      for (const name of ensNames) {
+        assertNoHex32PendingRpcLookup(name);
+      }
       if (opts.ensResolver) {
         for (const name of ensNames) {
           const lower = name.toLowerCase().trim();
@@ -382,7 +385,9 @@ export function createReal(opts: RealOptions): Components {
         ethGasBudgetWei: ctx.eth_gas_budget_wei,
       }));
       const user = getAddress(ctx.from);
+      const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
       return simulateAndVerify({
+        ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
         requestId: resolved.request_id,
         payload,
         action: 'BATCH',
@@ -433,7 +438,7 @@ export function createReal(opts: RealOptions): Components {
     // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
     // inner calls sent to any other contract would run with that contract, not the user, as the caller.
     if (payload.kind === 'BATCH' && mined.to?.toLowerCase() !== payload.from.toLowerCase()) return false;
-    return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls)).k6Pass;
+    return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls), undefined, payload.from as Address).k6Pass;
   };
 
   const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
@@ -445,6 +450,8 @@ export function createReal(opts: RealOptions): Components {
 
     let payload: UnsignedPayload | null = null;
     let untrustedKeys = new Set<string>();
+    let isContractCreation = false;
+    let typedDataK1Mismatch = false;
 
     if (action === 'EXPLAIN_TX' && subject?.kind === 'TX_HASH' && subject.value) {
       const tx = await input.lookupTransaction(subject.value as Hex).catch(() => null);
@@ -454,6 +461,7 @@ export function createReal(opts: RealOptions): Components {
           note: 'Transaction was not found on the configured RPC (or no RPC is configured).',
         };
       }
+      isContractCreation = tx.to === null;
       const target = tx.to ? getAddress(tx.to) : NATIVE_TOKEN;
       const from = tx.from ? getAddress(tx.from) : NATIVE_TOKEN;
       payload = UnsignedPayload.parse({
@@ -470,6 +478,8 @@ export function createReal(opts: RealOptions): Components {
           note: 'No EIP-712 typed-data signature payload was found in the pasted or attached text.',
         };
       }
+      const k1 = verifyK1TypedDataDigest(td);
+      if (!k1.k1Pass) typedDataK1Mismatch = true;
       const chainId = typeof td.domain.chainId === 'number' && td.domain.chainId > 0
         ? td.domain.chainId
         : typeof td.domain.chainId === 'string' && /^\d+$/.test(td.domain.chainId)
@@ -490,16 +500,21 @@ export function createReal(opts: RealOptions): Components {
     const actionField = decoded.find((f) => f.key === 'action');
     const decodedFields: WalSimulatedBundle['decoded_fields'] = decoded.map((f) => ({
       name: f.key,
-      value: f.display,
+      value: isContractCreation && (f.key === 'action' || f.key === 'recipient') ? 'CONTRACT_CREATION' : f.display,
       untrusted: untrustedKeys.has(f.key) && !/^0x[0-9a-fA-F]+$/.test(f.display) && !/^\d+$/.test(f.display),
     }));
+    if (typedDataK1Mismatch) {
+      decodedFields.push({ name: 'k1_digest_match', value: 'MISMATCH (viem vs ethers)', untrusted: false });
+    }
     if (payload.kind === 'TYPED_DATA' && typeof payload.typed_data.domain.name === 'string' && payload.typed_data.domain.name.trim()) {
       decodedFields.push({ name: 'domain_name', value: payload.typed_data.domain.name, untrusted: true });
     }
 
-    const target = payload.kind === 'TYPED_DATA'
-      ? (typeof payload.typed_data.domain.verifyingContract === 'string' ? getAddress(payload.typed_data.domain.verifyingContract) : NATIVE_TOKEN)
-      : hasCalls(payload) ? payload.calls[0]!.to : NATIVE_TOKEN;
+    const target = isContractCreation
+      ? 'CONTRACT_CREATION'
+      : payload.kind === 'TYPED_DATA'
+        ? (typeof payload.typed_data.domain.verifyingContract === 'string' ? getAddress(payload.typed_data.domain.verifyingContract) : NATIVE_TOKEN)
+        : hasCalls(payload) ? payload.calls[0]!.to : NATIVE_TOKEN;
     const valueWei = hasCalls(payload) ? payload.calls[0]!.value : '0';
 
     const bundle: WalSimulatedBundle = {
@@ -509,7 +524,7 @@ export function createReal(opts: RealOptions): Components {
       chain_id: payload.chain_id,
       value_wei: valueWei,
       ...(payload.kind === 'TX' ? { unsigned_payload: { to: payload.calls[0]!.to, value: payload.calls[0]!.value, data: payload.calls[0]!.data, chain_id: payload.chain_id } } : {}),
-      decoded_action: payload.kind === 'TYPED_DATA' ? 'typed_data_signature' : (actionField?.canonical ?? action.toLowerCase()),
+      decoded_action: isContractCreation ? 'CONTRACT_CREATION' : payload.kind === 'TYPED_DATA' ? 'typed_data_signature' : (actionField?.canonical ?? action.toLowerCase()),
       decoded_fields: decodedFields,
       risk_flags: riskFlags,
       cast_decode_match: true,

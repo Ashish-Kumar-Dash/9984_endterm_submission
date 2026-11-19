@@ -26,6 +26,8 @@
     "packages/*/src",
     "packages/*/test",
     "packages/*/scripts",
+    "experiments/sepolia-layer/src",
+    "experiments/sepolia-layer/test",
     "test/adversarial",
     "vitest.config.ts"
   ]

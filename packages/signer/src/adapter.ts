@@ -80,6 +80,7 @@ export interface SignerAdapter {
 export type PostVerify = (payload: UnsignedPayload, outcome: SignOutcome) => Promise<boolean>;
 
 /**
+ * @internal Test-only convenience wrapper (runtime orchestrator uses `confirm()` + `settle()`).
  * Signs, then runs K6 on anything sent to the chain. `post_verified` is null when there is no transaction to check.
  * A K6 hook that throws counts as a failed check.
  */
