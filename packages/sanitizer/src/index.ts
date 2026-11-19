@@ -11,7 +11,7 @@ export { parseNumber, parseDecimalWith } from './numbers.ts';
 export type { Locale, ParsedNumber } from './numbers.ts';
 export { jsonEnd } from './paste.ts';
 export { asciiHexView, foldConfusables, normaliseWorkingCopy } from './unicode.ts';
-export { isMixedScript } from './flags.ts';
+export { isMixedScript, valueFlags } from './flags.ts';
 export { findHex32 } from './secrets/hex32.ts';
 export { detectEncoded } from './secrets/encoded.ts';
 export { redactForLog, redactDeep, containsSecret, secretKinds, documentRedactions } from './redact.ts';

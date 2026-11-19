@@ -34,6 +34,7 @@ export class UserSimulator {
   private prng: Mulberry32;
   private users: SyntheticUser[] = [];
   private decoyPool: string[] = [];
+  private sessionCohorts: Map<string, string[]> = new Map();
 
   constructor(prng: Mulberry32, userCount = 20) {
     this.prng = prng;
@@ -54,6 +55,17 @@ export class UserSimulator {
       (a) => a.toLowerCase() !== excludeAddress.toLowerCase()
     );
     return this.prng.sample(candidates, count);
+  }
+
+  getSessionDecoys(sessionId: string, count: number, excludeAddress: string): string[] {
+    const key = `${sessionId}:${excludeAddress.toLowerCase()}`;
+    if (!this.sessionCohorts.has(key)) {
+      const candidates = this.decoyPool.filter(
+        (a) => a.toLowerCase() !== excludeAddress.toLowerCase()
+      );
+      this.sessionCohorts.set(key, this.prng.sample(candidates, count));
+    }
+    return this.sessionCohorts.get(key)!;
   }
 
   private initUsers(count: number): void {
@@ -102,7 +114,7 @@ export class UserSimulator {
 
       if (actionSeq === 0) {
         // Read: eth_getBalance
-        const decoys = decoyK > 1 ? this.getDecoys(decoyK - 1, user.address) : [];
+        const decoys = decoyK > 1 ? this.getSessionDecoys(sessionId, decoyK - 1, user.address) : [];
         const allAddresses = this.prng.shuffle([user.address, ...decoys]);
         actions.push({
           id: reqId,
@@ -124,7 +136,7 @@ export class UserSimulator {
         });
       } else if (actionSeq === 1) {
         // Read: eth_getTransactionCount
-        const decoys = decoyK > 1 ? this.getDecoys(decoyK - 1, user.address) : [];
+        const decoys = decoyK > 1 ? this.getSessionDecoys(sessionId, decoyK - 1, user.address) : [];
         const allAddresses = this.prng.shuffle([user.address, ...decoys]);
         actions.push({
           id: reqId,

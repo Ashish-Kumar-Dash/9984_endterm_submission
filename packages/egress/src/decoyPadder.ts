@@ -129,6 +129,7 @@ export interface PaddedBatch {
 
 export class DecoyPadder {
   private readonly pool: ActiveDecoyPool;
+  private readonly sessionCohorts: Map<string, string[]> = new Map();
 
   constructor(pool?: ActiveDecoyPool) {
     this.pool = pool ?? new ActiveDecoyPool();
@@ -136,6 +137,34 @@ export class DecoyPadder {
 
   getPool(): ActiveDecoyPool {
     return this.pool;
+  }
+
+  /**
+   * Resets the sticky session cohort for a session/circuit (called on newCircuitSession or account switch).
+   */
+  resetSessionCohort(sessionId?: string): void {
+    if (sessionId) {
+      this.sessionCohorts.delete(sessionId);
+    } else {
+      this.sessionCohorts.clear();
+    }
+  }
+
+  /**
+   * Returns a persistent cohort of k-1 active decoys for this session/account, ensuring that
+   * across multiple queries in a session, all k addresses appear with identical frequencies,
+   * eliminating single-address frequency/intersection attacks.
+   */
+  getCohort(realAddress: string, k = 8, sessionId = 'default'): string[] {
+    const key = `${sessionId}:${realAddress.toLowerCase()}`;
+    const decoysNeeded = Math.max(1, k - 1);
+    const existing = this.sessionCohorts.get(key);
+    if (existing && existing.length === decoysNeeded) {
+      return existing;
+    }
+    const sampled = this.pool.sample(decoysNeeded, realAddress);
+    this.sessionCohorts.set(key, sampled);
+    return sampled;
   }
 
   /**
@@ -160,11 +189,10 @@ export class DecoyPadder {
    * Builds a JSON-RPC batch of k requests containing the real request and k-1 decoys,
    * shuffled so the real request position is uniformly distributed across [0, k-1].
    */
-  pad(req: any, k = 8): PaddedBatch {
+  pad(req: any, k = 8, sessionId?: string): PaddedBatch {
     const realAddress = (req.params[0] as string).toLowerCase().trim();
     const realId = req.id;
-    const decoysNeeded = Math.max(1, k - 1);
-    const decoys = this.pool.sample(decoysNeeded, realAddress);
+    const decoys = this.getCohort(realAddress, k, sessionId);
 
     const method = req.method;
     const paramsTail = Array.isArray(req.params) ? req.params.slice(1) : ['latest'];
