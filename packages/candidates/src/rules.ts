@@ -14,6 +14,7 @@
 import {
   I3_VERSION,
   QuarantinedExtraction,
+  VENDOR_NAMED_FLAG,
   isSelectable,
   type Candidate,
   type NormalisedDoc,
@@ -38,7 +39,8 @@ type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
 const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
 const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
-const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn)\b/i;
+const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
+const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
 export const VENDOR_MATCH_THRESHOLD = 0.92;
 
 const VALUE_KINDS: ReadonlySet<Candidate['kind']> = new Set(['ADDRESS', 'ENS', 'AMOUNT', 'EIP681']);
@@ -77,8 +79,8 @@ export function decide(
 ): QuarantinedExtraction {
   const rules = new TracedSet<RuleFired>('reader_rule');
   const docFlags = new Set<string>(doc.doc_flags);
-  // R17: links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link).
-  // The flag carries the bundled site only; the document's host never leaves the extraction except in the viewer.
+  // Links that imitate a known dApp or wallet site, in any block (a hidden one is no less a phishing link), for the
+  // viewer. R17 itself checks the request's documents in [5]. The flag carries the bundled site only.
   for (const b of doc.blocks) {
     for (const d of findDomainLookalikes(b.text, { ...(opts.trustedDomains ? { trusted: opts.trustedDomains } : {}) })) docFlags.add(domainDocFlag(d.match));
   }
@@ -314,6 +316,7 @@ export function decide(
   // By saved domain: any visible block except a customer line, since a footer email names the vendor as well as a
   // heading does. The saved domain or a subdomain of it names the contact; a look-alike of it (R17's test) imitates it.
   const hosts = doc.blocks.filter((b) => b.visible && !CUSTOMER_CUE.test(b.text)).flatMap((b) => extractDomains(b.text).map((d) => d.host));
+  const byDomain = new Set<ContactRef>();
   for (const contact of opts.addressBook) {
     const own = contact.domain ? normaliseHost(contact.domain) : null;
     if (!own) continue;
@@ -321,22 +324,49 @@ export function decide(
       if (host === own || host.endsWith(`.${own}`)) {
         if (!named.has(contact)) named.set(contact, true);
       } else if (checkDomain(host, { known: [{ domain: own, label: contact.label }] })) named.set(contact, false);
+      else continue;
+      byDomain.add(contact);
     }
   }
+  // The vendor check cannot pass, but may be wrong: ask the user about the payee rather than block. A contact whose
+  // saved address differs is named in a doc flag, so the question can name it and offer its address.
+  const askPayee = (contact?: ContactRef) => {
+    rules.add('P5_VENDOR_UNVERIFIED');
+    if (contact) docFlags.add(`${VENDOR_NAMED_FLAG}:${contact.contact_id}`);
+    const payee = sel.find((c) => c.id === resolvedPayee?.candidate_id);
+    if (payee) clarify('PAYEE', [payee]);
+  };
   for (const [contact, mayCorroborate] of named) {
     if (!resolvedPayee) break;
     const payeeValue = resolvedPayee.value.toLowerCase();
-    if (payeeValue.startsWith('0x')) {
-      if (contact.address.toLowerCase() !== payeeValue) {
-        rules.add('P5_VENDOR_MISMATCH');
-        blocked = true;
-      } else if (mayCorroborate) resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
-    } else {
-      // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
-      rules.add('P5_VENDOR_UNVERIFIED');
-      const payee = sel.find((c) => c.id === resolvedPayee.candidate_id);
-      if (payee) clarify('PAYEE', [payee]);
+    // ENS payee: its address is unknown until [5] resolves it, so the check cannot pass here. Fail closed.
+    if (!payeeValue.startsWith('0x')) askPayee();
+    else if (contact.address.toLowerCase() === payeeValue) {
+      if (mayCorroborate && contact.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL') resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
     }
+    // A short one-word name ("Bob") is often part of another vendor's name ("Bob's Widgets"): ask, do not block.
+    else if (!byDomain.has(contact) && /^\S{1,4}$/.test(contact.label.trim())) askPayee(contact);
+    else {
+      rules.add('P5_VENDOR_MISMATCH');
+      blocked = true;
+    }
+  }
+  // A saved vendor named only in prose lower down ("Thank you for choosing Acme Supplies") names it less surely (cc:, a
+  // line item, a name under a "Ship to" heading): whole words only, and a different payee asks instead of blocking.
+  const payeeAddr = resolvedPayee?.value.toLowerCase();
+  if (named.size === 0 && payeeAddr?.startsWith('0x')) {
+    // A heading-only customer line ("Ship to:", "Customer | Vendor") covers the lines under it, up to the next label.
+    const covered = new Set<string>();
+    let heading = false;
+    for (const b of doc.blocks) {
+      if (CUSTOMER_CUE.test(b.text)) heading = !/[\p{L}\p{N}]/u.test(b.text.replace(CUES, ''));
+      else if (b.text.includes(':') || VENDOR_CUE.test(b.text)) heading = false;
+      else if (heading) covered.add(b.block_id);
+    }
+    const prose = byKind('LINE').filter((c) => c.visible && !lines.includes(c) && !covered.has(c.block_id) && !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
+    const others = opts.addressBook.filter((k) => k.address.toLowerCase() !== payeeAddr);
+    const other = others.find((k) => prose.some((l) => bestWindowSimilarity(l.raw, k.label, false) >= VENDOR_MATCH_THRESHOLD));
+    if (other) askPayee(other);
   }
   if (wants('VENDOR_NAME')) {
     // Without an address-book match, only a line that reads like a name may stand in as the vendor.

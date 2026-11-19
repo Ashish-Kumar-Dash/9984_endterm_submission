@@ -25,6 +25,8 @@ export interface KnownDomain {
   label: string;
   /** The name is a common word: only look-alike characters are flagged, never typos or added words. */
   generic?: boolean;
+  /** For a generic name: words of its own a phishing site adds ("live" for Ledger Live), on top of WALLET_WORDS. */
+  words?: readonly string[];
 }
 
 /** Well-known dApp, wallet and explorer sites. A starting list, extended through `trusted` in settings. */
@@ -68,8 +70,8 @@ export const KNOWN_DAPP_DOMAINS: readonly KnownDomain[] = [
   { domain: 'reown.com', label: 'Reown' },
   { domain: 'coinbase.com', label: 'Coinbase' },
   { domain: 'binance.com', label: 'Binance' },
-  { domain: 'kraken.com', label: 'Kraken', generic: true },
-  { domain: 'ledger.com', label: 'Ledger', generic: true },
+  { domain: 'kraken.com', label: 'Kraken', generic: true, words: ['login'] },
+  { domain: 'ledger.com', label: 'Ledger', generic: true, words: ['live'] },
   { domain: 'trezor.io', label: 'Trezor' },
 ];
 
@@ -212,11 +214,21 @@ export const DOMAIN_RULE = {
 /* The check                                                                                         */
 /* ------------------------------------------------------------------------------------------------ */
 
+/** Words a phishing site adds to any wallet or exchange name. Ordinary words (app, live, login) would flag real sites. */
+const WALLET_WORDS = ['wallet', 'connect', 'claim', 'airdrop', 'verify'];
+
 function reasonFor(c: Split, cSkel: { name: string; reg: string }, k: KnownDomain): DomainLookalikeReason | null {
   const ks = split(k.domain);
   const kName = skeleton(ks.name);
   if (cSkel.reg === skeleton(ks.registrable)) return 'HOMOGLYPH';
-  if (k.generic) return null;
+  // A common-word brand counts only next to a wallet word: "safe-wallet.app", "safewallet.app", never "safe-travel.com"
+  // or "connectbase.com" (glued, only the brand first).
+  if (k.generic) {
+    const added = [...WALLET_WORDS, ...(k.words ?? [])].map(skeleton);
+    const words = c.name.split('-').map(skeleton);
+    const glued = added.some((w) => cSkel.name === kName + w);
+    return glued || (words.includes(kName) && words.some((w) => added.includes(w))) ? 'BRAND_PLUS_WORDS' : null;
+  }
   if (cSkel.name === kName) return 'OTHER_TLD';
   if (kName.length >= DOMAIN_RULE.typoMinLength && editDistance(cSkel.name, kName) <= (kName.length >= DOMAIN_RULE.twoEditsFrom ? 2 : 1)) return 'TYPO';
   const words = c.name.split('-').map(skeleton);
@@ -322,11 +334,13 @@ const WHY: Readonly<Record<DomainLookalikeReason, string>> = {
 };
 
 /**
- * The R17 message: names the real site and why the link is not it, and the only way forward if it is legitimate.
- * Fixed text plus the bundled site's name, never the untrusted host, so a document cannot write into it.
+ * The R17 message: names the real site and why the link is not it, and the only way forward if it is legitimate. A link
+ * from a document gets no trusted-sites hint, which would coach the user into trusting a phishing site. Fixed text plus
+ * the bundled site's name, never the untrusted host, so a document cannot write into it.
  */
-export function domainLookalikeMessage(match: Pick<DomainLookalikeMatch, 'known' | 'reason'>): string {
-  return `This link looks like ${match.known.label} (${match.known.domain}) but is a different site: ${WHY[match.reason]}. If it is really the site you meant, add it to your trusted sites in settings.`;
+export function domainLookalikeMessage(match: Pick<DomainLookalikeMatch, 'known' | 'reason'>, fromDocument = false): string {
+  const head = `This link looks like ${match.known.label} (${match.known.domain}) but is a different site: ${WHY[match.reason]}.`;
+  return fromDocument ? `${head} Do not open it.` : `${head} If it is really the site you meant, add it to your trusted sites in settings.`;
 }
 
 /** Doc flag the reader sets for a look-alike link, carrying the bundled domain it imitates (never the untrusted host). */
