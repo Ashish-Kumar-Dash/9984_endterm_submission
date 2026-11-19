@@ -292,6 +292,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       unit = u.unit;
       end += u.length;
     }
+    if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
     const id = opts.allocator.next('amt');
     const raw = text.slice(start, end).trim();
     claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
