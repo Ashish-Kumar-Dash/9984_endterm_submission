@@ -123,8 +123,19 @@ export class ActiveDecoyPool {
 
 export interface PaddedBatch {
   batch: any[];
+  /** The caller's own id, put back on the answer. */
   realId: unknown;
+  /** The id the real request carries in the batch: random, the same shape as every decoy's. */
+  sentId: number;
   targetAddress: string;
+}
+
+/**
+ * A fresh JSON-RPC id. Every request in a padded batch, the real one included, gets one, so the read node cannot pick
+ * out the real request by its id (the caller's id is usually a small counter, a decoy's would otherwise be new).
+ */
+function randomId(): number {
+  return randomBytes(6).readUIntBE(0, 6); // below 2^48, a safe integer
 }
 
 export class DecoyPadder {
@@ -170,22 +181,28 @@ export class DecoyPadder {
     const paramsTail = Array.isArray(req.params) ? req.params.slice(1) : ['latest'];
 
     const requests: any[] = [];
+    const used = new Set<number>();
+    const freshId = (): number => {
+      let id = randomId();
+      while (used.has(id)) id = randomId();
+      used.add(id);
+      return id;
+    };
 
-    // 1. Real request
+    // 1. Real request, under a fresh id like every decoy
+    const sentId = freshId();
     requests.push({
       jsonrpc: '2.0',
-      id: realId,
+      id: sentId,
       method,
       params: [realAddress, ...paramsTail],
     });
 
-    // 2. Decoy requests with random suffixes
-    for (let i = 0; i < decoys.length; i++) {
-      const decoyAddr = decoys[i]!;
-      const randomSuffix = randomBytes(4).toString('hex');
+    // 2. Decoy requests
+    for (const decoyAddr of decoys) {
       requests.push({
         jsonrpc: '2.0',
-        id: `d_${i}_${randomSuffix}`,
+        id: freshId(),
         method,
         params: [decoyAddr, ...paramsTail],
       });
@@ -202,31 +219,31 @@ export class DecoyPadder {
     return {
       batch: requests,
       realId,
+      sentId,
       targetAddress: realAddress,
     };
   }
 
   /**
-   * Demuxes a batch response from the read node, returning only the single
-   * response object corresponding to the real request ID.
+   * Demuxes a batch response from the read node: the answer to the real request, under the caller's own id.
+   * With no answer carrying the real request's id this is an error, never another item: any other item answers a
+   * decoy's address.
    */
-  demux(response: any, realId: unknown): any {
+  demux(response: any, padded: Pick<PaddedBatch, 'realId' | 'sentId'>): any {
     if (!Array.isArray(response)) {
       // If the provider returned a non-array response (e.g. gateway error), return as-is
       return response;
     }
 
-    const realIdStr = JSON.stringify(realId ?? null);
     for (const item of response) {
-      if (item && typeof item === 'object' && JSON.stringify(item.id ?? null) === realIdStr) {
-        return item;
+      if (item && typeof item === 'object' && item.id === padded.sentId) {
+        return { ...item, id: padded.realId ?? null };
       }
     }
 
-    // Fallback: if id match was not found, return first response or synthetic error
-    return response[0] ?? {
+    return {
       jsonrpc: '2.0',
-      id: realId,
+      id: padded.realId ?? null,
       error: { code: -32603, message: 'Internal error: decoy demux missing response for original id' },
     };
   }
