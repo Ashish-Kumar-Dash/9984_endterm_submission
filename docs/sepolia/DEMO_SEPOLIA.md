@@ -19,16 +19,32 @@ Before commencing the demonstration, verify each prerequisite item:
 - [ ] **Gas & Token Reserve**:
   - `sepolia-deployer` balance >= 0.05 Sepolia ETH (`cast balance ...`).
   - `Demo User` balance >= 0.05 Sepolia ETH + Sepolia testnet USDC.
-- [ ] **MetaMask Privacy Hardening**:
-  - Settings -> Advanced -> **MetaMetrics**: `Disabled`.
+- [ ] **MetaMask Privacy Hardening & Gateway Network Setup**:
+  - Point MetaMask Sepolia network strictly to `http://127.0.0.1:8545` (Chain ID: `11155111`).
+  - Automated Browser Console Setup (EIP-3085):
+    ```javascript
+    await window.ethereum.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: '0xaa36a7',
+        chainName: 'Local Privacy Gateway (Sepolia)',
+        rpcUrls: ['http://127.0.0.1:8545'],
+        nativeCurrency: { name: 'Sepolia ETH', symbol: 'SEP', decimals: 18 },
+        blockExplorerUrls: ['https://sepolia.etherscan.io']
+      }]
+    });
+    ```
+  - Settings -> Advanced -> **MetaMetrics**: `Disabled` (prevents background telemetry).
   - Settings -> Security & Privacy -> **Smart Transactions**: `Disabled` (prevents premature remote simulation).
   - Settings -> Security & Privacy -> **Phishing Detection**: `Disabled`.
   - Settings -> Security & Privacy -> **Auto-detect tokens & price data**: `Disabled`.
 - [ ] **EIP-7702 Smart Account Upgrade**:
   - Demo User upgraded to Smart Account via MetaMask delegation flow; delegation prefix verified on Sepolia Etherscan.
 - [ ] **Local Infrastructure Running**:
-  - Helios light client syncing finalized Beacon slots on internal port `8546`.
-  - Hardened checking RPC listener running on port `8545` (enforcing DNS-rebinding and Origin filters).
+  - Run live consensus verification: `pnpm test:helios-live`.
+  - Helios light client syncing finalized Beacon slots on internal port `8546` (with multi-consensus failover across Lodestar, Beaconcha.in, and Publicnode).
+  - Hardened checking RPC listener running on port `8545` (enforcing DNS-rebinding, Origin filters, and active decoy padding $k=8$).
+  - Role-split active: reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts to 1RPC/0xRPC.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
   - `OutcomeAssertions` deployed at predicted CREATE2 address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` and verified on Etherscan.
@@ -281,7 +297,7 @@ Every executed transaction displays a four-column audit ledger:
 
 | Dependency Failure | Diagnostic Symptom | Automated / Manual Fallback Script |
 | :--- | :--- | :--- |
-| **Helios Consensus Stalled** | Beacon checkpoint sync timeout or slot stall on port 8546 | Fall back to checking listener in direct verified execution RPC proxy mode (`http://127.0.0.1:8545`). Log: `[Helios: Degraded - RPC Verified Direct Mode]`. |
+| **Helios Consensus Stalled** | Beacon checkpoint sync timeout or slot stall on primary consensus endpoint | Automatic failover to secondary consensus endpoints (`sepolia.beaconcha.in`, `publicnode.com`). If all consensus endpoints fail, gracefully moves to cross-checked Tier 2 (`http://127.0.0.1:8545`). Log: `[RpcBackendManager: Tier 1 down -> Tier 2]`. |
 | **MetaMask Batch Call Rejection** | MetaMask returns `-32601` or fails on `wallet_sendCalls` | Automatically decompose into sequential transactions with individual `assertPre` and `assertPost` contract calls. |
 | **MetaMask ERC-7715 Missing** | `wallet_grantPermissions` returns Method Not Found | Automatically activate ERC-7710 EIP-712 typed data fallback builder via `eth_signTypedData_v4`. |
 | **Sepolia Mempool Congestion** | Transaction unmined for > 60 seconds | Trigger replacement transaction with 20% higher priority fee via `eth_sendRawTransaction`. |

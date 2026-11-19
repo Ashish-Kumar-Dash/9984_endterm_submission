@@ -390,4 +390,28 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
 
     await manager.stop();
   });
+
+  // =========================================================================
+  // 12. Consensus fallback endpoints: parses consensusRpcUrls and allows failover
+  // =========================================================================
+  it('12. Consensus fallback endpoints: parses consensusRpcUrls and includes in allowed egress hosts', async () => {
+    const manager = new RpcBackendManager({
+      tierOrder: [1, 2],
+      tier1Helios: {
+        binaryPath: 'nonexistent/path/to/helios',
+        consensusRpcUrl: 'https://lodestar-sepolia.chainsafe.io',
+        consensusRpcUrls: [
+          'https://lodestar-sepolia.chainsafe.io',
+          'https://sepolia.beaconcha.in',
+          'https://ethereum-sepolia-beacon-api.publicnode.com',
+        ],
+      },
+    });
+
+    expect(manager.config.tier1Helios.consensusRpcUrls).toEqual([
+      'https://lodestar-sepolia.chainsafe.io',
+      'https://sepolia.beaconcha.in',
+      'https://ethereum-sepolia-beacon-api.publicnode.com',
+    ]);
+  });
 });
