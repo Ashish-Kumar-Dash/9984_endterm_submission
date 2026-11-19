@@ -1,4 +1,4 @@
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import {
   type UnsignedPayload,
   type AssertionSpec,
@@ -214,7 +214,7 @@ export async function simulateAndVerify(
   }
 
   // 5. Decoded fields & Risk Flags
-  const decoded = decodeActionFields(payload, [input.token], isBatch);
+  const decoded = decodeActionFields(payload, isBatch);
   const riskFlags = computeRiskFlags(payload, {
     configuredChainId: input.configuredChainId,
     knownContracts: input.knownContracts,
