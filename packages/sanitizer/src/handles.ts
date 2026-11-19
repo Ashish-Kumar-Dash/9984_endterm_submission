@@ -57,6 +57,8 @@ const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
 const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
+/** "invoice 90014", "order #12", "PO: 77": a bare number right after one of these names a document, not an amount. */
+const ID_CUE = /(?<![\p{L}\p{N}])(?:invoice|inv|number|order|ref|po|no\.|#)\s*[:#.]?\s*$/iu;
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
 const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
@@ -320,6 +322,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
         end += u.length;
       }
     }
+    if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
     const id = opts.allocator.next('amt');
     const raw = text.slice(start, end).trim();
     const handle: Handle =

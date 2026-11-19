@@ -48,6 +48,8 @@ export interface ResolvedIntentLike {
   conflict_fields?: readonly string[] | undefined;
   /** The counterparty is this contact, saved from pasted text (warning only). */
   pasted_contact_label?: string | undefined;
+  /** A document mentions this saved contact, but the counterparty is not its address (warning only). */
+  vendor_contact_label?: string | undefined;
   status: 'RESOLVED' | 'HALT_CLARIFY' | 'BLOCK_VIOLATION';
 }
 
@@ -242,6 +244,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     lookalike_domain,
     first_time_recipient: flags.has('FIRST_TIME_RECIPIENT'),
     ...(r.pasted_contact_label ? { saved_from_paste: true } : {}),
+    ...(r.vendor_contact_label ? { vendor_name_match: true } : {}),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,
