@@ -69,7 +69,7 @@ export const READER_RULE_TEXT: Record<string, string> = {
 };
 
 export const DENY_TEXT: Record<string, string> = {
-  VERIFIER_FAILED: 'The independent verifier [9] did not pass the built transaction. See the verifier checks K1–K5.',
+  VERIFIER_FAILED: 'The independent verifier [9] did not pass the built transaction. See the verifier checks K1–K4.',
   POLICY_ERROR: 'Policy threw while evaluating (an invalid PolicyInput or a bug). See the error step.',
   BUILDER_UNSUPPORTED: 'Policy allowed an action the builder [7] cannot build yet.',
   BATCH_NOT_ATOMIC: 'A BATCH needs an atomic smart account and the assertion contract; this account or network has neither, so it was refused before [7].',
@@ -110,7 +110,7 @@ const STAGES: Array<{ id: string; label: string; tag: string; what: string; matc
   { id: 'resolver', label: 'Resolve', tag: '[5]', what: 'Turns handles and document roles into concrete values against the address book and token registry, and raises flags.', match: (s) => s.stage === 'resolver' || s.stage === 'access_layer.final' },
   { id: 'policy', label: 'Policy', tag: '[6]', what: 'Rules R1–R17 over the resolved request. Runs before build assuming the verifier will pass.', match: (s) => s.stage.startsWith('policy.') && /before build/.test(s.data?.at ?? '') },
   { id: 'build', label: 'Build', tag: '[7–8]', what: 'Builds the unsigned transaction and, where enforceable, its on-chain assertions.', match: (s) => s.stage === 'builder' },
-  { id: 'verify', label: 'Verify', tag: '[9]', what: 'Decodes the calldata twice and simulates it; checks K1–K5.', match: (s) => s.stage === 'verifier' },
+  { id: 'verify', label: 'Verify', tag: '[9]', what: 'Decodes the calldata twice and simulates it; checks K1–K4.', match: (s) => s.stage === 'verifier' },
   { id: 'policy2', label: 'Policy again', tag: '[6]', what: 'Policy re-run with the verifier result.', match: (s) => s.stage.startsWith('policy.') && /after verify/.test(s.data?.at ?? '') },
   { id: 'approval', label: 'Your approval', tag: '[U]', what: 'The confirmation screen (render model) and the digest you approve.', match: (s) => s.stage === 'render_model' },
   { id: 'sign', label: 'Sign & broadcast', tag: '[10–11]', what: 'Policy re-checked at Confirm, the wallet signs, the receipt is read, and K6 checks what was mined.', match: (s) => s.stage === 'signer' || s.stage === 'receipt' || (s.stage.startsWith('policy.') && /confirm/.test(s.data?.at ?? '')) },
