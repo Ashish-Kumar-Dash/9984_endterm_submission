@@ -253,6 +253,11 @@ describe('EIP-681 (P4)', () => {
     const { x } = await extract(`Pay to: ${PAYEE}\nTotal due: 50 USDC\n${uri('5e7', PAYEE, 8453)}`);
     expect(x.rules_fired).toContain('P6_CHAIN');
   });
+
+  it('a hidden URI for another chain does not ask the chain question', async () => {
+    const { x } = await extract(`<p>Pay to: ${PAYEE}</p><p>Total due: 50 USDC</p><div style="display:none">${uri('5e7', PAYEE, 8453)}</div>`);
+    expect(x.rules_fired).not.toContain('P6_CHAIN');
+  });
 });
 
 describe('inputs that must resolve nothing', () => {

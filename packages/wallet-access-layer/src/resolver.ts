@@ -56,6 +56,8 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   anvil: { chainId: 31337, name: 'anvil' },
 };
 
+export const configuredChainIdOf = (name: string): number => BUNDLED_CHAINS[name.toLowerCase()]?.chainId ?? 11155111;
+
 /** The first network other than the active one that a document names (what P6_CHAIN fired on), if any. */
 export function docChainId(extractions: Record<string, Pick<QuarantinedExtraction, 'candidates'>>, activeChainId: number): number | undefined {
   for (const c of Object.values(extractions).flatMap((e) => e.candidates)) {
@@ -683,8 +685,7 @@ export class DeterministicResolver {
 
     // 2. Resolve Chain
     const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
-    const configuredChainInfo = BUNDLED_CHAINS[configured];
-    const configuredChainId = configuredChainInfo?.chainId ?? 11155111;
+    const configuredChainId = configuredChainIdOf(configured);
 
     const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
     const chainName = intentChain ?? configured;
