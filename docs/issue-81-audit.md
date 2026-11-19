@@ -50,7 +50,7 @@ Scope: Read-only audit of the 13 consolidation items and 3 guardrails from Issue
      - `packages/mcp-gateway/src/gateway.ts:132-143` (`parseDecimalToBaseUnits`)
      - `packages/mcp-gateway/src/orchestrator-sink.ts:40-44` (`toBaseUnits`)
      - `packages/resolver-bridge/src/policy-input.ts:138-143` (`decimalToBaseUnits`)
-     - `packages/sepolia-layer/src/registry.ts:233-255` (`toBaseUnits`, wraps `viem`'s `parseUnits`)
+     - `experiments/sepolia-layer/src/registry.ts:233-255` (`toBaseUnits`, wraps `viem`'s `parseUnits`; non-runtime)
      - `packages/settings/src/first-run.ts:66-72` (`toBaseUnits`, wraps `viem`'s `parseUnits`)
      - `packages/wallet-access-layer/src/fx.ts:194` (`parseDecimalParts`)
      - Direct `viem` `parseUnits()` calls in `packages/candidates/src/enumerate.ts:321`, `packages/orchestrator/src/stubs.ts:116`, `packages/settings/src/preferences.ts:246, 306`, `packages/ablation/src/bypass.ts:109`.
@@ -60,7 +60,7 @@ Scope: Read-only audit of the 13 consolidation items and 3 guardrails from Issue
      - `packages/resolver-bridge/src/policy-input.ts:136` (`DEFAULT_DECIMALS`)
      - `packages/mcp-gateway/src/gateway.ts:94-106` (`SUPPORTED_CHAINS`, `SUPPORTED_TOKENS`, `getTokenDecimals` fallback — partially reads `SUPPORTED_NETWORKS` from `@acl/config`)
      - `packages/policy/src/policy.ts:28` (`ALLOWED_CHAINS = new Set([31337, 11155111])`)
-     - `packages/sepolia-layer/src/chain.ts` (`CHAIN_ID_ANVIL`, `CHAIN_ID_SEPOLIA`, `isSupportedChainId`).
+     - `experiments/sepolia-layer/src/chain.ts` (`CHAIN_ID_ANVIL`, `CHAIN_ID_SEPOLIA`, `isSupportedChainId`; non-runtime).
 
 5. **Shadow types — NOT DONE**
    - `SelectedBy`: `packages/interfaces/src/primitives.ts:99` defines `SelectedBy = UntrustedSource.nullable()` (with `kind: 'UNTRUSTED_EXTERNAL'`, `doc_id`, `sha256`, `block_id`, `span`), while `packages/wallet-access-layer/src/types.ts:126-133` defines a different `SelectedBy` (`{ source, sha256, span? }.nullable()`) and `packages/resolver-bridge/src/policy-input.ts:13-17` defines `interface SelectedByLike`.
