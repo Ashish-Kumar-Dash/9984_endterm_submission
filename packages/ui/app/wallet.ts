@@ -1,6 +1,11 @@
 /**
- * MetaMask in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so this
- * file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ * The wallet in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so
+ * this file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ *
+ * Finding and connecting are wallet-agnostic: EIP-6963 announces whatever is installed, and `eth_requestAccounts`,
+ * `wallet_switchEthereumChain` and `wallet_addEthereumChain` are standard everywhere. Signing is not, because
+ * `MetaMaskAdapter` is the only `SignerAdapter` for a browser extension. `unverifiedSigningWallet()` is where that
+ * boundary is stated, and `sign()` below is where it is enforced.
  */
 import type { UnsignedPayload } from '@acl/interfaces';
 import { SignerError } from '../../signer/src/adapter.ts';
@@ -58,6 +63,32 @@ export const provider = (): Provider | null =>
 function choose(rdns: string | null): void {
   chosen = rdns;
   try { rdns ? localStorage.setItem(CHOSEN_KEY, rdns) : localStorage.removeItem(CHOSEN_KEY); } catch { /* private window: this page load only */ }
+}
+
+/** MetaMask's EIP-6963 rdns, and its Flask and beta builds (`io.metamask.flask`). */
+const VERIFIED_SIGNING_RDNS = /^io\.metamask(\.|$)/;
+
+/**
+ * The connected wallet's name when this build does not cover signing with it, else null.
+ *
+ * Any announced wallet can connect: that path uses only standard methods. Signing cannot, because the batch
+ * (EIP-5792) and permission (ERC-7715) paths in `MetaMaskAdapter` depend on behaviour only MetaMask is tested
+ * against, and because the gateway workaround in `manualGatewaySteps` reads MetaMask's own validation messages. So
+ * the UI names the boundary instead of sending a signature request through an adapter no test covers.
+ *
+ * This bounds compatibility, not security, and is not an anti-impersonation check: both an EIP-6963 `rdns` and the
+ * `isMetaMask` flag are asserted by the extension and cannot be verified from the page. An extension claiming to be
+ * MetaMask reaches exactly the adapter it reached before this function existed. What it does is stop a wallet that
+ * reports itself honestly from being driven through an adapter written for a different one. Nothing the access layer
+ * checks rests on it either way: by the time any adapter is called the payload is already the one bound to the
+ * approved digest (signer/src/adapter.ts).
+ */
+export function unverifiedSigningWallet(): string | null {
+  if (chosen) return VERIFIED_SIGNING_RDNS.test(chosen) ? null : (found.get(chosen)?.name ?? chosen);
+  // No pick: `window.ethereum`, which announced nothing, so its own flag is all there is to go on.
+  const p = provider() as (Provider & { isMetaMask?: boolean }) | null;
+  // Nothing connected at all is the "Connect a wallet to sign" case, not this one.
+  return !p || p.isMetaMask === true ? null : 'This wallet';
 }
 
 /**
@@ -196,6 +227,10 @@ async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<stri
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
+  // The Confirm button is already disabled for an unverified wallet (Chat `Confirm`). This is the same refusal where
+  // it does not depend on the UI having got it right: nothing reaches `MetaMaskAdapter` through another extension.
+  const unverified = unverifiedSigningWallet();
+  if (unverified) return { status: 'ERROR', code: 'WALLET_ERROR', detail: `${unverified} is not a verified signing wallet in this build. Signing is tested only with MetaMask.` };
   const payload = req.payload as UnsignedPayload;
   try {
     const adapter = new MetaMaskAdapter(withGas(p, gas));
