@@ -107,6 +107,10 @@ export const RuleFired = z.enum([
 ]);
 export type RuleFired = z.infer<typeof RuleFired>;
 
+/** Doc flag `VENDOR_NAMED:<contact_id>`: P5 asked because the document names this saved contact but pays another
+ *  address. Its label and address are the user's own, so the question may name it and offer its address. */
+export const VENDOR_NAMED_FLAG = 'VENDOR_NAMED';
+
 /** Rules that, once fired, forbid status OK. P6_DOC_TOKEN_IGNORED is one (audit GAP-03): a document that names a
  *  different contract for a registry token is suspicious enough to ask, even though the contract itself is never used. */
 export const NOT_OK_RULES: readonly RuleFired[] = [

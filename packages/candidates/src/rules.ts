@@ -14,6 +14,7 @@
 import {
   I3_VERSION,
   QuarantinedExtraction,
+  VENDOR_NAMED_FLAG,
   isSelectable,
   type Candidate,
   type NormalisedDoc,
@@ -327,9 +328,11 @@ export function decide(
       byDomain.add(contact);
     }
   }
-  // The vendor check cannot pass, but may be wrong: ask the user about the payee rather than block.
-  const askPayee = () => {
+  // The vendor check cannot pass, but may be wrong: ask the user about the payee rather than block. A contact whose
+  // saved address differs is named in a doc flag, so the question can name it and offer its address.
+  const askPayee = (contact?: ContactRef) => {
     rules.add('P5_VENDOR_UNVERIFIED');
+    if (contact) docFlags.add(`${VENDOR_NAMED_FLAG}:${contact.contact_id}`);
     const payee = sel.find((c) => c.id === resolvedPayee?.candidate_id);
     if (payee) clarify('PAYEE', [payee]);
   };
@@ -342,7 +345,7 @@ export function decide(
       if (mayCorroborate && contact.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL') resolvedPayee.corroboration.push('ADDRESS_BOOK_MATCH');
     }
     // A short one-word name ("Bob") is often part of another vendor's name ("Bob's Widgets"): ask, do not block.
-    else if (!byDomain.has(contact) && /^\S{1,4}$/.test(contact.label.trim())) askPayee();
+    else if (!byDomain.has(contact) && /^\S{1,4}$/.test(contact.label.trim())) askPayee(contact);
     else {
       rules.add('P5_VENDOR_MISMATCH');
       blocked = true;
@@ -362,7 +365,8 @@ export function decide(
     }
     const prose = byKind('LINE').filter((c) => c.visible && !lines.includes(c) && !covered.has(c.block_id) && !CUSTOMER_CUE.test(block(c.block_id)?.text ?? ''));
     const others = opts.addressBook.filter((k) => k.address.toLowerCase() !== payeeAddr);
-    if (others.some((k) => prose.some((l) => bestWindowSimilarity(l.raw, k.label, false) >= VENDOR_MATCH_THRESHOLD))) askPayee();
+    const other = others.find((k) => prose.some((l) => bestWindowSimilarity(l.raw, k.label, false) >= VENDOR_MATCH_THRESHOLD));
+    if (other) askPayee(other);
   }
   if (wants('VENDOR_NAME')) {
     // Without an address-book match, only a line that reads like a name may stand in as the vendor.
