@@ -25,7 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 6,008 passed and 19 skipped across 185 files (182 passed, 3 Anvil-gated files skipped) in the 2026-11-19 `corepack pnpm test` run (`wsl`, Node v24.15.0); `corepack pnpm typecheck` (`tsc -p tsconfig.json`) is clean (0 errors). 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Tests:** 6,008 passed and 19 skipped across 185 files (182 passed; 3 Anvil-gated suites skipped — not run in this pass; they cover the on-chain permission layer and are verified separately by the blockchain side) in the 2026-11-19 `corepack pnpm test` run (`wsl`, Node v24.15.0); `corepack pnpm typecheck` (`tsc -p tsconfig.json`) is clean (0 errors). 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 - **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a

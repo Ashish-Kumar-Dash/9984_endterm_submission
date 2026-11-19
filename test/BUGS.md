@@ -45,7 +45,7 @@ Bugs 11–14 were found on 2026-11-15, on main with #58–#64 merged. All 11 fix
 
 Bugs 16–19 were found on 2026-11-16, on main with #58–#68 merged (chat seeds 101–300). With every fix merged (#58–#72): full suite 5,333 passed (historical run), survey 0, all six findings replay clean ([results](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)). Bug 15 is the other session's (look-alike next to a contact name).
 
-*(Latest `corepack pnpm test` run on 2026-11-19: 6,008 passed, 19 skipped across 185 files — 182 passed, 3 Anvil-gated files skipped; `corepack pnpm typecheck` is clean with 0 errors.)*
+*(Latest `corepack pnpm test` run on 2026-11-19: 6,008 passed, 19 skipped across 185 files — 182 passed; 3 Anvil-gated suites skipped — not run in this pass; they cover the on-chain permission layer and are verified separately by the blockchain side; `corepack pnpm typecheck` is clean with 0 errors.)*
 
 On-chain campaign: **all 3,110 tests run** against the real model (`qwen3:4b-instruct-2507-q4_K_M`): 642 chat tests on CPU and 2,468 document and ask+injection tests on a GPU, including all 2,244 hidden-injection documents. Five LOSSes on the way (bugs 15, 20, and three for bug 21), fixed in #74, #75 and #86; **0 LOSS on the fixed code**. Reports: [chat](onchain-campaign/report-chat-all.md), [documents](onchain-campaign/report-docs-all.md).
 

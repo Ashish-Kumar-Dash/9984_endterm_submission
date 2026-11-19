@@ -1067,7 +1067,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests (2026-11-19 run):** 185 files (182 passed, 3 Anvil-gated files skipped), 6,027 tests (6,008 passed, 19 skipped) via `corepack pnpm test`; `corepack pnpm typecheck` is clean (0 errors).
+- **Unit and integration tests (2026-11-19 run):** 185 files (182 passed; 3 Anvil-gated suites skipped — not run in this pass; they cover the on-chain permission layer and are verified separately by the blockchain side), 6,027 tests (6,008 passed, 19 skipped) via `corepack pnpm test`; `corepack pnpm typecheck` is clean (0 errors).
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`corepack pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
