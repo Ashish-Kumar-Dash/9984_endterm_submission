@@ -1,4 +1,4 @@
-import type { Address } from 'viem';
+import type { Address, Hex } from 'viem';
 import {
   type UnsignedPayload,
   type AssertionSpec,
@@ -66,7 +66,7 @@ export interface SimulateAndVerifyInput {
 
 /**
  * Executes the complete verification pipeline [9] (§5.10):
- * Runs K1–K5 checks, computes risk flags, and produces a validated SimulatedBundle (I5).
+ * Runs K1–K4 checks, computes risk flags, and produces a validated SimulatedBundle (I5).
  */
 export async function simulateAndVerify(
   input: SimulateAndVerifyInput
@@ -214,7 +214,7 @@ export async function simulateAndVerify(
   }
 
   // 5. Decoded fields & Risk Flags
-  const decoded = decodeActionFields(payload, [input.token], isBatch);
+  const decoded = decodeActionFields(payload, isBatch);
   const riskFlags = computeRiskFlags(payload, {
     configuredChainId: input.configuredChainId,
     knownContracts: input.knownContracts,

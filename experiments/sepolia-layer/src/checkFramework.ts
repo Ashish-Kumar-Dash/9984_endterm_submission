@@ -60,7 +60,7 @@ async function main(): Promise<void> {
       console.log(`                 Source: ${meta.source}`);
     }
 
-    console.log('\nTo verify live on-chain bytecode, set SEPOLIA_RPC_URL in packages/sepolia-layer/.env.sepolia');
+    console.log('\nTo verify live on-chain bytecode, set SEPOLIA_RPC_URL in experiments/sepolia-layer/.env.sepolia');
     console.log('and re-run: pnpm --filter sepolia-layer check-framework');
     return;
   }

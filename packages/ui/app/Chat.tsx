@@ -7,6 +7,7 @@ import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { unverifiedSigningWallet } from './wallet.ts';
 
 const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
 
@@ -243,7 +244,8 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       );
     }
     case 'AWAITING_CONFIRM':
-      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} onAct={onAct} approval={approval ?? null} /> : null;
+      // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
+      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
       if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
@@ -512,12 +514,14 @@ function source(f: RenderField): string {
  * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
  * these fields, so the screen never reformats a value it did not receive.
  */
-function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }: {
+function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, onAct, approval }: {
   turn: Turn;
   pending: NonNullable<View['pending']>;
   verdict: View['verdict'];
   metamask: boolean;
   canSign: boolean;
+  /** The connected wallet's name when signing with it is outside what this build covers (wallet.ts), else null. */
+  unverifiedWallet: string | null;
   onAct: (turn: Turn, action: Action) => void;
   approval: Approval | null;
 }) {
@@ -529,7 +533,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
   const taint = rm.confirmation === 'TAINT_EXPLICIT' && (!double || rm.fields.some((f) => f.untrusted));
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
-  const ready = canSign && (!taint || ack) && !turn.running;
+  const ready = canSign && !unverifiedWallet && (!taint || ack) && !turn.running;
 
   return (
     <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
@@ -590,7 +594,13 @@ function Confirm({ turn, pending, verdict, metamask, canSign, onAct, approval }:
           Reject
         </button>
         {!canSign && <p className="w-full text-xs text-ink-3 sm:ml-2 sm:w-auto">Connect a wallet to sign.</p>}
-        {metamask && canSign && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
+        {canSign && unverifiedWallet && (
+          <p className="flex w-full gap-2 text-xs text-warn">
+            <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
+            {unverifiedWallet} can connect, but signing is only verified with MetaMask in this build. Connect MetaMask to sign this request. The checks above are the same whichever wallet you use.
+          </p>
+        )}
+        {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
       </footer>
     </section>
   );

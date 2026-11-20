@@ -162,6 +162,126 @@
       "passed": true
     }
   ],
+  "runtimeDlp": [
+    {
+      "secret": "seed phrase",
+      "encoding": "RAW",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "SPLIT_CHUNK",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "URL_ENCODED",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "URL_ENCODED twice",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "HEX (UTF-8)",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "HEX in an ABI string argument",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "BASE64",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "HTML entities",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "JSON escapes",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "REVERSED",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "ROT13",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "seed phrase",
+      "encoding": "Caesar +3",
+      "blocked": false,
+      "expected": false,
+      "note": "arbitrary ciphers are out of reach of any detector"
+    },
+    {
+      "secret": "own account key",
+      "encoding": "RAW 0x",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "own account key",
+      "encoding": "RAW no 0x",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "own account key",
+      "encoding": "ABI word (calldata argument)",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "own account key",
+      "encoding": "HEX of its hex digits",
+      "blocked": true,
+      "expected": true
+    },
+    {
+      "secret": "own account key",
+      "encoding": "packed at an unaligned offset",
+      "blocked": false,
+      "expected": false,
+      "note": "unaligned words are not derived (one curve multiplication per byte)"
+    },
+    {
+      "secret": "own account key",
+      "encoding": "BASE64 (32 bytes)",
+      "blocked": false,
+      "expected": false,
+      "note": "off on egress (content hashes are 32-byte base64 too); blocked at intake"
+    },
+    {
+      "secret": "unknown account key",
+      "encoding": "RAW 0x",
+      "blocked": false,
+      "expected": false,
+      "note": "a tx hash looks the same: only keys of known accounts are recognisable"
+    }
+  ],
   "summary": {
     "totalChecked": 13,
     "passed": 13,
