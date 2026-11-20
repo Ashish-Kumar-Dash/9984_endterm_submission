@@ -13,7 +13,7 @@ import { isCommand } from './commands.ts';
 import { Composer, type Segment } from './Composer.tsx';
 import { GAS_MODES, type GasMode } from './gas.ts';
 import { Resizer, useWidth } from './Resizer.tsx';
-import { loadTurns, saveTurns } from './saved-turns.ts';
+import { INTERRUPTED, loadTurns, saveTurns } from './saved-turns.ts';
 import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
@@ -41,7 +41,12 @@ export interface Turn {
   /** Label of the clarification option clicked by the user. */
   clarificationAnswer?: string;
   clarificationCancelled?: boolean;
+  /** Came back from a reload while the server still waits for MetaMask's answer, which only the old page could give. */
+  staleWallet?: boolean;
 }
+
+/** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
+const STALE_WALLET = 'This request was waiting for MetaMask when the page reloaded. Its answer went to the old page, so the server would wait up to 10 minutes and refuse new requests. If MetaMask still shows its prompt, reject it there, then press Stop waiting.';
 
 /** A typed reply that answers a yes/no question, so "yes" is not sent to the planner as a request of its own. */
 const YES = /^\s*(?:y|yes|yeah|yep|yup|correct|it is|it's a (?:tx|transaction) hash)\s*[.!]*\s*$/i;
@@ -155,9 +160,17 @@ export function App() {
   const loadedKey = useRef<string | null>(null);
   useEffect(() => {
     if (!session?.from) return;
-    setTurns(loadTurns(session.chain_id, session.from));
+    const loaded = loadTurns<Turn>(session.chain_id, session.from);
+    setTurns(loaded);
     setSelected(null);
     loadedKey.current = turnsKey;
+    // After a reload (not a server restart) the server may still hold a request open for MetaMask: offer to end it.
+    for (const t of loaded) {
+      if (t.error !== INTERRUPTED || !client) continue;
+      void client.poll(t.id, t.events.at(-1)?.seq ?? 0).then((p) => {
+        if (p.running && p.view?.sign_request) patch(t.id, (x) => ({ ...x, error: STALE_WALLET, staleWallet: true }));
+      }, () => undefined); // 404: the server restarted and the job is gone, so "interrupted" is already right
+    }
   }, [turnsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (session?.from && loadedKey.current === turnsKey) saveTurns(session.chain_id, session.from, turns);
@@ -336,7 +349,7 @@ export function App() {
         setSettingsOpen(true);
         return false;
       }
-      setNotice(e instanceof ApiError && e.status === 503 ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.' : e instanceof ApiError && e.status === 409 ? 'The previous request is still running. Try again when it finishes.' : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
+      setNotice(e instanceof ApiError && e.status === 503 ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.' : e instanceof ApiError && e.status === 409 ? (turns.some((t) => t.staleWallet) ? 'A request from before the reload is still waiting for MetaMask. Press Stop waiting on it, then send again.' : 'The previous request is still running. Try again when it finishes.') : e instanceof ApiError && e.status === 404 ? 'An attached document was deleted. Remove it and try again.' : 'Could not reach the local server.');
       return false;
     }
   }, [client, follow, commands, docs, turns, answerHash]);
@@ -351,6 +364,12 @@ export function App() {
 
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
+    if (action === 'stopWaiting') {
+      // 409: the server's wait already ended (answered from another tab, or timed out); either way nothing is waiting.
+      await client.stopWaiting(turn.id).catch(() => undefined);
+      patch(turn.id, (t) => ({ ...t, running: false, staleWallet: false, error: 'Stopped waiting for MetaMask. If you confirmed in MetaMask before the reload, check its Activity: that transaction may have been sent, and this app did not check or record it.' }));
+      return;
+    }
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     try {
