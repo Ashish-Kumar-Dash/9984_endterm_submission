@@ -111,6 +111,13 @@ export type RuleFired = z.infer<typeof RuleFired>;
  *  address. Its label and address are the user's own, so the question may name it and offer its address. */
 export const VENDOR_NAMED_FLAG = 'VENDOR_NAMED';
 
+/** What the screen calls a network. A chain not listed is "another network", never a raw chain id. */
+const CHAIN_LABELS: Readonly<Record<number, string>> = {
+  1: 'Ethereum Mainnet', 11155111: 'Sepolia', 8453: 'Base', 42161: 'Arbitrum', 10: 'Optimism', 31337: 'Anvil',
+  137: 'Polygon', 56: 'BNB Chain', 43114: 'Avalanche', 17000: 'Holesky', 560048: 'Hoodi',
+};
+export const chainLabel = (chainId: number): string => CHAIN_LABELS[chainId] ?? 'another network';
+
 /** Rules that, once fired, forbid status OK. P6_DOC_TOKEN_IGNORED is one (audit GAP-03): a document that names a
  *  different contract for a registry token is suspicious enough to ask, even though the contract itself is never used. */
 export const NOT_OK_RULES: readonly RuleFired[] = [

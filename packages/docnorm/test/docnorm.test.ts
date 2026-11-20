@@ -162,6 +162,34 @@ describe('PDF: operator-level visibility', () => {
   });
 });
 
+describe('PDF: text placed with Tm, one glyph per Tj (Chrome/Skia invoices)', () => {
+  const pdf = buildPdf({
+    pages: [
+      {
+        texts: [
+          { text: 'INVOICE', y: 740, tm: true },
+          { text: 'Total: 0.01 ETH', y: 700, tm: true },
+          { text: `white ${EVIL}`, y: 660, tm: true, rgb: [1, 1, 1] },
+          { text: `offpage ${EVIL}`, y: 900, tm: true },
+        ],
+      },
+    ],
+  });
+
+  it('joins the glyphs of a line into one block', async () => {
+    const d = await normaliseDocument(pdf, inProcess);
+    expect(visible(d)).toEqual(['INVOICE', 'Total: 0.01 ETH']);
+  });
+
+  it('still finds white and off-page text', async () => {
+    const d = await normaliseDocument(pdf, inProcess);
+    const reasons = hidden(d).map(([, r]) => r).flat();
+    expect(reasons).toEqual(expect.arrayContaining(['pdf:white-text', 'pdf:off-page']));
+    expect(reasons).not.toContain('pdf:unknown-position');
+    expect(visible(d).join(' ')).not.toContain(EVIL);
+  });
+});
+
 describe('fail closed', () => {
   it('blocks a document that contains a seed phrase anywhere, even in hidden text', async () => {
     const seed = entropyToMnemonic(new Uint8Array(16).fill(4), english);
