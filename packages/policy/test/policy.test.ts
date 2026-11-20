@@ -179,6 +179,7 @@ describe('R9 ALLOW_AUTO', () => {
     ['a new spender', { action: 'APPROVE', spender: slot(ADDR.vendor), approval: { ...APPROVAL, spender_seen_before: false } }],
     ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
     ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
+    ['the document names another chain', { doc_chain_mismatch: true }],
     ['a pasted spender', { action: 'APPROVE', spender: { ...slot(ADDR.vendor), pasted: true }, approval: APPROVAL }],
   ])('falls back to a normal confirmation: %s', (_, patch) => {
     expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_CONFIRM');

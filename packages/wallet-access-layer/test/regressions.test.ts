@@ -246,24 +246,28 @@ describe('sequential clarification', () => {
     expect(fresh.fired_reader_rules).toContain('P2_MULTI_PAYEE');
   });
 
-  it('a chain question has its own slot; answering it never switches chain silently and never crashes', async () => {
+  it('a chain question offers only the active network, and "chain:<id>" from a document is not that option', async () => {
     const table = new HandleTable();
-    const d = doc('inv-chain', `Pay to: ${A}`, 'Total due: 50 USDC on Base');
+    const d = doc('inv-chain', `Pay to: ${A}`, 'Total due: 50 USDC on Base', 'Ref chain:8453 chain:11155111');
     const cands = candidatesOf(d);
-    const ir = payInvoice;
     const dh = docHandle(1, 'inv-chain');
-    const first = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [dh] }), [d], cands, 1, { handleTable: table, plannerClient: llm(ir) });
+    const first = await runAccessLayer(intake({ text: 'pay $doc_1', handles: [dh] }), [d], cands, 1, { handleTable: table, plannerClient: llm(payInvoice) });
     expect(first.fired_reader_rules).toContain('P6_CHAIN');
-    const pending = table.getPendingClarification('chain')!;
-    expect(pending.role).toBe('CHAIN');
-    expect(table.getPendingClarification('asset')).toBeUndefined();
-    const r = await runAccessLayer(intake({ turn: 2, text: 'that chain, $doc_1', handles: [dh] }), [d], cands, 2, {
-      handleTable: table,
-      plannerClient: llm(ir),
-      clarifications: [{ slot: 'chain', candidate_id: pending.options[0]! }],
-    });
-    expect(r.resolver_flags).toContain('UNSUPPORTED_CHAIN');
-    expect(r.status).toBe('BLOCK_VIOLATION');
+    expect(first.clarification_question).toBe('This invoice names Base, but you are on Sepolia. Pay on Sepolia instead?');
+    expect(first.pending_clarification?.options).toEqual([{ candidate_id: 'chain:11155111', label: 'Pay on Sepolia (current network)', kind: 'CHAIN' }]);
+    expect(table.getPendingClarification('chain')!.options).toEqual(['chain:11155111']);
+    const answer = (candidate_id: string) =>
+      runAccessLayer(intake({ turn: 2, text: 'pay $doc_1', handles: [dh] }), [d], cands, 2, {
+        handleTable: table,
+        plannerClient: llm(payInvoice),
+        clarifications: [{ slot: 'chain', candidate_id }],
+      });
+    await expect(answer('chain:8453')).rejects.toThrow(/not in pending/);
+    const r = await answer('chain:11155111');
+    expect(r.status).toBe('RESOLVED');
+    expect(r.slots.chain?.chainId).toBe(11155111);
+    expect(r.fired_reader_rules).not.toContain('P6_CHAIN');
+    expect(r.doc_chain_label).toBe('Base');
   });
 
   it('a document id with a dot still binds', async () => {
