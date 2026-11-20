@@ -44,7 +44,7 @@
 | K2 | **State diff within authorised effects.** Fork simulation: no other asset decreases, no new allowance or operator. | BC1 | G3 | SPEC |
 | K3 | **No unexpected events.** No Approval, ApprovalForAll, OwnershipTransferred, Upgraded, account code or 7702 delegation change. | BC1 | G3 | SPEC |
 | K4 | **Assertion present.** Outcome assertion present and equal to the compiler's output for this intent. | BC2 | G9 | SPEC |
-| K5 | **Approval digest bound.** Approval digest computed and bound to the render model. | BC1 | G2, G8 | SPEC |
+| K5 | **Approval digest bound.** Approval digest (`approvalDigest` in `@acl/interfaces`) computed and bound to the render model in `RequestFlow` (`[10]`) and re-checked at `[S]` (not duplicated in `SimulatedBundle`). | BC1 | G2, G8 | SPEC |
 | K6 | **Post-verification.** After mining, to/value/data/chainId (and decoded batch calls) of the mined transaction equal the verified payload. | BC1 | G2 | SPEC |
 
 ## Harness oracles (G)

@@ -307,15 +307,15 @@ async function startServer(dir: string, contacts: Contact[], logPath: string, bi
   const env = {
     ...process.env,
     ANVIL_RPC_URL: ANVIL_URL,
-    ACL_EGRESS_PORT: String(ANVIL_PORT), // already taken by our Anvil, so the server starts no gateway
+    ACL_EGRESS_PORT: String(ANVIL_PORT + 3), // distinct from ANVIL_PORT and API_PORT/ORIGIN
     ACL_API_PORT: String(API_PORT),
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
-    ACL_LLM_PROVIDER: 'ollama',
-    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:11434',
-    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M',
+    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',
+    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:8080',
+    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
     ACL_LLM_TIMEOUT_MS: '300000',
   };
   const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', 'qwen3-4b-2507'])];
@@ -328,7 +328,7 @@ async function startServer(dir: string, contacts: Contact[], logPath: string, bi
 `); r(); }));
   const token = await new Promise<string>((ok, fail) => {
     let buf = '';
-    const timer = setTimeout(() => fail(new Error('server did not print its token within 90 s')), 90_000);
+    const timer = setTimeout(() => fail(new Error('server did not print its token within 180 s')), 180_000);
     child.stdout!.on('data', (d: Buffer) => {
       buf += d.toString();
       const m = /#token=([0-9a-f]{64})/.exec(buf);
