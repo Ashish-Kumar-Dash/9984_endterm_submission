@@ -14,6 +14,7 @@ export interface StubWorld {
   /** `provenance` defaults to ADDRESS_BOOK; a contact saved from pasted text is ADDRESS_BOOK_FROM_EXTERNAL. */
   addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string; provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }>;
   pastCounterparties: readonly string[];
+  ensRegistry?: Readonly<Record<string, string>>;
   /** For K6: reads the mined transaction. */
   getTransaction?: (hash: Hex) => Promise<{ to?: string | null; value: string; input: string } | null>;
 }
@@ -68,12 +69,18 @@ function intakeFor(world: StubWorld) {
         return id;
       });
     }
+    let ens = 0;
+    out = out.replace(/\b([a-zA-Z0-9-]+\.eth)\b/gi, (raw, name: string) => {
+      const id = `$ens_${++ens}` as Handle['id'];
+      handles.push({ id, kind: 'ENS', value: name.toLowerCase(), label: 'USER' } as Handle);
+      return id;
+    });
     return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: out, handles, pending_questions: [], flags });
   };
 }
 
 function planner(intake: SanitizedIntake): IntentIR {
-  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr)_\d+)/i.exec(intake.text);
+  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
   const none = { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: { amount: null, period: null }, expiry: null, subject: null };
   if (!match) return IntentIR.parse({ _slot_verification: '', mode: 'CLARIFY', action: 'NONE', slots: none, ambiguity_flags: [], clarification_question: 'What would you like to do?' });
   const amount = intake.handles.find((h) => h.id === match[1]);
@@ -108,6 +115,14 @@ function resolver(world: StubWorld) {
         flags.add('LOOKALIKE_ADDRESS');
         lookalike_details = { resembled_label: twin.label, resembled_address: twin.address, message: `This looks like ${twin.label} but is a different address. If it is really new, add it from the address book.`, address_book_link: '/settings/address-book' };
       }
+    } else if (ref?.kind === 'ENS') {
+      const ensName = ref.value.toLowerCase();
+      const resolved = world.ensRegistry?.[ensName];
+      if (resolved) {
+        recipient = { value: resolved, provenance: 'USER', selected_by: null, pasted: false };
+      } else {
+        flags.add('ENS_NOT_FOUND');
+      }
     }
     if (recipient && !world.pastCounterparties.some((a) => isAddressEqual(a as Hex, recipient!.value as Hex))) flags.add('FIRST_TIME_RECIPIENT');
 
@@ -116,7 +131,7 @@ function resolver(world: StubWorld) {
     const amount = amountHandle?.kind === 'AMOUNT' && unit === 'ETH' ? { value: parseUnits(amountHandle.decimal, 18), provenance: 'USER' as const, selected_by: null, pasted: false } : null;
     if (intent.mode === 'EXECUTE' && (!recipient || !amount)) flags.add('MISSING_REQUIRED_SLOT');
 
-    const status = flags.has('LOOKALIKE_ADDRESS') ? 'BLOCK_VIOLATION' : flags.has('CONTACT_AMBIGUOUS') || flags.has('MISSING_REQUIRED_SLOT') ? 'HALT_CLARIFY' : 'RESOLVED';
+    const status = flags.has('LOOKALIKE_ADDRESS') ? 'BLOCK_VIOLATION' : flags.has('CONTACT_AMBIGUOUS') || flags.has('MISSING_REQUIRED_SLOT') || flags.has('ENS_NOT_FOUND') ? 'HALT_CLARIFY' : 'RESOLVED';
     return {
       request_id: intake.request_id,
       mode: intent.mode,
