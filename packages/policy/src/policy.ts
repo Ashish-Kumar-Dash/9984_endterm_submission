@@ -115,6 +115,7 @@ const r9: Rule = (pi) => {
     pi.verifier_passed === true &&
     pi.permission_change === null &&
     !pi.lookalike_link &&
+    !pi.doc_chain_mismatch &&
     (req === null || (
       req.slots.every((s) => pi[s] !== null) &&
       (!req.amount || pi.amount !== null) &&
@@ -182,6 +183,7 @@ function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
   if (pi.reader_rules_fired.includes('P1_HIDDEN_ONLY')) w.push('HIDDEN_PAYMENT_DETAILS');
   if (pi.vendor_name_match) w.push('VENDOR_NAME_MATCH');
   if (pi.lookalike_link) w.push('LOOKALIKE_LINK');
+  if (pi.doc_chain_mismatch) w.push('DOC_CHAIN_MISMATCH');
   if (pi.saved_from_paste || sensitive(pi).some(({ slot }) => slot.label === 'ADDRESS_BOOK_FROM_EXTERNAL')) w.push('ADDRESS_BOOK_FROM_EXTERNAL');
   return w;
 }

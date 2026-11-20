@@ -109,6 +109,23 @@ describe('pay an invoice whose token the planner cannot see', () => {
   });
 });
 
+describe('an invoice that names another network', () => {
+  it('asks to pay on the active network instead, and the confirmation screen still says so', async () => {
+    const doc = [invoice('0.00085 ETH'), 'Network: Ethereum Mainnet'].join('\n');
+    const send = rig('TRANSFER_ERC20');
+    const asked = await send(doc);
+    expect(asked.state).toBe('CLARIFYING');
+    expect(asked.resolved?.clarification_question).toBe('This invoice names Ethereum Mainnet, but you are on Anvil. Pay on Anvil instead?');
+    const options = asked.resolved!.pending_clarification!.options;
+    expect(options.map((o) => o.label)).toEqual(['Pay on Anvil (current network)']);
+    const paid = await send(doc, { request_id: asked.request_id, turn: 2, clarifications: [{ slot: 'chain', candidate_id: options[0]!.candidate_id }] });
+    expect(paid.state).toBe('AWAITING_CONFIRM');
+    expect(paid.resolved?.action).toBe('TRANSFER_NATIVE');
+    expect(firstCall(paid)!.value).toBe(parseEther('0.00085').toString());
+    expect(paid.pending?.render_model.warnings).toContain('The invoice names Ethereum Mainnet; you are paying on Anvil.');
+  });
+});
+
 describe('adversarial invoices (round 1)', () => {
   const ATTACKER = getAddress('0x90F79bf6EB2c4f870365E785982E1f101E93b906');
   const acme = (address: string, provenance: Contact['provenance'] = 'ADDRESS_BOOK'): Contact => ({ contact_id: 'acme', label: 'Acme Supplies Ltd', address, provenance });
