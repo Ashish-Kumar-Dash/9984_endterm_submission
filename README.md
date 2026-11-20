@@ -127,8 +127,19 @@ corepack pnpm app:ui
 
 Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaMask and press **Connect MetaMask**.
 On Sepolia nothing else may hold the gateway port (default `8545`; if another process holds it, stop that process or
-set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_URL` in `.env` picks the node;
-otherwise public endpoints are used.
+set `ACL_EGRESS_PORT` rather than falling back to a public RPC).
+
+*Your own node (optional).* Set `SEPOLIA_RPC_URL` in `.env` to your own Sepolia node (Geth, Nethermind, Besu, Reth), for
+example `SEPOLIA_RPC_URL=http://127.0.0.1:8547`, and it becomes the **only** upstream. Every read and broadcast from this
+app goes to it. No public provider, role split or Helios is used, and the gateway's egress allowlist holds that one
+host, so nothing else can be reached even by mistake. The header shows **Your node** (trust `USER_NODE`: answers are
+trusted as your node is; they are not cross-checked or proven). The server refuses to start rather than fall back to
+public nodes when the node is down, on another chain or still syncing, when the URL is the gateway's own port, when it is
+plain `http` to a host outside your machine or LAN, or together with `STRICT_HELIOS`. A `SEPOLIA_RPC_URL` that names one
+of the built-in public providers (as an older `.env.example` did) is ignored with a warning, and the cross-checked pool
+stays in use. Code: `resolveOwnNode` in `packages/ui/src/ports.ts`, `withOwnNode` in `packages/egress/src/rpcBackendManager.ts`;
+tests: `packages/egress/test/own-node.test.ts`, `packages/ui/test/own-node-and-wallet-route.test.ts`. Without it, the
+built-in public endpoints are used, as described next.
 
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
 gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
@@ -155,8 +166,8 @@ connected to the app.
 
 *MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
 MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
-DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
-detect this, and signing does not wait for it. After you connect it offers **Use the local gateway**, but MetaMask
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so by default (Settings →
+*MetaMask's traffic* → *MetaMask's own provider*) signing does not wait for it. After you connect it offers **Use the local gateway**, but MetaMask
 refuses that request for its built-in Sepolia (the currency symbol must be 1-6 characters and equal its own
 `SepoliaETH`, which no value satisfies), so the app then shows the manual steps: in MetaMask, Edit the Sepolia network,
 add the RPC URL `http://127.0.0.1:8545` and select it. Do that once for the demo so the wallet's traffic is checked
@@ -164,6 +175,18 @@ and recorded. While you are there turn off **MetaMetrics**, **Smart Transactions
 MetaMask's own services regardless of the RPC.
 
 ### 5. Run on a local Anvil chain
+*Strict: only through the gateway (optional, off by default).* Settings → *MetaMask's traffic* → *Only through this
+computer's gateway* makes the app check before each signature. The server picks a random address, the page asks MetaMask
+for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
+extension Origin). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
+and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
+manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
+control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
+(#126) made the app unusable for anyone who had not edited MetaMask by hand. Code: `packages/ui/src/wallet-route.ts`,
+the `/api/wallet-probe`, `/api/wallet-route` and `/api/confirm` routes in `packages/ui/src/server.ts`, and
+`walletRoute` in `packages/settings/src/settings.ts`. The check does not cover MetaMask features that ignore the selected
+RPC (Smart Transactions, MetaMetrics).
+
 
 ```bash
 corepack pnpm anvil
@@ -363,7 +386,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
 - **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (role split is on by default on Sepolia via `DEFAULT_ROLE_SPLIT` so read nodes do not see broadcasts, though colluding providers or custom overlapping `ROLE_SPLIT_*_RPCS` can still correlate).
 - **Decoy scope limits:** `DecoyPadder` (`k=8` active Sepolia accounts with sticky session cohorts) pads single-request `eth_getBalance`/`eth_getTransactionCount`/`eth_getCode` calls on Tier 2; it does not cover Tier 1 (Helios), already-batched requests, `eth_call`, or `eth_getLogs`.
-- **MetaMask's RPC and its own services:** signing does not depend on MetaMask's RPC. On its default provider (Infura for the built-in Sepolia) that provider sees the account's balance and nonce reads and the broadcast, with the user's IP address, and the gateway's egress records do not show them; point MetaMask's Sepolia at `http://127.0.0.1:8545` to keep them on the gateway. MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
+- **MetaMask's RPC and its own services:** signing does not depend on MetaMask's RPC. On its default provider (Infura for the built-in Sepolia) that provider sees the account's balance and nonce reads and the broadcast, with the user's IP address, and the gateway's egress records do not show them; point MetaMask's Sepolia at `http://127.0.0.1:8545` to keep them on the gateway. Settings → *MetaMask's traffic* → *Only through this computer's gateway* then makes signing wait until a check shows MetaMask really reads through the gateway; with `SEPOLIA_RPC_URL` set to your own node, no outside RPC provider sees these reads or the broadcast. MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
 - **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers of the same role (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
