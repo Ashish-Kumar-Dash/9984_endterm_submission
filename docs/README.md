@@ -3,10 +3,15 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**How far each doc was checked (2026-11-20 audit).** *Verified*: every env var, command, path and number was traced
-to the code or re-run: README, `architecture.md`, `testing.md`. *Spot-checked*: dead paths and links scanned, specific
-claims corrected, but not every sentence re-verified: `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md`
-and every other doc listed here.
+**How far each doc was checked (2026-11-20 audit).** *Verified* means traced to the code or re-run.
+
+- **Verified:** `testing.md`; in the README, the environment-variable table, resource usage, directory map, test
+  results and the At-a-glance claims; in `architecture.md`, everything except the policy-rules table.
+- **Carried over, spot-checked:** the README start-up guide (§1–8: commands and ports exist, the rest is as of commit
+  `0c22b1e`), the policy-rules table in `architecture.md` (copied from the README; only R9 re-read against
+  `policy.ts`), `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md` and every other doc listed here. For
+  these, dead paths and links were scanned and the claims listed in PR #149 were corrected, but not every sentence was
+  re-verified.
 
 ## Understand the system
 
