@@ -17,4 +17,6 @@ export * from './digest.ts';
 export * from './fixtures.ts';
 export * from './grammar.ts';
 export * from './export.ts';
+export * from './clock.ts';
+export * from './prng.ts';
 export const INTERFACES_VERSION = '0.2.0' as const;

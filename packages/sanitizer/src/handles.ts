@@ -51,7 +51,9 @@ interface Claim {
 }
 
 const EXISTING_HANDLE = /\$(?:addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
-const ADDRESS_RE = /(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
+/** I1 AmountHandle.raw max length. */
+const MAX_AMOUNT_RAW = 64;
+const ADDRESS_RE =/(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
 const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-])/giu;
 /** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
@@ -293,8 +295,13 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       end += u.length;
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
-    const id = opts.allocator.next('amt');
     const raw = text.slice(start, end).trim();
+    if (raw.length > MAX_AMOUNT_RAW) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: text.slice(start, end) });
+      continue;
+    }
+    const id = opts.allocator.next('amt');
     claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
   }
 
@@ -324,8 +331,15 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       }
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
-    const id = opts.allocator.next('amt');
     const raw = text.slice(start, end).trim();
+    // A handle's `raw` is at most 64 characters (I1 AmountHandle): a longer number ("1.000…0 ETH", 70 digits) failed
+    // the schema and threw out of sanitize(). Nobody means an amount that long: ask, like any other unclear number.
+    if (raw.length > MAX_AMOUNT_RAW) {
+      flags.add('AMBIGUOUS_NUMBER');
+      claim({ start, end, text: text.slice(start, end) });
+      continue;
+    }
+    const id = opts.allocator.next('amt');
     const handle: Handle =
       unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' };
     claim({ start, end, text: id, handle });

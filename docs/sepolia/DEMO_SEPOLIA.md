@@ -19,16 +19,32 @@ Before commencing the demonstration, verify each prerequisite item:
 - [ ] **Gas & Token Reserve**:
   - `sepolia-deployer` balance >= 0.05 Sepolia ETH (`cast balance ...`).
   - `Demo User` balance >= 0.05 Sepolia ETH + Sepolia testnet USDC.
-- [ ] **MetaMask Privacy Hardening**:
-  - Settings -> Advanced -> **MetaMetrics**: `Disabled`.
+- [ ] **MetaMask Privacy Hardening & Gateway Network Setup**:
+  - Point MetaMask Sepolia network strictly to `http://127.0.0.1:8545` (Chain ID: `11155111`).
+  - Automated Browser Console Setup (EIP-3085):
+    ```javascript
+    await window.ethereum.request({
+      method: 'wallet_addEthereumChain',
+      params: [{
+        chainId: '0xaa36a7',
+        chainName: 'Local Privacy Gateway (Sepolia)',
+        rpcUrls: ['http://127.0.0.1:8545'],
+        nativeCurrency: { name: 'Sepolia ETH', symbol: 'SEP', decimals: 18 },
+        blockExplorerUrls: ['https://sepolia.etherscan.io']
+      }]
+    });
+    ```
+  - Settings -> Advanced -> **MetaMetrics**: `Disabled` (prevents background telemetry).
   - Settings -> Security & Privacy -> **Smart Transactions**: `Disabled` (prevents premature remote simulation).
   - Settings -> Security & Privacy -> **Phishing Detection**: `Disabled`.
   - Settings -> Security & Privacy -> **Auto-detect tokens & price data**: `Disabled`.
 - [ ] **EIP-7702 Smart Account Upgrade**:
   - Demo User upgraded to Smart Account via MetaMask delegation flow; delegation prefix verified on Sepolia Etherscan.
 - [ ] **Local Infrastructure Running**:
-  - Helios light client syncing finalized Beacon slots on internal port `8546`.
-  - Hardened checking RPC listener running on port `8545` (enforcing DNS-rebinding and Origin filters).
+  - Run live consensus verification: `pnpm test:helios-live`.
+  - Helios light client syncing finalized Beacon slots on internal port `8546` (with multi-consensus failover across Lodestar, Beaconcha.in, and Publicnode).
+  - Hardened checking RPC listener running on port `8545` (enforcing DNS-rebinding, Origin filters, and active decoy padding $k=8$).
+  - Role-split active: reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts and receipt lookups to 1RPC/Tatum.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
   - `OutcomeAssertions` deployed at predicted CREATE2 address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` and verified on Etherscan.
@@ -82,7 +98,7 @@ sequenceDiagram
      1. `OutcomeAssertions.assertPre(taskKind=1, user, USDC, Alice, 10000000, ...)`
      2. `USDC.transfer(Alice, 10000000)`
      3. `OutcomeAssertions.assertPost(...)`
-   - **Verification**: Viem and cast simulations agree (K1–K5): Alice delta `+10 USDC`, User delta `-10 USDC`, zero unexpected allowances.
+   - **Verification**: Viem and cast simulations agree (K1–K4): Alice delta `+10 USDC`, User delta `-10 USDC`, zero unexpected allowances.
 
 3. **UI Presentation & "Will Become Public" Panel (§9.4)**:
    ```text
@@ -281,10 +297,10 @@ Every executed transaction displays a four-column audit ledger:
 
 | Dependency Failure | Diagnostic Symptom | Automated / Manual Fallback Script |
 | :--- | :--- | :--- |
-| **Helios Consensus Stalled** | Beacon checkpoint sync timeout or slot stall on port 8546 | Fall back to checking listener in direct verified execution RPC proxy mode (`http://127.0.0.1:8545`). Log: `[Helios: Degraded - RPC Verified Direct Mode]`. |
-| **MetaMask Batch Call Rejection** | MetaMask returns `-32601` or fails on `wallet_sendCalls` | Automatically decompose into sequential transactions with individual `assertPre` and `assertPost` contract calls. |
-| **MetaMask ERC-7715 Missing** | `wallet_grantPermissions` returns Method Not Found | Automatically activate ERC-7710 EIP-712 typed data fallback builder via `eth_signTypedData_v4`. |
-| **Sepolia Mempool Congestion** | Transaction unmined for > 60 seconds | Trigger replacement transaction with 20% higher priority fee via `eth_sendRawTransaction`. |
+| **Helios Consensus Stalled** | Helios fails its start-up health check on port 8546, or is not installed (no Windows build) | Automatic: at start, each consensus endpoint is tried in turn (Lodestar, `sepolia.beaconcha.in`, publicnode). If none gives a healthy Helios, the gateway falls back to Tier 2 public RPCs, each state read and receipt cross-checked by a second provider (trust `CROSS_CHECKED`, not `VERIFIED`). Log: `All Helios upstreams failed; falling back to Tier 2.` Helios is health-checked only at start, so one that stalls later is not detected. |
+| **MetaMask Batch Call Rejection** | The wallet cannot send calls atomically (`wallet_getCapabilities` shows no atomic support) | No fallback: the request is refused with `BATCH_NOT_ATOMIC`. A batch is never split into separate transactions. Upgrade the account to a MetaMask smart account, or send the payments one at a time. |
+| **MetaMask ERC-7715 Missing** | `wallet_requestExecutionPermissions` returns Method Not Found (MetaMask older than 13.23.0, or the account is not a smart account) | No fallback: the grant fails with a wallet error. The EIP-712 typed-data path cannot be signed by MetaMask for this (docs/INTERFACE_CHANGES.md). Not yet run against a real MetaMask (README, known limitations). |
+| **Sepolia Mempool Congestion** | Transaction unmined for > 60 seconds | Manual: speed up or cancel the transaction in MetaMask. The app does not replace transactions. |
 
 ---
 

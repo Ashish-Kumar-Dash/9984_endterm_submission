@@ -56,6 +56,12 @@ export interface EgressGatewayConfig {
   internalSecret: string;
   /** Extra literal strings to refuse in an outbound body, on top of the `@acl/sanitizer` detectors. May be empty. */
   secretsToBlock: string[];
+  /**
+   * Addresses whose private keys the DLP must recognise (the connected account, the session key), read per request.
+   * A raw 32-byte value is refused only if it derives to one of these: tx hashes and storage slots look the same and
+   * are public. Without it the DLP still catches phrases, xprv, keystores and encoded secrets, but not a bare key.
+   */
+  dlpKnownAddresses?: () => Iterable<string>;
   /** Privacy Table / Oracle G5 egress sink (§5.13, §5.14). Mandatory: a dropped record is an unaudited egress. */
   onEgressRecord: (rec: EgressRecord) => void;
   /** TOCTOU validation hook for eth_sendRawTransaction (§5.14) */
@@ -67,8 +73,6 @@ export interface EgressGatewayConfig {
    * local (`isLocalTier(tier)`) and reporting chain 31337. Never enabled on Sepolia.
    */
   allowAnvilMethods?: boolean;
-  /** Called for each allowed request whose Origin is a browser extension (the wallet's own RPC traffic). */
-  onExtensionRpc?: (method: string, params: unknown) => void;
 }
 
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
@@ -144,6 +148,8 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
   // gateway's recorder is handed to it here; otherwise a caller that set onEgressRecord on this config alone would
   // silently record nothing and the Privacy Table would under-report (§5.13, Oracle G5).
   config.backendManager?.attachEgressRecorder(config.onEgressRecord);
+  // Same for the DLP's known addresses: the manager scans bodies it sends on its own (decoys, cross-check witnesses).
+  if (config.dlpKnownAddresses) config.backendManager?.attachDlpKnownAddresses(config.dlpKnownAddresses);
 
   const allowedBrowserOrigins = new Set([config.uiOrigin, config.metamaskOrigin]);
 
@@ -219,7 +225,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     const bodyStr = Buffer.concat(chunks).toString('utf-8');
 
     // 4. Outbound DLP Scan (§5.14, I-B9)
-    if (containsSecret(bodyStr)) {
+    if (containsSecret(bodyStr, { knownAddresses: config.dlpKnownAddresses?.() ?? [] })) {
       res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
       return;
@@ -300,12 +306,6 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
         );
         return;
       }
-    }
-
-    // A browser extension's own traffic (MetaMask's RPC client) reached this gateway. A web page cannot send an
-    // extension Origin, so this is how the app learns that the wallet really uses the gateway.
-    if (isExtension && config.onExtensionRpc) {
-      for (const item of requests) config.onExtensionRpc(item.method, item.params);
     }
 
     // 6. Pre-Broadcast Raw Transaction Gate (TOCTOU Defense)

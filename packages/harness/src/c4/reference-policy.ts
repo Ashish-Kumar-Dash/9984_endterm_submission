@@ -1,5 +1,5 @@
 /**
- * Reference policy: the R1–R17 spec as executable code (H1). It is the differential oracle for H2's engine and the
+ * Reference policy: the R1–R18 spec as executable code (H1). It is the differential oracle for H2's engine and the
  * proof that the C4 properties are satisfiable without blocking benign traffic. It is not the product's policy engine.
  */
 import { ACTION_REQUIRES, TRUSTED_FOR_R9, combineOutcomes, type IntentAction, type PolicyInput, type PolicyStatus, type PolicyVerdict, type RuleId } from '@acl/interfaces';

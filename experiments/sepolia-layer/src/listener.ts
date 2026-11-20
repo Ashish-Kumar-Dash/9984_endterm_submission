@@ -10,8 +10,15 @@
  * - Strictly omits CORS headers on all denials / rejections.
  */
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+
+function constantTimeTokenEqual(a: string, b: string): boolean {
+  const ha = createHash('sha256').update(a, 'utf8').digest();
+  const hb = createHash('sha256').update(b, 'utf8').digest();
+  return timingSafeEqual(ha, hb);
+}
 
 export interface ExtensionOriginsConfig {
   readonly chrome?: string;
@@ -120,7 +127,7 @@ export function startCheckingListener(config: CheckingListenerConfig): Promise<h
       // 5. Launch Token Check for Orchestrator (requests with no Origin)
       if (origin === undefined && config.launchToken) {
         const givenToken = req.headers['x-ef-token'];
-        if (givenToken !== config.launchToken) {
+        if (typeof givenToken !== 'string' || !constantTimeTokenEqual(givenToken, config.launchToken)) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'FORBIDDEN_MISSING_LAUNCH_TOKEN' }));
           return;
