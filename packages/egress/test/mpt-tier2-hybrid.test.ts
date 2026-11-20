@@ -629,5 +629,65 @@ describe('Tier 1 + Tier 2 Hybrid: Cryptographic Proofs with Tor & Decoy Privacy'
       const data = JSON.parse(res.body);
       expect(data.error.message).toContain('Balance mismatch');
     });
+
+    it('switches dynamically between Unified, Tier 2, and Tier 1 layers via selectLayer', async () => {
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const parsed = JSON.parse(body);
+          if (parsed.method === 'eth_chainId') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: `0x${SEPOLIA_CHAIN_ID.toString(16)}` }));
+            return;
+          }
+          if (parsed.method === 'eth_blockNumber') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x1000' }));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x1' }));
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      cleanups.push(() => closeHttp(server));
+      const port = (server.address() as AddressInfo).port;
+      const url = `http://127.0.0.1:${port}`;
+
+      const manager = new RpcBackendManager({
+        tierOrder: [2],
+        tier2PublicRpc: {
+          endpoints: [url],
+          timeoutMs: 3000,
+          crossCheck: true,
+          mptVerification: true,
+        },
+        decoy: { enabled: true, k: 8 },
+      });
+      cleanups.push(() => manager.stop());
+      await manager.start();
+
+      // Switch to Tier 2 (Standard Public RPC without MPT verification)
+      const res2 = await manager.selectLayer('tier2');
+      expect(res2.ok).toBe(true);
+      expect(res2.tier).toBe(2);
+      expect(manager.getStatus().mptVerificationActive).toBe(false);
+      expect(manager.getStatus().trust).toBe('CROSS_CHECKED');
+
+      // Switch back to Unified (Tier 1+2 Hybrid with in-process MPT proofs)
+      const resUnified = await manager.selectLayer('unified');
+      expect(resUnified.ok).toBe(true);
+      expect(resUnified.tier).toBe(2);
+      expect(manager.getStatus().mptVerificationActive).toBe(true);
+      expect(manager.getStatus().trust).toBe('MPT_VERIFIED');
+
+      // Attempt switch to Tier 1 (Helios)
+      const res1 = await manager.selectLayer('tier1');
+      if (!res1.ok) {
+        expect(res1.reason).toContain('Helios light client binary not found');
+      }
+    });
   });
 });

@@ -26,6 +26,8 @@ import {
   type RpcInputConfig,
   type RpcBackendStatus,
   type TierNumber,
+  type ModeType,
+  type TrustType,
   type EgressRecord,
 } from './types.ts';
 
@@ -544,6 +546,50 @@ export class RpcBackendManager {
       case 3:
         return this.tryActivateTier3(reason);
     }
+  }
+
+  setMptVerification(enabled: boolean): void {
+    this.config.tier2PublicRpc.mptVerification = enabled;
+    if (this.status.tier === 2) {
+      this.status = {
+        ...this.status,
+        mptVerificationActive: enabled,
+        trust: enabled ? 'MPT_VERIFIED' : (this.config.tier2PublicRpc.crossCheck ? 'CROSS_CHECKED' : 'UNVERIFIED'),
+      };
+    }
+  }
+
+  async selectLayer(
+    layer: 'unified' | 'tier1' | 'tier2' | 'tier3',
+  ): Promise<{ ok: boolean; tier: TierNumber | null; trust: TrustType | null; mode: ModeType | null; reason?: string }> {
+    if (layer === 'unified') {
+      const ok = await this.tryActivateTier(2, 'User selected Unified (Tier 1+2 Hybrid)');
+      this.setMptVerification(true);
+      return { ok, tier: this.status.tier, trust: this.status.trust, mode: this.status.mode };
+    }
+    if (layer === 'tier1') {
+      const ok = await this.tryActivateTier(1, 'User selected Tier 1 (Helios)');
+      if (!ok) {
+        return {
+          ok: false,
+          tier: this.status.tier,
+          trust: this.status.trust,
+          mode: this.status.mode,
+          reason: 'Helios light client binary not found on PATH or ~/.helios/bin/helios, or Tor is active. Retaining current tier.',
+        };
+      }
+      return { ok: true, tier: this.status.tier, trust: this.status.trust, mode: this.status.mode };
+    }
+    if (layer === 'tier2') {
+      const ok = await this.tryActivateTier(2, 'User selected Tier 2 (Public RPC)');
+      this.setMptVerification(false);
+      return { ok, tier: this.status.tier, trust: this.status.trust, mode: this.status.mode };
+    }
+    if (layer === 'tier3') {
+      const ok = await this.tryActivateTier(3, 'User selected Tier 3 (Local / Anvil)');
+      return { ok, tier: this.status.tier, trust: this.status.trust, mode: this.status.mode };
+    }
+    return { ok: false, tier: this.status.tier, trust: this.status.trust, mode: this.status.mode, reason: 'Unknown tier' };
   }
 
   // =========================================================================
