@@ -92,8 +92,6 @@ export interface StartEgressGatewayOptions {
   /** Addresses whose private keys the egress DLP refuses: the connected account and the session key. */
   dlpKnownAddresses?: () => Iterable<string>;
   onEgressRecord: (rec: EgressRecord) => void;
-  /** Sees the wallet extension's own RPC requests (wallet-route.ts). */
-  onExtensionRpc?: (method: string, params: unknown) => void;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
 }
@@ -166,7 +164,6 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     secretsToBlock: opts.secretsToBlock ?? [],
     ...(opts.dlpKnownAddresses ? { dlpKnownAddresses: opts.dlpKnownAddresses } : {}),
     onEgressRecord: opts.onEgressRecord,
-    onExtensionRpc: opts.onExtensionRpc,
     backendManager,
     allowAnvilMethods: opts.isAnvil,
   });
