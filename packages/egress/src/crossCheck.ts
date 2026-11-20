@@ -80,3 +80,35 @@ export function sameAnswer(a: unknown, b: unknown): boolean {
   }
   return true;
 }
+
+/** Fields a transaction gets when it is mined: null in a pending one (`eth_getTransactionByHash`). */
+const MINED_FIELDS: ReadonlySet<string> = new Set(['blockHash', 'blockNumber', 'transactionIndex']);
+const isTxObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
+const isMined = (tx: Record<string, unknown>) => tx.blockHash !== null && tx.blockHash !== undefined;
+
+/**
+ * One provider reports the transaction mined and the other still pending: a node a block behind, not a lie. Without
+ * this the two answers differ in blockHash/blockNumber, the cross-check fails closed, and every poll for a transaction
+ * that has just been mined gets a 503.
+ */
+export function minedOnOneSide(a: unknown, b: unknown): boolean {
+  return isTxObject(a) && isTxObject(b) && isMined(a) !== isMined(b);
+}
+
+/**
+ * The same transaction on both sides, apart from what mining adds: the core fields (sender, recipient, value, input,
+ * nonce, ...) must still be present on both and equal. `gasPrice` is left out with the rest of the non-core fields,
+ * since a node reports the fee cap while pending and the price paid once mined.
+ */
+export function samePendingTransaction(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const core = (tx: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(tx).filter(([k]) => CORE_KEYS.has(k) && !MINED_FIELDS.has(k)));
+  return sameAnswer(core(a), core(b));
+}
+
+/** The transaction reported as still pending: neither side's block is passed on until both have it. */
+export function asPending(tx: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...tx };
+  for (const k of MINED_FIELDS) out[k] = null;
+  return out;
+}

@@ -2,6 +2,8 @@ import type http from 'node:http';
 import net from 'node:net';
 import { ANVIL_CONFIG } from '@acl/config';
 import {
+  DecoyPadder,
+  fileCohortStore,
   RpcBackendManager,
   roleSplitFromEnv,
   startCheckingRpcListener,
@@ -82,9 +84,14 @@ export interface StartEgressGatewayOptions {
   launchToken: string;
   internalSecret: string;
   secretsToBlock?: string[];
+  /**
+   * Where each account's decoy cohort is kept between runs (owner-only JSON). Without it a restart draws new decoys,
+   * and two runs' batches intersect to the real address.
+   */
+  decoyCohortPath?: string;
+  /** Addresses whose private keys the egress DLP refuses: the connected account and the session key. */
+  dlpKnownAddresses?: () => Iterable<string>;
   onEgressRecord: (rec: EgressRecord) => void;
-  /** Sees the wallet extension's own RPC requests (wallet-route.ts). */
-  onExtensionRpc?: (method: string, params: unknown) => void;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
 }
@@ -142,7 +149,10 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         ...opts.backendConfig,
       };
 
-  const backendManager = new RpcBackendManager(managerConfig);
+  const backendManager = new RpcBackendManager(
+    managerConfig,
+    opts.decoyCohortPath ? { decoyPadder: new DecoyPadder(undefined, { store: fileCohortStore(opts.decoyCohortPath) }) } : {}
+  );
   await backendManager.start();
 
   const egressServer = startCheckingRpcListener({
@@ -152,8 +162,8 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     launchToken: opts.launchToken,
     internalSecret: opts.internalSecret,
     secretsToBlock: opts.secretsToBlock ?? [],
+    ...(opts.dlpKnownAddresses ? { dlpKnownAddresses: opts.dlpKnownAddresses } : {}),
     onEgressRecord: opts.onEgressRecord,
-    onExtensionRpc: opts.onExtensionRpc,
     backendManager,
     allowAnvilMethods: opts.isAnvil,
   });
