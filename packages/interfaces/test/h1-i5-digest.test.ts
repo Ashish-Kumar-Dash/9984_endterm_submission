@@ -4,7 +4,7 @@ import { bad, ok } from './h1-helpers.ts';
 
 describe('I5 SimulatedBundle', () => {
   it('accepts the T1 batch example', () => ok(SimulatedBundle, fixtures.bundleT1()));
-  it('verified must follow K1–K5; cast mismatch forces K1 FAIL', () => {
+  it('verified must follow K1–K4; cast mismatch forces K1 FAIL', () => {
     const x = fixtures.bundleT1(); x.checks.K2 = 'FAIL';
     bad(SimulatedBundle, x, 'verified must be false');
     x.verified = false; ok(SimulatedBundle, x);
