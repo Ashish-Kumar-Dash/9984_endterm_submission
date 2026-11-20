@@ -253,4 +253,32 @@ describe('Checking RPC Listener & Local Surface Hardening (listener.ts)', () => 
     expect(resUnknown.status).toBe(403);
     expect(resUnknown.headers.get('access-control-allow-origin')).toBeNull();
   });
+
+  it('enforces launchToken in constant time for no-Origin requests (missing, unequal length, wrong, and valid)', async () => {
+    const token = 'secret-launch-token-1234';
+    const authedServer = await startCheckingListener({
+      listenPort: 0,
+      internalPort,
+      uiOrigin: UI_ORIGIN,
+      launchToken: token,
+    });
+    const authedPort = (authedServer.address() as AddressInfo).port;
+    const authedUrl = `http://127.0.0.1:${authedPort}`;
+
+    try {
+      const post = (headers: Record<string, string>) =>
+        fetch(authedUrl, {
+          method: 'POST',
+          headers: { host: `127.0.0.1:${authedPort}`, 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+        });
+
+      expect((await post({})).status).toBe(403);
+      expect((await post({ 'x-ef-token': 'short' })).status).toBe(403);
+      expect((await post({ 'x-ef-token': 'secret-launch-token-9999' })).status).toBe(403);
+      expect((await post({ 'x-ef-token': token })).status).toBe(200);
+    } finally {
+      await new Promise<void>((resolve) => authedServer.close(() => resolve()));
+    }
+  });
 });
