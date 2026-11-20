@@ -1,5 +1,5 @@
 /** The parts of App's Turn this file reads (App.tsx is JSX, which the root typecheck does not compile). */
-type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string };
+type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
 
 /** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
 const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
@@ -9,7 +9,7 @@ const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'E
  * "New conversation" in Settings clears it.
  */
 const MAX_TURNS = 100;
-const INTERRUPTED = 'Interrupted: the page reloaded or the server restarted before this request finished.';
+export const INTERRUPTED = 'Interrupted: the page reloaded or the server restarted before this request finished.';
 const key = (chainId: number, from: string) => `acl.turns.${chainId}.${from.toLowerCase()}`;
 
 /**
@@ -22,12 +22,15 @@ export function toSaved<T extends Savable>(turns: readonly T[]): T[] {
   return turns.slice(-MAX_TURNS).map((t) => {
     if (t.local) return t;
     const keepText = t.view && !t.view.blocked && !(t.view.hash_question && t.hashAnswer !== 'yes');
-    const ended = !t.running && (t.error !== null || FINAL.has(t.view?.state ?? ''));
+    // A "Stop waiting" offer is only true while this server still has the job: saved, it is interrupted again, and the
+    // next load asks the server afresh (App, after loadTurns).
+    const ended = !t.staleWallet && !t.running && (t.error !== null || FINAL.has(t.view?.state ?? ''));
+    const { staleWallet: _stale, ...rest } = t;
     return {
-      ...t,
+      ...(rest as T),
       segments: keepText ? t.segments : [],
       running: false,
-      error: ended ? t.error : t.error ?? INTERRUPTED,
+      error: ended ? t.error : t.staleWallet ? INTERRUPTED : t.error ?? INTERRUPTED,
       view: ended || !t.view ? t.view : { ...t.view, pending: null, sign_request: null, hash_question: false },
     };
   });
