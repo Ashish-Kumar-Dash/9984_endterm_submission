@@ -98,3 +98,29 @@ describe('sign() refuses an unverified wallet without the UI', () => {
     expect(providers.get('io.rabby')!.request).not.toHaveBeenCalled();
   });
 });
+
+describe('sign() says why a MetaMask batch did not land', () => {
+  const FROM = '0x1111111111111111111111111111111111111111';
+  const request = {
+    payload: { kind: 'BATCH', from: FROM, chain_id: 11155111, calls: [{ to: '0x2222222222222222222222222222222222222222', value: '1000', data: '0x' }] },
+    approval_digest: `0x${'ab'.repeat(32)}`,
+  };
+
+  it('names the EIP-5792 status when MetaMask gives up on the batch, instead of a bare WALLET_ERROR', async () => {
+    const { mod, providers } = await load({ announce: [METAMASK], picked: 'io.metamask' });
+    const answers: Record<string, unknown> = {
+      eth_chainId: '0xaa36a7',
+      eth_accounts: [FROM],
+      wallet_getCapabilities: { '0xaa36a7': { atomic: { status: 'supported' } } },
+      wallet_sendCalls: { id: '0xbatch01' },
+      wallet_getCallsStatus: { status: 400, receipts: [] },
+    };
+    providers.get('io.metamask')!.request.mockImplementation(async ({ method }: { method: string }) => {
+      if (method in answers) return answers[method];
+      throw new Error(`unexpected ${method}`);
+    });
+    const outcome = await mod.sign('req-2', request as never, 'medium');
+    expect(outcome).toMatchObject({ status: 'ERROR', code: 'WALLET_ERROR' });
+    expect('detail' in outcome && outcome.detail).toMatch(/status 400 \(not included on chain/);
+  });
+});

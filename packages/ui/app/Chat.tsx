@@ -318,7 +318,7 @@ function Note({ tone, children, more }: { tone: keyof typeof TONE; children: Rea
 const REASON_HELP: Record<string, string> = {
   REJECTED: 'MetaMask reported that you pressed Reject. No transaction was created.',
   WRONG_CHAIN: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.',
-  WALLET_ERROR: 'MetaMask returned an error, or did not answer within 10 minutes. If its prompt is still open, reject it there.',
+  WALLET_ERROR: 'MetaMask returned an error, did not answer within 10 minutes, or a batch it sent did not land within 5 minutes. What MetaMask reported, if anything, is shown here. If its prompt is still open, reject it there.',
   UNSUPPORTED_KIND: 'This payload kind (batch or typed data) cannot be signed from this page yet.',
   SIGNATURE_MISMATCH: 'The signature did not recover to your account, so it was thrown away.',
   RECEIPT_TIMEOUT: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.',
