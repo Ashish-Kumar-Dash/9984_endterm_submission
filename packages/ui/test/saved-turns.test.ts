@@ -23,6 +23,12 @@ describe('toSaved', () => {
     expect(t!.error).toMatch(/Interrupted/);
     expect((t!.view as unknown as { pending: unknown }).pending).toBeNull();
   });
+  it('saves a "Stop waiting" offer as plain interrupted, so the next load asks the server again', () => {
+    const stale = { ...turn({ view: view(null), error: 'This request was waiting for MetaMask...' }), staleWallet: true };
+    const [t] = toSaved([stale]);
+    expect(t!.error).toMatch(/^Interrupted/);
+    expect('staleWallet' in t!).toBe(false);
+  });
   it('keeps a running request as interrupted', () => {
     const [t] = toSaved([turn({ view: view(null), running: true })]);
     expect(t!.running).toBe(false);

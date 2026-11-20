@@ -148,7 +148,7 @@ corepack pnpm adversarial explainer
 
 ## policy
 
-**[6] Policy engine R1–R17 and the compromised-model kit.** A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits.
+**[6] Policy engine R1–R18 and the compromised-model kit.** A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits.
 
 ```bash
 corepack pnpm adversarial policy

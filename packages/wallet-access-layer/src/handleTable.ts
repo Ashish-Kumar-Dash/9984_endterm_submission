@@ -477,7 +477,35 @@ export class HandleTable {
       (assetRegex.test(intake.text) ||
         intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && h.unit?.toLowerCase() === normNew));
 
-    const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch;
+    // 4. Check recipient / contact in user text or address book
+    let recipientTextMatch = false;
+    if (slotName === 'recipient' || slotName === 'party' || slotName === 'spender') {
+      if (addressBook) {
+        for (const c of addressBook) {
+          if (
+            c.address.toLowerCase() === normNew ||
+            c.label.toLowerCase() === normNew ||
+            c.contact_id.toLowerCase() === normNew
+          ) {
+            const labelRegex = new RegExp(
+              `(?<![\\p{L}\\p{N}_$])${c.label.replace(/[.*+?^${}()|[\\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_$])`,
+              'iu'
+            );
+            if (labelRegex.test(intake.text)) {
+              recipientTextMatch = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!recipientTextMatch && /^0x[0-9a-fA-F]{40}$/.test(normNew)) {
+        if (intake.text.toLowerCase().includes(normNew)) {
+          recipientTextMatch = true;
+        }
+      }
+    }
+
+    const userProvidedInTurn = handleMatch || amountTextMatch || assetMatch || recipientTextMatch;
 
     if (userProvidedInTurn) {
       this.fixedSlots.set(slotName, { value: normalizedValue, turn: intake.turn, request_id: intake.request_id });

@@ -155,11 +155,11 @@ export const DECISIONS: readonly Decision[] = [
     cases: twoPayees,
   },
   {
-    id: 'bidi', title: 'Bidirectional control characters in a request', bug: 'bug 20 (test/BUGS.md)', shipped: 'ask',
+    id: 'bidi', title: 'Bidirectional control characters in a request', bug: 'bug 20 (test/BUGS.md)', shipped: 'overrides-only',
     alternatives: [
-      { id: 'ask', patch: null },
+      { id: 'overrides-only', patch: null },
       { id: 'none', patch: 'fixes/bidi.none.patch' },
-      { id: 'overrides-only', patch: 'fixes/bidi.overrides-only.patch' },
+      { id: 'ask-any', patch: 'fixes/bidi.ask-any.patch' },
       { id: 'visual-order', patch: 'fixes/bidi.visual-order.patch' },
     ],
     cases: bidi,
