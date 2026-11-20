@@ -25,7 +25,6 @@ describe('ENS On-Chain Resolver', () => {
       name: 'vitalik.eth',
       gatewayUrls: [],
       universalResolverAddress: SEPOLIA_UNIVERSAL_RESOLVER,
-      gatewayUrls: [],
     });
   });
 
@@ -39,7 +38,6 @@ describe('ENS On-Chain Resolver', () => {
       name: 'vitalik.eth',
       gatewayUrls: [],
       universalResolverAddress: MAINNET_UNIVERSAL_RESOLVER,
-      gatewayUrls: [],
     });
   });
 

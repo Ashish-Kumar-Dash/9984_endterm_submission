@@ -9,7 +9,10 @@ export interface FaultConfig {
     | 'wrong_chain_id'
     | 'rate_limited_429'
     | 'malformed_json'
-    | 'unsupported_proof';
+    | 'unsupported_proof'
+    | 'fault';
+  status?: number;
+  body?: string;
   chainId?: number;
   blockNumber?: bigint;
   slowDelayMs?: number;
@@ -51,6 +54,12 @@ export class FaultInjectionProxy {
       if (this.faultConfig.mode === 'slow') {
         const delay = this.faultConfig.slowDelayMs ?? 6000;
         await new Promise((r) => setTimeout(r, delay));
+      }
+
+      if (this.faultConfig.mode === 'fault') {
+        res.writeHead(this.faultConfig.status ?? 500, { 'Content-Type': 'application/json' });
+        res.end(this.faultConfig.body ?? JSON.stringify({ error: 'fault' }));
+        return;
       }
 
       if (this.faultConfig.mode === 'rate_limited_429') {
