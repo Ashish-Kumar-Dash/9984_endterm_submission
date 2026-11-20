@@ -20,9 +20,6 @@ export function vaultPath(env: NodeJS.ProcessEnv = process.env): string {
   return env.ACL_VAULT ?? join(homedir(), '.acl', 'vault.db');
 }
 
-export function auditLogPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ACL_AUDIT ?? join(process.cwd(), '.demo', 'ui-audit.db');
-}
 
 export const keyPathFor = (vault: string) => `${vault}.key`;
 
