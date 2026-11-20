@@ -418,6 +418,11 @@ const transactionFor = (from: string) => async (hash: Hex) => {
   for (let attempt = 0; ; attempt++) {
     try {
       t = await client.getTransaction({ hash });
+      // The cross-check reports a transaction pending until both providers have its block (crossCheck.ts asPending).
+      if (t.blockNumber === null && attempt < 4) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        continue;
+      }
       break;
     } catch (e) {
       if (attempt >= 4) throw e;
