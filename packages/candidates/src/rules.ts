@@ -59,14 +59,13 @@ function nameLike(text: string, blockId: string, all: readonly Candidate[]): boo
   return /\p{L}{2}/u.test(stripVendorCue(text));
 }
 const HEADING = /^(?=(?:.*\p{Lu}){2})[^\p{Ll}]{2,40}$/u;
-const PAY_TO = /^\s*(?:pay\s*to|payee)\b/i;
 
 /**
  * Where a payee option sits in its document, for the payee question: the nearest all-caps section heading above it
- * and its own line, plus the line before when the value opens its line. `pay_to` marks a value under a PAY TO heading
- * or label. This is untrusted text: control and format characters (bidi, zero-width) are dropped and it is cut short.
+ * and its own line, plus the line before when the value opens its line. This is untrusted text: control and format
+ * characters (bidi, zero-width) are dropped and it is cut short (by code points, never inside a surrogate pair).
  */
-export function sourceContext(candidates: readonly Candidate[], c: Candidate): { context?: string; pay_to?: true } {
+export function sourceContext(candidates: readonly Candidate[], c: Candidate): { context?: string } {
   const lines = candidates.filter((l) => l.kind === 'LINE' && l.visible);
   const at = lines.findIndex((l) => l.block_id === c.block_id);
   if (at < 0) return {};
@@ -75,10 +74,8 @@ export function sourceContext(candidates: readonly Candidate[], c: Candidate): {
   const prev = c.span[0] === 0 && at > 0 ? lines[at - 1]!.raw : undefined;
   const parts = [...new Set([heading, prev, own])].filter((p): p is string => p !== undefined && /\p{L}/u.test(p));
   const context = parts.join(' · ').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim();
-  return {
-    ...(context ? { context: context.length > 120 ? `${context.slice(0, 119)}…` : context } : {}),
-    ...(PAY_TO.test(heading ?? '') || PAY_TO.test(own) ? { pay_to: true as const } : {}),
-  };
+  const chars = [...context];
+  return context ? { context: chars.length > 120 ? `${chars.slice(0, 119).join('')}…` : context } : {};
 }
 
 const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
@@ -223,11 +220,14 @@ export function decide(
     }
   }
 
-  // Line items: the last amount on each unlabelled line is that line's Amount column (after qty and unit price). With
-  // two or more lines they plus tax must make the total, or a total ten times the items reaches the confirm screen.
+  // Line items: the last amount on each unlabelled line above the labelled total is that line's Amount column (after
+  // qty and unit price). Two or more of them, plus tax, must make the total, or a total ten times the items reaches the
+  // confirm screen. Amounts below the total ("Please send 50 USDC") are not items.
   const labelledBlocks = new Set(amounts.filter((c) => c.keyword).map((c) => c.block_id));
-  const items = [...new Map(amounts.filter((c) => !labelledBlocks.has(c.block_id)).map((c) => [c.block_id, c])).values()];
-  if (due && items.length >= 2 && !adjustments && [...items, ...allTaxes].every((c) => amountOf(c)!.unit === amountOf(due)!.unit && scaled(c) !== null)) {
+  const above = (c: Candidate) => due !== undefined && en.candidates.indexOf(c) < en.candidates.indexOf(due);
+  const sameUnit = (c: Candidate) => amountOf(c)!.unit === amountOf(due!)!.unit;
+  const items = [...new Map(amounts.filter((c) => !labelledBlocks.has(c.block_id) && above(c) && sameUnit(c)).map((c) => [c.block_id, c])).values()];
+  if (due?.keyword && items.length >= 2 && !adjustments && [...items, ...allTaxes].every((c) => sameUnit(c) && scaled(c) !== null)) {
     const add = (cs: Candidate[]) => cs.reduce((acc, c) => acc + scaled(c)!, 0n);
     const itemSum = add(items);
     if (![[], taxes, allTaxes].some((ts) => itemSum + add(ts) === scaled(due))) {
