@@ -1,7 +1,12 @@
 # Documentation index
 
-Start with the [README](../README.md) (setup, run, environment variables). Each doc below was checked against `main`
-on 2026-11-20. Where a doc and the code disagree, the code wins: please fix the doc.
+Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
+wins: please fix the doc.
+
+**How far each doc was checked (2026-11-20 audit).** *Verified*: every env var, command, path and number was traced
+to the code or re-run: README, `architecture.md`, `testing.md`. *Spot-checked*: dead paths and links scanned, specific
+claims corrected, but not every sentence re-verified: `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md`
+and every other doc listed here.
 
 ## Understand the system
 

@@ -1,6 +1,6 @@
 # Features: what a user can do, and how each part works
 
-Moved here from the README (2026-11-20 docs audit); the text was checked against the code on 2026-11-20. Design detail
+Moved here word for word from the README (2026-11-20 docs audit). The text is the README as of commit `0c22b1e`. Dead paths were scanned and the decoy contradiction was fixed, but not every claim was re-verified line by line. Design detail
 per component is in [`architecture.md`](architecture.md) and [`architecture_v3.md`](../architecture_v3.md).
 
 ## Checklist
