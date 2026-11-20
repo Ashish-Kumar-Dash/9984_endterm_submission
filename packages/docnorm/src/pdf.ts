@@ -141,6 +141,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const ol = await page.getOperatorList();
       const visibleBeforePage = visibleChars;
       const stack: GState[] = [];
+      // Stack depth at the start of each form/group: a stray Q inside one may not pop the state saved outside it.
+      const floors: number[] = [];
       let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, group: 1, clip: null };
       let clipNext = false;
       const boxes: FilledBox[] = [];
@@ -210,6 +212,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
           case OP.beginGroup:
           case OP.paintFormXObjectBegin: {
             stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
+            floors.push(stack.length);
             if (fn === OP.beginGroup) gs.group = gs.alpha;
             const fm = args[0];
             if (fn === OP.paintFormXObjectBegin && (Array.isArray(fm) || ArrayBuffer.isView(fm))) gs.ctm = mul(Array.from(fm as ArrayLike<number>).slice(0, 6) as M, gs.ctm);
@@ -217,6 +220,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
           }
           case OP.endGroup:
           case OP.paintFormXObjectEnd:
+            stack.length = floors.pop() ?? stack.length;
             gs = stack.pop() ?? gs;
             break;
           case OP.constructPath: {
@@ -251,7 +255,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
             break;
           case OP.restore:
-            gs = stack.pop() ?? gs;
+            if (stack.length > (floors.at(-1) ?? 0)) gs = stack.pop()!;
             break;
           case OP.transform:
             gs.ctm = mul(args.slice(0, 6) as M, gs.ctm);
