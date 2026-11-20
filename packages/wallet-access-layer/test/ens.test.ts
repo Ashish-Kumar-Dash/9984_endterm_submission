@@ -24,6 +24,7 @@ describe('ENS On-Chain Resolver', () => {
     expect(mockClient.getEnsAddress).toHaveBeenCalledWith({
       name: 'vitalik.eth',
       universalResolverAddress: SEPOLIA_UNIVERSAL_RESOLVER,
+      gatewayUrls: [],
     });
   });
 
@@ -36,6 +37,7 @@ describe('ENS On-Chain Resolver', () => {
     expect(mockClient.getEnsAddress).toHaveBeenCalledWith({
       name: 'vitalik.eth',
       universalResolverAddress: MAINNET_UNIVERSAL_RESOLVER,
+      gatewayUrls: [],
     });
   });
 
