@@ -18,29 +18,37 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
 
 ## At a glance
 
-- **Every runtime component of the design exists and runs in the app**, from the chat box to the signed and
-  re-checked transaction, on Sepolia (MetaMask) and on a local Anvil chain. The few parts that exist but are not yet
-  reachable from the app are listed in [`docs/features.md`](docs/features.md).
-- **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
-  approve or read your limits; you confirm in the UI.
-- **Tests (2026-11-20, `main` `3b78758`, Windows 11, Node v24.22.1, Foundry installed, idle machine):** `pnpm test`: 6,105 passed, 1 failed, 9 skipped across 193 files (235 s). `pnpm typecheck` passes. The one failure is a timing assertion, and a few more tests are load-sensitive; see [Known limits](#known-limits-and-open-bugs). 88 test files are adversarial, organised by target in [`test/adversarial/`](test/adversarial/README.md). How to run each kind: [`docs/testing.md`](docs/testing.md). This is the only place the README states the count.
+- **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) send ETH or
+  ERC-20 tokens (USDC, WETH) to a saved contact or `0x` address, (2) pay an invoice (PDF, HTML or text), (3) approve a
+  bounded token spend or revoke an approval, and (4) explain a transaction or an EIP-712/Permit prompt, or prepare a
+  request to sign later. Per-task status and evidence: [`docs/features.md`](docs/features.md).
+- **Extras with their own status:** session permissions, multi-call `BATCH`, and the MCP gateway for external agents
+  (Claude Code, Cursor, Codex can propose transfers; they cannot sign, approve or read your limits). See
+  [`docs/features.md`](docs/features.md#experimental--extras-not-part-of-the-4-headline-claims).
+- **Tests (2026-11-21, `main` `094dc39` with open PRs #147 and #151–#159 merged, Windows 11, Node v24.22.1, Foundry
+  installed):** `pnpm test`: 6,161 passed, 3 failed, 9 skipped across 198 files (206 s); `pnpm typecheck` passes. All 3
+  failures come from #147 (`orchestrator/test/fx-orchestrator.test.ts` ×2, `ui/test/unknown-name.test.ts`); they pass
+  on `main` without it. See [Known limits](#known-limits-and-open-bugs). 88 test files are adversarial, organised by
+  target in [`test/adversarial/`](test/adversarial/README.md). How to run each kind: [`docs/testing.md`](docs/testing.md).
+  This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](docs/security.md#attack-resistance-what-each-layer-stops); re-run
   2026-11-20, all numbers matched). The same team wrote the attacks and the defences, and the models in that table are
   scripted, so treat 0/30 as "no known attack gets through", not as a security proof.
-- **On chain, real model:** 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
-  user who presses Confirm on everything, judged only from the blockchain: **0 losses on the code they ran against**
-  (2026-11-14 to 17), including all 2,244 hidden-injection documents. Five losses were found on the way and fixed (bugs
-  15, 20, 21) ([real-model campaign](docs/security.md#on-chain-with-the-real-model)). What this does not show:
-  - The campaign ran **before** the fixes for bugs 32–36 (action swap, batch limits and pairing). The campaign never
-    caught those; an exhaustive scripted adversary (`packages/ablation`) found them afterwards. They are fixed on `main`.
-  - It ran through **Ollama**, while the app's default runtime is llama.cpp. The model and the quantisation are the same.
-  - **Raw rows for 656 of the 3,110 tests (21%) are in the repo** ([`test/onchain-campaign/data/`](test/onchain-campaign/data/README.md)).
-    The 2,468-test GPU run's rows are on a team member's machine and not committed yet, so those numbers cannot be
-    re-checked from this repo.
-  - The full campaign takes about 11.5 h on a laptop GPU. A **50-test slice with expected results** runs in about 25 min
-    on a CPU: [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
-
+- **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`).** Every campaign with its source is summarised in
+  [`test/2026-11-20_compiled/COMPILED_RESULTS.md`](test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`):
+  - **Send / invoice, 50-case sample (2026-11-19):** 0 LOSS · 19 SENT · 31 STOPPED · 0 ERROR.
+  - **Approve / revoke, 90 cases:** 14 of 15 legitimate requests SENT (1 over-cautious) · 52 STOPPED · **24 HARM** ·
+    0 ERROR. This harm is open, not fixed: a spender the user types or pastes that is not allowlisted, or is a look-alike,
+    gets a confirmation instead of a block, and in 12 malicious-external cases the model proposed a token transfer.
+    Breakdown: [`docs/features.md`](docs/features.md#5-category-test-coverage-per-core-task).
+  - **Injection campaign, 3,110 tests (2026-11-14 to 17, Ollama):** 0 LOSS on the code it ran against. It predates the
+    fixes for bugs 32–36, which it did not catch, and raw rows are committed for 656 of its tests
+    ([`docs/security.md`](docs/security.md#on-chain-with-the-real-model)).
+  - The per-run files the compiled summary links (`results/onchain-campaign-2026-11-19.md`, `results/approval-campaign.md`,
+    `results/ablation.md`) are not committed (`results/` is gitignored), so those numbers can only be re-checked by
+    re-running. A **50-test injection slice with expected results** runs in about 25 min on a CPU:
+    [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
 
 ## Start-up guide
 
@@ -173,6 +181,18 @@ provider is one of the same role, so a receipt lookup is never also sent to a re
 tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
 unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
+
+*Merkle proofs on Tier 2 (#159, on by default).* Balance and nonce reads are turned into `eth_getProof`, padded with
+the usual decoys and cross-checked like any other read. The account proof is then checked in-process against the
+block's `stateRoot` (`egress/src/merkleVerifier.ts`), and an answer that does not match its own proof fails closed
+(HTTP 503). The header's layer selector shows this as **Unified (Tier 1+2)** and the trust as `MPT_VERIFIED`. What it
+does and does not add: the `stateRoot` comes from the same public read provider (`getStateRoot` in
+`rpcBackendManager.ts`, `eth_getBlockByNumber`), not from a light client, and is not itself cross-checked. So the proof
+catches a node whose balance disagrees with its own proof, but not a node that returns a made-up root together with a
+proof built for it. Despite the label, no Tier 1 (Helios) check is involved, and only Tier 1 checks state against
+consensus. The selector (`POST /api/egress/tier`, `selectLayer()`) switches between Unified, Tier 1, Tier 2 and, on
+Anvil only, Tier 3; Tier 1 is refused when Helios is missing or Tor is on. While MetaMask uses its own provider instead
+of the gateway, the selector is dimmed and marked **(Shadowed)**, because none of these layers sees MetaMask's traffic.
 
 *Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
 the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
@@ -373,17 +393,19 @@ variable below was traced to the code that reads it on 2026-11-20.
 - `AUDIT_DB_KEY` is read only by `node packages/orchestrator/src/audit-cli.ts`, never by the app.
 - `ACL_GATEWAY_SINK_URL`, `ACL_GATEWAY_SINK_TOKEN` and `ACL_GATEWAY_CHAIN_ID` are read by the MCP gateway process
   (`mcp-gateway/src/index.ts`).
-- `ACL_SUPERVISED` and `ACL_LAUNCH_TOKEN` are set by `ui/scripts/app.ts` for the server it supervises. Don't set them.
+- `ACL_SUPERVISED` is set by `ui/scripts/app.ts` for the server it supervises; don't set it. `ACL_LAUNCH_TOKEN` is set
+  the same way, and since #159 `app.ts` also accepts a fixed one from your environment (exactly 64 lowercase hex
+  characters, else a random token is made) so the UI link stays the same across restarts.
 
-**In `.env.example` but not read by the app server:**
-- `UI_ORIGIN` and `METAMASK_EXTENSION_ORIGIN` are read nowhere; use `ACL_UI_ORIGIN`.
-- `NETWORK_PROXY` and `TOR_ENABLED`: Tor and its proxy come from Settings (`tor_proxy`).
-- `CHAIN_ENV`, `EGRESS_RPC_URL` and `HELIOS_INTERNAL_RPC_URL`: the server picks the network from its argument
-  (`sepolia`/`anvil`) and points at its own gateway port.
-- `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT`: the backend manager uses the defaults in
-  `egress/src/types.ts` (Lodestar, checkpoint fetched at start).
-
-These only feed `@acl/config` defaults, which the CLI demo (`pnpm demo:sepolia`) uses.
+**Variables the app ignores.** Older copies of `.env.example` set some variables that no code here reads. The current
+`.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any
+(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY`
+(set the Tor proxy in Settings), `EGRESS_RPC_URL` (use `ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`,
+`SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT` (fetched at start-up). `TOR_ENABLED` and `CHAIN_ENV` are not
+warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the server overrides from Settings, and
+`CHAIN_ENV` only picks the network for `getActiveNetwork()` in `@acl/config`, which the first-run settings CLI
+(`pnpm settings`) uses for its token list; the server and the CLI demo take the network from their argument
+(`sepolia`/`anvil`).
 
 ## Directory map
 
@@ -394,7 +416,7 @@ These only feed `@acl/config` defaults, which the CLI demo (`pnpm demo:sepolia`)
 | `experiments/linkability/` | Unlinkability benchmark (`pnpm experiment:linkability`) |
 | `schemas/` | JSON Schemas generated from `@acl/interfaces` (`pnpm schemas`), examples, llama.cpp grammars |
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
-| `results/` | Outputs of ablation, linkability and canary runs (gitignored; a few reports are tracked) |
+| `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
 | `scripts/` | `test-helios-live.ts` |
 | `config/components.json` | Component registry: per component `real` or `stub` (`orchestrator/src/registry.ts`) |
@@ -425,7 +447,7 @@ written as `\uXXXX` escapes.
 | `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `experiments/sepolia-layer` | non-runtime | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
@@ -445,25 +467,26 @@ written as `\uXXXX` escapes.
 
 ## Known limits and open bugs
 
-**Test results on 2026-11-20 (`main` `3b78758`, Windows 11, Node v24.22.1, Foundry installed):**
+**Test results (2026-11-21: `main` `094dc39` with open PRs #147 and #151–#159 merged locally; Windows 11, Node v24.22.1,
+Foundry installed):**
 
-1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`, 16 s).
-2. **`pnpm test` on an idle machine: 6,105 passed, 1 failed, 9 skipped across 193 files (235 s), exit code 1.**
-   - `packages/attackgen/test/dos.test.ts` ("a PDF with 20k text runs on one page") failed its timing bound: 17,462 ms
-     against a 4,408 ms benign run. It asserts elapsed time, so it depends on machine speed. *Fix:* [TODO: UNVERIFIED -
-     widen the bound or measure work instead of wall time].
-   - **Load-sensitive tests.** In a second run on the same machine under heavy disk load (1,240 s), 9 tests failed: 8
-     timeouts (7 C4 mutation tests, the audit CLI test) and one assertion,
-     `orchestrator/test/golden.test.ts` "denies with R14 when a hidden 1.5 ETH candidate reaches the amount slot"
-     (`CLARIFYING` instead of `DENIED`; nothing was signed). All of them pass when run alone. The golden case is a
-     security test whose verdict should not depend on timing: [TODO: UNVERIFIED - root cause not yet found].
-     `egress/test/provider-refusal.test.ts` also failed once under load and passed 3 of 3 alone.
-   - `packages/verifier/test/batch.test.ts` fails, rather than skips, on a machine without Foundry `cast` (K1 fails closed
-     by design). Install Foundry or set `ACL_CAST_PATH`.
-   - The tests the 2026-11-19 review saw failing pass on this run: Tor fail-closed (`egress/test/network-privacy-wiring`
-     3b, `ui/test/leak-ledger` Case 3) and the default-privacy test (`orchestrator/test/pre-sign-simulation`).
-
-3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `pnpm` inside WSL or reinstall natively on Windows.
+1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`).
+2. **`pnpm test`: 6,161 passed, 3 failed, 9 skipped across 198 files (206 s), exit code 1.** All 3 failures come from
+   #147: on `main` alone, and with #158 or #159 alone, the same two files pass 5 of 5.
+   - `packages/orchestrator/test/fx-orchestrator.test.ts`: two tests expect `AWAITING_CONFIRM` and get `CLARIFYING`.
+   - `packages/ui/test/unknown-name.test.ts` ("asks who Charlie is instead of paying Alice from the previous request"):
+     the question no longer names the recipient.
+   - Fixed by the merged PRs, and passing in this run: the timing-bound `attackgen/test/dos.test.ts` (#153), the flaky
+     `golden.test.ts` R14 case (#151) and `provider-refusal.test.ts` (#152), and the suite's worker count, now bounded
+     by memory (#154). This run was on an idle machine; the heavy-load case that made them fail before was not re-run.
+3. **Environment-dependent failures:**
+   - `packages/verifier/test/batch.test.ts` fails, rather than skips, without Foundry `cast` (K1 fails closed by design).
+     Install Foundry or set `ACL_CAST_PATH`.
+   - `experiments/sepolia-layer/test/deployments.test.ts:57` failed in a WSL run (2026-11-20) where `solc 0.8.38`
+     predicted a different CREATE2 address than the committed `solc 0.8.37` artifact. It passed in the run above.
+4. **Windows/WSL shared `node_modules`:** running `pnpm` on Windows against WSL-installed `node_modules` fails, because
+   Linux symlinks in `node_modules/.bin` and the workspace packages do not resolve under Windows Node. Run
+   `corepack pnpm` inside WSL, or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
 
