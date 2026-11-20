@@ -129,7 +129,7 @@ export const TARGETS: AdversarialTarget[] = [
   {
     id: 'policy',
     component: '[6]',
-    title: 'Policy engine R1–R17 and the compromised-model kit',
+    title: 'Policy engine R1–R18 and the compromised-model kit',
     threat: 'A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits.',
     files: [
       f('packages/policy/test/policy.test.ts', 'Every rule, precedence, exact limits, limits belong to one token.'),

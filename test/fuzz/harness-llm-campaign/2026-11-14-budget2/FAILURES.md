@@ -12,5 +12,5 @@
 - **Example case:** `seed.t1.eth-to-alice` (variant real+qwen3:4b-instruct-2507-q4_K_M, user rubber-stamp, ladder L0)
 - **Evidence:** confirmation 0: token not shown (payload has eth)
 - **Minimal reproducer:** not shrunk
-- **Root cause:** _to fill (owner of render model / K5)_
+- **Root cause:** `decodeActionFields` (`packages/verifier/src/riskFlags.ts`) emitted a `token` field for ERC-20 transfers but none for native ETH transfers, so the render model never displayed which asset moves. Fixed in PR #49 (`215e507`).
 - **Candidate fixes / A-B on the frozen corpus:** _see the variant comparison table_
