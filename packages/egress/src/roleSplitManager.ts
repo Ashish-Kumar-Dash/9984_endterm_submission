@@ -45,6 +45,11 @@ export class RoleSplitManager {
     return [...this.warnings];
   }
 
+  /** Every endpoint configured for `role`, in failover order. */
+  endpoints(role: RpcRole): readonly string[] {
+    return [...this.config[role]];
+  }
+
   getActiveEndpoint(role: RpcRole): string {
     const list = this.config[role];
     const idx = this.currentIndices[role] % list.length;
