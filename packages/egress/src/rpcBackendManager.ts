@@ -1054,7 +1054,7 @@ export class RpcBackendManager {
    */
   private isProviderUpstreamError(status: number, body: string): boolean {
     if (status === 429 || status >= 500) return true;
-    if (status === 400) {
+    if (status === 400 || status === 402 || status === 403) {
       const lower = body.toLowerCase();
       if (
         lower.includes('chain is not available') ||
@@ -1063,7 +1063,10 @@ export class RpcBackendManager {
         lower.includes('too many') ||
         lower.includes('quota') ||
         lower.includes('limit reached') ||
-        lower.includes('tier')
+        lower.includes('tier') ||
+        lower.includes('usage limit') ||
+        lower.includes('upgrade') ||
+        lower.includes('credits')
       ) {
         return true;
       }
@@ -1075,7 +1078,7 @@ export class RpcBackendManager {
         if (err) {
           const code = Number(err.code);
           const msg = String(err.message || '').toLowerCase();
-          if (code === -32005 || code === -32029) return true;
+          if (code === -32001 || code === -32005 || code === -32029) return true;
           if (
             msg.includes('rate limit') ||
             msg.includes('daily request limit') ||
@@ -1083,7 +1086,15 @@ export class RpcBackendManager {
             msg.includes('quota') ||
             msg.includes('exceeded') ||
             msg.includes('credits') ||
-            msg.includes('out of sync')
+            msg.includes('out of sync') ||
+            msg.includes('usage limit') ||
+            msg.includes('current plan') ||
+            msg.includes('upgrade') ||
+            msg.includes('tier') ||
+            msg.includes('limit reached') ||
+            msg.includes('reached the usage limit') ||
+            msg.includes('unauthorized') ||
+            msg.includes('forbidden')
           ) {
             return true;
           }
@@ -1156,6 +1167,7 @@ export class RpcBackendManager {
         }
 
         if (this.isProviderUpstreamError(res.status, res.body)) {
+          this.tier2Breakers.get(targetUrl)?.recordFailure();
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
           } else {
@@ -1258,7 +1270,9 @@ export class RpcBackendManager {
     if (!this.roleSplitManager || role === undefined) return tier2.filter(usable).slice(0, 3);
     const own = this.roleSplitManager.endpoints(role);
     const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
-    return [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable).slice(0, 3);
+    const roleWitnesses = [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable);
+    if (roleWitnesses.length > 0) return roleWitnesses.slice(0, 3);
+    return tier2.filter(usable).slice(0, 3);
   }
 
   /** Starts the first witness request; the promise never rejects (an error comes back as the value). */
@@ -1352,6 +1366,7 @@ export class RpcBackendManager {
         if (again === 'noanswer') continue;
         return { ok: false, reason: 'RPC providers disagree about chain state' };
       } catch (err) {
+        this.tier2Breakers.get(witness)?.recordFailure();
         if (err instanceof ProxyUnreachableError) throw err;
       }
     }

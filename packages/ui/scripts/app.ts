@@ -24,7 +24,7 @@ const RPC = 'http://127.0.0.1:8545';
 const argv = process.argv.slice(2);
 let network: Network = argv.includes('anvil') ? 'anvil' : 'sepolia';
 const passThrough = argv.filter((a) => a !== 'anvil' && a !== 'sepolia' && a !== '--smart-account');
-const token = randomBytes(32).toString('hex');
+const token = process.env.ACL_LAUNCH_TOKEN || randomBytes(32).toString('hex');
 const here = import.meta.dirname;
 
 let anvil: ChildProcess | null = null;

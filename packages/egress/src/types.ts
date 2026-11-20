@@ -17,10 +17,11 @@ export const Tier1HeliosConfigSchema = z.object({
   internalPort: z.number().int().positive().default(8546),
   binaryPath: z.string().optional(),
   executionRpcUrls: z.array(z.string().url()).min(1).default([
+    'https://ethereum-sepolia.publicnode.com',
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
-    'https://rpc.sepolia.ethpandaops.io',
-    'https://1rpc.io/sepolia',
+    'https://eth-sepolia.api.onfinality.io/public',
+    'https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public',
   ]),
   // Helios bootstraps from /eth/v1/beacon/light_client/bootstrap.
   // Only endpoints that actually serve this path are listed.
@@ -41,10 +42,14 @@ export type Tier1HeliosConfig = z.infer<typeof Tier1HeliosConfigSchema>;
 
 export const Tier2PublicRpcConfigSchema = z.object({
   endpoints: z.array(z.string().url()).min(1).default([
+    'https://ethereum-sepolia.publicnode.com',
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
-    'https://rpc.sepolia.ethpandaops.io',
-    'https://1rpc.io/sepolia',
+    'https://eth-sepolia.api.onfinality.io/public',
+    'https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public',
+    'https://api.blockvectra.com/v1/eth_sepolia/public',
+    'https://api.zan.top/eth-sepolia',
+    'https://sepolia.rpc.sentio.xyz',
   ]),
   timeoutMs: z.number().int().positive().default(4000),
   maxStaleBlocks: z.number().int().nonnegative().default(5),
@@ -75,17 +80,16 @@ export type TorConfig = z.infer<typeof TorConfigSchema>;
 
 export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: string[] } = {
   read: [
-    'https://ethereum-sepolia-rpc.publicnode.com',
+    'https://ethereum-sepolia.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
   ],
   verify: [
-    'https://rpc.sepolia.ethpandaops.io',
+    'https://eth-sepolia.api.onfinality.io/public',
+    'https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public',
   ],
   broadcast: [
-    'https://1rpc.io/sepolia',
-    // No batch calls on the keyless plan, so it is not a Tier 2 endpoint (decoy reads are batches); a broadcast and
-    // a receipt lookup are single requests.
-    'https://ethereum-sepolia.gateway.tatum.io',
+    'https://api.blockvectra.com/v1/eth_sepolia/public',
+    'https://api.zan.top/eth-sepolia',
   ],
 };
 

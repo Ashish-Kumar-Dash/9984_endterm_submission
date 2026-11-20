@@ -445,7 +445,7 @@ const transactionFor = (from: string) => async (hash: Hex) => {
       t = await client.getTransaction({ hash });
       break;
     } catch (e) {
-      if (attempt >= 4) throw e;
+      if (attempt >= 10) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
