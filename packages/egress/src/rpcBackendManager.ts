@@ -861,7 +861,7 @@ export class RpcBackendManager {
       const blockData = JSON.parse(blockRes.body) as any;
       if (!blockData.result) {
         if (blockData.error?.message && String(blockData.error.message).includes('out of sync')) {
-          return { healthy: true };
+          return { healthy: false, reason: 'OUT_OF_SYNC' };
         }
         return { healthy: false, reason: 'NO_BLOCK_RESULT' };
       }
@@ -1082,7 +1082,8 @@ export class RpcBackendManager {
             msg.includes('too many requests') ||
             msg.includes('quota') ||
             msg.includes('exceeded') ||
-            msg.includes('credits')
+            msg.includes('credits') ||
+            msg.includes('out of sync')
           ) {
             return true;
           }
