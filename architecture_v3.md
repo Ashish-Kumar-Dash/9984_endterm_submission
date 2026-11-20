@@ -92,7 +92,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | bridge [5]→[6]               | `resolver-bridge`     | `src/policy-input.ts`                                                                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [6] policy                   | `policy`              | `src/policy.ts`                                                                                                                                                                                                  | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [7] builder                  | `builder`             | `src/builder.ts`                                                                                                                                                                                                 | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| [8] assertions               | `assertions`          | `src/index.ts`, `contracts/OutcomeAssertions.sol`                                                                                                                                                                | built; inactive in the app (§8.2)                                                                                                                                                                                                                                                                                                                                                                                                          |
+| [8] assertions               | `assertions`          | `src/index.ts`, `contracts/OutcomeAssertions.sol`                                                                                                                                                                | wired; active when assertion contract & EIP-5792 atomic batching are supported, simulation-only on plain EOAs (§8.2)                                                                                                                                                                                                                                                                                                                       |
 | [9] verifier                 | `verifier`            | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts`                                                                                                                         | wired; pre-sign simulation via `eth_simulateV1` opt-in (`preSignSimulation`: AUTO/ON/OFF, default AUTO: local only); K2/K3 report SKIPPED when skipped                                                                                                                                                                                                                                                                                     |
 | [10] state machine, pipeline | `orchestrator`        | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts`                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [11] signers                 | `signer`              | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts`                                                                                                                       | MetaMask, Anvil test signer, and session key (`[S]` in its own process, gated on EIP-7702 smart account) wired                                                                                                                                                                                                                                                                                                                             |
@@ -488,7 +488,7 @@ Modes `LIVE`, `RECORD` and `REPLAY` (fingerprint = profile, model hash, messages
 **Remote filter** (`remote-filter.ts`): for a remote provider, every message is rewritten first: a secret blocks the
 request; addresses, long hex, ENS names, emails, URLs, numbers of two or more digits and contact labels become stable
 aliases (`<ADDR_1>`, `<NAME_1>`); and the exact request body needs the user's approval (`approveEgress`).
-**Not wired:** the Settings panel does not yet offer a remote model.
+**Not implemented in app:** `llmConfigFromEnv()` (`llm.ts:403,420`) deliberately hardcodes `localOnly: true` because the server has no screen to show the remote-egress preview, and the Settings panel does not offer a remote model.
 
 **Profiles and prompts** (`profile.ts`, `prompts.ts`): built-in profiles `qwen3-4b-2507` (default) and `qwen3-1.7b`, or
 YAML files; prompts are data under `prompts/<role>/<profile>.md`, so a model swap changes no code.
@@ -574,9 +574,7 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
 
 The resolver's verdict is advisory: the bridge (§7.1) carries every flag into `PolicyInput`, and [6] decides.
 
-**Limitations:** the app passes no ENS map, no balances and no past counterparties. So ENS names never resolve,
-`INSUFFICIENT_BALANCE` never fires, and every non-contact address is a first-time recipient. A `CONFLICTING_VALUES` flag
-does not say which value conflicted.
+**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, the injected ENS map is empty (`ens.ts` is **Not implemented** in `ui/src/server.ts`), so ENS names get `ENS_NOT_FOUND`. The app passes no balances and no past counterparties, so `INSUFFICIENT_BALANCE` never fires, and every non-contact address is a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
 
 ### 6.6 USD amounts and FX (`fx.ts`)
 
@@ -655,6 +653,7 @@ outcomes. Shared helpers:
 | **R15** look-alike address | `lookalike_of_known`                                                                                                                                                                                                                                                                                                                                                                                      | BLOCK                                            |
 | **R16** vendor             | `reader_rules_fired` contains `P5_VENDOR_MISMATCH`                                                                                                                                                                                                                                                                                                                                                        | BLOCK                                            |
 | **R17** look-alike site    | `lookalike_domain`                                                                                                                                                                                                                                                                                                                                                                                        | BLOCK                                            |
+| **R18** user preferences   | `user_preferences` matching counterparties/token/above threshold                                                                                                                                                                                                                                                                                                                                          | BLOCK / REQUIRE_EXPLICIT_TAINT_CONFIRM           |
 
 **Combining** (`interfaces/src/rules.ts`, `combineOutcomes`, D-009): the baseline is `REQUIRE_CONFIRM`. Any outcome above
 it escalates to the highest by precedence: `BLOCK_VIOLATION` > `HALT_CLARIFY` > `REQUIRE_EXPLICIT_TAINT_CONFIRM` >
@@ -752,8 +751,8 @@ One `SignerAdapter` interface; no adapter holds a key.
   `@acl/signer/anvil-test` is a stub that cannot sign. Chain 31337 only (checked in the payload and on the node), Anvil's
   public test accounts only, never a batch split into single calls. A test checks that no product file imports it.
 - **Session key** (`src/session-key.ts`, `src/signerWorker.ts`, `src/processManager.ts`): the key lives in a separate
-  process (scrypt-derived key encryption key), which re-checks the digest and the delegation scope and never logs its
-  arguments. **Not wired:** no delegation is set up, so the automatic-signing presets are disabled.
+  process (scrypt-derived key encryption key, DPAPI-protected on Windows), which re-checks the digest and the delegation scope and never logs its
+  arguments. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
 - `signAndVerify` runs K6 on anything sent and treats a K6 hook that throws as a failed check.
 
 ## 9. Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP
@@ -843,8 +842,7 @@ ports:check` probes for open internal ports. Anvil cannot check a secret, so it 
 - The UI server will not answer balances, fees or simulations from Tier 3 while configured for Sepolia
   (`onConfiguredChain`, which retries the public tier at most every 30 s).
 
-**Not wired:** Tor (SOCKS) broadcast. On Sepolia, MetaMask broadcasts through its own provider unless the user points it at
-the gateway; the app adds the gateway as a network only when MetaMask does not know the chain.
+**Egress protections:** Opt-in strict fail-closed Tor (`Broadcast: Through Tor`, `socksTransport.ts`), `RoleSplitManager` (`ROLE_SPLIT_*_RPCS`), and `JitterManager` are wired into `RpcBackendManager`. On Sepolia, MetaMask broadcasts through its own provider unless pointed at the gateway. `canaryDetector` (`canaryDetector.ts`) is not wired into runtime. Remote models are **Not implemented** in the app (`llmConfigFromEnv` hardcodes `localOnly: true`).
 
 **Sepolia layer** (`sepolia-layer`):
 
@@ -1001,28 +999,24 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see the document and guesses `TRANSFER_ERC20`;
    the resolver flags `CONFLICTING_VALUES`. Saying "in ETH" works around it.
-2. **ENS names do not resolve:** no lookup source is injected (`ResolverEnvironment.ensRegistry` is empty;
-   `resolver-bridge/src/query-hygiene.ts` has CCIP-Read-free viem parameters but is unused at runtime).
-3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are inactive (no atomic batching with a MetaMask EOA).
+2. **ENS names on Sepolia do not resolve:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia (`11155111`), the map is empty and `wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`.
+3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are active when an assertion contract and EIP-5792 atomic batching are supported, and simulation-only on plain EOAs.
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
    over MCP, `explain_tx` returns the code-decoded fields only.
-5. **Session permissions and automatic signing are not reachable:** no builder for `GRANT_PERMISSION` /
-   `REVOKE_PERMISSION`, no delegation set up, presets disabled.
+5. **Session permissions on Sepolia have not been tested against a live MetaMask** (`GRANT_PERMISSION`, `REVOKE_PERMISSION`, and `FUND_SESSION_KEY` are wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts`, and work on Anvil with `--smart-account`).
 6. **No balance or allowance queries by chat;** `INSUFFICIENT_BALANCE` never fires (no balances injected).
 7. **No swaps, wraps, NFTs, DeFi or arbitrary calls** (by design, R1/R12), and only Anvil and Sepolia (R2).
 
 **Precision and UX:**
 
 8. **R16 near-duplicate contact names** block correct invoices (§5.3).
-9. **Clarification questions are generic.** The R8 text does not say which value conflicted; the developer trace page shows
-   it.
+9. **R8 clarification questions** (`policy.ts:222-237`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
 10. **Every non-contact address is "first time"**, since the app injects no past counterparties.
 11. **`spenderSeenBefore` is always false**, so every approval needs a confirmation (and could never auto-sign).
 
 **Security and privacy:**
 
-12. **Tor broadcast and remote models are disabled.** The RPC node and MetaMask's provider see the user's IP and the
-    addresses read.
+12. **Remote models in the app are Not implemented** (`llmConfigFromEnv` hardcodes `localOnly: true`). Tor broadcast, Role-Split, and timing jitter are wired in `egress` (`socksTransport.ts`, `roleSplitManager.ts`, `jitter.ts`), though MetaMask's own background traffic uses MetaMask's provider.
 13. **Without Helios, RPC answers are unverified** (marked `UNVERIFIED`).
 14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
     separately keeps documents and history.
@@ -1071,7 +1065,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests:** 120 files, 5,450 passing (`corepack pnpm test`).
+- **Unit and integration tests (2026-11-19 run):** 185 files (177 passed, 5 failed, 3 skipped), 6,027 tests (6,002 passed, 6 failed, 19 skipped) via `corepack pnpm test`; `corepack pnpm typecheck` currently fails with 5 TypeScript errors (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md) and `README.md`).
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`corepack pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
