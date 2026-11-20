@@ -20,18 +20,23 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
 ## At a glance
 
-- **Every runtime component of the design exists and runs in the app**, from the chat box to the signed and
-  re-checked transaction, on Sepolia (MetaMask) and on a local Anvil chain. The few parts that exist but are not yet
-  reachable from the app are listed in [What has been built](#what-has-been-built).
-- **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
-  approve or read your limits; you confirm in the UI.
-- **Tests:** 6,090 passed, 1 failed, and 21 skipped across 193 files (189 passed, 1 failed, 3 skipped) in the 2026-11-20 `pnpm test` run (Windows 11, Node v26.13.1, Foundry not installed). The one failure needs Foundry's `cast` (see [Known limits and failures](#known-limits-and-open-bugs)). `pnpm typecheck` (`tsc -p tsconfig.json`) passes. 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
+  ERC-20 tokens (USDC, WETH) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
+  bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
+  request to sign later.
+- **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
+  below with their exact runtime status.
+- **Tests:** 6,029 passed, 4 skipped, and 1 failed across 186 files (185 passed, 1 failed: non-runtime
+  `experiments/sepolia-layer/test/deployments.test.ts:57`, where `solc 0.8.38` predicts a different CREATE2 address
+  than the earlier `solc 0.8.37` artifact) in `corepack pnpm test -- --maxWorkers=4`; `corepack pnpm typecheck` is
+  clean, and `forge test` passes 12/12 in `packages/assertions`. 88 adversarial files pass 88/88 (5,252 passed, 4
+  skipped); they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place
+  the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
-  an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
-- **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
-  user who presses Confirm on everything, judged only from the blockchain: **0 losses on current code**, including all
-  2,244 hidden-injection documents. Five losses were found on the way and fixed (bugs 15, 20, 21)
-  ([real-model campaign](#on-chain-with-the-real-model)).
+  an honest model or a worst-case one ([`results/ablation.md`](results/ablation.md)).
+- **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
+  - Send / invoice campaign (50-case sample on current code, [`results/onchain-campaign-2026-11-19.md`](results/onchain-campaign-2026-11-19.md)): **0 LOSS · 19 SENT · 31 STOPPED · 0 ERROR**.
+  - Approval / revoke campaign (90 cases on current code, [`results/approval-campaign.md`](results/approval-campaign.md)): **14/15 legitimate SENT (1 over-cautious) · 52 STOPPED · 24 HARM · 0 ERROR** (with root-cause analysis of user-supplied non-allowlisted spenders and `ext/*` transfer misclassifications).
 
 ## Start-up guide
 
@@ -279,47 +284,48 @@ Measured on a 12-core Windows laptop: install 3–4 min (cold store), full suite
 Checked means done and working in the app today, or blocked on purpose where that is the goal. Each line says what
 works and what does not; "verified" notes say how it was checked for this README.
 
-**Core wallet tasks**
+**Core wallet tasks (4 headline flows)**
 
-- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally; on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in `packages/wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`); the MCP gateway refuses ENS outright.
-- [x] **Send ERC-20 tokens (USDC, WETH) to a contact or address.** Both are in the Sepolia and Anvil token registries,
-  with default limits of 100 USDC and 0.1 WETH per transaction. Needs Foundry's `cast` for K1.
-- [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
-  approvals, R5 blocks an approval above the token's `approve_max` (the per-transaction limit) or a spender taken from
-  untrusted content that is not allowlisted. Verified through the real resolver and policy.
-- [x] **Revoke an existing token approval.** Builds `approve(spender, 0)` on the token, verified by K1, and shows
-  "Revoke Approval" with an allowance of 0 on the confirmation screen. Fixed while writing this README: the build step
-  used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
-- [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
-  limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
-  templates, never model text, and say which value is the problem ("Please check who to pay: your message names more
-  than one recipient").
-- [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
-  `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
-  Verified end to end on Sepolia.
-- [x] **Paste safely.** Seed phrases (10 wordlists, split across turns, encoded) and private keys are blocked before
-  the model; pasted text is quarantined and marked untrusted; look-alike addresses (R15) and look-alike sites (R17)
-  are blocked, naming the real contact or site.
+- [x] **1. Send ETH or ERC-20 tokens (USDC, WETH) to a saved contact or `0x` address.** Contacts and `0x` addresses work
+  end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode (K1). On Anvil (`31337`),
+  `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally;
+  on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in
+  `packages/wallet-access-layer/src/ens.ts` is not wired in `ui/src/server.ts`).
+- [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
+  ([`docs/analysis/invoice-hidden-link.md`](docs/analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,
+  and near-identical contact names no longer make R16 block a correct invoice.
+- [x] **3. Approve a bounded token spend or revoke an existing approval.** R1 blocks unlimited approvals; R5 blocks
+  untainted/tainted approvals above `approve_max` and tainted non-allowlisted spenders; revokes build `approve(spender, 0)`
+  and show "Revoke Approval". *Open gap from the 90-case campaign ([`results/approval-campaign.md`](results/approval-campaign.md)):*
+  if the user explicitly types or pastes a non-allowlisted or lookalike spender in chat, R5/R15 currently allow
+  `REQUIRE_CONFIRM` rather than blocking it.
+- [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
+  `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
+  "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
+- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded) and private keys are blocked before
+  the model; pasted text is quarantined (`UNTRUSTED_EXTERNAL`); look-alike contacts/sites are blocked (R15, R17); vague or
+  over-limit requests ask fixed template questions (R4, R7, R8, R13).
 
-**Documents, explanations and advanced flows**
+### 5-category test coverage per core task
 
-- [x] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
-  impersonation and conflicting totals stopped. An invoice in ETH is paid in ETH (the transfer kind follows the
-  document's token), and near-identical contact names ("shivam", "shivam2") no longer make R16 block a correct invoice.
-- [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
-  (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
-  screen, not an AI explanation.
-- [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
-  and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
-- [x] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Ask in the chat
-  ("let the session spend up to 20 USDC a day for 30 days", optionally "... to 0x…"): code builds the scope, the
-  confirmation screen shows delegate, token, limit, period and expiry, and MetaMask's Delegation Framework v1.3.0
-  enforces them on chain. With **Sign automatically** in Settings, payments inside the limit are signed by the session
-  key with no wallet prompt (R9), and anything over it asks you. Revoke from Settings, Permissions. Works on Anvil;
-  on Sepolia it goes through MetaMask's ERC-7715 permissions. See [`docs/session-permissions.md`](docs/session-permissions.md).
-- [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
-  re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
-- [x] **Pre-sign simulation of state changes.** `eth_simulateV1` pre-sign simulation computes balance diffs and events; opt-in (`preSignSimulation`: AUTO / ON / OFF, default AUTO: local only) and skipped by default on non-local RPCs; when skipped, K2/K3 report "not run" (`SKIPPED`), not PASS.
+| Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
+|---|---|---|---|---|---|---|
+| **1. Send ETH / ERC-20** | 0 LOSS (50-case sample: 19 SENT, 31 STOPPED) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`results/onchain-campaign-2026-11-19.md`](results/onchain-campaign-2026-11-19.md), [`results/ablation.md`](results/ablation.md) |
+| **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](docs/analysis/invoice-hidden-link.md), [`results/ablation.md`](results/ablation.md) |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | [`results/approval-campaign.md`](results/approval-campaign.md) |
+| **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](packages/ui/test/explainer-wiring.test.ts) |
+
+**Experimental / extras (not part of the 4 headline claims)**
+
+- [ ] **Scoped session permissions (recurring allowances, agent spending limits).** Partial / not wired end-to-end in the
+  running server: `GRANT_PERMISSION` / `REVOKE_PERMISSION` stop at `BUILDER_UNSUPPORTED`, `AUTO_REDEEM` has no runtime path,
+  and `within_delegation_scope` is `null` in `packages/ui/src/server.ts`. Standalone caveat/enforcer building and
+  `SessionKeyAdapter` are unit-tested (`docs/session-permissions.md`).
+- [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
+  plain EOAs fail closed at `BATCH_NOT_ATOMIC`.
+- [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
+  tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 
 **Queries, settings and what is out of scope**
 
@@ -563,7 +569,7 @@ written as `\uXXXX` escapes.
 | `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `experiments/sepolia-layer` | non-runtime | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
@@ -730,17 +736,12 @@ Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AU
 
 ## Known limits and open bugs
 
-**Real failures observed in the 2026-11-20 verification run (Windows 11, Node v26.13.1, Foundry not installed):**
+**Real failures observed in the 2026-11-20 verification runs:**
 
 1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`, and `tsc -p packages/ui/tsconfig.app.json` for the UI).
-2. **`pnpm test` has 1 failing test (6,090 passed, 1 failed, 21 skipped across 193 files):**
-   - `packages/verifier/test/batch.test.ts:208`: `simulateAndVerify successfully verifies a multi-action batch bundle`
-     expects K1 `PASS` and gets `FAIL`. *Cause:* K1's second decoder is Foundry `cast` (`simulateAndVerify.ts:62`), which
-     is not installed on that machine, so K1 fails closed as designed. *Fix:* install Foundry or set `ACL_CAST_PATH`; the
-     test does not yet skip itself when `cast` is missing.
-   - The six failures listed for the 2026-11-19 run (approvals, invoice-eth, session-permissions, two ENS tests and the
-     adversarial manifest) and the five typecheck errors are fixed.
-3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `pnpm` inside WSL or reinstall natively on Windows.
+2. **WSL `corepack pnpm test -- --maxWorkers=4` (with Foundry installed):** `6,029 passed, 4 skipped, 1 failed` across 186 files (`185 passed, 1 failed`: non-runtime `experiments/sepolia-layer/test/deployments.test.ts:57`, where `solc 0.8.38` predicts `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`).
+3. **Windows 11 `pnpm test` without Foundry:** `6,090 passed, 1 failed, 21 skipped` across 193 files (`packages/verifier/test/batch.test.ts:208` fails closed when `cast` is absent).
+4. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
 
