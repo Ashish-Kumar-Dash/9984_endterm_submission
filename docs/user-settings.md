@@ -5,8 +5,8 @@ answers to a settings file. Every later start reads that file. The policy engine
 inputs it already reads (`path`, `act_mode`, `limits`), so R4 and R9 still decide every request.
 
 ```bash
-corepack pnpm settings            # first run: ask; later: show the saved settings
-corepack pnpm settings -- --reset # ask again and overwrite
+pnpm settings            # first run: ask; later: show the saved settings
+pnpm settings -- --reset # ask again and overwrite
 ```
 
 The file is `$ACL_SETTINGS`, or `~/.acl/settings.json` by default. It is written readable by the owner only, and it
@@ -57,6 +57,7 @@ to set a limit in settings.
 | Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
 | Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, all non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
+| MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway with an extension Origin. The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
 | Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `isLocalTier(tier)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream tier is local (`tier === 3`, local Anvil). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 

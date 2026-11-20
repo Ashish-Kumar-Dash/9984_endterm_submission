@@ -24,8 +24,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import { defaultProtector, type KeyProtector } from './vault-key.ts';
 
+/** `ACL_AUDIT_DB`; `ACL_AUDIT`, the name an older `.env.example` gave, is read too. Blank counts as unset. */
 export function auditDbPath(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
-  return env.ACL_AUDIT_DB ?? join(cwd, '.demo', 'ui-audit.db');
+  return env.ACL_AUDIT_DB?.trim() || env.ACL_AUDIT?.trim() || join(cwd, '.demo', 'ui-audit.db');
 }
 
 export const auditKeyPathFor = (db: string) => `${db}.key`;
