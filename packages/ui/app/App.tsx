@@ -443,7 +443,8 @@ export function App() {
     if ('error' in r) setNotice(r.error);
     else {
       // We only know the wallet is on the gateway when this call is what put it there.
-      setGatewayOffer(session.wallet === 'metamask' && !r.gatewayAdded);
+      // Built-in Sepolia (11155111) cannot be switched via wallet_addEthereumChain from a web page.
+      setGatewayOffer(session.wallet === 'metamask' && session.chain_id !== 11155111 && !r.gatewayAdded);
       await switchAccount(r.address);
     }
   }, [session, switchAccount]);
@@ -753,18 +754,67 @@ export function App() {
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {routeBlocked && session && (
-            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
-              <span>Signing waits until MetaMask reads through this computer's gateway (Settings: MetaMask's traffic). In MetaMask, open the network menu, choose Edit on Sepolia, add the RPC URL {session.rpc_url ?? 'http://127.0.0.1:8545'} and select it.</span>
-              <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
-              <button type="button" className="underline" onClick={() => void checkWalletRoute().then((ok) => setNotice(ok ? "MetaMask now reads through this computer's gateway. Press Sign again." : null))}>Check again</button>
-            </p>
+            <div role="status" className="mb-2 p-3 rounded border border-warn/40 bg-warn/10 text-sm text-ink">
+              <div className="font-semibold text-warn mb-1">MetaMask Gateway Routing Required</div>
+              <p className="mb-2 text-ink-2">
+                Signing waits until MetaMask reads through this computer's gateway (Settings: MetaMask's traffic).
+                In MetaMask, open the network menu, choose Edit on Sepolia, and set the RPC URL to:
+                <code className="mx-1 px-1.5 py-0.5 rounded bg-line/40 font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
+                    setNotice('Copied RPC URL to clipboard!');
+                    setTimeout(() => setNotice(null), 3000);
+                  }}
+                >
+                  📋 Copy RPC URL
+                </button>
+                {session.chain_id !== 11155111 && (
+                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                    Use the local gateway
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-accent/20 border border-accent/40 text-accent hover:bg-accent/30 cursor-pointer font-medium"
+                  onClick={() => void checkWalletRoute().then((ok) => setNotice(ok ? "MetaMask now reads through this computer's gateway. Press Sign again." : "MetaMask is still not reading through the gateway. Check that the RPC URL is saved in MetaMask."))}
+                >
+                  🔄 Check again
+                </button>
+              </div>
+            </div>
           )}
           {gatewayOffer && !routeBlocked && session && (
-            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
-              <span>MetaMask may be using its own RPC provider. Its balance reads and your broadcast would go there instead of through this machine's checking gateway.</span>
-              <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
-              <button type="button" className="underline" onClick={() => setGatewayOffer(false)}>Keep MetaMask's</button>
-            </p>
+            <div role="status" className="mb-2 p-3 rounded border border-line bg-surface/60 text-sm text-ink">
+              <p className="mb-2 text-ink-2">
+                MetaMask is currently using its own provider. Point MetaMask to your local gateway (<code className="font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>) to protect your reads with decoy padding, role-splitting and DLP.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
+                    setNotice('Copied RPC URL to clipboard!');
+                    setTimeout(() => setNotice(null), 3000);
+                  }}
+                >
+                  📋 Copy RPC URL
+                </button>
+                {session.chain_id !== 11155111 && (
+                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                    Use the local gateway
+                  </button>
+                )}
+                <button type="button" className="px-2.5 py-1 text-xs rounded border border-line text-ink-2 hover:text-ink cursor-pointer" onClick={() => setGatewayOffer(false)}>
+                  Keep MetaMask's
+                </button>
+              </div>
+            </div>
           )}
           <Composer
             disabled={!session?.from || busy}
