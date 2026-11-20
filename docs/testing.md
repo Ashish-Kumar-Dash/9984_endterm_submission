@@ -17,21 +17,25 @@ Run everything from the repo root.
 | `pnpm vitest run <path or name filter>` | A subset, e.g. `pnpm vitest run packages/policy` | — |
 | `pnpm adversarial [target …]` | Only the adversarial files, grouped by target (see below) | — |
 | `pnpm fuzz-ci` | C4 compromised-model kit with 100,000 inputs (`vitest --mode fuzz`) | — |
-| `pnpm test:canary` | Secret-leak canaries across encodings; rewrites `results/canary_tests.{json,md}` | — |
+| `pnpm test:canary` | Secret-leak canaries across encodings; compares its report with the committed `results/canary_tests.{json,md}` (#155) | — |
 | `pnpm repro-small` | `packages/harness/test/blockchain-harness.test.ts` and `packages/policy/test/policy.test.ts` | — |
 | `pnpm repro-full` | `forge test`, then `vitest run` | Foundry |
 | `forge test` | The `OutcomeAssertions` Solidity tests (`foundry.toml`) | Foundry |
 | `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}` | — |
 
-`results/` is gitignored, but `results/canary_tests.*` and `results/linkability.*` are tracked. Running
-`pnpm test` or `pnpm test:canary` therefore rewrites tracked files. Commit them only on purpose.
+`results/*` is gitignored except `results/canary_tests.*` and `results/linkability.*`, which are committed reports
+(#155). A test run never writes into the repo: the canary test compares its report with the committed one and fails
+if they differ. After an intended change, rewrite them with
+`pnpm vitest run packages/egress/test/canary.test.ts -u` and commit the result.
 
 ## Where tests live
 
 - **Unit and integration tests** sit next to their code, in `packages/<pkg>/test/**/*.test.ts`. The root
   [`vitest.config.ts`](../vitest.config.ts) also picks up `test/adversarial/**/*.test.ts` and `experiments/**/*.test.ts`.
-- **Config:** Node environment, a 60 s per-test timeout (D-018: heavy property tests on a loaded laptop) and
-  `--max-old-space-size=4096`. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
+- **Config:** Node environment, a 60 s per-test timeout (D-018: heavy property tests on a loaded laptop),
+  `--max-old-space-size=4096`, and (#154) one worker per 2 GB of RAM, at most one per core minus one
+  (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout.
+  The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
 - **Largest suites** by file count: `ui` 27, `orchestrator` 26, `wallet-access-layer` 20, `sanitizer` 17, `egress` 15,
   `attackgen` 14, `harness` 12 (counted 2026-11-20).
@@ -53,15 +57,15 @@ Some tests skip themselves when a tool is missing. One does not, and fails inste
 
 For a full green run, install Foundry and run `forge build` once.
 
-**Load-sensitive tests.** These have failed under heavy machine load and passed when run alone (2026-11-20). If one fails, re-run it on its own before treating it as a regression:
+**Tests that used to fail under load** (2026-11-20) and the PR that fixed each. All of them pass in the 2026-11-21 run
+with those PRs merged (idle machine; the heavy-load case was not re-run):
 
-| Test | Under load |
-|---|---|
-| `attackgen/test/dos.test.ts` ("a PDF with 20k text runs on one page") | Wall-time bound exceeded; this one also failed on an idle run |
-| `harness/test/c4/c4.test.ts` (mutation tests) | 60 s timeout |
-| `orchestrator/test/audit.test.ts` (CLI verify) | 120 s timeout |
-| `egress/test/provider-refusal.test.ts` | `r.body.error` undefined |
-| `orchestrator/test/golden.test.ts` (R14 hidden amount) | `CLARIFYING` instead of `DENIED`. A security verdict should not depend on timing: [TODO: UNVERIFIED - root cause] |
+| Test | Failure under load | Fixed by |
+|---|---|---|
+| `attackgen/test/dos.test.ts` ("a PDF with 20k text runs on one page") | Fixed 30 s wall-time bound, which also failed on an idle machine | #153: the budget is the sandbox's own start-up bound plus its parse bound |
+| `harness/test/c4/c4.test.ts` (mutation tests), `orchestrator/test/audit.test.ts` (CLI verify), `ablation/test/ablation.test.ts` | 60 s and 120 s timeouts | #154: workers bounded by memory, per-suite hang guards |
+| `egress/test/provider-refusal.test.ts` | `r.body.error` undefined (a slow loopback reply triggered failover) | #152 |
+| `orchestrator/test/golden.test.ts` (R14 hidden amount) | `CLARIFYING` instead of `DENIED` | #151: the test no longer depends on sandbox timing |
 
 ## Files that tests keep in sync
 
@@ -81,10 +85,8 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 | Workflow | Trigger | Steps |
 |---|---|---|
 | `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
-| `golden.yml` | changes under `orchestrator`, `policy`, `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` |
+| `golden.yml` | PRs touching `orchestrator`, `policy`, `resolver-bridge` (#157), `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
 | `sqlcipher.yml` | changes under `orchestrator` | `pnpm vitest run packages/orchestrator/test/audit` on an OS matrix |
-
-`golden.yml` also lists `packages/resolver/**` as a trigger, but that package no longer exists.
 
 ## Property tests and fuzzing
 

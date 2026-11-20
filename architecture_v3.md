@@ -64,7 +64,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
                                                 │ signable
                           [7] builder + [8] assertions ─► unsigned payload (+ spec)
                                                 │
-                          [9] verifier K1–K4 ─► [6] policy again ─► render model + approval digest
+                          [9] verifier K1–K4 ─► [6] policy again ─► render model + K5 approval digest ([10])
                                                 │
                           [U] confirmation screen ─► user approves the digest
                                                 │ [6] policy re-checked at confirm
@@ -107,14 +107,14 @@ Every statement names the file that implements it, so it can be checked. Paths a
 
 | Process                                 | Listens on                                      | Started by                                  | Trust                                              |
 | --------------------------------------- | ----------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
-| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
-| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
+| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `corepack pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
+| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `corepack pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
 | Checking RPC listener + backend manager | 127.0.0.1:8545 (`ACL_EGRESS_PORT`)              | the API server, when the port is free       | The only door to the chain on Sepolia              |
 | MCP proposal bridge                     | 127.0.0.1:43123 (`ACL_GATEWAY_PORT`)            | the API server                              | Accepts `submit` and `status` only, with a token   |
 | Document sandbox child                  | none                                            | `docnorm/src/sandbox.ts`, per document      | No writes, no network, no child processes, no eval |
-| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`pnpm llama`)            | Sees prompts only                                  |
+| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`corepack pnpm llama`)            | Sees prompts only                                  |
 | MCP gateway (stdio)                     | none (stdio)                                    | the agent (Claude Code, Cursor, Codex)      | Zero authority                                     |
-| Anvil                                   | 127.0.0.1:8545                                  | `pnpm anvil`                       | Local test chain only                              |
+| Anvil                                   | 127.0.0.1:8545                                  | `corepack pnpm anvil`                       | Local test chain only                              |
 | Helios (optional)                       | internal port, secret-guarded                   | the backend manager, when the binary exists | Verifies RPC answers                               |
 
 ## 3. Data contracts
@@ -212,7 +212,7 @@ What the confirmation screen shows, as data: `fields[]` (`key`, `canonical`, `di
 `keccak256("EF-AL/approval/v1" ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)))`, where
 `core = canonical(chainId, from, calls[(to, value, data)])` for transactions, or `canonical(chainId, from,
 typedDataHash)` for typed data. Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
-bytes. One implementation is shared by the state machine (`[10] RequestFlow`), the signer process (`[S]`) and the harness.
+bytes. One implementation (`approvalDigest` in `@acl/interfaces`) is shared by `[10]` `RequestFlow`, `[S]` `checkRedemption`, and the harness.
 
 ### 3.11 Invariant registry (`invariants.ts`)
 
@@ -1066,7 +1066,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests:** current counts and known failures are in the README (Known limits), how to run them in [`docs/testing.md`](docs/testing.md). On 2026-11-20: 6,105 passed, 1 failed (a timing bound), 9 skipped across 193 files; `pnpm typecheck` passes.
+- **Unit and integration tests:** current counts, the known failures and the commit they were measured on are in the README (Known limits); how to run each kind is in [`docs/testing.md`](docs/testing.md). Not repeated here so the two cannot drift apart.
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4

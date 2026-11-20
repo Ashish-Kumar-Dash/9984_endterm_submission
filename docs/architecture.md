@@ -96,7 +96,26 @@ answered from the local tier.
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
    `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts to 1rpc and
    tatum. Fee reads are not cross-checked.
+   - **Merkle proofs on Tier 2** (#159; `mptVerification`, default `true` in `types.ts`): balance and nonce reads become
+     `eth_getProof` (padded and cross-checked), and the account proof is verified in-process against the block
+     `stateRoot` (`merkleVerifier.ts`). Trust then reads `MPT_VERIFIED`, and a mismatch fails closed (503). The root
+     comes from the read provider (`getStateRoot`, not cross-checked, not consensus-backed), so this catches an answer
+     that contradicts its own proof, not a provider that forges a consistent root and proof.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
+
+**Choosing a layer at run time** (#159): `POST /api/egress/tier` with `{ "tier": "unified" | "tier1" | "tier2" | "tier3" }`
+calls `RpcBackendManager.selectLayer()`. `unified` means Tier 2 with Merkle proofs on; `tier2` means Tier 2 with them
+off. `tier1` is refused when Helios is missing or Tor is on. The UI offers `tier3` only on Anvil.
+
+| Trust label | Meaning |
+|---|---|
+| `VERIFIED` | Tier 1: Helios checked the state against consensus |
+| `MPT_VERIFIED` | Tier 2 with a proof that matches a `stateRoot` reported by the read provider |
+| `CROSS_CHECKED` | Tier 2: two independent providers of the same role agreed |
+| `UNVERIFIED` | Tier 2 with only one endpoint, or cross-checking off |
+| `USER_NODE` | Your own node (`SEPOLIA_RPC_URL`); trusted as your node is |
+| `LOCAL` | Anvil |
+| `NONE` | No backend is active |
 
 `SEPOLIA_RPC_URL` replaces all of this with the user's own node (`USER_NODE`), which then becomes the only upstream. See
 the README, [Run on Sepolia](../README.md#4-run-on-sepolia-the-default).
