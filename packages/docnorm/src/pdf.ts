@@ -4,7 +4,7 @@
  * colour, effective size and position.
  *
  * Hidden reasons: pdf:render-mode-3 (invisible), pdf:render-mode-7 (clip only), pdf:white-text,
- * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
+ * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (fill alpha /ca <= 0.1, transparency groups included),
  * pdf:covered (an opaque filled shape or an image drawn later covers the text), pdf:color-matches-background (text
  * in the colour of the opaque shape it is drawn on), pdf:clipped (drawn inside a clipping path of no area or away
  * from the text), pdf:unknown-position (a position that could not be computed). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
@@ -34,7 +34,7 @@ interface GState {
   renderMode: number;
   fontSize: number;
   leading: number;
-  /** Fill alpha from the ExtGState (/ca). */
+  /** Fill alpha from the ExtGState (/ca), times that of every transparency group drawn into (Chrome's CSS opacity). */
   alpha: number;
   /** Bounding box of the clipping path in device space (x0, y0, x1, y1), or null for none. */
   clip: Box | null;
@@ -141,6 +141,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const stack: GState[] = [];
       let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, clip: null };
       let clipNext = false;
+      let groupAlpha = 1;
+      const groupStack: number[] = [];
       const boxes: FilledBox[] = [];
       let opIndex = 0;
       let tm: M = [...IDENTITY];
@@ -201,8 +203,16 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         switch (fn) {
           case OP.setGState:
             for (const pair of (args[0] ?? []) as [string, unknown][]) {
-              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = pair[1];
+              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = groupAlpha * pair[1];
             }
+            break;
+          case OP.beginGroup:
+            // A group is composited at the alpha it was drawn with; inside it "/ca 1" is relative to that.
+            groupStack.push(groupAlpha);
+            groupAlpha = gs.alpha;
+            break;
+          case OP.endGroup:
+            groupAlpha = groupStack.pop() ?? 1;
             break;
           case OP.constructPath: {
             // pdf.js 6: [paintOp, [path data], [minX, minY, maxX, maxY]] in user space.
