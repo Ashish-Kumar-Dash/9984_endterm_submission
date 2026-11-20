@@ -182,9 +182,11 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
                   type="button"
                   disabled={busy}
                   onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
-                  className="inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex min-h-10 flex-col items-start justify-center rounded-xl border border-line bg-panel px-3.5 py-1.5 text-left text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {opt.label}
+                  <span>{opt.label}{opt.pay_to && <span className="ml-2 text-xs font-normal text-ink-3">(listed under PAY TO)</span>}</span>
+                  {/* Document text, untrusted: shown quoted as where the value came from, never as advice. */}
+                  {opt.context && <span className="max-w-md text-xs font-normal text-ink-3">The document says: &ldquo;{opt.context}&rdquo;</span>}
                 </button>
               ))}
               {onCancelClarification && (
