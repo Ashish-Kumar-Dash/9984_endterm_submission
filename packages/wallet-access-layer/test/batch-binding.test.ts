@@ -53,8 +53,35 @@ describe('batch binding: the pairs of the message', () => {
     expect(batchBindingProblem(THREE, THREE_H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_1')])).toMatch(/more often/);
     const quoted = [...THREE_H, addr('$addr_1', PASTED)];
     expect(batchBindingProblem('send $amt_1 to $contact_1. Their note says $addr_1', quoted, [pay('$addr_1', '$amt_1')])).toMatch(/does not go with/);
+    expect(batchBindingProblem('send $amt_1 + $amt_2 to $contact_1. Their note says $addr_1', quoted, [pay('$contact_1', '$amt_1'), pay('$addr_1', '$amt_2')])).toMatch(/does not go with/);
     // An amount in words cannot be placed next to a payee.
     expect(batchBindingProblem(THREE, THREE_H, [{ action: 'TRANSFER_NATIVE', recipient: h('$contact_1'), amount: { kind: 'literal', value: 'five' } }])).toMatch(/not a pair/);
+  });
+
+  it('pairs multiple amounts to one address (including +, commas, and payee-first), while refusing subtraction (-)', () => {
+    const TWO = 'send $amt_1 and $amt_2 to $contact_1';
+    const PLUS = 'send $amt_1 + $amt_2 to $contact_1';
+    const THREE_SAME = 'send $amt_1, $amt_2 and $amt_3 to $contact_1';
+    const PAYEE_FIRST = 'pay $contact_1 $amt_1 and $amt_2';
+    const MINUS = 'send $amt_1 - $amt_2 to $contact_1';
+    const H = [amt('$amt_1', '1.0', 'ETH'), amt('$amt_2', '2', 'ETH'), amt('$amt_3', '0.5', 'ETH'), contact('$contact_1', 'alice', 'Alice')];
+
+    expect(textPairs(TWO, H)).toEqual(new Map([['1.0|ETH|$contact_1', 1], ['2|ETH|$contact_1', 1]]));
+    expect(textPairs(PLUS, H)).toEqual(new Map([['1.0|ETH|$contact_1', 1], ['2|ETH|$contact_1', 1]]));
+    expect(textPairs(THREE_SAME, H)).toEqual(new Map([['1.0|ETH|$contact_1', 1], ['2|ETH|$contact_1', 1], ['0.5|ETH|$contact_1', 1]]));
+    expect(textPairs(PAYEE_FIRST, H)).toEqual(new Map([['1.0|ETH|$contact_1', 1], ['2|ETH|$contact_1', 1]]));
+
+    expect(batchBindingProblem(TWO, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2')])).toBeNull();
+    expect(batchBindingProblem(PLUS, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2')])).toBeNull();
+    expect(batchBindingProblem(THREE_SAME, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2'), pay('$contact_1', '$amt_3')])).toBeNull();
+    expect(batchBindingProblem(PAYEE_FIRST, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2')])).toBeNull();
+
+    // "pay Alice 1.0 ETH and 2 ETH to Acme": second amount belongs to Acme, not Alice.
+    const TWO_PAYEES_H = [contact('$contact_1', 'alice', 'Alice'), amt('$amt_1', '1.0', 'ETH'), amt('$amt_2', '2', 'ETH'), contact('$contact_2', 'acme', 'Acme')];
+    expect(textPairs('pay $contact_1 $amt_1 and $amt_2 to $contact_2', TWO_PAYEES_H)).toEqual(new Map([['1.0|ETH|$contact_1', 1], ['2|ETH|$contact_2', 1]]));
+
+    // Subtraction "-" must never be silently turned into an additive batch.
+    expect(batchBindingProblem(MINUS, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2')])).toMatch(/does not go with/);
   });
 
   it('a document item takes payee and amount from the same document, once; a revoke needs a named spender', () => {
