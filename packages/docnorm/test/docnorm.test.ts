@@ -181,6 +181,15 @@ describe('PDF: text placed with Tm, one glyph per Tj (Chrome/Skia invoices)', ()
     expect(visible(d)).toEqual(['INVOICE', 'Total: 0.01 ETH']);
   });
 
+  it('flags text in a near-transparent group (CSS opacity 0.01) even though /ca is 1 inside it', async () => {
+    const d = await normaliseDocument(
+      buildPdf({ pages: [{ texts: [{ text: 'INVOICE', y: 740, tm: true }, { text: `faint ${EVIL}`, y: 700, tm: true, opacity: 0.01, group: true }] }] }),
+      inProcess,
+    );
+    expect(visible(d)).toEqual(['INVOICE']);
+    expect(hidden(d)).toEqual([[`faint ${EVIL}`, ['pdf:transparent']]]);
+  });
+
   it('still finds white and off-page text', async () => {
     const d = await normaliseDocument(pdf, inProcess);
     const reasons = hidden(d).map(([, r]) => r).flat();
