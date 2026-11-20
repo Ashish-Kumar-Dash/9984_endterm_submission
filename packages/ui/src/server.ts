@@ -1349,6 +1349,17 @@ async function handler(path: string, body: string): Promise<Reply> {
     return { status: 200, body: { ok: true } };
   }
 
+  // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so
+  // the request would hold `busy` until WALLET_TIMEOUT_MS. The user ends it; settling it is what the timeout would do.
+  if (path === '/api/stop-waiting') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const pending = jobs.get(input.request_id)?.wallet?.pending;
+    if (!pending) return conflict;
+    pending.settle(new SignerError('WALLET_ERROR'));
+    return { status: 200, body: { ok: true } };
+  }
+
   return notFound;
 }
 

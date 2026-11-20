@@ -147,6 +147,13 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   approval?: Approval | null;
 }) {
   const v = turn.view;
+  if (turn.error && turn.staleWallet) {
+    return (
+      <Note tone="warn" more={<button onClick={() => onAct(turn, 'stopWaiting')} className="mt-3 inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Stop waiting</button>}>
+        {turn.error}
+      </Note>
+    );
+  }
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
 
