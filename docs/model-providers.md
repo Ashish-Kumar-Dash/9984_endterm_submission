@@ -57,6 +57,8 @@ question, as for any other model failure.
 
 ## Limits
 
+- **Not implemented in the running app:** `llmConfigFromEnv()` (`packages/wallet-access-layer/src/llm.ts:403,420`) deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview, so remote providers are refused in `ui/src/server.ts`.
+- **`model_hash` in built-in profiles:** `BUILTIN_PROFILES` (`packages/wallet-access-layer/src/profile.ts:38,56`) stores a profile label string (e.g. `'qwen3-4b-instruct-2507-q4_k_m'`), not a SHA-256 digest of the `.gguf` file.
 - **What the provider still sees.** It sees the user's own words, apart from contact labels and the values above: the
   reason for a payment, names that are not in the address book, and writing style. That is why the preview exists.
 - **What the provider reveals about you.** A remote provider learns your IP and timing. Use Tor or a zkAPI relay for

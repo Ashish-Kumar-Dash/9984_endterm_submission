@@ -140,6 +140,29 @@ describe('Tier 2 cross-check', () => {
     expect(r.body.result).toBeNull();
   });
 
+  it('a transaction mined on one provider and pending on the other is "pending", not a disagreement', async () => {
+    const pending = { hash: TX, from: ALICE, to: `0x${'22'.repeat(20)}`, value: '0x1', input: '0x', nonce: '0x5', gasPrice: '0x77359400', blockHash: null, blockNumber: null, transactionIndex: null };
+    const mined = { ...pending, gasPrice: '0x3b9aca00', blockHash: `0x${'11'.repeat(32)}`, blockNumber: '0x64', transactionIndex: '0x0' };
+    const answer = (t: unknown): Answer => (method) => (method === 'eth_getTransactionByHash' ? t : undefined);
+
+    // Before: blockHash/blockNumber differ, the cross-check failed closed, and every poll right after mining got a 503.
+    const a = await node(100, answer(mined));
+    const b = await node(100, answer(pending));
+    const r = await ask((await manager(a, b)).m, 'eth_getTransactionByHash', [TX]);
+    expect(r.status).toBe(200);
+    expect(r.body.result).toMatchObject({ hash: TX, from: ALICE, blockHash: null, blockNumber: null, transactionIndex: null });
+
+    // The transaction itself must still agree: a pending copy with another recipient is a lie, not lag.
+    const c = await node(100, answer(mined));
+    const d = await node(100, answer({ ...pending, to: `0x${'66'.repeat(20)}` }));
+    expect((await ask((await manager(c, d)).m, 'eth_getTransactionByHash', [TX])).status).toBe(503);
+
+    // Mined on both: the block is reported.
+    const e = await node(100, answer(mined));
+    const f = await node(100, answer(mined));
+    expect((await ask((await manager(e, f)).m, 'eth_getTransactionByHash', [TX])).body.result.blockNumber).toBe('0x64');
+  });
+
   it('only state reads and receipts are cross-checked; a single provider stays UNVERIFIED', async () => {
     const a = await node(100, (method) => (method === 'eth_gasPrice' ? '0x5' : undefined));
     const b = await node(100, () => undefined);

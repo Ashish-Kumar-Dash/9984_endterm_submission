@@ -1,14 +1,15 @@
 /**
  * Runs the API server so the UI can switch between Anvil and Sepolia:
  *
- *   corepack pnpm --filter @acl/ui app [anvil|sepolia] [--stub] [--profile <id>]
+ *   pnpm --filter @acl/ui app [anvil|sepolia] [--stub] [--profile <id>]
  *
  * The network is fixed when server.ts starts, so a switch from the UI makes the server exit with a code naming the next
  * network (src/network-switch.ts) and this script starts it again on that network with the same launch token, so the
  * open page keeps working. It also owns Anvil: started for Anvil, stopped for Sepolia, because both need 127.0.0.1:8545
- * (Anvil, or the checking gateway [13] MetaMask uses). Run the UI as usual with `corepack pnpm app:ui`.
+ * (Anvil, or the checking gateway [13] MetaMask uses). Run the UI as usual with `pnpm app:ui`.
  */
 import { ANVIL_CONFIG } from '@acl/config';
+import { loadSettings, settingsPath } from '@acl/settings';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -18,7 +19,22 @@ import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
 import { ensureTor } from './tor.ts';
 
 loadRepoEnv();
-ensureTor().catch(() => {});
+
+/**
+ * Tor only when the user chose it (Settings → How transactions are sent → Through Tor), checked before each start so a
+ * choice saved before a network switch is honoured. Never fatal: with Tor chosen and not running, the gateway refuses
+ * non-local requests (strict fail-closed), and the app shows why; without Tor chosen, nothing here touches Tor.
+ */
+async function startTorIfChosen(): Promise<void> {
+  let chosen = false;
+  try {
+    chosen = loadSettings(settingsPath())?.privacy.broadcast === 'TOR';
+  } catch {
+    return; // an invalid settings file: the server reports it and refuses requests
+  }
+  if (!chosen) return;
+  await ensureTor().catch((e: Error) => console.warn(`[app] Tor is chosen in Settings but could not be started: ${e.message} Requests will fail closed until Tor listens on 127.0.0.1:9050.`));
+}
 
 const RPC = 'http://127.0.0.1:8545';
 const argv = process.argv.slice(2);
@@ -85,6 +101,7 @@ async function stopAnvil(): Promise<void> {
 async function prepare(): Promise<void> {
   if (network === 'anvil') await startAnvil();
   else await stopAnvil();
+  await startTorIfChosen();
 }
 
 function startServer(fallback: Network | null): void {

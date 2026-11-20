@@ -25,7 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,958 passed and 7 skipped across 183 files (182 passed, 1 skipped) in the last full `pnpm test` run; the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial (5,207 passed, 4 skipped); they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Tests:** 6,090 passed, 1 failed, and 21 skipped across 193 files (189 passed, 1 failed, 3 skipped) in the 2026-11-20 `pnpm test` run (Windows 11, Node v26.13.1, Foundry not installed). The one failure needs Foundry's `cast` (see [Known limits and failures](#known-limits-and-open-bugs)). `pnpm typecheck` (`tsc -p tsconfig.json`) passes. 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 - **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
@@ -40,21 +40,22 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 | Need | Why | Check |
 |---|---|---|
 | **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
-| **corepack** (ships with Node) | Runs the pinned pnpm 10.18.0, no global install | `corepack --version` |
+| **pnpm 10.18.0** (pinned in `package.json`) | Installs and runs everything. Node 24: `corepack enable`. Node 25 and later no longer ship corepack: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
 | **Foundry** (`anvil`, `cast`) | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast` every ERC-20 request fails K1, closed | `cast --version`, or set `ACL_CAST_PATH` |
 | **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
 | **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (about 2.5 GB, runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
 | **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
-| **Windows: System32 on PATH** | The vault key is protected with DPAPI through `powershell.exe` | `Get-Command powershell.exe` |
+| **Windows: Windows PowerShell** (built in) | The vault, audit and session keys are protected with DPAPI through `powershell.exe`, found by full path under `%SystemRoot%` | `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 
 ### 2. Install
 
 ```bash
-corepack pnpm install
+pnpm install
 ```
 
-If `corepack` is not recognised, Node is not on your PATH (it lives in `C:\Program Files\nodejs` on Windows). Without
-corepack, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
+If `pnpm` is not recognised, see the pnpm row above (`corepack enable`, or on Node 25+ `npm install -g corepack` first).
+If `npm` is not recognised either, Node is not on your PATH (it lives in `C:\Program Files\nodejs` on Windows). Without a
+global install, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
 
 ### 3. Configure the model
 
@@ -93,7 +94,7 @@ ACL_LLM_URL=http://127.0.0.1:11434
 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
 ```
 
-Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `corepack pnpm llama` below. Ollama needs no API key, so any
+Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. Ollama needs no API key, so any
 local program can call it. The on-chain campaign ([`test/onchain-campaign/`](test/onchain-campaign/README.md)) still
 expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/model-providers.md).
 
@@ -104,7 +105,7 @@ expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/mod
 Three terminals, from the repo root.
 
 ```bash
-corepack pnpm llama
+pnpm llama
 ```
 
 That starts `llama-server` on 127.0.0.1:8080 with your model, CPU only, bound to localhost, with the API key from `.env`.
@@ -113,22 +114,33 @@ Wait for `server is listening`; loading a 4B model takes a few seconds. Check it
 `curl -H "Authorization: Bearer <your key>" http://127.0.0.1:8080/health`.
 
 ```bash
-corepack pnpm app:server
+pnpm app:server
 ```
 
 The API server. It prints the UI link with a fresh launch token, starts the local checking RPC gateway on
 127.0.0.1:8545 (default on Sepolia; set `ACL_EGRESS_PORT` in `.env` to change it, 1024–65535 on 127.0.0.1 only) and
 the MCP bridge on 127.0.0.1:43123. To keep a fixed token for MCP clients, start it as
-`ACL_GATEWAY_TOKEN=<token> corepack pnpm app:server` (PowerShell: `$env:ACL_GATEWAY_TOKEN = "<token>"; corepack pnpm app:server`).
+`ACL_GATEWAY_TOKEN=<token> pnpm app:server` (PowerShell: `$env:ACL_GATEWAY_TOKEN = "<token>"; pnpm app:server`).
 
 ```bash
-corepack pnpm app:ui
+pnpm app:ui
 ```
 
 Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaMask and press **Connect MetaMask**.
 On Sepolia nothing else may hold the gateway port (default `8545`; if another process holds it, stop that process or
-set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_URL` in `.env` picks the node;
-otherwise public endpoints are used.
+set `ACL_EGRESS_PORT` rather than falling back to a public RPC).
+
+*Your own node (optional).* Set `SEPOLIA_RPC_URL` in `.env` to your own Sepolia node (Geth, Nethermind, Besu, Reth), for
+example `SEPOLIA_RPC_URL=http://127.0.0.1:8547`, and it becomes the **only** upstream. Every read and broadcast from this
+app goes to it. No public provider, role split or Helios is used, and the gateway's egress allowlist holds that one
+host, so nothing else can be reached even by mistake. The header shows **Your node** (trust `USER_NODE`: answers are
+trusted as your node is; they are not cross-checked or proven). The server refuses to start rather than fall back to
+public nodes when the node is down, on another chain or still syncing, when the URL is the gateway's own port, when it is
+plain `http` to a host outside your machine or LAN, or together with `STRICT_HELIOS`. A `SEPOLIA_RPC_URL` that names one
+of the built-in public providers (as an older `.env.example` did) is ignored with a warning, and the cross-checked pool
+stays in use. Code: `resolveOwnNode` in `packages/ui/src/ports.ts`, `withOwnNode` in `packages/egress/src/rpcBackendManager.ts`;
+tests: `packages/egress/test/own-node.test.ts`, `packages/ui/test/own-node-and-wallet-route.test.ts`. Without it, the
+built-in public endpoints are used, as described next.
 
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
 gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
@@ -138,7 +150,8 @@ gateway.** Neither is required to run the app, and the app tells you which tier 
 receipt read is asked of two independent providers at the same time, and if they disagree nothing is answered and
 the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
 This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
-also sees the addresses you read ([Privacy](#privacy-who-sees-what)). Code: `packages/egress/src/crossCheck.ts`;
+also sees the addresses you read ([Privacy](#privacy-who-sees-what)). With the role split (on by default) the second
+provider is one of the same role, so a receipt lookup is never also sent to a read provider. Code: `packages/egress/src/crossCheck.ts`;
 tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
 unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
@@ -154,31 +167,45 @@ connected to the app.
 
 *MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
 MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
-DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
-detect this — after you connect it offers **Use the local gateway**, which asks MetaMask to add chain `11155111` with
-RPC `http://127.0.0.1:8545`. You can also add it by hand (MetaMask → Settings → Networks → Add a network manually),
-and while you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so by default (Settings →
+*MetaMask's traffic* → *MetaMask's own provider*) signing does not wait for it. After you connect it offers **Use the local gateway**, but MetaMask
+refuses that request for its built-in Sepolia (the currency symbol must be 1-6 characters and equal its own
+`SepoliaETH`, which no value satisfies), so the app then shows the manual steps: in MetaMask, Edit the Sepolia network,
+add the RPC URL `http://127.0.0.1:8545` and select it. Do that once for the demo so the wallet's traffic is checked
+and recorded. While you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
 MetaMask's own services regardless of the RPC.
+
+*Strict: only through the gateway (optional, off by default).* Settings → *MetaMask's traffic* → *Only through this
+computer's gateway* makes the app check before each signature. The server picks a random address, the page asks MetaMask
+for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
+extension Origin). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
+and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
+manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
+control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
+(#126) made the app unusable for anyone who had not edited MetaMask by hand. Code: `packages/ui/src/wallet-route.ts`,
+the `/api/wallet-probe`, `/api/wallet-route` and `/api/confirm` routes in `packages/ui/src/server.ts`, and
+`walletRoute` in `packages/settings/src/settings.ts`. The check does not cover MetaMask features that ignore the selected
+RPC (Smart Transactions, MetaMetrics).
 
 ### 5. Run on a local Anvil chain
 
 ```bash
-corepack pnpm anvil
+pnpm anvil
 ```
 
 ```bash
-corepack pnpm anvil:setup
+pnpm anvil:setup
 ```
 
 ```bash
-corepack pnpm app:anvil
+pnpm app:anvil
 ```
 
 `anvil:setup` deploys and funds test USDC and WETH directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
 In Anvil mode, Anvil keeps `127.0.0.1:8545` as the local upstream and the checking RPC gateway listens on `127.0.0.1:8546`
 by default (configurable via `ACL_EGRESS_PORT`, which must differ from Anvil's `8545`), forwarding checked requests and
 Anvil-only methods for server callers (never browser origins or Sepolia). `app:anvil` signs with Anvil's public test
-account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `corepack pnpm app:ui` as above.
+account, so no MetaMask is needed; the contacts start with Alice and Bob. Then run `pnpm app:ui` as above.
 
 **On-chain assertions locally.** After `anvil:setup`, run `forge build` and
 `node packages/ui/scripts/anvil-smart-account.ts` (or pass `--smart-account` to `pnpm --filter @acl/ui app anvil`).
@@ -190,7 +217,7 @@ simulation-only. `packages/orchestrator/test/anvil-backstop.test.ts` shows the c
 differs from its assertions.
 
 To switch networks from the page's header instead, start the server with
-`corepack pnpm --filter @acl/ui app sepolia` (or `anvil`); it starts and stops Anvil for you.
+`pnpm --filter @acl/ui app sepolia` (or `anvil`); it starts and stops Anvil for you.
 
 ### 6. Optional tools
 
@@ -198,11 +225,11 @@ To switch networks from the page's header instead, start the server with
 |---|---|
 | **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
 | **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
-| **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `corepack pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
-| **First-run settings** in the terminal (preset, limits, privacy) | `corepack pnpm settings`, or the gear icon in the UI |
+| **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
+| **First-run settings** in the terminal (preset, limits, privacy) | `pnpm settings`, or the gear icon in the UI |
 | **No model at all** (the stub planner, for the pipeline's spine) | `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` |
-| **Terminal UI** for poking at the pipeline | `corepack pnpm tui`, then `/help` |
-| **Command-line demo** | `corepack pnpm demo` (Anvil, stubs) |
+| **Terminal UI** for poking at the pipeline | `pnpm tui`, then `/help` |
+| **Command-line demo** | `pnpm demo` (Anvil, stubs) |
 
 ### 7. Things to try
 
@@ -214,12 +241,13 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 
 | You see | Cause | Fix |
 |---|---|---|
-| `corepack` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
-| `cannot open the vault … spawnSync powershell.exe ENOENT` | System32 is missing from PATH | Restore the system PATH (`%SystemRoot%\system32;%SystemRoot%;…\WindowsPowerShell\v1.0\`), then open a new terminal |
+| `pnpm` not recognised | No pnpm on PATH (Node 25+ ships no corepack) | `corepack enable` (Node 24), or `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` |
+| `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
+| `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
 | `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file |
 | `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
-| Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `corepack pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
+| Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
 | `'llama-server' is not recognized` / `spawn llama-server ENOENT` | llama.cpp is not installed or not on PATH | `winget install llama.cpp` and open a new terminal, or set `ACL_LLAMA_SERVER` to the `.exe` |
 | Each request takes over a minute | Too many or too few threads, or thinking is on | Leave `ACL_LLAMA_THREADS` unset, keep `ACL_LLM_THINKING=off`; a Q4_K_M 4B model is the tested size |
@@ -231,15 +259,15 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 ### 9. Tests
 
 ```bash
-corepack pnpm test
+pnpm test
 ```
 
 ```bash
-corepack pnpm typecheck
+pnpm typecheck
 ```
 
 ```bash
-corepack pnpm adversarial
+pnpm adversarial
 ```
 
 The last one runs only the adversarial tests, by target; see [Adversarial tests](#adversarial-tests). The attackgen
@@ -253,9 +281,7 @@ works and what does not; "verified" notes say how it was checked for this README
 
 **Core wallet tasks**
 
-- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. ENS names do not resolve in
-  the app yet: the resolver reads ENS from an injected map that the server leaves empty, so a name gets a question
-  (`ENS_NOT_FOUND`); the MCP gateway refuses ENS outright.
+- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally; on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in `packages/wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`); the MCP gateway refuses ENS outright.
 - [x] **Send ERC-20 tokens (USDC, WETH) to a contact or address.** Both are in the Sepolia and Anvil token registries,
   with default limits of 100 USDC and 0.1 WETH per transaction. Needs Foundry's `cast` for K1.
 - [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
@@ -302,7 +328,7 @@ works and what does not; "verified" notes say how it was checked for this README
   shown anywhere.
 - [x] **Manage contacts or spending limits (config and CLI only).** Contacts: `/save`, `/contacts`, `/forget` in the
   chat and the Contacts panel; a pasted address is saved as untrusted for good. Limits: the Settings panel and
-  `corepack pnpm settings`, never through the model; raising a limit needs a second confirmation.
+  `pnpm settings`, never through the model; raising a limit needs a second confirmation.
 - [ ] **Swaps and wrapping ETH to WETH.** Not supported: there is no swap or wrap action, and R1 blocks arbitrary
   contract calls.
 - [x] **NFTs, DeFi deposits, and arbitrary contract calls are blocked by design.** R1 blocks `setApprovalForAll`,
@@ -339,14 +365,14 @@ label or point:
 | [4] reader | `wallet-access-layer` + `candidates` | Yes (rules decide; the model is asked only when they are unsure) |
 | [4b] explainer | `wallet-access-layer` | For a transaction hash or pasted EIP-712 data |
 | [5] resolver | `wallet-access-layer`, `resolver-bridge` | Yes, except ENS (no lookup source wired) |
-| [6] policy R1–R17 | `policy` | Yes, three times: before build, after verify, at confirm |
+| [6] policy R1–R18 | `policy` | Yes, three times: before build, after verify, at confirm |
 | [7] builder | `builder` | Native ETH, ERC-20, bounded approve, revoke; session permission grant, revoke and redemption |
 | [8] assertions | `assertions` | On Sepolia for a MetaMask smart account (contract at `0x1495…bD21`); a plain account runs simulation-only |
 | [9] verifier K1–K6 | `verifier` | K1–K4 before signing (`SimulatedBundle`); K5 (`approvalDigest` in `@acl/interfaces`) enforced solely by [10] `RequestFlow` and [S]; K6 checks `chainId`, `from`, `to`, `value`, `input`, and optional `max_fee_cap_wei` after mining. K2 and K3 run pre-sign simulation via `eth_simulateV1` when enabled (default AUTO: local only), including multi-item batches, reporting `SKIPPED` whenever simulation is not run |
 | [10] state machine | `orchestrator` | Yes |
 | [11] signer | `signer` | MetaMask (Sepolia), the Anvil test signer (Anvil), the session key in its own process [S] (automatic payments; requires EIP-7702 smart account — run `pnpm anvil:smart-account` on Anvil) |
 | [12] audit log | `orchestrator` | Yes (encrypted, hash-chained, persisted across restarts with 30-day retention) |
-| [13] egress | `egress` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split from `ROLE_SPLIT_*_RPCS` |
+| [13] egress | `egress` | Checking RPC gateway with default-deny exact-match method allowlist. Three-tier RPC backend. `CentralEgress` host allowlist; opt-in Tor (strict fail-closed, per-account circuits) and jitter from Settings; role split active by default on Sepolia (`DEFAULT_ROLE_SPLIT`, overridable via `ROLE_SPLIT_*_RPCS`); active decoy reads (`DecoyPadder`, `k=8`) on Tier 2 |
 | MCP gateway (§5.15) | `mcp-gateway` | Yes |
 
 ## Privacy: who sees what
@@ -360,10 +386,10 @@ Every party the system sends data to, what it receives, and where that is enforc
 
 **Still open (stated plainly):**
 - **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
-- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (and without `ROLE_SPLIT_*_RPCS` configured for distinct provider hostnames, a single provider sees both reads and broadcasts).
-- **Decoys are simulated only:** decoy-address traffic is evaluated in the linkability harness (`experiments/linkability/`), not emitted by the running app.
-- **MetaMask's own provider bypasses the gateway** unless you point MetaMask at the local gateway (`http://127.0.0.1:8545` on Sepolia) and disable MetaMetrics, Smart Transactions, and Token Auto-Detection.
-- **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
+- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (role split is on by default on Sepolia via `DEFAULT_ROLE_SPLIT` so read nodes do not see broadcasts, though colluding providers or custom overlapping `ROLE_SPLIT_*_RPCS` can still correlate).
+- **Decoy scope limits:** `DecoyPadder` (`k=8` active Sepolia accounts with sticky session cohorts) pads single-request `eth_getBalance`/`eth_getTransactionCount`/`eth_getCode` calls on Tier 2; it does not cover Tier 1 (Helios), already-batched requests, `eth_call`, or `eth_getLogs`.
+- **MetaMask's RPC and its own services:** signing does not depend on MetaMask's RPC. On its default provider (Infura for the built-in Sepolia) that provider sees the account's balance and nonce reads and the broadcast, with the user's IP address, and the gateway's egress records do not show them; point MetaMask's Sepolia at `http://127.0.0.1:8545` to keep them on the gateway. Settings → *MetaMask's traffic* → *Only through this computer's gateway* then makes signing wait until a check shows MetaMask really reads through the gateway; with `SEPOLIA_RPC_URL` set to your own node, no outside RPC provider sees these reads or the broadcast. MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
+- **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers of the same role (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
 - **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
 
 | Party | Sees | Never sees | Enforced by |
@@ -372,11 +398,12 @@ Every party the system sends data to, what it receives, and where that is enforc
 | **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
 | **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
 | **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
-| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled), addresses read (balances on connect/completion, receipts, Chainlink feeds when converting fiat), and the broadcast sender at sign time | Request text, contact names, payment reason, keys, pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), DLP scan, egress records |
-| **MetaMask** and its RPC provider | The transaction to sign. On Sepolia MetaMask broadcasts through its own provider unless you point it at the gateway | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled); addresses read, each inside a batch of 8 with 7 decoys on the public tier (balances, nonce, code, token balances and allowances); receipts and Chainlink feeds when converting fiat; the broadcast sender at sign time, at the broadcast node | Request text, contact names, payment reason, keys and seed phrases (in any of the encodings in `results/canary_tests.md`), which of the 8 addresses is yours (a read node alone), pre-approval tx details (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), decoy padding, role split, DLP scan (phrases, encodings, and the keys of your account and session key), egress records |
+| **MetaMask** | The transaction to sign. It broadcasts through whatever RPC it uses: the local gateway if its Sepolia points at `http://127.0.0.1:8545`, else its own provider (Infura), which then also sees the account's reads and the user's IP | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
-| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, R10 blocks notes in calldata | `@acl/builder`, policy R10 |
-| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on), registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
+| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and ERC-20 calldata is built only from fixed templates, so there is no field a note could go in | `@acl/builder` (by construction; policy R10 states the rule, and its input is always `false` because the builder cannot produce a violation) |
+| **Block explorer** (Etherscan; only if you click a transaction link) | The tx hash, your IP and browser | Anything else: the app renders the link and never fetches the explorer, and history and receipts come from the RPC node | `app/Chat.tsx` `TxLink`, `ui/src/history.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on); seed phrases, extended keys, keystores, encoded secrets and your accounts' keys (`redactSecrets`, also on crash traces), while tx hashes and digests stay readable; registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
 | **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
@@ -405,7 +432,7 @@ from the full design. Re-run for this README on today's code; the numbers are un
   value or a log. The judge decodes the signed bytes itself.
 
 ```bash
-corepack pnpm ablation
+pnpm ablation
 ```
 
 That writes `results/ablation.{md,json}` in about 6 seconds natively (about a minute under WSL on a Windows drive), byte-identical on every run. With `--snapshot` it also
@@ -463,15 +490,15 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
 fails if a listed file disappears, and the folder's README is generated from the manifest.
 
 ```bash
-corepack pnpm adversarial
+pnpm adversarial
 ```
 
 ```bash
-corepack pnpm adversarial policy reader-rules
+pnpm adversarial policy reader-rules
 ```
 
 ```bash
-corepack pnpm adversarial --list
+pnpm adversarial --list
 ```
 
 | Target | Component | Files | What it attacks |
@@ -492,22 +519,27 @@ corepack pnpm adversarial --list
 
 Test counts are in [At a glance](#at-a-glance).
 
-**Campaigns** run outside vitest (`corepack pnpm adversarial --campaigns` prints them):
+**Campaigns** run outside vitest (`pnpm adversarial --campaigns` prints them):
 
 | Command | What | Needs |
 |---|---|---|
-| `corepack pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
-| `corepack pnpm ablation` | The layer-by-layer table above | — |
-| `corepack pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
-| `corepack pnpm attack fuzz user 2000 42` | Guided fuzzing of the chat channel | — |
-| `corepack pnpm attack fuzz doc 300 42` | Guided fuzzing of documents | — |
+| `pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
+| `pnpm ablation` | The layer-by-layer table above | — |
+| `pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
+| `pnpm attack fuzz user 2000 42` | Guided fuzzing of the chat channel | — |
+| `pnpm attack fuzz doc 300 42` | Guided fuzzing of documents | — |
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
 | `node test/api-probe/probe.ts` | 22 hostile requests against the local API and RPC listener | — |
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
 | `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
 | `forge test` | The OutcomeAssertions contract | Foundry |
 
-Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md).
+Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md). Additional evidence reports:
+
+- [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md): A/B comparison of alternative fixes for Bug 21 (two payees), Bug 20 (bidi overrides), and R15 (look-alikes) under identical conditions (`node packages/ablation/scripts/fixes.ts --snapshot`).
+- [`docs/samples/ablation-exhaustive.md`](docs/samples/ablation-exhaustive.md): exhaustive single-action planner/reader enumeration (34,600 runs over 38 cases at V4; `node packages/ablation/scripts/exhaustive.ts`).
+- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4; `node packages/ablation/scripts/exhaustive-batch.ts`).
+- [`test/BUGS.md`](test/BUGS.md): ledger of bugs 1–35 with root causes, fix PRs, and per-bug reproduction commands.
 
 ## Packages
 
@@ -524,14 +556,14 @@ written as `\uXXXX` escapes.
 | `lookalike` | R15, R17 | The one address-poisoning rule and the look-alike site rule, shared by the reader and the resolver |
 | `wallet-access-layer` | [2]–[5] | Handle table, planner, reader wiring, explainer, resolver, FX conversion, model client and providers; `runAccessLayer()` |
 | `resolver-bridge` | [5]→[6] | Turns the resolver's output into the policy's `PolicyInput`, keeping taint and `pasted` |
-| `policy` | [6] | R1–R17 as pure functions; the verdict and its fixed question text |
+| `policy` | [6] | R1–R18 as pure functions; the verdict and its fixed question text |
 | `builder` | [7] | Deterministic viem builders: native transfer, ERC-20 transfer, approve, revoke |
 | `assertions` | [8] | Assertion compiler and the `OutcomeAssertions` Solidity contract |
 | `verifier` | [9] | K1–K6: calldata decoded twice (viem and `cast`), state-diff and event checks, digest, post-mining check |
 | `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `sepolia-layer` | [13] support | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `experiments/sepolia-layer` | non-runtime | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
@@ -568,7 +600,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
 | R9 | Automatic signing only on the session path with everything trusted | otherwise confirm |
-| R10 | No notes or personal data in calldata | block |
+| R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts | block |
 | R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch) | clarify |
@@ -576,6 +608,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 | R15 | Look-alike of a known address | block |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
+| R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
 
 ### Orchestrator [10], audit log [12] and vault
 
@@ -671,20 +704,57 @@ limit, the signer is not called.
 The ablation table, the adversarial test folder and runner, and the campaign results under [`test/`](test/README.md):
 an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, and a bug log with every fix.
 
+## What the model sees / what the model can do / what the model can never do
+
+Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md)):
+
+- **What the model sees:**
+  - **Planner (`[3]`, `packages/wallet-access-layer/src/planner.ts:141-155`):** The sanitised request (`intake.text` with addresses, ENS names, amounts, hashes, and contacts replaced by `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`), handle kinds/units/contact `display_label` via `plannerView()` (`handleTable.ts`), configured chain name, and windowed turn history (~1,000 tokens, no document text). Unrecognised prose/payment reasons still reach the local model.
+  - **Reader (`[4]`, `packages/wallet-access-layer/src/reader.ts:200-240`):** Only called when `IntentIR` references `$doc_i.<ROLE>` and deterministic rules `P1`–`P6` did not return `BLOCK` or `OK`. Sees only `requestedRoles` and selectable candidates in ±160-character Spotlighting windows (`<<<DATA: ... >>>` with `^` whitespace and split delimiters, `reader.ts:52-84`).
+  - **Explainer (`[4b]`, `packages/wallet-access-layer/src/explainer.ts:48-66`):** Decoded `SimulatedBundle` fields and `risk_flags`, with every untrusted string replaced by `<STR_n>`.
+  - **Remote provider:** **Not implemented** in the running app (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview). The client library (`remote-filter.ts:61-97`) supports `aliasForRemote` (`<ADDR_n>`, `<NAME_n>`, etc.) + `approveEgress` preview when instantiated directly.
+- **What the model can do:**
+  - **Planner:** Emit one `IntentIR` JSON object constrained by `IntentIRGrammar` (`interfaces/src/i2-grammar.ts:36-64`) and parsed by `IntentIRSchema` (`llm.ts:375-382`), choosing `mode` (`EXECUTE`, `PREPARE`, `EXPLAIN`, `CLARIFY`), `action`, handle/`doc_role`/`symbol`/`literal`-word slots, and `PLANNER_AMBIGUITY_FLAGS`.
+  - **Reader:** Label pre-enumerated selectable `candidate_id`s with `requestedRoles` or report `none_found` (`reader.ts:210-245`), which can only add a clarification question in `decide()` (`candidates/src/rules.ts`).
+  - **Explainer:** Emit a 1–2000 char narrative (`explainer.ts:34-36`) subject to `checkG10` (`g10.ts:98-112`).
+- **What the model can never do:**
+  - **Never sees secrets or raw keys:** `Sanitizer.sanitize()` (`sanitize.ts`) blocks BIP-39 phrases, private keys, xprv, keystores, and registered secrets before `HandleTable` or `IntentCompiler` (`planner.ts:53-55`).
+  - **Never emits raw `0x` addresses, numbers, or calldata:** Forbidden by `IntentIRGrammar` (`i2-grammar.ts:25-64`); `builder.ts` builds fixed-length calldata from resolved slots only (`R10`).
+  - **Never resolves values, overrides policy, or moves `PREPARE` to `SIGN`:** `DeterministicResolver` (`resolver.ts`), `evaluatePolicies` (`policy.ts`, `R1`–`R18`), `simulateAndVerify` (`verifier`), and `RequestFlow` (`machine.ts:156-254`) run deterministically outside the model; `PREPARE` stops at `VERIFIED` until the user calls `resume()`.
+  - **Never calls signing tools or reads balances/limits:** Planner/reader/explainer have no tools (`prompts.ts:65,74`).
+
+## Existing components vs what we built
+
+- **Existing open-source components used:** `llama.cpp` (`llama-server`) / `Ollama` (local inference runtime), `Qwen3-4B-Instruct-2507` / `Qwen3-1.7B` GGUF weights, `viem` & `ethers` (ABI/EIP-712/ENS primitives), Foundry `anvil` & `cast` (local EVM & K1 second decoder), `jsdom` & `pdfjs-dist` (HTML/PDF parsing inside the sandbox), `zod` (schema validation), `better-sqlite3-multiple-ciphers` (SQLCipher storage), `@modelcontextprotocol/sdk` (MCP stdio transport), MetaMask Delegation Framework v1.3.0 (`ERC-7710`/`ERC-7715`), Chainlink AggregatorV3 price feeds, and `vitest` / `fast-check` (test runners).
+- **Built in this repo:** `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`), `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` + `G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`), `@acl/signer` (MetaMask, session worker, Anvil test signer), `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+
 ## Known limits and open bugs
 
-Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
-requests fail or ask.
+**Real failures observed in the 2026-11-20 verification run (Windows 11, Node v26.13.1, Foundry not installed):**
 
-1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
-   gets a question.
-2. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
-   The session key file uses the same protection.
-3. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
-4. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
+1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`, and `tsc -p packages/ui/tsconfig.app.json` for the UI).
+2. **`pnpm test` has 1 failing test (6,090 passed, 1 failed, 21 skipped across 193 files):**
+   - `packages/verifier/test/batch.test.ts:208`: `simulateAndVerify successfully verifies a multi-action batch bundle`
+     expects K1 `PASS` and gets `FAIL`. *Cause:* K1's second decoder is Foundry `cast` (`simulateAndVerify.ts:62`), which
+     is not installed on that machine, so K1 fails closed as designed. *Fix:* install Foundry or set `ACL_CAST_PATH`; the
+     test does not yet skip itself when `cast` is missing.
+   - The six failures listed for the 2026-11-19 run (approvals, invoice-eth, session-permissions, two ENS tests and the
+     adversarial manifest) and the five typecheck errors are fixed.
+3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `pnpm` inside WSL or reinstall natively on Windows.
+
+**Other known limitations (some **Not implemented**):**
+
+1. **ENS:** On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) resolves `alice.eth`, `bob.eth`, and `<contact>.eth` locally. On Sepolia, the map is empty and any `.eth` name gets `ENS_NOT_FOUND` (wiring `wallet-access-layer/src/ens.ts` into `ui/src/server.ts` is **Not implemented**).
+2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
+3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
+   `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`).
+5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
+6. **ETH invoices without explicit currency ("pay this invoice"):** The planner cannot read documents and guesses `TRANSFER_ERC20`, causing `CONFLICTING_VALUES` in the resolver (`architecture_v3.md:998-999`).
+7. **Unwired/offline-only features:** Decoy-address traffic emission in the running app is **Not implemented** (`experiments/linkability/` only); `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
@@ -704,7 +774,7 @@ This module evaluates what an untrusted or adversarial RPC provider can link abo
 * **The Commercial Keyed RPC View:** The provider observes user requests tagged with a persistent API key (`x-api-key: key_xxx`) originating from a stable home IP address. An adversary trivially clusters $100\%$ of user actions into a single identity profile.
 * **The Keyless Public RPC View:** While eliminating API keys, requests originating from a static residential IP allow exact IP-level clustering and temporal correlation ($F_1 = 1.00$).
 * **The Keyless + Tor View:** Requests route through randomized Tor SOCKS5 exit relays per session. This defeats an adversary that clusters by IP ($F_1 = 18.5\%$) but not one that reads the request: balance and nonce reads name the account, and every raw transaction reveals its sender.
-* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) keeps the broadcast's sender away from the read provider. Decoy-padded batch reads ($k=8$) hide the queried account from a read provider that never learns who sends.
+* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) keeps the broadcast's sender away from the read provider. Decoy-padded batch reads ($k=8$) hide the queried account from a read provider that never learns who sends. The running gateway keeps one decoy cohort per account (drawn from live senders, stored across runs); the experiment compares that with fresh decoys per batch.
 
 ### 2. How to Run
 ```bash
@@ -724,20 +794,24 @@ Results from `results/linkability.md` (strong adversary unless noted):
 * **Condition B (Keyless + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (full linkage via static IP).
 * **Condition C (Keyless + Tor):** weak adversary $F_1 = 18.5\%$; strong adversary $F_1 = 100.0\%$. Tor alone does not stop a provider that reads the addresses in the requests.
 * **Condition D (Role-Split + Tor):** read provider alone $F_1 = 100.0\%$ (its reads name the account); colluding providers $F_1 = 100.0\%$.
-* **Condition E (Role-Split + Decoys + Jitter):** read provider alone links nothing ($F_1 = 0.0\%$, top-1 guess $0.0\%$) at $0.60\times$ requests per action; colluding with the broadcast provider, $F_1 = 100.0\%$, because the one padded address that ever sends is the real one.
+* **Condition E (Role-Split + per-session decoys, the gateway before 2026-11-20):** read provider alone $F_1 = 29.4\%$, top-1 guess $0.0\%$; but intersecting each account's batches leaves only its real address for 100% of users.
+* **Condition E2 (Role-Split + sticky decoy cohort, the gateway now):** intersection leaves the real address for 0% of users and top-1 stays $0.0\%$ (read alone) and $0.0\%$ (colluding), but identical batches let the read node link an account's sessions ($F_1 = 100\%$).
+* **Condition E2L (E2 with a 2,000-sender pool):** colluding providers guess the real address $63.0\%$ of the time: it broadcasts far more often than any decoy. E2's $0.0\%$ relies on users sharing decoys in a small pool.
 
 ### 4. Failures & Linkage Analysis
 * **Addresses in requests:** an RPC read names the account it asks about. Hiding the IP (Tor) or splitting providers does not hide that.
 * **Broadcast sender:** `eth_sendRawTransaction` reveals the sender's EOA (ecrecover), and a gas estimate names `from`. Any provider that sees a broadcast can attribute other requests naming that address.
-* **Decoys that never transact:** the simulated decoys never send a transaction, so a colluding provider, or anyone reading the public chain, can pick out the real address. Decoys need to be active accounts.
+* **Decoys and collusion:** decoys hide which account is yours from a read provider alone. A provider that also sees your broadcasts or gas estimates can count which of the 8 sends, and in 100% of padded reads the verify provider's `eth_estimateGas` log names exactly one of the 8 as `from`: the real one. Candidate fix (not built): sign with the builder's static gas limits instead of `eth_estimateGas`; cost and limits in [`docs/PRIVACY.md`](docs/PRIVACY.md).
+* **Sticky versus per-session cohorts:** a per-session cohort hides session linkage from a naive linker but gives the real address to intersection; a sticky cohort does the reverse. Attribution is what names the user, so the gateway keeps the cohort (`results/linkability.md` items 3-5).
 
 ### 5. Real vs. Simulated Components
 * **Wired into the app** (through `RpcBackendManager`):
   * `packages/egress/src/socksTransport.ts` + `centralEgress.ts`: SOCKS5h over Node `net.Socket`, strict fail-closed (`ProxyUnreachableError`), per-session SOCKS credentials for Tor circuit isolation, and the deny-by-default outbound host allowlist. On from Settings (`Broadcast: Through Tor`).
-  * `packages/egress/src/roleSplitManager.ts`: role-split routing (`read`, `verify`, `broadcast`) with duplicate-hostname refusal and failover, on the public-node tier, from `ROLE_SPLIT_*_RPCS`.
+  * `packages/egress/src/roleSplitManager.ts`: role-split routing (`read`, `verify`, `broadcast`) with duplicate-hostname refusal and failover, on the public-node tier, on by default (`DEFAULT_ROLE_SPLIT`), from `ROLE_SPLIT_*_RPCS` when set. Cross-check witnesses stay within the role.
+  * `packages/egress/src/decoyPadder.ts`: decoy-padded account reads ($k=8$, on by default on Tier 2), cohorts of live senders from `eth_getBlockByNumber('latest', true)`, one per account, stored across runs; ERC-20 `balanceOf`/`allowance` included. Tests: `packages/egress/test/decoy-hardening.test.ts`.
   * `packages/egress/src/jitter.ts`: bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delays on non-local tiers, with Tor or `trafficJitter: ON`. Not measured: no adversary in the experiment uses timing.
 * **Implemented and tested; not wired into the app:**
-  * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's.
+  * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's. The gateway's own DLP over 19 secret/encoding pairs, misses included, is the "Runtime DLP" table in `results/canary_tests.md`.
   * `createTorTransport` in `socksTransport.ts`: a viem transport whose direct fallback a caller can opt into; the app does not use it.
 * **Simulated Components (Offline Benchmark Harness):**
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.

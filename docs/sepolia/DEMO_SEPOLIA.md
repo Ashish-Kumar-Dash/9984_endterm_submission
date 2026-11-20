@@ -98,7 +98,7 @@ sequenceDiagram
      1. `OutcomeAssertions.assertPre(taskKind=1, user, USDC, Alice, 10000000, ...)`
      2. `USDC.transfer(Alice, 10000000)`
      3. `OutcomeAssertions.assertPost(...)`
-   - **Verification**: Viem and cast simulations agree (K1–K5): Alice delta `+10 USDC`, User delta `-10 USDC`, zero unexpected allowances.
+   - **Verification**: Viem and cast simulations agree (K1–K4): Alice delta `+10 USDC`, User delta `-10 USDC`, zero unexpected allowances.
 
 3. **UI Presentation & "Will Become Public" Panel (§9.4)**:
    ```text

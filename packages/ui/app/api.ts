@@ -37,6 +37,10 @@ export interface Session {
   /** Active backend tier (1: Helios, 2: Public Sepolia, 3: Local Anvil). */
   rpc_tier?: number | null;
   rpc_trust?: string | null;
+  /** PUBLIC_RPC, HELIOS, USER_NODE (your own node from SEPOLIA_RPC_URL), LOCAL_MODE. */
+  rpc_mode?: string | null;
+  /** Settings: MetaMask's own provider (default) or only through this computer's gateway (signing waits for a check). */
+  wallet_route?: 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
   /** Tor SOCKS5 status ('off' | 'connected' | 'unreachable'). */
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
@@ -174,16 +178,6 @@ export interface Contact {
   added_at: string;
 }
 
-export interface Payment {
-  request_id: string;
-  ts: string;
-  tx_hash: string;
-  status: string;
-  recipient: string | null;
-  amount: string | null;
-  asset: string | null;
-}
-
 export class ApiError extends Error {
   readonly status: number;
   /** The server's error code from the body, e.g. `duplicate_name`, when it sent one. */
@@ -213,7 +207,7 @@ export function takeToken(): string | null {
 }
 
 /** What a user can do to a request from the chat. */
-export type Action = 'confirm' | 'reject' | 'resume';
+export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -250,8 +244,9 @@ export function api(token: string) {
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
-    payments: (offset: number, q = '') => post<{ payments: Payment[]; more: boolean }>('payments', { offset, ...(q ? { q } : {}) }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    /** Ends a request still waiting for MetaMask after the page that asked it was reloaded (nothing can answer it now). */
+    stopWaiting: (request_id: string) => post<{ ok: true }>('stop-waiting', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */
@@ -264,6 +259,8 @@ export function api(token: string) {
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
+    auditVerify: () => post<{ ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string }>('audit/verify'),
+    auditReport: () => post<{ chain_head: string; count: number; rows: unknown[] }>('audit/report'),
     /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */

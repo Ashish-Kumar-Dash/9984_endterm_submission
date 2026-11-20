@@ -11,11 +11,10 @@ import {
   type TransactionSerializable,
 } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
-import type { Clock } from '../../../experiments/linkability/clock.ts';
-import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
+import type { Clock, Mulberry32 } from '@acl/interfaces';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
-import { isCrossChecked, isHashLookup, isHeadRelative, pinToBlock, sameAnswer } from './crossCheck.ts';
+import { asPending, isCrossChecked, isHashLookup, isHeadRelative, minedOnOneSide, pinToBlock, samePendingTransaction, sameAnswer } from './crossCheck.ts';
 import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
@@ -138,6 +137,33 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
   return config;
 }
 
+/** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
+const PROVIDER_REFUSAL =
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync/i;
+
+/**
+ * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
+ * refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as it is. Seen in
+ * practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt, and HTTP 200 with
+ * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider.
+ */
+export function providerRefused(status: number, body: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return status >= 400 && PROVIDER_REFUSAL.test(body);
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.some((it) => {
+    const e = (it as { error?: unknown } | null)?.error;
+    if (typeof e === 'string') return PROVIDER_REFUSAL.test(e);
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    return code === -32005 || code === -32029 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
+  });
+}
+
 function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
   const mgr = new RoleSplitManager(config);
   const warnings = mgr.getWarnings();
@@ -160,7 +186,34 @@ function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
   return mgr;
 }
 
-function buildAllowedHosts(config: RpcBackendConfig): string[] {
+/**
+ * The user's own node replaces every public pool: Tier 2 is that one endpoint (so nothing is cross-checked against a
+ * public provider), there is no role split and no Helios, and `buildAllowedHosts` lets CentralEgress reach its host only.
+ */
+export function withOwnNode(config: RpcBackendConfig): RpcBackendConfig {
+  if (!config.ownNode) return config;
+  if (config.strictHelios) {
+    throw new Error('Strict Helios needs the Helios light client, and your own node (ownNode) replaces it; choose one.');
+  }
+  const url = config.ownNode.url;
+  const { roleSplit: _dropped, ...rest } = config;
+  return {
+    ...rest,
+    tierOrder: [2],
+    tier1Helios: { ...config.tier1Helios, executionRpcUrls: [url] },
+    tier2PublicRpc: { ...config.tier2PublicRpc, endpoints: [url], crossCheck: false },
+  };
+}
+
+/** The hosts CentralEgress may reach (everything else is denied). With `ownNode`, only that node. */
+export function buildAllowedHosts(config: RpcBackendConfig): string[] {
+  if (config.ownNode) {
+    try {
+      return [new URL(config.ownNode.url).hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  }
   const consensusUrls = [
     config.tier1Helios.consensusRpcUrl,
     ...(config.tier1Helios.consensusRpcUrls ?? []),
@@ -201,6 +254,11 @@ export async function fetchFinalizedBeaconCheckpoint(
   }
 }
 
+const ROLES: readonly RpcRole[] = ['read', 'verify', 'broadcast'];
+/** Background refresh of the decoy pool, and the wait before a failed first refresh is tried again. */
+const POOL_REFRESH_MS = 5 * 60_000;
+const POOL_RETRY_MS = 60_000;
+
 export interface RpcBackendManagerOptions {
   onBackendSwitch?: (status: RpcBackendStatus) => void;
   onEgressRecord?: (rec: EgressRecord) => void;
@@ -208,6 +266,8 @@ export interface RpcBackendManagerOptions {
   clock?: Clock;
   prng?: Mulberry32;
   decoyPadder?: DecoyPadder;
+  /** Addresses whose private keys the DLP refuses (see EgressGatewayConfig.dlpKnownAddresses). */
+  dlpKnownAddresses?: () => Iterable<string>;
 }
 
 /**
@@ -246,11 +306,20 @@ export class RpcBackendManager {
   private readonly jitterManager: JitterManager;
   private readonly roleSplitManager: RoleSplitManager | null;
   private readonly decoyPadder: DecoyPadder;
+  private dlpKnownAddresses: () => Iterable<string> = () => [];
+  private dlpFromOptions = false;
+  /** When the decoy pool last asked for a block (ms), and the request in flight, so reads share one refresh. */
+  private lastPoolRefresh = 0;
+  private poolRefresh: Promise<void> | null = null;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
-    this.config = RpcBackendConfigSchema.parse(userConfig);
+    this.config = withOwnNode(RpcBackendConfigSchema.parse(userConfig));
     this.onBackendSwitch = options.onBackendSwitch;
     this.onEgressRecord = options.onEgressRecord;
+    if (options.dlpKnownAddresses) {
+      this.dlpKnownAddresses = options.dlpKnownAddresses;
+      this.dlpFromOptions = true;
+    }
     this.rawTxValidator = options.rawTxValidator;
     this.decoyPadder = options.decoyPadder ?? new DecoyPadder();
 
@@ -296,6 +365,10 @@ export class RpcBackendManager {
    * constructed with its own `onEgressRecord` keeps it: an explicit choice by the caller wins over the default
    * wiring, and the gateway never silently replaces a sink that was deliberately set.
    */
+  /** The DLP's known addresses, from the gateway (one source for both scans). An explicit constructor option wins. */
+  attachDlpKnownAddresses(known: () => Iterable<string>): void {
+    if (!this.dlpFromOptions) this.dlpKnownAddresses = known;
+  }
   attachEgressRecorder(record: (rec: EgressRecord) => void): void {
     if (!this.onEgressRecord) this.onEgressRecord = record;
     this.centralEgress.attachEgressRecorder(record);
@@ -401,6 +474,9 @@ export class RpcBackendManager {
    */
   async start(): Promise<void> {
     const isStrictHelios = this.config.strictHelios || process.env.STRICT_HELIOS === 'true' || process.env.STRICT_HELIOS === '1';
+    if (isStrictHelios && this.config.ownNode) {
+      throw new Error('STRICT_HELIOS is set, but your own node (ownNode) replaces Helios; unset one of them.');
+    }
     const effectiveTiers = isStrictHelios ? this.config.tierOrder.filter((t) => t === 1) : this.config.tierOrder;
     for (const tier of effectiveTiers) {
       const ok = await this.tryActivateTier(tier);
@@ -416,7 +492,9 @@ export class RpcBackendManager {
       chainId: null,
       lastSwitchReason: isStrictHelios
         ? 'Strict Helios mode: Tier 1 consensus light client failed health check'
-        : 'All RPC backend tiers failed health checks',
+        : this.config.ownNode
+          ? `Your node ${redactUrl(this.config.ownNode.url)} failed its health check (it must answer on chain ${SEPOLIA_CHAIN_ID} and not be syncing); public nodes are not used in its place`
+          : 'All RPC backend tiers failed health checks',
     });
   }
 
@@ -511,7 +589,11 @@ export class RpcBackendManager {
 
         // 3. Health check local Helios endpoint
         const heliosUrl = `http://127.0.0.1:${this.config.tier1Helios.internalPort}`;
-        const health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        let health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        for (let retry = 0; !health.healthy && health.reason?.includes('NODE_OUT_OF_SYNC') && retry < 3; retry++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        }
         if (health.healthy) {
           this.activeInternalUrl = heliosUrl;
           this.setStatus({
@@ -637,31 +719,36 @@ export class RpcBackendManager {
         continue;
       }
 
-      const health = await this.checkEndpointHealth(
+      let health = await this.checkEndpointHealth(
         ep,
         SEPOLIA_CHAIN_ID,
         this.config.tier2PublicRpc.timeoutMs,
         this.config.tier2PublicRpc.maxStaleBlocks
       );
+      // A lone node has nothing to compare its head with, so it must say itself that it is not still syncing.
+      if (health.healthy && this.config.ownNode) health = await this.ownNodeSynced(ep);
 
       if (health.healthy) {
         breaker?.recordSuccess();
         this.activeTier2EndpointIndex = idx;
         this.activeInternalUrl = ep;
+        const own = this.config.ownNode !== undefined;
         this.setStatus({
           tier: 2,
-          mode: 'PUBLIC_RPC',
-          trust: this.crossCheckEnabled() ? 'CROSS_CHECKED' : 'UNVERIFIED',
+          mode: own ? 'USER_NODE' : 'PUBLIC_RPC',
+          trust: own ? 'USER_NODE' : this.crossCheckEnabled() ? 'CROSS_CHECKED' : 'UNVERIFIED',
           urlRedacted: redactUrl(ep),
           healthy: true,
           chainId: SEPOLIA_CHAIN_ID,
-          lastSwitchReason: reason ?? `Activated Tier 2 (Public RPC ${redactUrl(ep)})`,
+          lastSwitchReason: reason ?? (own ? `Activated your node (${redactUrl(ep)})` : `Activated Tier 2 (Public RPC ${redactUrl(ep)})`),
         });
         return true;
       } else {
         breaker?.recordFailure();
         console.warn(
-          `[RpcBackendManager] Public RPC ${redactUrl(ep)} failed check (${health.reason}); trying next in pool.`
+          this.config.ownNode
+            ? `[RpcBackendManager] Your node ${redactUrl(ep)} failed check (${health.reason}); no public node is used in its place.`
+            : `[RpcBackendManager] Public RPC ${redactUrl(ep)} failed check (${health.reason}); trying next in pool.`
         );
       }
     }
@@ -807,7 +894,7 @@ export class RpcBackendManager {
       const blockData = JSON.parse(blockRes.body) as any;
       if (!blockData.result) {
         if (blockData.error?.message && String(blockData.error.message).includes('out of sync')) {
-          return { healthy: true };
+          return { healthy: false, reason: `NODE_OUT_OF_SYNC (${blockData.error.message})` };
         }
         return { healthy: false, reason: 'NO_BLOCK_RESULT' };
       }
@@ -826,6 +913,25 @@ export class RpcBackendManager {
       }
 
       return { healthy: true };
+    } catch (err: any) {
+      return { healthy: false, reason: err.message };
+    }
+  }
+
+  /** `eth_syncing` on the user's node: false means synced. A node that does not offer the method is taken as synced. */
+  private async ownNodeSynced(url: string): Promise<{ healthy: boolean; reason?: string }> {
+    try {
+      const res = await this.centralEgress.dispatch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'eth_syncing', params: [] }),
+        timeoutMs: this.config.tier2PublicRpc.timeoutMs,
+      });
+      if (res.status < 200 || res.status >= 300) return { healthy: false, reason: `SYNCING_HTTP_${res.status}` };
+      const data = JSON.parse(res.body) as any;
+      if (data.error || data.result === false) return { healthy: true };
+      const at = data.result?.currentBlock, of = data.result?.highestBlock;
+      return { healthy: false, reason: `NODE_SYNCING${at && of ? ` (block ${BigInt(at)} of ${BigInt(of)})` : ''}` };
     } catch (err: any) {
       return { healthy: false, reason: err.message };
     }
@@ -863,7 +969,7 @@ export class RpcBackendManager {
     headers: { origin?: string; host?: string } = {}
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
     // 1. DLP Scan (§5.14, I-B9)
-    if (containsSecret(bodyStr)) {
+    if (containsSecret(bodyStr, { knownAddresses: this.dlpKnownAddresses() })) {
       return {
         status: 403,
         body: JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }),
@@ -944,7 +1050,13 @@ export class RpcBackendManager {
       this.decoyPadder.isCandidate(rpcPayload);
 
     if (isSinglePadCandidate) {
-      const padded = this.decoyPadder.pad(rpcPayload, this.config.decoy.k);
+      // Decoys must be live senders, not the seed list a read node can download: the first padded read waits for one
+      // block (once a minute at most if that fails); later reads refresh in the background every few minutes.
+      const k = this.config.decoy.k;
+      const sinceRefresh = Date.now() - this.lastPoolRefresh;
+      if (this.decoyPadder.getPool().liveSize() < k - 1 && sinceRefresh > POOL_RETRY_MS) await this.refreshDecoyPool();
+      else if (sinceRefresh > POOL_REFRESH_MS) void this.refreshDecoyPool();
+      const padded = this.decoyPadder.pad(rpcPayload, k);
       const batchBody = JSON.stringify(padded.batch);
       const res = await this.executeWithFailover(batchBody, padded.batch);
       if (res.status >= 200 && res.status < 300) {
@@ -967,6 +1079,23 @@ export class RpcBackendManager {
     return this.executeWithFailover(bodyStr, requests);
   }
 
+  /**
+   * Feeds the decoy pool with the senders of the latest block (`eth_getBlockByNumber('latest', true)`), sent like any
+   * other read: through the read provider, Tor and jitter when on. The request names nobody and is the same for every
+   * user of this software. Never throws; a failed refresh leaves the pool as it was.
+   */
+  refreshDecoyPool(): Promise<void> {
+    if (this.poolRefresh) return this.poolRefresh;
+    this.lastPoolRefresh = Date.now();
+    const req = { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', true] };
+    this.poolRefresh = this.executeWithFailover(JSON.stringify(req), [req])
+      .then(() => undefined, () => undefined)
+      .finally(() => {
+        this.poolRefresh = null;
+      });
+    return this.poolRefresh;
+  }
+
   private async executeWithFailover(
     bodyStr: string,
     requests: any[]
@@ -978,6 +1107,8 @@ export class RpcBackendManager {
 
     let attempts = 0;
     const maxAttempts = 3;
+    /** The last provider refusal, returned as it is if every attempt is refused (better than a generic 503). */
+    let lastRefusal: { status: number; body: string } | null = null;
     const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
     const role: RpcRole = this.roleSplitManager?.routeMethod(primaryMethod)
       ?? (primaryMethod === 'eth_sendRawTransaction' ? 'broadcast' : 'read');
@@ -1012,7 +1143,8 @@ export class RpcBackendManager {
         const crossChecking =
           this.status.tier === 2 && this.crossCheckEnabled() && requests.some((r: any) => isCrossChecked(r?.method));
         // The first witness is asked at the same time as the primary, so a cross-checked read costs one round trip.
-        const early = crossChecking ? this.askWitness(bodyStr, requests, targetUrl, timeoutMs) : null;
+        const witnessRole = useRoleSplit ? role : undefined;
+        const early = crossChecking ? this.askWitness(bodyStr, requests, targetUrl, timeoutMs, witnessRole) : null;
         const res = await this.centralEgress.dispatch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1026,11 +1158,33 @@ export class RpcBackendManager {
           this.status = { ...this.status, torStatus: 'connected' };
         }
 
-        if (res.status === 429 || res.status >= 500) {
+        if (providerRefused(res.status, res.body)) {
+          lastRefusal = { status: res.status, body: res.body };
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
+            const roleEndpoints = this.roleSplitManager!.endpoints(role);
+            if (attempts >= roleEndpoints.length) {
+              const fallbacks = this.config.tier2PublicRpc.endpoints.filter(
+                (ep) => !roleEndpoints.includes(ep) && (this.tier2Breakers.get(ep)?.isAvailable() ?? true)
+              );
+              for (const fb of fallbacks) {
+                try {
+                  const fbRes = await this.centralEgress.dispatch(fb, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: bodyStr,
+                    timeoutMs,
+                  });
+                  if (!providerRefused(fbRes.status, fbRes.body)) {
+                    return { status: fbRes.status, body: fbRes.body, headers: { 'Content-Type': 'application/json' } };
+                  }
+                } catch {
+                  // try next fallback
+                }
+              }
+            }
           } else {
-            await this.handleActiveFailure(`HTTP status ${res.status}`);
+            await this.handleActiveFailure(`HTTP status ${res.status} (provider refused)`);
           }
           continue;
         }
@@ -1049,7 +1203,7 @@ export class RpcBackendManager {
         }
 
         if (crossChecking) {
-          const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early);
+          const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early, witnessRole);
           if (!checked.ok) {
             console.warn(`[RpcBackendManager] Cross-check failed (${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}): ${checked.reason}`);
             return {
@@ -1088,6 +1242,7 @@ export class RpcBackendManager {
       }
     }
 
+    if (lastRefusal) return { ...lastRefusal, headers: { 'Content-Type': 'application/json' } };
     return {
       status: 503,
       body: JSON.stringify({
@@ -1116,15 +1271,25 @@ export class RpcBackendManager {
     return JSON.parse(res.body);
   }
 
-  private witnessesFor(primaryUrl: string): string[] {
-    return this.config.tier2PublicRpc.endpoints
-      .filter((ep) => ep !== primaryUrl && (this.tier2Breakers.get(ep)?.isAvailable() ?? true))
-      .slice(0, 3);
+  /**
+   * Who may be asked the same request as `primaryUrl`. A witness sees the whole body, so with the role split it must
+   * be a provider this role may use: another endpoint of the role, or a Tier 2 endpoint no other role uses. Otherwise a
+   * receipt lookup sent to the broadcast provider also reached a read provider, at the same instant, and tied the
+   * account's reads to its broadcasts (privacy audit 2026-11-19). With no such witness, cross-checked requests fail
+   * closed as before: configure two endpoints per role.
+   */
+  private witnessesFor(primaryUrl: string, role?: RpcRole): string[] {
+    const usable = (ep: string) => ep !== primaryUrl && (this.tier2Breakers.get(ep)?.isAvailable() ?? true);
+    const tier2 = this.config.tier2PublicRpc.endpoints;
+    if (!this.roleSplitManager || role === undefined) return tier2.filter(usable).slice(0, 3);
+    const own = this.roleSplitManager.endpoints(role);
+    const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
+    return [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable).slice(0, 3);
   }
 
   /** Starts the first witness request; the promise never rejects (an error comes back as the value). */
-  private askWitness(bodyStr: string, requests: any[], primaryUrl: string, timeoutMs: number): { url: string; answer: Promise<unknown> } | null {
-    const url = this.witnessesFor(primaryUrl)[0];
+  private askWitness(bodyStr: string, requests: any[], primaryUrl: string, timeoutMs: number, role?: RpcRole): { url: string; answer: Promise<unknown> } | null {
+    const url = this.witnessesFor(primaryUrl, role)[0];
     if (!url) return null;
     const uniqueMethods = Array.from(new Set(requests.filter((r) => isCrossChecked(r?.method)).map((r) => r.method))).join(',');
     const purpose = `cross-check:${uniqueMethods}`;
@@ -1143,7 +1308,8 @@ export class RpcBackendManager {
     primaryBody: string,
     primaryUrl: string,
     timeoutMs: number,
-    early: { url: string; answer: Promise<unknown> } | null
+    early: { url: string; answer: Promise<unknown> } | null,
+    role?: RpcRole
   ): Promise<{ ok: true; body: string } | { ok: false; reason: string }> {
     let primary: any;
     try {
@@ -1169,6 +1335,13 @@ export class RpcBackendManager {
           a.result = null; // one provider has not seen it yet: report "not found yet", never one side's version
           continue;
         }
+        if (r.method === 'eth_getTransactionByHash' && minedOnOneSide(a.result, b.result)) {
+          // Mined on one node, pending on the other: the transaction itself must agree; report it pending until both
+          // have the block, rather than one side's block or a 503 on every poll in between.
+          if (!samePendingTransaction(a.result, b.result)) return 'disagree';
+          a.result = asPending(a.result);
+          continue;
+        }
         if (!sameAnswer(a.result, b.result)) {
           if (!isHeadRelative(r)) return 'disagree';
           head = true;
@@ -1179,7 +1352,7 @@ export class RpcBackendManager {
 
     const uniqueChecked = Array.from(new Set(checked.map((r) => r.method))).join(',');
     const purpose = `cross-check:${uniqueChecked}`;
-    for (const witness of this.witnessesFor(primaryUrl)) {
+    for (const witness of this.witnessesFor(primaryUrl, role)) {
       try {
         const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose);
         if (answer instanceof Error) throw answer;
@@ -1215,6 +1388,30 @@ export class RpcBackendManager {
         if (err instanceof ProxyUnreachableError) throw err;
       }
     }
+
+    // Fallback: if all role-isolated witnesses were unavailable or returned noanswer, try other Tier 2 providers
+    if (role !== undefined && this.roleSplitManager) {
+      const tried = new Set(this.witnessesFor(primaryUrl, role));
+      tried.add(primaryUrl);
+      const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));
+      for (const witness of fallbacks) {
+        try {
+          const answer = await this.rpcJson(witness, bodyStr, timeoutMs, `${purpose}:fallback`);
+          if (answer instanceof Error) throw answer;
+          const w = answer as any;
+          const verdict = compare(primaryById, byId(asList(w)), checked);
+          if (verdict === 'noanswer') continue;
+          if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
+          if (verdict === 'agree') {
+            const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
+            return { ok: true, body: JSON.stringify(Array.isArray(primary) ? out : out[0]) };
+          }
+        } catch (err) {
+          if (err instanceof ProxyUnreachableError) throw err;
+        }
+      }
+    }
+
     return { ok: false, reason: 'cannot cross-check chain state right now' };
   }
 

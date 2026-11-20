@@ -1,6 +1,11 @@
 /**
- * MetaMask in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so this
- * file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ * The wallet in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so
+ * this file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ *
+ * Finding and connecting are wallet-agnostic: EIP-6963 announces whatever is installed, and `eth_requestAccounts`,
+ * `wallet_switchEthereumChain` and `wallet_addEthereumChain` are standard everywhere. Signing is not, because
+ * `MetaMaskAdapter` is the only `SignerAdapter` for a browser extension. `unverifiedSigningWallet()` is where that
+ * boundary is stated, and `sign()` below is where it is enforced.
  */
 import type { UnsignedPayload } from '@acl/interfaces';
 import { SignerError } from '../../signer/src/adapter.ts';
@@ -60,6 +65,32 @@ function choose(rdns: string | null): void {
   try { rdns ? localStorage.setItem(CHOSEN_KEY, rdns) : localStorage.removeItem(CHOSEN_KEY); } catch { /* private window: this page load only */ }
 }
 
+/** MetaMask's EIP-6963 rdns, and its Flask and beta builds (`io.metamask.flask`). */
+const VERIFIED_SIGNING_RDNS = /^io\.metamask(\.|$)/;
+
+/**
+ * The connected wallet's name when this build does not cover signing with it, else null.
+ *
+ * Any announced wallet can connect: that path uses only standard methods. Signing cannot, because the batch
+ * (EIP-5792) and permission (ERC-7715) paths in `MetaMaskAdapter` depend on behaviour only MetaMask is tested
+ * against, and because the gateway workaround in `manualGatewaySteps` reads MetaMask's own validation messages. So
+ * the UI names the boundary instead of sending a signature request through an adapter no test covers.
+ *
+ * This bounds compatibility, not security, and is not an anti-impersonation check: both an EIP-6963 `rdns` and the
+ * `isMetaMask` flag are asserted by the extension and cannot be verified from the page. An extension claiming to be
+ * MetaMask reaches exactly the adapter it reached before this function existed. What it does is stop a wallet that
+ * reports itself honestly from being driven through an adapter written for a different one. Nothing the access layer
+ * checks rests on it either way: by the time any adapter is called the payload is already the one bound to the
+ * approved digest (signer/src/adapter.ts).
+ */
+export function unverifiedSigningWallet(): string | null {
+  if (chosen) return VERIFIED_SIGNING_RDNS.test(chosen) ? null : (found.get(chosen)?.name ?? chosen);
+  // No pick: `window.ethereum`, which announced nothing, so its own flag is all there is to go on.
+  const p = provider() as (Provider & { isMetaMask?: boolean }) | null;
+  // Nothing connected at all is the "Connect a wallet to sign" case, not this one.
+  return !p || p.isMetaMask === true ? null : 'This wallet';
+}
+
 /**
  * Where the checking gateway listens, for the callers that have no value to pass.
  *
@@ -89,7 +120,7 @@ export function gatewayChainParams(chainId: number, rpcUrl: string) {
 export function manualGatewaySteps(message: string, chainId: number, rpcUrl: string): string | null {
   if (!/does not match currency symbol|1-6 character string 'nativeCurrency\.symbol'/.test(message)) return null;
   const name = chainId === 11155111 ? 'Sepolia' : `chain ${chainId}`;
-  return `MetaMask cannot switch its built-in ${name} network to this machine's gateway from a web page. In MetaMask, open the network menu, choose Edit on ${name}, add the RPC URL ${rpcUrl}, select it, then press Check again.`;
+  return `MetaMask cannot switch its built-in ${name} network to this machine's gateway from a web page. In MetaMask, open the network menu, choose Edit on ${name}, add the RPC URL ${rpcUrl} and select it. Signing works either way; this keeps MetaMask's reads and broadcast on the gateway.`;
 }
 
 /**
@@ -184,24 +215,47 @@ const BATCH_POLL_MS = 2_000;
 /** Under the server's 10-minute wallet timeout, which also covers the time the user spends in MetaMask. */
 const BATCH_WAIT_MS = 5 * 60_000;
 
+/** EIP-5792 v2 batch status codes, for the "More info" line when a batch did not land as one transaction. */
+const CALLS_STATUS: Record<number, string> = {
+  100: 'pending',
+  200: 'confirmed',
+  400: 'not included on chain (the wallet gave up on it)',
+  500: 'reverted on chain',
+  600: 'partly reverted on chain',
+};
+const statusText = (n: number) => `${n}${CALLS_STATUS[n] ? ` (${CALLS_STATUS[n]})` : ''}`;
+
 /**
- * The one transaction a sent batch landed in, or null. EIP-5792 status 100 is pending; from 200 on the batch is done,
- * including 500 (reverted on-chain), which still names the transaction so the server records the revert.
+ * The one transaction a sent batch landed in, or why there is none. EIP-5792 status 100 is pending; from 200 on the
+ * batch is done, including 500 (reverted on-chain), which still names the transaction so the server records the revert.
+ * Without the reason a failed or slow batch reached the user as a bare "MetaMask returned an error or did not answer".
  */
-async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<string | null> {
+async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<{ tx_hash: string } | { detail: string }> {
   const deadline = Date.now() + BATCH_WAIT_MS;
+  let last = 'no status yet';
   while (Date.now() < deadline) {
-    const r = await adapter.callsStatus(callsId).catch(() => null);
-    if (r && r.status >= 200) return r.tx_hashes.length === 1 ? r.tx_hashes[0]! : null;
+    const r = await adapter.callsStatus(callsId).catch((e: unknown) => {
+      last = `wallet_getCallsStatus failed: ${String((e as Error | null)?.message ?? e).replace(/\s+/g, ' ').slice(0, 120)}`;
+      return null;
+    });
+    if (r) last = `status ${statusText(r.status)}`;
+    if (r && r.status >= 200) {
+      if (r.tx_hashes.length === 1) return { tx_hash: r.tx_hashes[0]! };
+      return { detail: `batch ${callsId.slice(0, 18)}: status ${statusText(r.status)}, with ${r.tx_hashes.length} transactions instead of one` };
+    }
     await new Promise((done) => setTimeout(done, BATCH_POLL_MS));
   }
-  return null;
+  return { detail: `batch ${callsId.slice(0, 18)} had not landed after ${BATCH_WAIT_MS / 60_000} minutes (last: ${last}). It may still be sent: check MetaMask's Activity` };
 }
 
 /** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
+  // The Confirm button is already disabled for an unverified wallet (Chat `Confirm`). This is the same refusal where
+  // it does not depend on the UI having got it right: nothing reaches `MetaMaskAdapter` through another extension.
+  const unverified = unverifiedSigningWallet();
+  if (unverified) return { status: 'ERROR', code: 'WALLET_ERROR', detail: `${unverified} is not a verified signing wallet in this build. Signing is tested only with MetaMask.` };
   const payload = req.payload as UnsignedPayload;
   try {
     const adapter = new MetaMaskAdapter(withGas(p, gas));
@@ -211,8 +265,8 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
     const outcome = await adapter.sign({ request_id, payload, approval_digest: req.approval_digest as `0x${string}` });
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'TX') return { status: 'SUBMITTED', kind: 'TX', tx_hash: outcome.tx_hash };
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'CALLS') {
-      const tx_hash = await landedIn(adapter, outcome.calls_id);
-      return tx_hash ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR' };
+      const landed = await landedIn(adapter, outcome.calls_id);
+      return 'tx_hash' in landed ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash: landed.tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR', detail: landed.detail };
     }
     if (outcome.status === 'REJECTED') return outcome;
     // The server recovers the signer over the approved typed data itself (K6 for typed data) before claiming anything.

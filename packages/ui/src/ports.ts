@@ -2,10 +2,14 @@ import type http from 'node:http';
 import net from 'node:net';
 import { ANVIL_CONFIG } from '@acl/config';
 import {
+  DecoyPadder,
+  fileCohortStore,
   RpcBackendManager,
   roleSplitFromEnv,
   startCheckingRpcListener,
   DEFAULT_ROLE_SPLIT,
+  Tier1HeliosConfigSchema,
+  Tier2PublicRpcConfigSchema,
   type EgressRecord,
   type RpcInputConfig,
 } from '@acl/egress';
@@ -63,6 +67,70 @@ export function parseEgressPort(raw: string | undefined, opts: ParseEgressPortOp
   return port;
 }
 
+/**
+ * The user's own Sepolia node, from `SEPOLIA_RPC_URL` (or its older name `LOCAL_EXECUTION_RPC_URL`). Read when called,
+ * after `.env` is loaded, never at import. Null when neither is set.
+ */
+export function ownNodeFromEnv(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env.SEPOLIA_RPC_URL?.trim() || env.LOCAL_EXECUTION_RPC_URL?.trim() || null;
+}
+
+/** Hosts of the providers this app already uses by default. Naming one of them is not "your own node". */
+const BUILTIN_PUBLIC_HOSTS: ReadonlySet<string> = new Set(
+  [
+    ...Tier2PublicRpcConfigSchema.parse({}).endpoints,
+    ...Tier1HeliosConfigSchema.parse({}).executionRpcUrls,
+    ...DEFAULT_ROLE_SPLIT.read,
+    ...DEFAULT_ROLE_SPLIT.verify,
+    ...DEFAULT_ROLE_SPLIT.broadcast,
+  ].map((u) => new URL(u).hostname.toLowerCase())
+);
+
+function isLoopbackHost(host: string): boolean {
+  return host === 'localhost' || host === '::1' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
+}
+
+/** This machine or the user's own network: plain http there does not cross the internet. */
+function isPrivateHost(host: string): boolean {
+  if (isLoopbackHost(host)) return true;
+  if (/^(10\.\d+|192\.168|172\.(1[6-9]|2\d|3[01]))\.\d+\.\d+$/.test(host)) return true;
+  return /\.(local|lan|internal|home\.arpa)$/.test(host);
+}
+
+export type OwnNodeChoice = { url: string } | { ignored: string };
+
+/**
+ * Checks the node the user named before anything connects to it. Throws on a value that cannot be used safely, so the
+ * server stops rather than quietly using the public providers:
+ * - only http(s); plain http only to this machine or a private network (anything else would cross the internet in clear);
+ * - not the gateway's own address, which would forward every request back to itself.
+ * A URL on one of the built-in public providers (the old `.env.example` line) is ignored with a reason, and the
+ * cross-checked public pool stays in use: one public node alone would be less checked, not more independent.
+ */
+export function resolveOwnNode(raw: string, egressPort: number): OwnNodeChoice {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error(`SEPOLIA_RPC_URL="${raw}" is not a URL. Set it to your node's JSON-RPC address, e.g. http://127.0.0.1:8547.`);
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new Error(`SEPOLIA_RPC_URL must be an http(s) JSON-RPC address, not ${u.protocol}`);
+  }
+  const host = u.hostname.toLowerCase();
+  if (BUILTIN_PUBLIC_HOSTS.has(host)) {
+    return { ignored: `SEPOLIA_RPC_URL names ${host}, one of the built-in public providers, so it is ignored and the cross-checked public pool is used. Set it to your own node to use only that node.` };
+  }
+  const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+  if (isLoopbackHost(host) && port === egressPort) {
+    throw new Error(`SEPOLIA_RPC_URL=${u.origin} is this app's own gateway port (${egressPort}): the gateway would forward to itself. Run your node on another port (e.g. 8547), or move the gateway with ACL_EGRESS_PORT.`);
+  }
+  if (u.protocol === 'http:' && !isPrivateHost(host)) {
+    throw new Error(`SEPOLIA_RPC_URL=${u.origin} is plain http to a host outside this machine and your network; use https, or a node on this machine or your LAN.`);
+  }
+  return { url: u.toString() };
+}
+
 /** Checks whether `127.0.0.1:<port>` is free to bind. */
 export async function isPortFree(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -82,7 +150,21 @@ export interface StartEgressGatewayOptions {
   launchToken: string;
   internalSecret: string;
   secretsToBlock?: string[];
+  /**
+   * Where each account's decoy cohort is kept between runs (owner-only JSON). Without it a restart draws new decoys,
+   * and two runs' batches intersect to the real address.
+   */
+  decoyCohortPath?: string;
+  /** Addresses whose private keys the egress DLP refuses: the connected account and the session key. */
+  dlpKnownAddresses?: () => Iterable<string>;
   onEgressRecord: (rec: EgressRecord) => void;
+  /** Sees the wallet extension's own RPC requests (wallet-route.ts). */
+  onExtensionRpc?: (method: string, params: unknown) => void;
+  /**
+   * Sepolia only: the user's own node (`ownNodeFromEnv()`), checked by `resolveOwnNode`. When accepted it is the only
+   * upstream: no public provider, role split or Helios. Ignored on Anvil, which is already local.
+   */
+  ownNodeUrl?: string | null;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
 }
@@ -108,6 +190,10 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     );
   }
 
+  const ownChoice = !opts.isAnvil && opts.ownNodeUrl ? resolveOwnNode(opts.ownNodeUrl, opts.egressPort) : null;
+  if (ownChoice && 'ignored' in ownChoice) console.warn(`[ui-server] ${ownChoice.ignored}`);
+  const ownNode = ownChoice && 'url' in ownChoice ? ownChoice.url : null;
+
   if (!(await isPortFree(opts.egressPort))) {
     throw new Error(
       `Port ${opts.egressPort} in use; stop the other process or set ACL_EGRESS_PORT to an available port (1024-65535) to run securely.`
@@ -115,9 +201,13 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
   }
 
   const disableRoleSplit = process.env.ROLE_SPLIT === 'off' || process.env.ROLE_SPLIT_DISABLE === '1';
-  const roleSplit = !opts.isAnvil && !disableRoleSplit ? (roleSplitFromEnv(process.env) ?? DEFAULT_ROLE_SPLIT) : null;
+  // Your own node serves every role: splitting roles across providers only matters when they are someone else's.
+  const roleSplit = !opts.isAnvil && !disableRoleSplit && !ownNode ? (roleSplitFromEnv(process.env) ?? DEFAULT_ROLE_SPLIT) : null;
 
   const strictHelios = process.env.STRICT_HELIOS === '1' || process.env.STRICT_HELIOS === 'true';
+  if (ownNode && strictHelios) {
+    throw new Error('STRICT_HELIOS needs the Helios light client, and SEPOLIA_RPC_URL (your own node) replaces it; unset one of them.');
+  }
   const managerConfig: RpcInputConfig = opts.isAnvil
     ? {
         tierOrder: [3],
@@ -131,16 +221,21 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         ...opts.backendConfig,
       }
     : {
-        tierOrder: strictHelios ? [1] : [1, 2],
+        tierOrder: ownNode ? [2] : strictHelios ? [1] : [1, 2],
         strictHelios,
         exposedPort: opts.egressPort,
         uiOrigin: opts.uiOrigin,
         metamaskOrigin,
         ...(roleSplit ? { roleSplit } : {}),
         ...opts.backendConfig,
+        // Last, so no default list can bring a public provider back next to the user's node.
+        ...(ownNode ? { ownNode: { url: ownNode } } : {}),
       };
 
-  const backendManager = new RpcBackendManager(managerConfig);
+  const backendManager = new RpcBackendManager(
+    managerConfig,
+    opts.decoyCohortPath ? { decoyPadder: new DecoyPadder(undefined, { store: fileCohortStore(opts.decoyCohortPath) }) } : {}
+  );
   await backendManager.start();
 
   const egressServer = startCheckingRpcListener({
@@ -150,7 +245,9 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     launchToken: opts.launchToken,
     internalSecret: opts.internalSecret,
     secretsToBlock: opts.secretsToBlock ?? [],
+    ...(opts.dlpKnownAddresses ? { dlpKnownAddresses: opts.dlpKnownAddresses } : {}),
     onEgressRecord: opts.onEgressRecord,
+    ...(opts.onExtensionRpc ? { onExtensionRpc: opts.onExtensionRpc } : {}),
     backendManager,
     allowAnvilMethods: opts.isAnvil,
   });

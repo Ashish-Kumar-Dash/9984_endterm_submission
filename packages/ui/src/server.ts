@@ -23,13 +23,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
-import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { shouldContinueClarification } from './clarification.ts';
@@ -37,7 +38,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret } from '@acl/sanitizer';
+import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -59,7 +60,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { WalletRouteProbe } from './wallet-route.ts';
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
@@ -150,6 +152,18 @@ const initialSettings = (() => {
 const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 
+/**
+ * Accounts whose private keys must never leave or be logged: the connected account and its session key. A raw 32-byte
+ * value is a secret only if it derives to one of these (tx hashes look the same and are public). Filled in once both
+ * exist (below); the egress DLP and the audit log read it on every request.
+ */
+const ownAccounts = { list: (): string[] => [] };
+
+/** Whether MetaMask's own traffic reaches the gateway. Signing waits on it only under `walletRoute: GATEWAY_ONLY`. */
+const walletRoute = new WalletRouteProbe();
+/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
+const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -159,7 +173,12 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   internalSecret: GATEWAY_INTERNAL_SECRET,
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
   secretsToBlock: [],
+  dlpKnownAddresses: () => ownAccounts.list(),
+  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
   onEgressRecord: recordEgress,
+  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
+  ownNodeUrl,
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -215,14 +234,15 @@ if (llm) {
  * who wants to see what the system did last week can read it; `AuditLog.prune()` re-anchors the hash chain to the last
  * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
  *
- * Privacy is unchanged: redaction runs at write time and transcripts stay OFF by default, so the log holds an HMAC of
- * the request text rather than the text itself.
+ * Privacy is unchanged: redaction runs at write time (`redactSecrets`: phrases, xprv, keystores, encoded secrets and the
+ * keys of the user's own accounts, while tx hashes and digests stay readable), and transcripts stay OFF by default, so
+ * the log holds an HMAC of the request text rather than the text itself.
  */
 const AUDIT_DB = auditDbPath();
 mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
 const logOptions = (() => {
   try {
-    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)) };
+    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)), detector: (text: string) => redactSecrets(text, { knownAddresses: ownAccounts.list() }) };
   } catch (e) {
     console.error(`[ui-server] cannot open the audit log: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
@@ -364,6 +384,8 @@ async function withAdmission<T = Reply>(
 
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
+// A crash trace can carry request text: it goes through the same redactor before the log or stderr sees it.
+installCrashRedaction(() => log);
 
 // Retention, once per start: old rows go, the rest still verifies (prune re-anchors the chain to the last removed row).
 (() => {
@@ -404,9 +426,16 @@ const transactionFor = (from: string) => async (hash: Hex) => {
   for (let attempt = 0; ; attempt++) {
     try {
       t = await client.getTransaction({ hash });
+      // The cross-check reports a transaction pending until both providers have its block (crossCheck.ts asPending).
+      const minBlock = wallet === 'metamask' ? reported.get(hash.toLowerCase()) : undefined;
+      const notYetMined = t.blockNumber === null || (minBlock !== undefined && t.blockNumber < minBlock);
+      if (notYetMined && attempt < 12) {
+        await new Promise((r) => setTimeout(r, 1_000));
+        continue;
+      }
       break;
     } catch (e) {
-      if (attempt >= 4) throw e;
+      if (attempt >= 12) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
@@ -463,7 +492,8 @@ function orchestratorFor(from: string): Orchestrator {
   });
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
+    // The session key's address too: a 32-byte value that derives to it is its private key, never a tx hash to ask about.
+    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from, ...(sessionSigner ? [sessionSigner.address()] : [])] }),
     resolverEnv: {
       addressBook: BOOK,
       userAddresses: [from],
@@ -607,6 +637,7 @@ if (wallet === 'anvil-test') {
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
+ownAccounts.list = () => [...(account ? [account] : []), ...(sessionSigner ? [sessionSigner.address()] : [])];
 await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
@@ -650,9 +681,11 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
   void record(request_id, kind, step)
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
-      console.error('[ui-server] step failed:', e);
+      // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
+      const known = { knownAddresses: ownAccounts.list() };
+      console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
       job.error = 'This request stopped with an internal error.';
-      job.errorDetail = (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 500);
+      job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
     })
     .finally(() => { busy = false; job.running = false; });
 }
@@ -904,7 +937,7 @@ async function onConfiguredChain(): Promise<boolean> {
   backendManager.resetCircuitBreakers();
   const reason = isAnvil
     ? `not serving chain ${network.chainId}; retrying local Anvil`
-    : `not serving chain ${network.chainId}; retrying the public nodes`;
+    : `not serving chain ${network.chainId}; retrying ${ownNodeUrl ? 'your node' : 'the public nodes'}`;
   await backendManager.tryActivateTier(isAnvil ? 3 : 2, reason).catch(() => false);
   return backendManager.getStatus().chainId === network.chainId;
 }
@@ -943,6 +976,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         rpc_url: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl,
         rpc_tier: st?.tier ?? null,
         rpc_trust: st?.trust ?? null,
+        rpc_mode: st?.mode ?? null,
+        // Where MetaMask's reads and broadcast may go (Settings): GATEWAY_ONLY makes signing wait for a passed probe.
+        wallet_route: userSettings.walletRoute(),
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
         wallet,
@@ -965,6 +1001,28 @@ async function handler(path: string, body: string): Promise<Reply> {
     busy = true;
     setTimeout(() => void cleanup().finally(() => process.exit(SWITCH_EXIT[input.network])), 100);
     return { status: 200, body: { ok: true } };
+  }
+
+  if (path === '/api/audit/verify') {
+    const res = log.verify();
+    return {
+      status: 200,
+      body: res.ok
+        ? { ok: true, rows: res.rows, head: res.head }
+        : { ok: false, bad_seq: res.bad_seq, reason: res.reason },
+    };
+  }
+
+  if (path === '/api/audit/report') {
+    const rows = log.ledger();
+    return {
+      status: 200,
+      body: {
+        chain_head: log.head(),
+        count: rows.length,
+        rows,
+      },
+    };
   }
 
   if (path === '/api/rpc/status') {
@@ -1261,10 +1319,25 @@ async function handler(path: string, body: string): Promise<Reply> {
     }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
+  // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says
+  // whether that read reached the gateway from the extension (wallet-route.ts).
+  if (path === '/api/wallet-probe') {
+    if (wallet !== 'metamask') return bad;
+    return { status: 200, body: { address: walletRoute.start() } };
+  }
+  if (path === '/api/wallet-route') {
+    return { status: 200, body: { on_gateway: wallet !== 'metamask' || walletRoute.onGateway() } };
+  }
+
   if (path === '/api/confirm' || path === '/api/reject') {
     const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
     const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
     if (!input) return bad;
+    // GATEWAY_ONLY: MetaMask broadcasts through whatever RPC it uses, so nothing is handed to it to sign unless a fresh
+    // probe showed that RPC is this gateway. The default (WALLET_DEFAULT) never waits here.
+    if (confirm && wallet === 'metamask' && userSettings.walletRoute() === 'GATEWAY_ONLY' && !walletRoute.onGateway()) {
+      return { status: 428, body: { error: 'WALLET_NOT_ON_GATEWAY' } };
+    }
     const gas: GasMode = confirm?.gas ?? 'medium';
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
@@ -1331,12 +1404,29 @@ async function handler(path: string, body: string): Promise<Reply> {
     return { status: 200, body: { ok: true } };
   }
 
+  // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so
+  // the request would hold `busy` until WALLET_TIMEOUT_MS. The user ends it; settling it is what the timeout would do.
+  if (path === '/api/stop-waiting') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const pending = jobs.get(input.request_id)?.wallet?.pending;
+    if (!pending) return conflict;
+    pending.settle(new SignerError('WALLET_ERROR'));
+    return { status: 200, body: { ok: true } };
+  }
+
   return notFound;
 }
 
 const chainId = await client.getChainId().catch(() => null);
 if (chainId !== network.chainId) {
-  console.error(chainId === null ? `no node answering at ${network.rpcUrl}${network.chainId === 31337 ? '; start one with: anvil --hardfork prague' : '; set SEPOLIA_RPC_URL'}` : `node at ${network.rpcUrl} reports chain ${chainId}, expected ${network.chainId}`);
+  const why = backendManager?.getStatus().lastSwitchReason;
+  const hint = network.chainId === 31337
+    ? '; start one with: anvil --hardfork prague'
+    : ownNodeUrl
+      ? `; check that your node (SEPOLIA_RPC_URL) is running, on Sepolia and synced${why ? ` (${why})` : ''}`
+      : `; no public Sepolia node answered${why ? ` (${why})` : ''}. To use your own node, set SEPOLIA_RPC_URL`;
+  console.error(chainId === null ? `no node answering at ${network.rpcUrl}${hint}` : `node at ${network.rpcUrl} reports chain ${chainId}, expected ${network.chainId}`);
   if (gateway) await gateway.stop().catch(() => {});
   sessionSigner?.close();
   vault.close();

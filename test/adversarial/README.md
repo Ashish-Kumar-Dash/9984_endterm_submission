@@ -148,7 +148,7 @@ corepack pnpm adversarial explainer
 
 ## policy
 
-**[6] Policy engine R1–R17 and the compromised-model kit.** A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits.
+**[6] Policy engine R1–R18 and the compromised-model kit.** A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits.
 
 ```bash
 corepack pnpm adversarial policy
@@ -206,7 +206,7 @@ corepack pnpm adversarial local-surface
 | [`orchestrator/test/local-surface.test.ts`](../../packages/orchestrator/test/local-surface.test.ts) | Local API: launch token, POST only, 127.0.0.1, body cap, hidden errors; RPC listener; a guarded internal port. |
 | [`egress/test/internal-port.test.ts`](../../packages/egress/test/internal-port.test.ts) | The Helios internal port refuses any request without the per-launch secret. |
 | [`egress/test/rpcBackendManager.test.ts`](../../packages/egress/test/rpcBackendManager.test.ts) | 3-tier RPC: wrong chain refused on every tier, stale endpoint skipped, fail closed, DLP canary blocked, no upstream URL in logs. |
-| [`sepolia-layer/test/listener.test.ts`](../../packages/sepolia-layer/test/listener.test.ts) | Checking listener: DNS rebinding, unknown Origin, anvil_*/evm_*/debug_* from a browser. |
+| [`experiments/sepolia-layer/test/listener.test.ts`](../../experiments/sepolia-layer/test/listener.test.ts) | Checking listener: DNS rebinding, unknown Origin, anvil_*/evm_*/debug_* from a browser. |
 | [`ui/test/provenance.test.ts`](../../packages/ui/test/provenance.test.ts) | Composer input sources: retyping, deleting, undo or IME never turns a pasted character into a typed one. |
 | [`ui/test/contacts.test.ts`](../../packages/ui/test/contacts.test.ts) | Address-book laundering: a pasted contact stays ADDRESS_BOOK_FROM_EXTERNAL through renames; look-alike names refused. |
 | [`ui/test/settings-api.test.ts`](../../packages/ui/test/settings-api.test.ts) | Settings: only the user changes them, raising a limit needs a confirm, an invalid file refuses every request. |
