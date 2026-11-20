@@ -427,13 +427,15 @@ const transactionFor = (from: string) => async (hash: Hex) => {
     try {
       t = await client.getTransaction({ hash });
       // The cross-check reports a transaction pending until both providers have its block (crossCheck.ts asPending).
-      if (t.blockNumber === null && attempt < 4) {
+      const minBlock = wallet === 'metamask' ? reported.get(hash.toLowerCase()) : undefined;
+      const notYetMined = t.blockNumber === null || (minBlock !== undefined && t.blockNumber < minBlock);
+      if (notYetMined && attempt < 12) {
         await new Promise((r) => setTimeout(r, 1_000));
         continue;
       }
       break;
     } catch (e) {
-      if (attempt >= 4) throw e;
+      if (attempt >= 12) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
@@ -999,6 +1001,28 @@ async function handler(path: string, body: string): Promise<Reply> {
     busy = true;
     setTimeout(() => void cleanup().finally(() => process.exit(SWITCH_EXIT[input.network])), 100);
     return { status: 200, body: { ok: true } };
+  }
+
+  if (path === '/api/audit/verify') {
+    const res = log.verify();
+    return {
+      status: 200,
+      body: res.ok
+        ? { ok: true, rows: res.rows, head: res.head }
+        : { ok: false, bad_seq: res.bad_seq, reason: res.reason },
+    };
+  }
+
+  if (path === '/api/audit/report') {
+    const rows = log.ledger();
+    return {
+      status: 200,
+      body: {
+        chain_head: log.head(),
+        count: rows.length,
+        rows,
+      },
+    };
   }
 
   if (path === '/api/rpc/status') {

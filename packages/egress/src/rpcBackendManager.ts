@@ -138,7 +138,8 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
 }
 
 /** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
-const PROVIDER_REFUSAL = /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota/i;
+const PROVIDER_REFUSAL =
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync/i;
 
 /**
  * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
@@ -159,7 +160,7 @@ export function providerRefused(status: number, body: string): boolean {
     const e = (it as { error?: unknown } | null)?.error;
     if (typeof e === 'string') return PROVIDER_REFUSAL.test(e);
     const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
-    return code === -32005 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
+    return code === -32005 || code === -32029 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
   });
 }
 
@@ -588,7 +589,11 @@ export class RpcBackendManager {
 
         // 3. Health check local Helios endpoint
         const heliosUrl = `http://127.0.0.1:${this.config.tier1Helios.internalPort}`;
-        const health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        let health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        for (let retry = 0; !health.healthy && health.reason?.includes('NODE_OUT_OF_SYNC') && retry < 3; retry++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          health = await this.checkEndpointHealth(heliosUrl, SEPOLIA_CHAIN_ID, 6000);
+        }
         if (health.healthy) {
           this.activeInternalUrl = heliosUrl;
           this.setStatus({
@@ -889,7 +894,7 @@ export class RpcBackendManager {
       const blockData = JSON.parse(blockRes.body) as any;
       if (!blockData.result) {
         if (blockData.error?.message && String(blockData.error.message).includes('out of sync')) {
-          return { healthy: true };
+          return { healthy: false, reason: `NODE_OUT_OF_SYNC (${blockData.error.message})` };
         }
         return { healthy: false, reason: 'NO_BLOCK_RESULT' };
       }
@@ -1157,6 +1162,27 @@ export class RpcBackendManager {
           lastRefusal = { status: res.status, body: res.body };
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
+            const roleEndpoints = this.roleSplitManager!.endpoints(role);
+            if (attempts >= roleEndpoints.length) {
+              const fallbacks = this.config.tier2PublicRpc.endpoints.filter(
+                (ep) => !roleEndpoints.includes(ep) && (this.tier2Breakers.get(ep)?.isAvailable() ?? true)
+              );
+              for (const fb of fallbacks) {
+                try {
+                  const fbRes = await this.centralEgress.dispatch(fb, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: bodyStr,
+                    timeoutMs,
+                  });
+                  if (!providerRefused(fbRes.status, fbRes.body)) {
+                    return { status: fbRes.status, body: fbRes.body, headers: { 'Content-Type': 'application/json' } };
+                  }
+                } catch {
+                  // try next fallback
+                }
+              }
+            }
           } else {
             await this.handleActiveFailure(`HTTP status ${res.status} (provider refused)`);
           }
@@ -1362,6 +1388,30 @@ export class RpcBackendManager {
         if (err instanceof ProxyUnreachableError) throw err;
       }
     }
+
+    // Fallback: if all role-isolated witnesses were unavailable or returned noanswer, try other Tier 2 providers
+    if (role !== undefined && this.roleSplitManager) {
+      const tried = new Set(this.witnessesFor(primaryUrl, role));
+      tried.add(primaryUrl);
+      const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));
+      for (const witness of fallbacks) {
+        try {
+          const answer = await this.rpcJson(witness, bodyStr, timeoutMs, `${purpose}:fallback`);
+          if (answer instanceof Error) throw answer;
+          const w = answer as any;
+          const verdict = compare(primaryById, byId(asList(w)), checked);
+          if (verdict === 'noanswer') continue;
+          if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
+          if (verdict === 'agree') {
+            const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
+            return { ok: true, body: JSON.stringify(Array.isArray(primary) ? out : out[0]) };
+          }
+        } catch (err) {
+          if (err instanceof ProxyUnreachableError) throw err;
+        }
+      }
+    }
+
     return { ok: false, reason: 'cannot cross-check chain state right now' };
   }
 
