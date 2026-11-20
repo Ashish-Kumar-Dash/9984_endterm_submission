@@ -33,8 +33,9 @@ corepack pnpm app:ui
 Open the link the API server prints (`http://127.0.0.1:5173/#token=...`) in a browser with MetaMask, and press
 *Connect MetaMask*: on Sepolia MetaMask signs, the app never holds a key. The server starts the local checking gateway
 on 127.0.0.1:8545 and asks MetaMask to use it, so nothing else may hold that port (stop Anvil first). The account needs
-Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise a public endpoint is used. The token is new on every
-launch.
+Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` names your own Sepolia node, which then serves every read and broadcast in place
+of the public endpoints (header: **Your node**); unset, the public endpoints are used, cross-checked. The token is new on
+every launch.
 
 **Anvil (local test chain).** Instead of `app:server`:
 

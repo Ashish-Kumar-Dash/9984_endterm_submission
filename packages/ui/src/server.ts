@@ -60,7 +60,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { WalletRouteProbe } from './wallet-route.ts';
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
@@ -158,6 +159,11 @@ const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
  */
 const ownAccounts = { list: (): string[] => [] };
 
+/** Whether MetaMask's own traffic reaches the gateway. Signing waits on it only under `walletRoute: GATEWAY_ONLY`. */
+const walletRoute = new WalletRouteProbe();
+/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
+const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -171,6 +177,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
   decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
   onEgressRecord: recordEgress,
+  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
+  ownNodeUrl,
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -927,7 +935,7 @@ async function onConfiguredChain(): Promise<boolean> {
   backendManager.resetCircuitBreakers();
   const reason = isAnvil
     ? `not serving chain ${network.chainId}; retrying local Anvil`
-    : `not serving chain ${network.chainId}; retrying the public nodes`;
+    : `not serving chain ${network.chainId}; retrying ${ownNodeUrl ? 'your node' : 'the public nodes'}`;
   await backendManager.tryActivateTier(isAnvil ? 3 : 2, reason).catch(() => false);
   return backendManager.getStatus().chainId === network.chainId;
 }
@@ -966,6 +974,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         rpc_url: backendManager ? `http://127.0.0.1:${EGRESS_PORT}` : network.rpcUrl,
         rpc_tier: st?.tier ?? null,
         rpc_trust: st?.trust ?? null,
+        rpc_mode: st?.mode ?? null,
+        // Where MetaMask's reads and broadcast may go (Settings): GATEWAY_ONLY makes signing wait for a passed probe.
+        wallet_route: userSettings.walletRoute(),
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
         wallet,
@@ -1284,10 +1295,25 @@ async function handler(path: string, body: string): Promise<Reply> {
     }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
+  // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says
+  // whether that read reached the gateway from the extension (wallet-route.ts).
+  if (path === '/api/wallet-probe') {
+    if (wallet !== 'metamask') return bad;
+    return { status: 200, body: { address: walletRoute.start() } };
+  }
+  if (path === '/api/wallet-route') {
+    return { status: 200, body: { on_gateway: wallet !== 'metamask' || walletRoute.onGateway() } };
+  }
+
   if (path === '/api/confirm' || path === '/api/reject') {
     const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
     const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
     if (!input) return bad;
+    // GATEWAY_ONLY: MetaMask broadcasts through whatever RPC it uses, so nothing is handed to it to sign unless a fresh
+    // probe showed that RPC is this gateway. The default (WALLET_DEFAULT) never waits here.
+    if (confirm && wallet === 'metamask' && userSettings.walletRoute() === 'GATEWAY_ONLY' && !walletRoute.onGateway()) {
+      return { status: 428, body: { error: 'WALLET_NOT_ON_GATEWAY' } };
+    }
     const gas: GasMode = confirm?.gas ?? 'medium';
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
@@ -1370,7 +1396,13 @@ async function handler(path: string, body: string): Promise<Reply> {
 
 const chainId = await client.getChainId().catch(() => null);
 if (chainId !== network.chainId) {
-  console.error(chainId === null ? `no node answering at ${network.rpcUrl}${network.chainId === 31337 ? '; start one with: anvil --hardfork prague' : '; set SEPOLIA_RPC_URL'}` : `node at ${network.rpcUrl} reports chain ${chainId}, expected ${network.chainId}`);
+  const why = backendManager?.getStatus().lastSwitchReason;
+  const hint = network.chainId === 31337
+    ? '; start one with: anvil --hardfork prague'
+    : ownNodeUrl
+      ? `; check that your node (SEPOLIA_RPC_URL) is running, on Sepolia and synced${why ? ` (${why})` : ''}`
+      : `; no public Sepolia node answered${why ? ` (${why})` : ''}. To use your own node, set SEPOLIA_RPC_URL`;
+  console.error(chainId === null ? `no node answering at ${network.rpcUrl}${hint}` : `node at ${network.rpcUrl} reports chain ${chainId}, expected ${network.chainId}`);
   if (gateway) await gateway.stop().catch(() => {});
   sessionSigner?.close();
   vault.close();
