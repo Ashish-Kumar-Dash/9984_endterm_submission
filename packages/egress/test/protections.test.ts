@@ -12,13 +12,14 @@ import { describe, it, expect } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
+  DEFAULT_SOCKS_PROXY_CONFIG,
   connectViaSocks5,
   createSocksAgent,
   createTorTransport,
   ProxyUnreachableError,
 } from '../src/socksTransport.ts';
 import { RoleSplitManager } from '../src/roleSplitManager.ts';
-import { JitterManager } from '../src/jitter.ts';
+import { DEFAULT_JITTER_CONFIG, JitterManager } from '../src/jitter.ts';
 import { CentralEgress, EgressDeniedError } from '../src/centralEgress.ts';
 import { Mulberry32, VirtualClock } from '@acl/interfaces';
 
@@ -213,6 +214,12 @@ describe('Phase 2B: Access Layer Protections', () => {
       });
       const reqFn = transport({ chain: undefined });
       expect(typeof reqFn.request).toBe('function');
+    });
+
+    it('standalone Tor and Jitter defaults are opt-in and fail-closed', () => {
+      expect(DEFAULT_SOCKS_PROXY_CONFIG.enabled).toBe(false);
+      expect(DEFAULT_SOCKS_PROXY_CONFIG.fallbackOnUnreachable).toBe(false);
+      expect(DEFAULT_JITTER_CONFIG.enabled).toBe(false);
     });
   });
 });
