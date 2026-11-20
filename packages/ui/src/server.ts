@@ -1043,6 +1043,30 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
+  if (path === '/api/egress/tier') {
+    if (!backendManager) return { status: 400, body: { error: 'no_backend_manager' } };
+    let input: { tier?: 'unified' | 'tier1' | 'tier2' | 'tier3' };
+    try {
+      input = typeof body === 'string' ? JSON.parse(body) : body;
+    } catch {
+      return { status: 400, body: { error: 'invalid_json' } };
+    }
+    if (!input?.tier) return { status: 400, body: { error: 'missing_tier' } };
+
+    const res = await backendManager.selectLayer(input.tier);
+    return {
+      status: 200,
+      body: {
+        ok: res.ok,
+        tier: res.tier,
+        trust: res.trust,
+        mode: res.mode,
+        mpt_verified: backendManager.getStatus().mptVerificationActive ?? false,
+        reason: res.reason,
+      },
+    };
+  }
+
   // The connected account's balances (ETH and the registry tokens), read from the chain (through the egress gateway on
   // Sepolia), and today's sends against the daily limits, from the vault's history. Amounts in base units.
   if (path === '/api/balance') {
