@@ -131,8 +131,7 @@ set `ACL_EGRESS_PORT` rather than falling back to a public RPC). `SEPOLIA_RPC_UR
 otherwise public endpoints are used.
 
 **Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
-gateway.** Helios is optional (the app tells you which tier it is on); MetaMask on the gateway is required before
-anything is signed, and the app tells you and offers the switch.
+gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
 
 *Checked chain state, with nothing to install.* Without Helios the gateway uses public Sepolia nodes (Tier 2) and
 **cross-checks** them by default (header: `Tier 2 (cross-checked)`): every balance, nonce, code, `eth_call` and
@@ -154,17 +153,13 @@ syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N se
 relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
 connected to the app.
 
-*MetaMask on the gateway (required to sign).* Sepolia is preconfigured in every MetaMask install, so MetaMask
-starts on **its own RPC provider**, and its reads and your broadcast would skip the gateway's checks, DLP scan and
-egress records. EIP-1193 gives a page no way to read which RPC a wallet uses, so the app checks instead: the server
-picks a random address, the page asks MetaMask for its balance, and only if that read reaches the gateway from the
-MetaMask extension is the wallet on the gateway (a web page cannot send an extension Origin). The check runs after
-Connect and again before every signature, and **the server hands nothing to MetaMask to sign until it passes**
-(`/api/confirm` answers 428 `WALLET_NOT_ON_GATEWAY`). The banner's **Use the local gateway** asks MetaMask to add
-chain `11155111` with RPC `http://127.0.0.1:8545`; you can also select that RPC by hand (MetaMask → Networks → Sepolia
-→ edit). Code: `packages/ui/src/wallet-route.ts`; tests: `packages/ui/test/wallet-route.test.ts`. Not covered: turn off
-**MetaMetrics**, **Smart Transactions** and **Token Auto-Detection** yourself, which talk to MetaMask's own services
-whatever the RPC.
+*MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
+MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
+DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so the app cannot
+detect this — after you connect it offers **Use the local gateway**, which asks MetaMask to add chain `11155111` with
+RPC `http://127.0.0.1:8545`. You can also add it by hand (MetaMask → Settings → Networks → Add a network manually),
+and while you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
+MetaMask's own services regardless of the RPC.
 
 ### 5. Run on a local Anvil chain
 
