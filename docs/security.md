@@ -1,6 +1,6 @@
 # Security evaluation: attack resistance and the model's limits
 
-Moved here from the README (2026-11-20 docs audit). How to run these suites: [`testing.md`](testing.md).
+Moved here word for word from the README (2026-11-20 docs audit). The ablation table was re-run and matches; file:line references in the model section were not re-checked. How to run these suites: [`testing.md`](testing.md).
 
 ## Attack resistance: what each layer stops
 
