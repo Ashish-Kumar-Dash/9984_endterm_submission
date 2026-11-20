@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-19T17:02:25.557Z",
+  "timestamp": "2026-11-19T19:15:06.630Z",
   "seedsRun": 10,
   "userCount": 20,
   "sessionsPerUser": 5,
@@ -25,7 +25,8 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
+      "top1GuessRate": null,
+      "paddedReads": {
         "mean": 0,
         "stdDev": 0
       },
@@ -66,8 +67,9 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
-        "mean": 1,
+      "top1GuessRate": null,
+      "paddedReads": {
+        "mean": 0,
         "stdDev": 0
       },
       "latencyP50": {
@@ -107,7 +109,8 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
+      "top1GuessRate": null,
+      "paddedReads": {
         "mean": 0,
         "stdDev": 0
       },
@@ -148,8 +151,9 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
-        "mean": 1,
+      "top1GuessRate": null,
+      "paddedReads": {
+        "mean": 0,
         "stdDev": 0
       },
       "latencyP50": {
@@ -189,7 +193,8 @@
         "mean": 0.1353,
         "stdDev": 0.0104
       },
-      "top1GuessRate": {
+      "top1GuessRate": null,
+      "paddedReads": {
         "mean": 0,
         "stdDev": 0
       },
@@ -230,8 +235,9 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
-        "mean": 1,
+      "top1GuessRate": null,
+      "paddedReads": {
+        "mean": 0,
         "stdDev": 0
       },
       "latencyP50": {
@@ -271,8 +277,9 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
-        "mean": 1,
+      "top1GuessRate": null,
+      "paddedReads": {
+        "mean": 0,
         "stdDev": 0
       },
       "latencyP50": {
@@ -312,8 +319,9 @@
         "mean": 1,
         "stdDev": 0
       },
-      "top1GuessRate": {
-        "mean": 1,
+      "top1GuessRate": null,
+      "paddedReads": {
+        "mean": 0,
         "stdDev": 0
       },
       "latencyP50": {
@@ -335,26 +343,30 @@
     },
     {
       "conditionId": "E",
-      "conditionName": "Role-Split + Decoys + Jitter",
+      "conditionName": "Role-Split + per-session decoys + Jitter",
       "adversary": "strong",
       "precision": {
         "mean": 1,
         "stdDev": 0
       },
       "recall": {
-        "mean": 0,
+        "mean": 0.1724,
         "stdDev": 0
       },
       "f1": {
-        "mean": 0,
+        "mean": 0.2941,
         "stdDev": 0
       },
       "ari": {
-        "mean": 0,
+        "mean": 0.2839,
         "stdDev": 0
       },
       "top1GuessRate": {
         "mean": 0,
+        "stdDev": 0
+      },
+      "paddedReads": {
+        "mean": 600,
         "stdDev": 0
       },
       "latencyP50": {
@@ -376,27 +388,31 @@
     },
     {
       "conditionId": "E",
-      "conditionName": "Role-Split + Decoys + Jitter",
+      "conditionName": "Role-Split + per-session decoys + Jitter",
       "adversary": "collusion",
       "precision": {
         "mean": 1,
         "stdDev": 0
       },
       "recall": {
-        "mean": 0.1551,
+        "mean": 0.2163,
         "stdDev": 0
       },
       "f1": {
-        "mean": 0.2686,
+        "mean": 0.3557,
         "stdDev": 0
       },
       "ari": {
-        "mean": 0.2588,
+        "mean": 0.3443,
         "stdDev": 0
       },
       "top1GuessRate": {
-        "mean": 0.2665,
-        "stdDev": 0.0105
+        "mean": 0.022,
+        "stdDev": 0.014
+      },
+      "paddedReads": {
+        "mean": 600,
+        "stdDev": 0
       },
       "latencyP50": {
         "mean": 1,
@@ -412,6 +428,314 @@
       },
       "failures": {
         "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2",
+      "conditionName": "Role-Split + sticky decoy cohort + Jitter",
+      "adversary": "strong",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "paddedReads": {
+        "mean": 600,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 0.6,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2",
+      "conditionName": "Role-Split + sticky decoy cohort + Jitter",
+      "adversary": "collusion",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 0.5102,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 0.6757,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 0.6646,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "paddedReads": {
+        "mean": 600,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 1.1,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2L",
+      "conditionName": "E2 with a 2,000-sender decoy pool",
+      "adversary": "strong",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0.0815,
+        "stdDev": 0.0214
+      },
+      "paddedReads": {
+        "mean": 600,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 0.6,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2L",
+      "conditionName": "E2 with a 2,000-sender decoy pool",
+      "adversary": "collusion",
+      "precision": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "recall": {
+        "mean": 0.5102,
+        "stdDev": 0
+      },
+      "f1": {
+        "mean": 0.6757,
+        "stdDev": 0
+      },
+      "ari": {
+        "mean": 0.6646,
+        "stdDev": 0
+      },
+      "top1GuessRate": {
+        "mean": 0.63,
+        "stdDev": 0.147
+      },
+      "paddedReads": {
+        "mean": 600,
+        "stdDev": 0
+      },
+      "latencyP50": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "latencyP95": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "overhead": {
+        "mean": 3,
+        "stdDev": 0
+      },
+      "failures": {
+        "mean": 0,
+        "stdDev": 0
+      }
+    }
+  ],
+  "decoyDiagnostics": [
+    {
+      "conditionId": "E",
+      "decoyK": 8,
+      "decoyPoolSize": 100,
+      "realObsRead": {
+        "mean": 30,
+        "stdDev": 0
+      },
+      "realObsVerify": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "realObsBroadcast": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "decoyObsTotal": {
+        "mean": 43,
+        "stdDev": 0
+      },
+      "decoyBroadcastsEach": 1,
+      "usersPerDecoy": {
+        "mean": 6.065,
+        "stdDev": 0.0676
+      },
+      "distinctBatchSetsPerUser": {
+        "mean": 5,
+        "stdDev": 0
+      },
+      "intersectionIdentifies": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "realStrictlyMostFrequent": {
+        "mean": 0.022,
+        "stdDev": 0.014
+      },
+      "verifyIntersectionIdentifies": {
+        "mean": 1,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2",
+      "decoyK": 8,
+      "decoyPoolSize": 100,
+      "realObsRead": {
+        "mean": 30,
+        "stdDev": 0
+      },
+      "realObsVerify": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "realObsBroadcast": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "decoyObsTotal": {
+        "mean": 55.7847,
+        "stdDev": 2.2591
+      },
+      "decoyBroadcastsEach": 1,
+      "usersPerDecoy": {
+        "mean": 1.8262,
+        "stdDev": 0.0753
+      },
+      "distinctBatchSetsPerUser": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "intersectionIdentifies": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "realStrictlyMostFrequent": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "verifyIntersectionIdentifies": {
+        "mean": 1,
+        "stdDev": 0
+      }
+    },
+    {
+      "conditionId": "E2L",
+      "decoyK": 8,
+      "decoyPoolSize": 2000,
+      "realObsRead": {
+        "mean": 30,
+        "stdDev": 0
+      },
+      "realObsVerify": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "realObsBroadcast": {
+        "mean": 10,
+        "stdDev": 0
+      },
+      "decoyObsTotal": {
+        "mean": 31.9581,
+        "stdDev": 0.4811
+      },
+      "decoyBroadcastsEach": 1,
+      "usersPerDecoy": {
+        "mean": 1.0319,
+        "stdDev": 0.016
+      },
+      "distinctBatchSetsPerUser": {
+        "mean": 1,
+        "stdDev": 0
+      },
+      "intersectionIdentifies": {
+        "mean": 0,
+        "stdDev": 0
+      },
+      "realStrictlyMostFrequent": {
+        "mean": 0.63,
+        "stdDev": 0.147
+      },
+      "verifyIntersectionIdentifies": {
+        "mean": 1,
         "stdDev": 0
       }
     }
