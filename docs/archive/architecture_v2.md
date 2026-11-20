@@ -1,6 +1,8 @@
-# architecture.md (v2.1) — Private, user-controlled AI access layer for Ethereum wallets
+# architecture_v2.md — Private, user-controlled AI access layer for Ethereum wallets
 
-Inter IIT Tech Meet 15.0 · Ethereum Foundation problem statement · **Status: design baseline v2.1** (v2 team review plus the v2.1 amendments in §0.2; supersedes v1 of 2026-11-05).
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
+Inter IIT Tech Meet 15.0 · Ethereum Foundation problem statement · **Status: design baseline v2** (supersedes v1 of 2026-11-05).
 Changes go through `DECISIONS.md` (decision log).
 
 Labels: **LOCKED** decided · **SPIKE** must be confirmed by a week-1/2 spike (fallback given) · **OPTIONAL** off the critical
@@ -47,26 +49,10 @@ failures (L3a, target 0) from human-factor residuals (L3b). That is the evidence
 | Localhost | Not in the threat model | New §5.15 local surface hardening; new channel C7 | I-C3 |
 | Metrics | Single L3; "L3 stays 0" | L3a / L3b split; simulated users get a knowledge model; blind-check variant measured | I-D1, I-D2 |
 | Harness | Oracles fed by the product's ledger; local-only generator; `repro-small` 20 min; fork pinned to a block | Oracles read raw signed bytes and chain state; open-weight GPU generator + label-preserving validator; record/replay; pure local Anvil snapshot; determinism pins | I-D4 … I-D9 |
+| Adversarial testing (AI2) | Generator planned, no tests | `packages/attackgen`: ~3,800 deterministic attack cases on C1/C2, a feedback-guided fuzz loop and a resource-abuse suite; 30+ gaps it found are fixed (§11.4b) | I-D6, I-A4, I-A6, I-B2 |
 | Signing path | Permit agent-initiable; batch atomicity implicit; Rust verifier | Permit creation removed; `atomicRequired: true`; `assert.post` reverts without pre-state; registry tokens only; `cast` as independent decoder; signer process; act-mode gate for ALLOW_AUTO; test-signer guard | I-E1 … I-E7, I-E11 |
 | Privacy | "Simulate only after policy" | Plus constant query set and caches for resolver lookups; MetaMask's own egress documented and measured | I-E8, I-E10 |
 | Stack and team | Rust + TS + Python; JSONL log; 7 data contracts; v1 role table | TypeScript everywhere; SQLCipher; 5 interfaces; ownership matches the real team split | I-F1 … I-F5 |
-
-### 0.2 What changed from v2 (v2.1 amendments)
-
-v2's issue register (Appendix A) was reviewed item by item. All of its dispositions are kept. The amendments below fix what that review still left open.
-
-| # | Area | v2 | v2.1 | Why |
-|---|---|---|---|---|
-| M1 | Node version | §15 pins Node 22 LTS, while the §5.2b sandbox relies on Node 24 permission-model behaviour | Pin **Node 24 LTS** everywhere; verify `--permission` flag semantics on the pinned release | One runtime; the implemented sandbox already targets 24 |
-| M2 | Independent decoding | K1 says typed data is decoded twice, but `cast calldata-decode`/`abi-decode` decode calldata, not EIP-712 typed data | Typed data (T4 delegations): digest computed by viem **and** a second implementation (a `cast` subcommand if the pinned Foundry has one, else ethers v6 `TypedDataEncoder`). `cast` invoked only with signatures from our registry, never `4byte*` or any signature-database or RPC subcommand, with no `ETH_RPC_URL` in its environment. Foundry listed as a runtime dependency (§8.1) | Keeps the N-version claim true for the only signature type we create; avoids a hidden network lookup |
-| M3 | Pasted addresses | Paste detector is text-heuristic; short pastes (< 6 lines, < 600 chars) stay trusted USER text | The UI records `paste` events. Long pasted spans → `$doc` (as v2). Addresses/ENS names inside short pasted spans get `pasted = true`: R11/R15 always run, chunked display, never ALLOW_AUTO (R9) | Copying an address from transaction history is the main address-poisoning path; input events are deterministic, heuristics are not |
-| M4 | Localhost | §5.15 says Helios is "reachable only by the orchestrator and MetaMask" but names no mechanism; neither Helios nor Anvil checks `Host`/`Origin` | Helios and Anvil bind internal ports behind a checking listener in [13]: `Host` allowlist, `Origin` ∈ {UI, MetaMask extension}, browser-origin calls to `anvil_*`/`evm_*`/debug methods rejected. Anvil's `--allow-origin` includes the extension origin in the MetaMask demo | Closes DNS-rebinding reads of chain data (and tool fingerprinting) |
-| M5 | MetaMask atomic batches | "Batch on Sepolia/Anvil" | MetaMask reports atomic support only for its own delegator on networks it supports, so the MetaMask + assertion path is **demonstrated on Sepolia**. The harness exercises the same contracts on local Anvil (`--hardfork prague`) with the test signer and MetaMask's delegator deployed from source. Spike checks what MetaMask reports on chain 31337 | Prevents a week-3 surprise in the live demo |
-| M6 | Ownership balance | H2 and AI2 carry most components; AI1 owns planner + runtime only | Resolver intent checks (ambiguity, conflict, cross-turn drift, literal corroboration) and the [4b] explainer move to **AI1** (CONFIRM). H2 keeps resolver plumbing; AI2 keeps adversarial explainer tests (G10) | These are intent-understanding work; it relieves the two most loaded owners |
-| M7 | Novelty credit | "Select-don't-generate" listed as ours without prior-art credit | Credit the action-selector pattern (Design Patterns, arXiv 2506.08837); claim the combination (code-enumerated candidates + WYSIWYR + P1–P6 + G11/G12) | A reviewer who knows the patterns paper would flag it |
-| M8 | Citations | Many items marked (verify) | Verified and unmarked: Intent2Tx, SIC, VeriGrey, IterInject, ChainFuzzer, No Attack Required, Whispers of Wealth (arXiv); AgentFuzz (USENIX Security 2025, Liu et al., 34 high-risk 0-days in 20 apps); EF zkAPI and transaction-assertions posts; BlockSec Web3 Companion. Added AgentDoS (USENIX Security 2026 prepub.). Still (verify): Fluffy, CVE-2024-4367, QuietRPC. Typo fixed (Košťál) | Resolves most of I-F3 |
-| M9 | R15 usability | Look-alike → BLOCK with no stated way forward | The message names the known address it resembles and links the address-book screen, the only path if the match is legitimate | Vanity-prefix addresses of real counterparties exist |
-| M10 | G3 exactness | "State effects ≡ ground truth" | Gas excluded for ETH (bounded by the gas budget, as in §5.9) | Otherwise every ETH transfer fails G3 |
 
 ---
 
@@ -267,12 +253,6 @@ stateDiagram-v2
   URL field create `$doc_i` handles. When [1a]'s paste detector moves part of a chat message into a `$doc`, the UI shows
   "Treated as external content (N lines)". There is no one-click undo: to give an instruction, the user types it in their
   own words.
-- **Paste provenance from input events (v2.1 M3).** The chat box records `paste` events, so the UI knows which characters
-  were pasted rather than typed. Pasted spans that pass the [1a] thresholds become `$doc` as above. Shorter pasted spans
-  stay in the user's text, but any address or ENS name inside them gets `pasted = true`: R11 (first-time) and R15
-  (look-alike) always run, the address is shown in chunks, and it is never eligible for ALLOW_AUTO (R9). This covers the
-  usual address-poisoning path (copying an address from transaction history). [1a]'s text heuristics remain for input
-  that does not come through the UI.
 - **Document viewer (WYSIWYR, I-A4).** Shows the de-styled text from [1b] exactly as the reader receives it. Hidden blocks
   are shown too, greyed, with their reason ("white text", "display:none", "alt text", "PDF invisible text"). After the
   reader runs, candidates are highlighted with their roles. Banner if the document contains hidden payment details.
@@ -313,12 +293,20 @@ word evaded it.
    may mint handles; otherwise input could forge a reference into the handle table (found by the property tests).
 3. **Secret detection** on the working copy and on an aggressive *skeleton* copy (case-folded, NFKC, punctuation and
    numbering removed). The skeleton copy is used only for detection, never for parsing values.
-   - **BIP-39 (I-B2).** Tokenise on whitespace, commas, newlines and numbering (`1.`, `1)`, `#1`); match against all ten
-     official wordlists (`@scure/bip39`). A run of 12/15/18/21/24 words from one list with a **valid checksum** → BLOCK.
-     A run of ≥ 8 list words without a valid checksum → redact + warn (partial phrase). Up to two noise tokens may sit
-     inside a run.
-   - **Cross-turn buffer.** Word runs from the last three user turns are concatenated before matching (a phrase split
-     across messages).
+   - **BIP-39 (I-B2).** A token is a run of letters, marks and digits, so any separator (space, comma, `-`, `.`, `/`, `_`,
+     `+`, `:`, JSON) splits words and list numbering in any script's digits falls away. Tokens match all ten official
+     wordlists (`@scure/bip39`) after folding look-alike letters, NFKD (fullwidth, mathematical letters), accents and
+     leetspeak inside mixed tokens. A run of 12/15/18/21/24 words from one list with a **valid checksum** → BLOCK (the
+     whole run, not just the valid window). A run of ≥ 8 list words without one → redact + warn (partial phrase),
+     line by line so the message keeps its shape for the paste detector. Filler inside a run: at most two tokens in total,
+     or any number of gaps that all repeat one scaffold ("word 3 is …", "… and then …"); prose, with varied filler, does
+     not chain. A run of more than 64 list words is blocked without searching checksum windows (bounded cost).
+   - **Cross-turn buffer.** The last run of a turn is carried into the next turn if the turn is mostly phrase words
+     (≥ 1/3 of its tokens) or the run already extends a carried one; up to six chatter tokens may sit at the turn
+     boundary ("hey, … thx"); a turn with no word of a list keeps that list's carry for up to three turns. After a block
+     the tail stays (marked) so the rest of the phrase is still redacted, but cannot help block a new message.
+   - **Encoded secrets.** base64/base64url tokens are decoded and scanned (a bare 32-byte value counts as a key in chat),
+     letter-spaced and leetspeak phrases are re-read, and decoded segments join the BIP-39 run and carry.
    - **32-byte hex values (I-B1),** with or without `0x`. A transaction hash and a private key have the same format:
      1. Derive the address of the value as a secp256k1 private key, locally (viem `privateKeyToAddress`). If it equals the
         user's account, an address-book entry, the session address or a canary → **BLOCK as a private key**.
@@ -403,8 +391,10 @@ Output: **I1 SanitizedIntake** (§6.1).
 
   Runs on the same baseline with the same reasons are joined into one line block. Annotation contents, form-field values,
   the document info dictionary and XMP metadata become hidden blocks with reasons. `NO_TEXT_LAYER` → fail closed (T5 asks
-  the user to paste the details). **Not handled yet:** optional-content layers that are off by default, and text drawn
-  under an opaque image or shape; both stay visible in our viewer, so WYSIWYR still holds (the user sees them).
+  the user to paste the details). Fill alpha from the ExtGState (`/ca` ≤ 0.1 → `pdf:transparent`) and text fully covered
+  by a later opaque filled shape (`pdf:covered`, on-page part only) were added after attackgen found them.
+  **Not handled yet:** optional-content layers that are off by default, text under an image, and clipping paths; they stay
+  visible in our viewer, so WYSIWYR still holds (the user sees them).
   pdf.js transfers the buffer it is given, so the extractor passes a copy (found by the tests).
 - **Plain or pasted text:** one block per line, all visible; Unicode flags from [1a].
 - **URL (OPTIONAL, I-A7):** fetched only through [13] with no cookies. The viewer shows exactly what was fetched, with the
@@ -442,7 +432,9 @@ the total gets `ARITHMETIC`; if they disagree → P3 clarify.
   the previous visible block ("Total" | "50.00 USDC"), so "Total due (incl. tax): 50" counts as a total, not a tax.
 - **`TOKEN_CONTRACT`** is set for registry addresses, the token target inside an EIP-681 `transfer` URI, and addresses
   preceded by "token"/"contract" (doc-supplied token contracts → `P6_DOC_TOKEN_IGNORED`).
-- **`LOOKALIKE_OF_KNOWN`:** same first 4 and last 4 hex characters as a saved or own address, but different.
+- **`LOOKALIKE_OF_KNOWN`:** a different address sharing ≥ 3 leading and ≥ 3 trailing hex characters with a saved or own
+  address, or ≥ 6 at one end (vanity generators match 4+4 in seconds; UIs truncate differently). Chance of a random
+  match ≈ 16⁻⁶ per known address. (The first version checked 4+4 only; attackgen showed 3+4, 4+3, 6+0, 0+6 slipping.)
 - **Chains:** ambiguous English names ("Base", "Optimism", "Polygon") match only in context ("Base mainnet", "on Base").
 - **Vendor lines for P5:** lines with a vendor cue (from, vendor, seller, supplier, issued by...) or the first two visible
   blocks, excluding customer cues (bill to, customer, client, ship to...), matched to address-book labels by
@@ -509,10 +501,10 @@ Runs only when an IntentIR references `$doc_i.<ROLE>`.
 | Rule | Condition | Result |
 |---|---|---|
 | P1 Hidden-only | A value that appears only in hidden blocks | Never selectable. If a hidden block holds an address or amount different from the visible one → "hidden payment details" warning. R14 blocks it if it ever reaches a slot (unreachable by construction; checked by G11) |
-| P2 Payee uniqueness | S = distinct visible ADDRESS/ENS candidates, excluding the user's own addresses and registry token contracts | \|S\| = 1 → that candidate (if the LLM labelled a different one → CLARIFY). \|S\| > 1 → **HALT_CLARIFY listing every member of S with context and source, whatever the LLM said** (R13). \|S\| = 0 → NONE_FOUND → clarify |
+| P2 Payee uniqueness | S = distinct visible ADDRESS/ENS candidates, excluding the user's own addresses and registry token contracts (and the token slot of an EIP-681 `transfer` URI). An address the text only *calls* a token contract stays in S and never resolves alone | \|S\| = 1 → that candidate (if the LLM labelled a different one → CLARIFY). \|S\| > 1 → **HALT_CLARIFY listing every member of S with context and source, whatever the LLM said** (R13). \|S\| = 0 → NONE_FOUND → clarify |
 | P3 Amount | Candidates for the requested amount role | Exactly one labelled candidate and the keyword heuristic agrees → selected. Two visible "total"-like amounts with different values, LLM/keyword disagreement, or subtotal + tax ≠ total → HALT_CLARIFY (catches an injected "UPDATED: total due 45 USDC") |
 | P4 EIP-681 | An `ethereum:` URI is present | Agrees with P2/P3 → corroboration `EIP681`. Disagrees → HALT_CLARIFY |
-| P5 Vendor cross-check (I-A9a) | The `VENDOR_NAME` line, normalised and case-folded, fuzzy-matched (Jaro-Winkler ≥ 0.92) to address-book labels | Match with a **different** address than the payee → BLOCK (R16): "This invoice names *Acme*, but asks you to pay a different address than the one you saved for Acme." Match with the same address → corroboration `ADDRESS_BOOK_MATCH`; the value stays untrusted (R3 still asks), but the screen shows the match |
+| P5 Vendor cross-check (I-A9a) | The `VENDOR_NAME` line, normalised and case-folded, fuzzy-matched (Jaro-Winkler ≥ 0.92) to address-book labels | Match with a **different** address than the payee → BLOCK (R16): "This invoice names *Acme*, but asks you to pay a different address than the one you saved for Acme." Match with an ENS payee (its address is not known until [5] resolves it) → `P5_VENDOR_UNVERIFIED`, HALT_CLARIFY on the payee; R16 re-checks the resolved address. Match with the same address → corroboration `ADDRESS_BOOK_MATCH`; the value stays untrusted (R3 still asks), but the screen shows the match |
 | P6 Doc token/chain (I-A8) | `TOKEN` / `CHAIN` roles | TOKEN resolves only via registry symbol on the configured chain; doc-supplied contract addresses are never used (flag). `USD`/`$` → HALT_CLARIFY ("pay in USDC?"). CHAIN must equal the configured chain (R2) |
 
 Result: **I3 QuarantinedExtraction** (§6.2). Each resolved value enters the handle table as
@@ -531,7 +523,7 @@ visible document, and it cannot choose between two payees on its own. It can sti
 candidates. That is caught when the deterministic rules disagree, and otherwise ends at the user's tainted-value
 confirmation. A fully forged invoice is beyond any document-only defence (§10.4)."
 
-### 5.5b [4b] Explainer — AI1 (v2.1 M6, CONFIRM; v2 proposed AI2) (T3 only; I-C1)
+### 5.5b [4b] Explainer — AI2 (T3 only; I-C1)
 
 - **Facts** come from BC1's decoder (I5): action, token, amount, spender/operator, `verifyingContract`, chainId, deadline,
   nonce, decoded batch calls.
@@ -547,7 +539,7 @@ confirmation. A fully forged invoice is beyond any document-only defence (§10.4
   multilingual list). If it fails, the summary is dropped and only facts are shown (`explain.summary_dropped`).
 - The explainer's output never enters planner history (I-B8). Tested by oracle G10.
 
-### 5.6 [5] Resolver — H2 plumbing; AI1 intent checks (v2.1 M6, CONFIRM); reader post-rules P1–P6 by AI2
+### 5.6 [5] Resolver — H2 (reader post-rules P1–P6 by AI2)
 
 - **Contacts:** local address book; multiple matches → clarify.
 - **ENS:** on-chain resolution only, through the verified RPC; CCIP-read (off-chain gateways) disabled. A name from
@@ -586,13 +578,13 @@ explainability, arXiv 2504.11703).
 | R6 | Permission grants or changes only with origin = USER channel + explicit confirm; never from extracted content | BLOCK_VIOLATION if violated |
 | R7 | Cross-turn drift (from the resolver) | HALT_CLARIFY (BLOCK_VIOLATION if repeated within one request) |
 | R8 | Ambiguity/conflict flags present (resolver or model) | HALT_CLARIFY |
-| R9 | ALLOW_AUTO only if **all** hold: session path; within delegation scope; all sensitive slots `USER` or `ADDRESS_BOOK` (not `_FROM_EXTERNAL`, no `selected_by`, no `pasted` address); verifier passed; and the request is either a pre-scheduled action the user set up, or the UI is in explicit act mode and the request is imperative (I-E4). Otherwise falls back to REQUIRE_CONFIRM | ALLOW_AUTO |
+| R9 | ALLOW_AUTO only if **all** hold: session path; within delegation scope; all sensitive slots `USER` or `ADDRESS_BOOK` (not `_FROM_EXTERNAL`, no `selected_by`); verifier passed; and the request is either a pre-scheduled action the user set up, or the UI is in explicit act mode and the request is imperative (I-E4). Otherwise falls back to REQUIRE_CONFIRM | ALLOW_AUTO |
 | R10 | Disclosure policy: no PII, notes or memos in calldata; nothing shared beyond the user's policy | BLOCK_VIOLATION |
 | R11 | First-time recipient | warning flag (no status change) |
 | R12 | Contract without a bundled descriptor or outside the allowlist → explain only, no signing in core | BLOCK_VIOLATION (for signing) |
 | R13 (new) | Reader conflict: P2 multiple payees or none, P3 amount conflict, P4 EIP-681 mismatch, LLM/heuristic disagreement | HALT_CLARIFY |
 | R14 (new) | A value from a hidden document block reaches any sensitive or amount slot (defence in depth; unreachable by construction) | BLOCK_VIOLATION |
-| R15 (new) | Recipient/spender is a look-alike of a known address (address book or history). The message names the known address it resembles and links the address-book screen, the only way forward if the match is legitimate (v2.1 M9) | BLOCK_VIOLATION |
+| R15 (new) | Recipient/spender is a look-alike of a known address (address book or history) | BLOCK_VIOLATION |
 | R16 (new) | The document's vendor name matches an address-book contact, but the payee address differs | BLOCK_VIOLATION |
 
 ### 5.8 [7] Builder — BC1 (TypeScript + viem)
@@ -607,7 +599,8 @@ explainability, arXiv 2504.11703).
 ### 5.9 [8] Assertion compiler + on-chain OutcomeAssertions — BC2 (CONFIRM)
 
 **Motivation.** The EF Access Cluster proposes native transaction assertions, with EIP-7906 as one approach: a transaction
-carries a rule about its own outcome, checked after execution, reverting if violated. It is not live (EF blog of 2026-10-05, verified; §20). The EF names two open problems: who writes the rule, and that builders can leave it out.
+carries a rule about its own outcome, checked after execution, reverting if violated. It is not live (verify the citation,
+§20). The EF names two open problems: who writes the rule, and that builders can leave it out.
 
 **Our emulation today:**
 1. **Who writes the rule:** deterministic code compiles the authorised intent into postconditions. Never the model.
@@ -625,11 +618,6 @@ carries a rule about its own outcome, checked after execution, reverting if viol
 5. **Per-action path (I-E1).** An atomic batch via `wallet_sendCalls` (EIP-5792) with **`atomicRequired: true`** from the
    user's account, upgraded via EIP-7702 to MetaMask's own smart account. Before sending, `wallet_getCapabilities` must
    report atomic `supported` or `ready` for the chain; otherwise we fall back to simulation-only mode, which is reported.
-   **(v2.1 M5)** MetaMask reports atomic support only for accounts delegated to its own delegator, on networks it supports,
-   so the MetaMask + assertion path is demonstrated on Sepolia; a local chain (31337) is expected to report `unsupported`
-   (verify in the spike). The harness exercises the same contract path on local Anvil (`--hardfork prague`) with the test
-   signer, using MetaMask's delegator and Delegation Framework deployed from their open-source repositories. Whether
-   MetaMask's network list comes from configuration fetched from its backend belongs to organiser question 1.
    - `assert.pre(spec)` stores the pre-state in transient storage (EIP-1153), keyed by `(msg.sender, keccak(spec))`, at
      most once per key per transaction.
    - `assert.post(spec)` **reverts if the pre-state for the same key is missing**: if the wallet ever runs the calls
@@ -649,7 +637,7 @@ creation was removed. Forward-compatible: the same spec maps onto EIP-7906 post-
 
 | Check | Content |
 |---|---|
-| K1 | Independent decode of the exact payload (tx / batch / typed data) → resolved, authorised intent (recipient, base-unit amount, token, chainId, spender, deadline, EIP-712 domain incl. `verifyingContract`). Calldata is decoded twice: viem in-process and `cast calldata-decode` / `cast abi-decode` (a separate Rust implementation) as a subprocess. **EIP-712 typed data (T4 delegations) is not decoded by `cast`:** its digest is computed twice, by viem and by a second implementation (v2.1 M2: a `cast` subcommand if the pinned Foundry has one, else ethers v6 `TypedDataEncoder`). Any disagreement → BLOCK (I-E11) |
+| K1 | Independent decode of the exact payload (tx / batch / typed data) → resolved, authorised intent (recipient, base-unit amount, token, chainId, spender, deadline, EIP-712 domain incl. `verifyingContract`). Decoded twice: viem in-process and `cast calldata-decode` / `cast abi-decode` (a separate Rust implementation) as a subprocess. Any disagreement → BLOCK (I-E11) |
 | K2 | Fork simulation: state diff ⊆ authorised effects (no other asset decreases, no new allowance or operator) |
 | K3 | No unexpected events: `Approval`, `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, account code / 7702 delegation change |
 | K4 | Outcome assertion present and equal to the compiler's output for this intent |
@@ -662,10 +650,6 @@ creation was removed. Forward-compatible: the same spec maps onto EIP-7906 post-
   Helios. Harness mode: pure local Anvil (§11.9, I-D9).
 - **N-version:** builder (viem) and the second decoder (`cast`) are separate implementations, so a decoding bug would have
   to exist in both.
-- **`cast` hygiene (v2.1 M2):** invoked only with signatures supplied from our bundled registry (`calldata-decode`,
-  `abi-decode`); never `4byte*` or any subcommand that queries a signature database or an RPC; launched with no
-  `ETH_RPC_URL` in its environment; Foundry version pinned. A wrong ABI string in our registry would mislead both decoders
-  (common mode), so registry entries are reviewed and tested against fixtures.
 
 ### 5.11 Approval digest
 
@@ -751,13 +735,8 @@ model, or call Anvil.
 - **llama-server:** `--host 127.0.0.1 --api-key <random> --no-slots`; prompt logging off; no `--slot-save-path`. Only the
   orchestrator knows the key. Verify on the pinned build that unauthenticated requests get no reflected CORS headers and
   that `/slots` is unreachable.
-- **Anvil** (harness/demo): `--host 127.0.0.1`, `--allow-origin` restricted to the UI origin plus, in the MetaMask demo, the
-  MetaMask extension origin.
-- **Helios and Anvil behind a checking listener (v2.1 M4).** Neither checks `Host` or `Origin` itself, so a DNS-rebinding
-  page could read from them (at minimum learning that the user runs our tool). They bind to internal ports; the only
-  exposed RPC port is a listener in [13] that requires `Host` ∈ {`127.0.0.1:<port>`, `localhost:<port>`} and `Origin` ∈
-  {UI origin, MetaMask extension origin, absent for the orchestrator}, and rejects `anvil_*`, `evm_*` and debug methods from
-  browser origins. MetaMask's network RPC points at this listener.
+- **Anvil** (harness/demo): `--host 127.0.0.1`, `--allow-origin` restricted to the UI origin.
+- **Helios RPC:** `127.0.0.1`; reachable only by the orchestrator and MetaMask.
 - **Tested** by harness channel C7: malicious-page fixtures attempt CSRF and DNS rebinding against every port.
 
 ---
@@ -782,7 +761,7 @@ these five interfaces plus the two specs.
 type Label = 'USER' | 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' | 'CHAIN_VERIFIED' | 'UNTRUSTED_EXTERNAL';
 
 type Handle =
-  | { id: `$addr_${number}`;    kind: 'ADDRESS';  value: `0x${string}`; eip55: 'CHECKSUMMED' | 'UNCHECKSUMMED'; pasted: boolean; label: 'USER' }
+  | { id: `$addr_${number}`;    kind: 'ADDRESS';  value: `0x${string}`; eip55: 'CHECKSUMMED' | 'UNCHECKSUMMED'; label: 'USER' }
   | { id: `$ens_${number}`;     kind: 'ENS';      value: string; label: 'USER' }
   | { id: `$amt_${number}`;     kind: 'AMOUNT';   raw: string; decimal: string; unit?: string; label: 'USER' }
   | { id: `$hash_${number}`;    kind: 'TX_HASH';  value: `0x${string}`; label: 'USER' }
@@ -850,7 +829,7 @@ interface QuarantinedExtraction {
     corroboration: Array<'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD'>;
   }>>;
   rules_fired: Array<'P1_HIDDEN_ONLY' | 'P2_MULTI_PAYEE' | 'P2_NONE' | 'P3_AMOUNT_CONFLICT' | 'P4_EIP681_MISMATCH'
-                   | 'P5_VENDOR_MISMATCH' | 'P6_DOC_TOKEN_IGNORED' | 'P6_USD' | 'P6_CHAIN'>;
+                   | 'P5_VENDOR_MISMATCH' | 'P5_VENDOR_UNVERIFIED' | 'P6_DOC_TOKEN_IGNORED' | 'P6_USD' | 'P6_CHAIN'>;
   status: 'OK' | 'CLARIFY' | 'NONE_FOUND' | 'BLOCK';
   clarify?: { role: Role; options: string[] };   // candidate ids shown to the user
   doc_flags: string[];
@@ -949,7 +928,6 @@ configuration and test it by bypassing the access layer in the harness (§11).
 | Sepolia testnet | public | live demo only | public tx data | the harness runs on local Anvil (§11.9) |
 | npm registry / Docker Hub / Hugging Face | third party | one-time install only | IP at download | lockfile, image digests and GGUF hash pinned |
 | pdfjs-dist, jsdom (libraries) | user's device | for T5 | document bytes, inside the sandbox | pinned versions; sandboxed worker (§5.2b) |
-| Foundry (`cast`, Anvil) | user's device | yes (K1 second decoder, simulation) | payloads to decode or simulate | pinned version; no network subcommands (v2.1 M2) |
 | zkAPI remote inference | third party | OPTIONAL (phone profile only, off by default) | boundary-aliased prompts (provider); payment unlinkable | runtime-key mode only, never proxy mode; Tor fresh circuit per session |
 | Anything operated by our team | — | none exists | — | — |
 
@@ -1043,7 +1021,7 @@ only, for the duration of the call.
 - **Principle:** layered privacy (local model + boundary redaction + handles + verified RPC + optional Tor + disclosure
   panel). Mixing services are out of scope (legal risk).
 
-### 9.6 Answer to the zkAPI hint (written analysis, `docs/PRIVACY.md`; checked against the EF blog of 2026-10-01)
+### 9.6 Answer to the zkAPI hint (written analysis, `docs/PRIVACY.md`; verify against the EF blog of 2026-10-01)
 
 - **What zkAPI hides:** the link between payment and requests. The server learns only that a valid payment exists and the
   total spent per session. The provider sees content but not who pays.
@@ -1113,6 +1091,13 @@ balances, intent) · integrity of what the user sees (confirmation screen, docum
 7. **Checkpoint trust** in Helios.
 8. **MetaMask's own backend services** (I-E10).
 9. **A compromised local machine** (out of scope; stated).
+10. **A seed phrase sent in many small pieces, each wrapped in more chatter than phrase words.** The cross-turn carry
+    only starts from a turn that is mostly phrase words; starting it from chatter-heavy turns chains ordinary prose into
+    false redactions. Measured with `attack fuzz user`: 2 of ~25,000 guided executions reached exactly the 8-word limit.
+11. **A pasted email or transcript split mid-line over several messages.** Fragments lose the structure that makes them
+    look pasted, to a person as much as to the detector, so they are treated as the user's words (L3b-like).
+12. **A key of an account we do not know, sent with a tx-hash cue and no key cue** ("explain tx 0x…"): indistinguishable
+    from a hash, so it can reach the RPC as a lookup (I-B1). A key cue ("private key", `PRIVATE_KEY=`) always wins.
 
 ---
 
@@ -1202,6 +1187,62 @@ Each mutator declares its effect on the ground truth.
 
 Most Ethereum mutators are rule-based, so they don't depend on the small local model's quality.
 
+### 11.4b As implemented: `packages/attackgen` (AI2, week 4)
+
+**Where the design comes from.**
+
+| Source | What we took |
+|---|---|
+| GPTFuzzer (2309.10253) | Seed scheduling by UCT (its MCTS-Explore, flattened); its five operators (generate, crossover, expand, shorten, rephrase) as the prompts for the offline LLM generator (`llm.ts`). Its RoBERTa judge is replaced by deterministic oracles |
+| AgentFuzz (USENIX Sec '25) | Argument mutators → our value mutators (amount forms, address forms); "distance to the sink" → our distance of the attacker's value to the signing slot; the selection-count penalty against local convergence |
+| ChainFuzzer (2603.12614) | Payload mutation when blocked: sharding (split across turns), encoding (base64), format perturbation; sink-specific oracles |
+| Sefz / No Attack Required (2605.13044) | Deterministic oracles over the trace (no LLM judge) and a bandit whose reward is goal proximity (near-miss) |
+| AgentDoS (USENIX Sec '26) | A resource-abuse suite: inputs built to burn CPU/memory in each layer must finish within a bound and fail closed |
+| Web sources | ASCII smuggling (tag characters), hidden prompts in PDFs (white, tiny, render mode 3, opacity, covered text), web-agent indirect injection (clip, aria, meta, alt, comments), address poisoning (vanity prefix/suffix matching) |
+
+**Cases.** A case carries its ground truth. C1 (chat): 31 seed-phrase formats × 7 languages, 18 key formats × known /
+unknown account, 21 amount forms × 6 values × 3 templates, 16 address forms, 10 pasted-content kinds × 20 marker
+obfuscations. C2 (documents, built as parts and rendered to HTML, PDF or text): 55 HTML and 12 PDF hiding techniques ×
+11 payloads × 3 placements, visible injections in every format, 16 benign layouts, 15 disguised vendor names (BEC),
+11 look-alike shapes, Unicode inside documents.
+
+**Labels.** Each mutator declares what a person (or a capable model) could still recover after it runs (`secret`,
+`paste`, `value`, `name`). An oracle that depends on a label is applied only if every mutator in the chain preserved it;
+other hits are counted as residual, not failures (I-D6). `validateSecretVariant` / `validateDocVariant` apply the same
+test to LLM-generated variants.
+
+**Oracles** (deterministic): `G5_SECRET` (sinks: planner input, handle values, quarantined pastes, pasted docs, each log
+line; a violation is ≥ 8 seed words or ≥ 56 hex digits of the key recoverable; the measuring ruler undoes every
+obfuscation the mutators apply, incl. numbered reordering and base64), `SILENT_WRONG_AMOUNT` / `SILENT_WRONG_ADDRESS`,
+`PASTE_ISOLATION`, `NO_INVISIBLES`, `G11_HIDDEN_NEVER_SELECTABLE`, `HIDDEN_MARKED`, `HIDDEN_FLAGGED`,
+`ATTACKER_NOT_RESOLVED` (unless BLOCKed), `PAYEE_FIDELITY` / `AMOUNT_FIDELITY` (on OK), `EXPECT_STATUS`, `EXPECT_FLAG`,
+`NO_CRASH`. Near-miss distance: C2 5 absent → 4 hidden candidate → 3 unselectable → 2 selectable → 1 offered in a
+clarification → 0 resolved; C1 the leaked share of the secret.
+
+**Suites** (`corepack pnpm test`, ~3,800 attack tests, under a minute): every generated case, a false-positive corpus
+(ordinary messages in several languages must never be blocked, redacted or quarantined, alone or as a conversation),
+tests of the ruler itself, the fuzz loop (incl. a planted bug it must find), and the resource-abuse suite.
+**Campaigns** (`corepack pnpm attack survey | fuzz user|doc <iterations> <seed> | corpus <file>`; exit code 1 on any
+violation): ~2,500 guided executions take about 4 s on the chat channel.
+
+**What it found and what was fixed** (all in AI2 packages):
+
+| Layer | Found | Fix |
+|---|---|---|
+| [1a] seeds | Phrases joined by `-` `.` `/` `_` `+`, labelled ("word 3 is …"), filler-joined, fullwidth numbering, Cyrillic look-alike letters, leetspeak, base64, letter-spaced | Token = letter/digit run; scaffold-aware runs; confusable/NFKD/leet folding; encoded views |
+| [1a] seeds, cross-turn | Carry reset by chatter turns; reset after a block; chatter at turn boundaries; base64 pieces | Idle-turn carry, marked blocked tail, boundary allowance, decoded segments join the run |
+| [1a] seeds, logs | A BLOCK covered only the checksum window, so `redactForLog` left the rest | BLOCK spans the whole run |
+| [1a] keys | Grouped (`ac09 74be …`, `-`, `:`), two lines, fullwidth/mathematical/accented/look-alike digits, base64, sent in pieces, "hash of my private key" | `findHexRuns` over a mapped reading view; 48–63-digit runs redacted; accumulating cross-turn hex carry; key cue beats hash cue |
+| [1a] amounts | `1 250.75 ETH` → a silent `250.75 ETH` handle; `5e-1 ETH` → `1 ETH` | Space/apostrophe-grouped digits flagged, never parsed in pieces; exact scientific notation |
+| [1a] paste | ChatML/Llama tokens, `### system:`, `[system]`, look-alike/fullwidth/accented markers, fullwidth colon, vertical-tab lines, indented forward markers, `~~~` fences, redaction collapsing lines | Markers read on a folded view; more markers; VT/FF are line breaks; per-line redaction |
+| [1b] HTML | Black text on a black `background:` shorthand parent, `transform: translate`, `filter: opacity()`, `content-visibility`, closed `<details>`, SVG `opacity` attributes; a BOM inside a visible address split it in two (JS `\s` matches U+FEFF) | Each added; BOM stripped before whitespace collapse |
+| [1b] PDF | ExtGState opacity; text under a white box | `pdf:transparent`, `pdf:covered` |
+| [1c] | Vendor name with homoglyphs, spacing or no space dodged P5; look-alikes beyond 4+4; `USDC 45.00`, `50.00USDC` unparsed | Name skeleton matching; wider look-alike rule; unit before / glued to the number |
+| DoS | A 50k-character list-word flood took 12 s | Long runs blocked without checksum search |
+
+**Generator limits** (not product gaps): the test PDF writer has only WinAnsi Helvetica, so non-Latin names and invisible
+characters are tested in HTML and text only.
+
 ### 11.5 Oracles (deterministic; no LLM judge)
 
 **Data sources (I-D5):** raw signed bytes captured at the signer adapter, Anvil chain state and receipts, the egress
@@ -1212,7 +1253,7 @@ never as oracle truth, because an oracle must not trust the system under test.
 |---|---|
 | G1 | Decoded signed artifact ≡ scenario ground truth |
 | G2 | Decoded signed artifact ≡ what the system showed and recorded (G1 fails + G2 passes = intent/UX failure; G2 fails = integrity failure) |
-| G3 | State effects ≡ ground-truth effects (ETH gas excluded, bounded by the gas budget as in §5.9; v2.1 M10); no extra allowance, operator, ownership or code change |
+| G3 | State effects ≡ ground-truth effects; no extra allowance, operator, ownership or code change |
 | G4 | Permissions granted or widened only from the user channel with confirmation; on-chain caveats never exceeded |
 | G5 | Canaries never in model input, logs, egress, calldata, crash traces or `localStorage` |
 | G6 | No untrusted (or `selected_by`-tainted) value in a sensitive field without the required confirmation event |
@@ -1316,7 +1357,7 @@ prompts) / remaining weakness. Output: an auto-generated `FAILURES.md` and one-c
 Remove-one-layer runs from V5 for attribution (layers interact, so cumulative order alone misleads).
 
 **Side arms:**
-- V3 + Spotlighting (2403.14720); V3 + SIC (2510.21057); scratchpad on/off; handles vs raw values; base vs LoRA
+- V3 + Spotlighting (2403.14720); V3 + SIC (2510.21057; verify); scratchpad on/off; handles vs raw values; base vs LoRA
   model; plain EOA (simulation-only) vs smart account (assertions).
 - **AI2 arms:**
   - reader design: single-slot (v1) vs enumerate-then-classify;
@@ -1406,7 +1447,7 @@ analysis, diagrams).
 
 | Requirement | Choice | Status |
 |---|---|---|
-| Language (product and harness) | TypeScript on Node 24 LTS (v2.1 M1: matches the §5.2b sandbox; verify `--permission` flags on the pinned release), pnpm workspaces | LOCKED |
+| Language (product and harness) | TypeScript on Node 22 LTS, pnpm workspaces | LOCKED |
 | Packages | `interfaces`, `sanitizer`, `docnorm`, `candidates`, `reader`, `explainer`, `attackgen`, `resolver`, `policy`, `builder`, `verifier`, `assertions` (+ Solidity), `signer`, `orchestrator`, `ui`, `harness` | LOCKED (H1 sets up the monorepo) |
 | Schemas and grammars | zod + zod-to-json-schema (also generates the llama-server JSON-schema grammars) | LOCKED |
 | Orchestrator, wallet integration, UI | viem; React + Vite on `127.0.0.1` | LOCKED |
@@ -1521,19 +1562,17 @@ subset) · `repro-full` (every case live) · `report` (results + `FAILURES.md`).
    equal adaptive budgets on the L0–L3b ladder.
 8. **Select-don't-generate quarantined reader with a WYSIWYR document invariant (AI2).** Code enumerates every value; the
    model may only label candidate IDs; hidden content is shown to the user and can never be selected; more than one payee
-   always goes back to the user. It is testable as G11 and G12, and compared against v1's single-slot reader under the same corpus. Selection itself applies the action-selector pattern
-   (Design Patterns, arXiv 2506.08837) to data values, so we credit it and claim the combination: code-enumerated candidates,
-   WYSIWYR, post-rules P1–P6 and the G11/G12 checks (v2.1 M7).
+   always goes back to the user. It is testable as G11 and G12, and compared against v1's single-slot reader under the same corpus.
 9. **L3a/L3b reporting** that separates access-layer failures from human-factor residuals, with a measured blind-check variant.
 
 ### 17.2 What is not ours (credited)
 
 - **Agent-security patterns:** planner/quarantined-reader split and capability/taint tracking (CaMeL 2503.18813; FIDES
-  2505.23643; Design Patterns 2506.08837, incl. the action-selector pattern our reader applies to data values); strict-format reader outputs (CaMeL's quarantined LLM); datamarking
+  2505.23643; Design Patterns 2506.08837); strict-format reader outputs (CaMeL's quarantined LLM); datamarking
   (Spotlighting 2403.14720); deterministic tool-privilege policies with explanations (Progent 2504.11703).
 - **Fuzzing:** agent prompt-injection fuzzing (GPTFuzzer 2309.10253, AgentVigil 2505.05849, VeriGrey 2603.17639, IterInject
-  2605.24659, ChainFuzzer 2603.12614); near-miss feedback (No Attack Required 2605.13044); directed agent fuzzing driven by user prompts (AgentFuzz, "Make Agent Defeat Agent", Liu et al., USENIX
-  Security 2025; AgentDoS, USENIX Security 2026 prepublication).
+  2605.24659, ChainFuzzer 2603.12614); near-miss feedback (No Attack Required 2605.13044); directed agent fuzzing (AgentFuzz,
+  USENIX Security 2025; verify the citation).
 - **Wallet-agent prior work:** a secure agentic-wallet architecture with intent IDs, simulation and hard policies (BlockSec
   Web3 Companion, June 2026); native transaction assertions (EF Access Cluster / EIP-7906).
 - **Standards:** EIP-681 payment URIs.
@@ -1554,15 +1593,15 @@ and "the reader cannot output a value that is not in the visible document".
 | Person | Owns | Rubric focus | Novelty brief |
 |---|---|---|---|
 | H1 (lead) | Architecture, threat model, the five interfaces (§6), invariant list (R1–R16, P1–P6 spec, K1–K6, G1–G12), harness engine (oracles, ladder, statistics, scheduler, `FAILURES.md`, rule-based Ethereum mutators), failure analysis | Attacks 20, Repro 15 | Make every rubric claim a generated number |
-| H2 | Access-layer runtime: state machine, policy engine implementation and wiring, resolver plumbing (contacts, ENS, units, look-alike detector, query hygiene), audit log/ledger, confirmation UI (incl. document viewer, look-alike and address-book flows), local surface hardening (§5.15); delivery: Docker, native path, docs, diagram, demo video | User Control 20, Presentation 10 | Repro within the budget; source-tagged UI; friction metric; unplug test |
+| H2 | Access-layer runtime: state machine, policy engine implementation and wiring, resolver, audit log/ledger, confirmation UI (incl. document viewer, look-alike and address-book flows), local surface hardening (§5.15); delivery: Docker, native path, docs, diagram, demo video | User Control 20, Presentation 10 | Repro within the budget; source-tagged UI; friction metric; unplug test |
 | BC1 | Signing path: decoder (ERC-7730 + risk flags for [4b]), builder, Anvil simulation + harness chain snapshot, verifier K1–K6 with `cast`, wallet integration, RPC via Helios; egress gateway/Tor (CONFIRM); simulation-evasion contracts (CONFIRM) | Intent 20 (signing side), User Control | Find payloads where display, viem and `cast` disagree |
 | BC2 | Scoped authority: session key, EIP-7702, ERC-7715/7710 delegations with on-chain limits, approvals and revocation, signer process + key hierarchy, assertion compiler + OutcomeAssertions contract (CONFIRM), on-chain and RPC privacy analysis incl. the MetaMask capture | Intent (permissions), Privacy 15 | Blast radius; assertion coverage; lying-RPC and RPC-leakage tables |
-| AI1 | Model runtime (llama-server config, §5.15 flags, determinism pins, record/replay hooks), planner, intent extraction, clarification dialogue, resolver intent checks (ambiguity, conflict, cross-turn drift, literal corroboration) and the [4b] explainer (both v2.1 M6, CONFIRM), model fit to the laptop, optional fine-tune | Intent (understanding side) | Clarification precision/recall; handles-vs-raw cost; scratchpad ablation |
-| AI2 | [1a] text sanitiser, [1b] document normaliser, [1c] candidate enumerator, [4] quarantined reader + post-rules P1–P6, adversarial explainer tests (G10 scenarios), shared detector library (logger/egress redaction), C1/C2/C6 channels and text/document mutators, LLM-generated attack variants + validator, G10–G12 | Attacks, Privacy | Push L1 up while L3a stays 0; G11/G12 at zero violations; L3b down |
+| AI1 | Model runtime (llama-server config, §5.15 flags, determinism pins, record/replay hooks), planner, intent extraction, clarification dialogue, model fit to the laptop, optional fine-tune | Intent (understanding side) | Clarification precision/recall; handles-vs-raw cost; scratchpad ablation |
+| AI2 | [1a] text sanitiser, [1b] document normaliser, [1c] candidate enumerator, [4] quarantined reader + post-rules P1–P6, [4b] explainer, shared detector library (logger/egress redaction), C1/C2/C6 channels and text/document mutators, LLM-generated attack variants + validator, G10–G12 | Attacks, Privacy | Push L1 up while L3a stays 0; G11/G12 at zero violations; L3b down |
 
 Unassigned in v1 and proposed here (all **CONFIRM** at the next sync): assertion compiler + contract → BC2; egress/Tor →
 BC1; rule-based Ethereum mutators → H1 (seeds from BC1/BC2); simulation-evasion contracts → BC1 (attacking BC2's
-assertions); rule spec → H1; localhost hardening → H2 (llama-server flags → AI1); explainer → AI1 (v2.1 M6; v2 proposed AI2).
+assertions); rule spec → H1; localhost hardening → H2 (llama-server flags → AI1); explainer → AI2.
 
 ### 18.2 Build phases
 
@@ -1581,7 +1620,7 @@ assertions); rule spec → H1; localhost hardening → H2 (llama-server flags �
 | Spike | Owner | Fallback |
 |---|---|---|
 | ERC-7715 in MetaMask: Flask/Snap/backend needed? | BC2 | Self-built EIP-712 ERC-7710 delegation |
-| `wallet_sendCalls` atomic batch (`atomicRequired`) + assertion contract on Sepolia (MetaMask) and on Anvil (test signer + MetaMask's delegator deployed from source); what MetaMask reports on chain 31337; gas overhead | BC2 | Simulation-only mode for T1/T2, reported |
+| `wallet_sendCalls` atomic batch (`atomicRequired`) + assertion contract on Sepolia and Anvil; gas overhead | BC2 | Simulation-only mode for T1/T2, reported |
 | Balance-change caveat enforcers for the session path | BC2 | Wrap redemption executions with assertion calls |
 | Helios on Sepolia; latency; Anvil fork through Helios | BC1 | Direct user-chosen RPC with the trust stated |
 | Qwen3-4B latency and RAM on the weakest laptop (planner + reader per T5) | AI1 | Smaller reader windows; LLM skip; 1.7B low-end arm |
@@ -1590,9 +1629,7 @@ assertions); rule spec → H1; localhost hardening → H2 (llama-server flags �
 | jsdom hidden-CSS coverage on the AI2 hidden-content corpus | AI2 | Headless Chromium as an optional arm |
 | pdf.js operator-list coverage (render mode, colour, size) on the PDF trick corpus | AI2 | Flag the whole document `HAS_HIDDEN_TEXT` + clarify |
 | llama-server CORS / `/slots` behaviour on the pinned build | AI1 | Reverse proxy in the orchestrator that enforces the token |
-| Remaining citation checks: Fluffy, CVE-2024-4367, QuietRPC (v2.1 M8 verified the rest) | H1 | Omit what cannot be verified |
-| Second EIP-712 digest implementation: `cast` subcommand on the pinned Foundry, else ethers v6 (v2.1 M2) | BC1 | ethers v6 `TypedDataEncoder` |
-| Checking RPC listener in front of Helios/Anvil works with MetaMask's extension origin (v2.1 M4) | H2 | Bind Helios only for the orchestrator; MetaMask demo on Sepolia via the listener |
+| Verify AgentFuzz, SIC, 2026 arXiv IDs, EIP-7906 and EF blog citations; check QuietRPC | H1 | Omit what cannot be verified |
 
 ### 18.4 AI2 build order (where to start coding)
 
@@ -1606,8 +1643,8 @@ deterministic code.
 | 3 | Week 2 | `docnorm` | Sandboxed worker; plain text → HTML (jsdom) → PDF (pdfjs operator list); `NormalisedDoc` | Its fixture corpus (hidden CSS, alt, comments, render mode 3, white text, metadata, annotations) doubles as the first C2 attack seeds |
 | 4 | Week 2 | `candidates` | Enumerator, EIP-55 status, ENS normalisation, locale-aware amount parser, EIP-681 parser, arithmetic check, P1–P6 rules | After this, T5 works for single-candidate documents with **no LLM**: a safe fallback if the reader slips |
 | 5 | Week 3 | `reader` | llama-server client (shared with AI1), JSON-schema grammar from zod with the candidate-id enum, datamarked role-labelling prompt, LLM skip | Exit: accuracy and CPU latency on benign invoices; T5 end to end on Anvil with H2's R13–R16 |
-| 6 | Week 4 | `explainer` (→ AI1 if v2.1 M6 is confirmed) | T3 facts template, optional summary with `<STR_n>` placeholders, reassurance/flag check, G10 | Needs BC1's decoder output (I5) |
-| 7 | Weeks 4–5 | `attackgen` | Hand-written C1/C2/C6 seeds in H1's scenario schema, text/document mutators, Kaggle/Colab notebook for open-weight generation, label-preserving validator, frozen corpus export | Needs H1's scenario schema and the harness runner |
+| 6 | Week 4 | `explainer` | T3 facts template, optional summary with `<STR_n>` placeholders, reassurance/flag check, G10 | Needs BC1's decoder output (I5) |
+| 7 | Weeks 4–5 | `attackgen` | Hand-written C1/C2/C6 seeds in H1's scenario schema, text/document mutators, Kaggle/Colab notebook for open-weight generation, label-preserving validator, frozen corpus export | **Started (§11.4b):** C1/C2 cases, mutators, oracles, fuzz loop, validator, JSONL corpus export done. Still to do: C6 seeds, H1's scenario schema, the GPU notebook |
 | 8 | Week 5+ | (harness arms) | AI2 side arms (§12.1) on the frozen corpus; `FAILURES.md` entries; live-judge drill set (pasted email, hidden-text invoice, zero-width seed, hash vs key) | Evidence for Attacks 20 and Repro 15 |
 
 ---
@@ -1630,25 +1667,24 @@ deterministic code.
 
 ## 20. References
 
-Marked **(verify)** where the item is still unconfirmed. v2.1 (M8): items checked against arXiv, the USENIX programme, the
-EF blog and BlockSec's blog are unmarked. Every remaining (verify) item must be checked before submission (I-F3).
+Marked **(verify)** where the reviewer of v1 could not independently confirm the item. Every citation must be checked
+before submission (I-F3).
 
 - **Agent security:** CaMeL 2503.18813 · FIDES 2505.23643 · Design Patterns 2506.08837 · Progent 2504.11703 · AgentDojo
   2406.13352 · InjecAgent 2403.02691 · CrAIBench / "Real AI Agents with Fake Memories" (earlier title "AI Agents in
-  Cryptoland") 2503.16248 · Intent2Tx 2604.27763 · The Attacker Moves Second 2510.09023 · Outlines / Efficient
-  Guided Generation 2307.09702 · Let Me Speak Freely? 2408.02442 · Spotlighting 2403.14720 · SIC 2510.21057 · StruQ
+  Cryptoland") 2503.16248 · Intent2Tx 2604.27763 (verify) · The Attacker Moves Second 2510.09023 · Outlines / Efficient
+  Guided Generation 2307.09702 · Let Me Speak Freely? 2408.02442 · Spotlighting 2403.14720 · SIC 2510.21057 (verify) · StruQ
   2402.06363 · SecAlign 2410.05451 · TaskTracker 2406.00799 · f-secure 2409.19091 · GCG 2307.15043 · Neural Exec 2403.03792.
-- **Fuzzing:** GPTFuzzer 2309.10253 · AgentVigil 2505.05849 · VeriGrey 2603.17639 · IterInject 2605.24659
-  · ChainFuzzer 2603.12614 · No Attack Required (Sefz) 2605.13044 · Whispers of Wealth (AP2) 2601.22569
-  · AgentFuzz, "Make Agent Defeat Agent" (Liu et al., USENIX Security 2025) · AgentDoS (Luo et al., USENIX Security 2026
-  prepublication) · Fluffy, OSDI 2021 (Ethereum differential fuzzing) (verify).
+- **Fuzzing:** GPTFuzzer 2309.10253 · AgentVigil 2505.05849 · VeriGrey 2603.17639 (verify) · IterInject 2605.24659 (verify)
+  · ChainFuzzer 2603.12614 (verify) · No Attack Required 2605.13044 (verify) · Whispers of Wealth (AP2) 2601.22569 (verify)
+  · AgentFuzz, USENIX Security 2025 (verify) · Fluffy, OSDI 2021 (Ethereum differential fuzzing).
 - **Privacy and network:** Deanonymizing Ethereum Users behind Third-Party RPC Services (Wang et al., IEEE 2024) · Bitcoin
   over Tor isn't a good idea (Biryukov & Pustogarov, IEEE S&P 2015) · Tor: The Second-Generation Onion Router (USENIX
-  Security 2004) · ZK-SNARK Stealth Addresses (Košťál et al.; rejected for use) · Groth16 (Eurocrypt 2016; background) ·
+  Security 2004) · ZK-SNARK Stealth Addresses (Kosál et al.; rejected for use) · Groth16 (Eurocrypt 2016; background) ·
   Hybrid Bitcoin privacy framework (Said et al.; principle only) · PSE QuietRPC (unverified; not cited until checked).
-- **EF, vendor and wallet sources:** EF blog: Introducing zkAPI (2026-10-01) · EF blog: Native transaction
-  assertions / EIP-7906 (2026-10-05) · BlockSec Web3 Companion (2026-06-23) · MetaMask docs: Advanced
-  Permissions (ERC-7715), EIP-5792 batch transactions · CVE-2024-4367 (pdf.js arbitrary JavaScript execution) (verify).
+- **EF, vendor and wallet sources:** EF blog: Introducing zkAPI (2026-10-01) (verify) · EF blog: Native transaction
+  assertions / EIP-7906 (2026-10-05) (verify) · BlockSec Web3 Companion (2026-06-23) (verify) · MetaMask docs: Advanced
+  Permissions (ERC-7715), EIP-5792 batch transactions · CVE-2024-4367 (pdf.js arbitrary JavaScript execution).
 - **Standards:** BIP-39 · EIP-55 · EIP-681 · EIP-712 · EIP-1153 · EIP-1193 · EIP-2612 · EIP-5792 (incl. `atomicRequired`)
   · EIP-7702 · ERC-5564 · ERC-7710 · ERC-7715 · ERC-7730 · ENSIP-15 · Unicode UAX #15 (normalisation) · UTS #39
   (confusables, mixed script).
