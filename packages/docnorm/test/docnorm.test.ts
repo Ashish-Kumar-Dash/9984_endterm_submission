@@ -190,6 +190,10 @@ describe('PDF: text placed with Tm, one glyph per Tj (Chrome/Skia invoices)', ()
       expect(await run(`q /GS10 gs /Fm1 Do Q ${T('after', 600)}`, `/GS1000 gs ${T('faint', 700)}`, true)).toEqual([['faint', ['pdf:transparent']]]);
     });
 
+    it('extra Q operators inside a group cannot pop the faint state saved outside it', async () => {
+      expect(await run(`q /GS10 gs /Fm1 Do Q ${T('after', 600)}`, `Q Q Q /GS1000 gs ${T('faint', 700)}`, true)).toEqual([['faint', ['pdf:transparent']]]);
+    });
+
     it('a form that sets /ca 1 does not make faint text after it visible', async () => {
       expect(await run(`q /GS10 gs /Fm1 Do ${T('outer', 600)} Q`, `/GS1000 gs ${T('inner', 700)}`, false)).toEqual([['outer', ['pdf:transparent']]]);
     });
