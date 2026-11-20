@@ -5,8 +5,8 @@ answers to a settings file. Every later start reads that file. The policy engine
 inputs it already reads (`path`, `act_mode`, `limits`), so R4 and R9 still decide every request.
 
 ```bash
-corepack pnpm settings            # first run: ask; later: show the saved settings
-corepack pnpm settings -- --reset # ask again and overwrite
+pnpm settings            # first run: ask; later: show the saved settings
+pnpm settings -- --reset # ask again and overwrite
 ```
 
 The file is `$ACL_SETTINGS`, or `~/.acl/settings.json` by default. It is written readable by the owner only, and it

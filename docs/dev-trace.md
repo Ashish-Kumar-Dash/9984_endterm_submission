@@ -7,11 +7,11 @@ A second page next to the chat that shows, for every request, where it stopped a
 The page needs the server started with `ACL_DEV_UI=1`, either in `.env` or in the shell:
 
 ```powershell
-$env:ACL_DEV_UI = "1"; corepack pnpm app:server
+$env:ACL_DEV_UI = "1"; pnpm app:server
 ```
 
 ```bash
-corepack pnpm app:ui
+pnpm app:ui
 ```
 
 The server prints a second link next to the chat link:

@@ -18,18 +18,17 @@ the payload, the verifier decodes it twice, the user approves one digest, K6 che
 uses the session key only where R9 says `ALLOW_AUTO`, and the chain's caveat enforcers cap the damage if the session
 key leaks.
 
-## What exists today
+## What exists today (checked 2026-11-20)
 
 | Piece | Where | State |
 |---|---|---|
-| ERC-7710 typed data, redemption call, `disableDelegation` call, ERC-7715 request | `packages/builder/src/delegation.ts` | Built, not wired. Caveats in `buildT4MerchantDelegationCaveats` use `OutcomeAssertions` as an enforcer, which is not an `ICaveatEnforcer` |
-| Second caveat encoder (targets, methods, block number, calldata) with N-version digest | `packages/sepolia-layer/src/delegation.ts` | Built, not wired; no amount/period enforcer |
-| Session key signer process `[S]`, re-checks R9 and the digest | `packages/signer/src/signerWorker.ts`, `processManager.ts`, `session-key.ts` | Built, not wired. Key under a scrypt passphrase KEK; the fork passes the whole `process.env`; `signTransaction` gets no nonce, gas or fees |
-| R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built; `permission_change` set by `resolver-bridge`; `within_delegation_scope` always `null` (`ui/src/server.ts:326`) |
-| `AUTO_REDEEM` state | `packages/orchestrator/src/machine.ts` | Built; nothing reaches it |
-| K6 for typed data | `verifyK6TypedDataSignature`, `pipeline.ts:528` | Built |
-| Presets `CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO` | `packages/ui/src/settings-api.ts` `NOT_AVAILABLE` | Refused in the panel and the API |
-| `GRANT_PERMISSION` / `REVOKE_PERMISSION` | `interfaces/src/invariants.ts` | Requires no slots (`slots: []`); the pipeline stops at `BUILDER_UNSUPPORTED` |
+| ERC-7710 delegation typed data, ERC-7715 request, redemption and `disableDelegation` calls. Caveats: amount per period, expiry, and the recipient where the grant names one | `packages/builder/src/permission.ts` | Built and wired: grant, automatic payment and revoke run from the app. The earlier `builder/src/delegation.ts` (with `OutcomeAssertions` as a caveat) and the `sepolia-layer` caveat encoder are gone |
+| Session key signer process `[S]`, which re-checks the redemption and the digest | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts`, `session-key.ts` | Built and wired. `[S]` generates the key and keeps it in a DPAPI-protected file (owner-only elsewhere), per Decision 1 A. It gets an allowlisted environment (`workerEnv`). The request carries nonce, gas and fees, and the parent compares the signed bytes with the payload |
+| R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built. `within_delegation_scope` comes from the live delegation (`orchestrator/src/pipeline.ts:363`) |
+| `AUTO_REDEEM` state | `packages/orchestrator/src/machine.ts` | Reached when R9 answers `ALLOW_AUTO` (`pipeline.ts:834`) |
+| K6 for typed data | `verifyK6TypedDataSignature`, `pipeline.ts` | Built |
+| Presets `CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO` | `packages/ui/src/settings-api.ts` | Offered while a delegation is live; without one a saved preset acts as `CONFIRM_ALL`, and the panel says why |
+| `GRANT_PERMISSION` / `REVOKE_PERMISSION` | `interfaces/src/invariants.ts`, `orchestrator/src/pipeline.ts` | Built. No model slots (`slots: []`): code builds the scope from the request (`grantScope`), and the builder makes the payload |
 
 ## What is on Sepolia (checked 2026-11-17)
 
@@ -78,18 +77,20 @@ only.
 | Option | How | For | Against |
 |---|---|---|---|
 | **A. DPAPI key file (recommended)** | `<vault>.session-key`, 32 bytes protected with DPAPI for the current Windows user (`raw:` 0600 elsewhere), same `KeyProtector` as `vault-key.ts`. `[S]` reads the file itself; the path is the only thing passed to it | Starts unattended, so a prescheduled recurring payment can run; same protection as the vault already relies on | Any program running as the same Windows user can decrypt it. Bounded by the on-chain caveats: the worst case is one period's allowance until the user revokes |
-| B. Passphrase (scrypt KEK, as `signerWorker.ts` has now) | User types a passphrase at each start; `[S]` derives the KEK | Malware running as the user also needs the passphrase | New unlock screen; nothing automatic runs until the user unlocks after every restart |
+| B. Passphrase (scrypt KEK, as an earlier `signerWorker.ts` had) | User types a passphrase at each start; `[S]` derives the KEK | Malware running as the user also needs the passphrase | New unlock screen; nothing automatic runs until the user unlocks after every restart |
 | C. Inside the SQLCipher vault | A row in the vault | One store | The vault is opened by the UI server, so the key would pass through the process that must not see it |
 
 Either way: one session key per (chain, user account), generated inside `[S]`, never exported, never logged; `[S]` is
-forked with an allowlisted environment (today it inherits all of `process.env`); a revoked or expired delegation does
-not delete the key, a "Forget session key" button does.
+forked with an allowlisted environment (`workerEnv` in `processManager.ts`). A revoked or expired delegation does not
+delete the key. There is no "Forget session key" button yet: the key file (`<vault>.session-key.<chain>.<account>`)
+stays until it is deleted by hand, together with any ETH left on the session address, which nothing sweeps back yet.
 
 **The signed delegation itself** (not secret, but its integrity matters) goes in the vault: a new `permissions` table
 with the delegation struct and signature (or the ERC-7715 context), its hash, the scope as code decoded it, status
 (`ACTIVE`, `REVOKED`, `EXPIRED`) and the grant and revoke transaction hashes.
 
-**Decision 1:** A (DPAPI, unattended), or B (passphrase at every start)?
+**Decision 1:** A (DPAPI, unattended), or B (passphrase at every start)? **Decided: A**, as built (`session-worker-core.ts`
+`loadOrCreateSessionKey`, `key-protector.ts`).
 
 ## Decision 2: which enforcers bound the delegation
 

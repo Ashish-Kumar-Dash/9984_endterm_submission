@@ -107,20 +107,20 @@ Every statement names the file that implements it, so it can be checked. Paths a
 
 | Process                                 | Listens on                                      | Started by                                  | Trust                                              |
 | --------------------------------------- | ----------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
-| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `corepack pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
-| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `corepack pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
+| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
+| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
 | Checking RPC listener + backend manager | 127.0.0.1:8545 (`ACL_EGRESS_PORT`)              | the API server, when the port is free       | The only door to the chain on Sepolia              |
 | MCP proposal bridge                     | 127.0.0.1:43123 (`ACL_GATEWAY_PORT`)            | the API server                              | Accepts `submit` and `status` only, with a token   |
 | Document sandbox child                  | none                                            | `docnorm/src/sandbox.ts`, per document      | No writes, no network, no child processes, no eval |
-| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`corepack pnpm llama`)            | Sees prompts only                                  |
+| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`pnpm llama`)            | Sees prompts only                                  |
 | MCP gateway (stdio)                     | none (stdio)                                    | the agent (Claude Code, Cursor, Codex)      | Zero authority                                     |
-| Anvil                                   | 127.0.0.1:8545                                  | `corepack pnpm anvil`                       | Local test chain only                              |
+| Anvil                                   | 127.0.0.1:8545                                  | `pnpm anvil`                       | Local test chain only                              |
 | Helios (optional)                       | internal port, secret-guarded                   | the backend manager, when the binary exists | Verifies RPC answers                               |
 
 ## 3. Data contracts
 
 All contracts are zod schemas in `interfaces/src`, parsed at every boundary. JSON files generated from them live in `/schemas`
-(`corepack pnpm schemas`); a test fails when they drift.
+(`pnpm schemas`); a test fails when they drift.
 
 ### 3.1 Labels and handles (`common.ts`, `primitives.ts`)
 
@@ -826,7 +826,7 @@ One `SignerAdapter` interface; no adapter holds a key.
 - No CORS headers are sent on any denial.
 
 **Internal ports** (`egress/src/internal-port.ts`): a service behind the listener (the Helios proxy) accepts a request only
-with the per-launch internal secret, the exact Host, no Origin, no `Sec-Fetch-Site`, POST and JSON. `corepack pnpm
+with the per-launch internal secret, the exact Host, no Origin, no `Sec-Fetch-Site`, POST and JSON. `pnpm
 ports:check` probes for open internal ports. Anvil cannot check a secret, so it is reported as open.
 
 **Backend manager** (`egress/src/rpcBackendManager.ts`), tiers in the order 1, 2, 3:
@@ -871,7 +871,7 @@ Most of this is tooling and evidence; the app uses the registry and the configur
   hard cap equals the daily limit, and `approve_max` equals the per-transaction limit.
 - **Privacy:** model location, broadcast, transcripts.
 - **Storage:** `$ACL_SETTINGS` or `~/.acl/settings.json`, owner-only. The first-run step runs in a terminal
-  (`corepack pnpm settings`) or in the panel.
+  (`pnpm settings`) or in the panel.
 - **Only the user changes settings**, through `/api/settings/*` behind the token. The orchestrator gets a frozen view,
   snapshotted per request with `daily_remaining` recomputed from today's history.
   - Saving is refused while a request runs.
@@ -1065,12 +1065,12 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests (2026-11-19 run):** 185 files (177 passed, 5 failed, 3 skipped), 6,027 tests (6,002 passed, 6 failed, 19 skipped) via `corepack pnpm test`; `corepack pnpm typecheck` currently fails with 5 TypeScript errors (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md) and `README.md`).
+- **Unit and integration tests (2026-11-19 run):** 185 files (177 passed, 5 failed, 3 skipped), 6,027 tests (6,002 passed, 6 failed, 19 skipped) via `pnpm test`; `pnpm typecheck` currently fails with 5 TypeScript errors (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md) and `README.md`).
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
-  runner (`corepack pnpm adversarial [target]`) and a manifest stating what each file attacks.
+  runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
   compromised-model kit (random schema-valid policy inputs against a reference policy, plus deliberately broken
-  policies that must each be caught; `corepack pnpm fuzz-ci`), mutators, ddmin triage, record and replay.
+  policies that must each be caught; `pnpm fuzz-ci`), mutators, ddmin triage, record and replay.
 - **attackgen:** about 3,300 chat (C1) and document (C2) attacks with deterministic oracles, and a guided fuzzer that is
   shown to find a planted bug.
 - **Ablation** (`ablation`): 30 attacks and 8 benign tasks through the real layers, switched on one at a time. The full

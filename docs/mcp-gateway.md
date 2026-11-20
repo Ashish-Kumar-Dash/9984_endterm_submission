@@ -21,12 +21,12 @@ The `@acl/ui` API server (`packages/ui/src/server.ts`) automatically starts the 
 
 1. **Terminal 1 — Start Anvil:**
    ```bash
-   corepack pnpm anvil
+   pnpm anvil
    ```
 
 2. **Terminal 2 — Deploy test tokens & start the UI API server + MCP bridge:**
    ```bash
-   corepack pnpm anvil:setup
+   pnpm anvil:setup
    ACL_GATEWAY_TOKEN=my-local-gateway-token node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub
    ```
    - Omit `--stub` if you also want to use the UI's chat box with a local model (`llama-server` or Ollama configured in `.env`).
@@ -34,7 +34,7 @@ The `@acl/ui` API server (`packages/ui/src/server.ts`) automatically starts the 
 
 3. **Terminal 3 — Start the React UI:**
    ```bash
-   corepack pnpm app:ui
+   pnpm app:ui
    ```
    Open the `http://127.0.0.1:5173/#token=...` link printed by Terminal 2.
 
@@ -44,7 +44,7 @@ The `@acl/ui` API server (`packages/ui/src/server.ts`) automatically starts the 
    ```bash
    ACL_GATEWAY_TOKEN=my-local-gateway-token node packages/ui/src/server.ts sepolia --stub
    ```
-2. Start the React UI (`corepack pnpm app:ui`), open the printed `#token=...` URL, and click **Connect MetaMask**.
+2. Start the React UI (`pnpm app:ui`), open the printed `#token=...` URL, and click **Connect MetaMask**.
    *(Before MetaMask is connected, `prepare_transfer` fails closed with `WALLET_NOT_CONNECTED`.)*
 
 ---
