@@ -763,6 +763,9 @@
     "lookalike_link": {
       "type": "boolean"
     },
+    "doc_chain_mismatch": {
+      "type": "boolean"
+    },
     "contract_unknown": {
       "type": "boolean"
     },

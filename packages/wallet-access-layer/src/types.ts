@@ -347,6 +347,8 @@ export const ResolvedIntent = z.strictObject({
   pasted_contact_label: z.string().optional(),
   /** The document mentions this saved contact, but the recipient or spender is not its address (P5, warning only). */
   vendor_contact_label: z.string().optional(),
+  /** The other network the document names; the user chose to pay on the active one (P6, warning only). */
+  doc_chain_label: z.string().optional(),
   status: ResolvedIntentStatus,
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),
