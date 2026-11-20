@@ -624,6 +624,16 @@ export class RpcBackendManager {
     return false;
   }
 
+  private proofSupportCache: Map<string, boolean> = new Map();
+
+  async isProofSupported(rpcUrl: string): Promise<boolean> {
+    if (!rpcUrl) return false;
+    if (this.proofSupportCache.has(rpcUrl)) return this.proofSupportCache.get(rpcUrl)!;
+    const ok = await this.checkGetProofSupport(rpcUrl);
+    this.proofSupportCache.set(rpcUrl, ok);
+    return ok;
+  }
+
   private async checkGetProofSupport(rpcUrl: string): Promise<boolean> {
     try {
       const res = await this.centralEgress.dispatch(rpcUrl, {
@@ -639,7 +649,7 @@ export class RpcBackendManager {
       });
       if (res.status < 200 || res.status >= 300) return false;
       const data = JSON.parse(res.body) as any;
-      if (data.error) return false;
+      if (data.error || !data.result || !Array.isArray(data.result.accountProof)) return false;
       return true;
     } catch {
       return false;
@@ -1016,6 +1026,36 @@ export class RpcBackendManager {
       return { ok: false, reason: check.reason || 'MPT proof verification failed' };
     }
 
+    // Verify balance integrity: proofResult.balance must match the MPT leaf balance
+    if (proofResult.balance !== undefined && check.balance !== undefined) {
+      try {
+        const reportedBalance = BigInt(proofResult.balance);
+        if (reportedBalance !== check.balance) {
+          return {
+            ok: false,
+            reason: `Balance mismatch: reported ${reportedBalance} != MPT proven ${check.balance}`,
+          };
+        }
+      } catch {
+        return { ok: false, reason: 'Invalid balance format in proof result' };
+      }
+    }
+
+    // Verify nonce integrity: proofResult.nonce must match the MPT leaf nonce
+    if (proofResult.nonce !== undefined && check.nonce !== undefined) {
+      try {
+        const reportedNonce = BigInt(proofResult.nonce);
+        if (reportedNonce !== check.nonce) {
+          return {
+            ok: false,
+            reason: `Nonce mismatch: reported ${reportedNonce} != MPT proven ${check.nonce}`,
+          };
+        }
+      } catch {
+        return { ok: false, reason: 'Invalid nonce format in proof result' };
+      }
+    }
+
     this.status = {
       ...this.status,
       mptVerificationActive: true,
@@ -1196,7 +1236,26 @@ export class RpcBackendManager {
       const sinceRefresh = Date.now() - this.lastPoolRefresh;
       if (this.decoyPadder.getPool().liveSize() < k - 1 && sinceRefresh > POOL_RETRY_MS) await this.refreshDecoyPool();
       else if (sinceRefresh > POOL_REFRESH_MS) void this.refreshDecoyPool();
-      const padded = this.decoyPadder.pad(rpcPayload, k);
+
+      // Transparent MPT Proof Verification for state reads (eth_getBalance, eth_getTransactionCount, eth_getProof)
+      const canVerifyMpt =
+        this.config.tier2PublicRpc.mptVerification &&
+        this.status.tier === 2 &&
+        (rpcPayload.method === 'eth_getBalance' || rpcPayload.method === 'eth_getTransactionCount' || rpcPayload.method === 'eth_getProof');
+
+      const readUrl = this.roleSplitManager?.getActiveEndpoint('read') ?? this.activeInternalUrl;
+      const proofSupported = rpcPayload.method === 'eth_getProof' || (canVerifyMpt && (await this.isProofSupported(readUrl)));
+      const shouldUpgradeToProof = canVerifyMpt && proofSupported && rpcPayload.method !== 'eth_getProof';
+
+      const targetReq = shouldUpgradeToProof
+        ? {
+            ...rpcPayload,
+            method: 'eth_getProof',
+            params: [rpcPayload.params[0], [], rpcPayload.params[1] ?? 'latest'],
+          }
+        : rpcPayload;
+
+      const padded = this.decoyPadder.pad(targetReq, k);
       const batchBody = JSON.stringify(padded.batch);
       const res = await this.executeWithFailover(batchBody, padded.batch);
       if (res.status >= 200 && res.status < 300) {
@@ -1204,28 +1263,38 @@ export class RpcBackendManager {
           const parsed = JSON.parse(res.body);
           const single = this.decoyPadder.demux(parsed, padded);
 
-          // In-process MPT Verification for single padded read:
-          if (
-            this.config.tier2PublicRpc.mptVerification &&
-            this.status.tier === 2 &&
-            single?.result
-          ) {
+          // In-process MPT Verification:
+          if (canVerifyMpt && single?.result && Array.isArray(single.result.accountProof)) {
             const addr = rpcPayload.params?.[0];
             const blockTag = (rpcPayload.method === 'eth_getProof' ? rpcPayload.params?.[2] : rpcPayload.params?.[1]) ?? 'latest';
 
-            if (rpcPayload.method === 'eth_getProof' && Array.isArray(single.result.accountProof)) {
-              const check = await this.verifyMptResponse(addr, single.result, blockTag);
-              if (!check.ok) {
-                return {
-                  status: 503,
-                  body: JSON.stringify({
-                    jsonrpc: '2.0',
-                    id: rpcPayload.id ?? null,
-                    error: { code: -32000, message: `MPT_VERIFICATION_FAILED: ${check.reason || 'proof mismatch'}` },
-                  }),
-                  headers: res.headers,
-                };
-              }
+            const check = await this.verifyMptResponse(addr, single.result, blockTag);
+            if (!check.ok) {
+              return {
+                status: 503,
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  id: rpcPayload.id ?? null,
+                  error: { code: -32000, message: `MPT_VERIFICATION_FAILED: ${check.reason || 'proof mismatch'}` },
+                }),
+                headers: res.headers,
+              };
+            }
+
+            // Return proven balance or nonce matching the caller's requested method:
+            if (rpcPayload.method === 'eth_getBalance') {
+              return {
+                status: res.status,
+                body: JSON.stringify({ jsonrpc: '2.0', id: rpcPayload.id, result: single.result.balance }),
+                headers: res.headers,
+              };
+            }
+            if (rpcPayload.method === 'eth_getTransactionCount') {
+              return {
+                status: res.status,
+                body: JSON.stringify({ jsonrpc: '2.0', id: rpcPayload.id, result: single.result.nonce }),
+                headers: res.headers,
+              };
             }
           }
 
@@ -1238,6 +1307,22 @@ export class RpcBackendManager {
           return res;
         }
       }
+
+      // If upstream failed on eth_getProof batch, fall back to standard padded read if converted
+      if (canVerifyMpt && rpcPayload.method !== 'eth_getProof') {
+        const fbPadded = this.decoyPadder.pad(rpcPayload, k);
+        const fbRes = await this.executeWithFailover(JSON.stringify(fbPadded.batch), fbPadded.batch);
+        if (fbRes.status >= 200 && fbRes.status < 300) {
+          try {
+            const parsed = JSON.parse(fbRes.body);
+            const single = this.decoyPadder.demux(parsed, fbPadded);
+            return { status: fbRes.status, body: JSON.stringify(single), headers: fbRes.headers };
+          } catch {
+            return fbRes;
+          }
+        }
+      }
+
       return res;
     }
 

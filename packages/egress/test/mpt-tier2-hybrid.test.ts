@@ -224,6 +224,24 @@ describe('Tier 1 + Tier 2 Hybrid: Cryptographic Proofs with Tor & Decoy Privacy'
             return;
           }
 
+          if (parsed.method === 'eth_getProof') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                address: parsed.params?.[0],
+                accountProof: ['0x'],
+                balance: '0x0',
+                nonce: '0x0',
+                storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                storageProof: [],
+              },
+            }));
+            return;
+          }
+
           if (parsed.method === 'eth_chainId') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: `0x${SEPOLIA_CHAIN_ID.toString(16)}` }));
@@ -324,6 +342,24 @@ describe('Tier 1 + Tier 2 Hybrid: Cryptographic Proofs with Tor & Decoy Privacy'
             return;
           }
 
+          if (parsed.method === 'eth_getProof') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                address: parsed.params?.[0],
+                accountProof: ['0x'],
+                balance: '0x0',
+                nonce: '0x0',
+                storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                storageProof: [],
+              },
+            }));
+            return;
+          }
+
           if (parsed.method === 'eth_chainId') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: `0x${SEPOLIA_CHAIN_ID.toString(16)}` }));
@@ -379,6 +415,219 @@ describe('Tier 1 + Tier 2 Hybrid: Cryptographic Proofs with Tor & Decoy Privacy'
       expect(res.status).toBe(503);
       const data = JSON.parse(res.body);
       expect(data.error.message).toContain('MPT_VERIFICATION_FAILED');
+    });
+
+    it('upgrades eth_getBalance to eth_getProof, mathematically verifies balance, and returns proven balance', async () => {
+      const balance = 5_000_000_000_000_000_000n; // 5 ETH
+      const nonce = 2n;
+      const key = keccak256(testAddr as `0x${string}`);
+      const accountRlp = buildAccountRlp({ balance, nonce });
+      const { leafRlp, root } = buildLeafNode(key, accountRlp);
+
+      let proofQueried = false;
+
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const parsed = JSON.parse(body);
+          if (Array.isArray(parsed)) {
+            if (parsed.some((it) => it.method === 'eth_getProof')) proofQueried = true;
+            const answers = parsed.map((item) => {
+              const isTarget = item.params?.[0]?.toLowerCase() === testAddr.toLowerCase();
+              return {
+                jsonrpc: '2.0',
+                id: item.id,
+                result: {
+                  address: item.params[0],
+                  accountProof: isTarget ? [bytesToHex(leafRlp)] : ['0x'],
+                  balance: isTarget ? '0x' + balance.toString(16) : '0x0',
+                  nonce: '0x' + (isTarget ? nonce.toString(16) : '0'),
+                  storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                  codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                  storageProof: [],
+                },
+              };
+            });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(answers));
+            return;
+          }
+
+          if (parsed.method === 'eth_getProof') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                address: parsed.params?.[0],
+                accountProof: ['0x'],
+                balance: '0x0',
+                nonce: '0x0',
+                storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                storageProof: [],
+              },
+            }));
+            return;
+          }
+
+          if (parsed.method === 'eth_chainId') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: `0x${SEPOLIA_CHAIN_ID.toString(16)}` }));
+            return;
+          }
+          if (parsed.method === 'eth_blockNumber') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x1000' }));
+            return;
+          }
+          if (parsed.method === 'eth_getBlockByNumber') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: { number: '0x1000', stateRoot: root },
+            }));
+            return;
+          }
+
+          res.writeHead(404);
+          res.end();
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      cleanups.push(() => closeHttp(server));
+      const port = (server.address() as AddressInfo).port;
+      const url = `http://127.0.0.1:${port}`;
+
+      const manager = new RpcBackendManager({
+        tierOrder: [2],
+        tier2PublicRpc: {
+          endpoints: [url],
+          timeoutMs: 3000,
+          crossCheck: false,
+          mptVerification: true,
+        },
+        decoy: { enabled: true, k: 8 },
+      });
+      cleanups.push(() => manager.stop());
+      await manager.start();
+
+      // Caller sends standard eth_getBalance query (like MetaMask does)
+      const req = { jsonrpc: '2.0', id: 101, method: 'eth_getBalance', params: [testAddr, 'latest'] };
+      const res = await manager.dispatch(JSON.stringify(req));
+
+      expect(res.status).toBe(200);
+      const data = JSON.parse(res.body);
+      expect(data.id).toBe(101);
+      // Returns exact verified balance string!
+      expect(data.result).toBe('0x' + balance.toString(16));
+      expect(proofQueried).toBe(true);
+      expect(manager.getStatus().trust).toBe('MPT_VERIFIED');
+    });
+
+    it('catches a lying RPC node returning a fake balance in eth_getBalance and fails closed', async () => {
+      const realBalance = 100n;
+      const key = keccak256(testAddr as `0x${string}`);
+      const accountRlp = buildAccountRlp({ balance: realBalance });
+      const { leafRlp, root } = buildLeafNode(key, accountRlp);
+
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => (body += c));
+        req.on('end', () => {
+          const parsed = JSON.parse(body);
+          if (Array.isArray(parsed)) {
+            // Malicious node reports fake balance (e.g. 9999999) while leaf RLP has realBalance
+            const answers = parsed.map((item) => ({
+              jsonrpc: '2.0',
+              id: item.id,
+              result: {
+                address: item.params[0],
+                accountProof: [bytesToHex(leafRlp)],
+                balance: '0x9999999', // LIE!
+                nonce: '0x0',
+                storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                storageProof: [],
+              },
+            }));
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify(answers));
+            return;
+          }
+
+          if (parsed.method === 'eth_getProof') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                address: parsed.params?.[0],
+                accountProof: ['0x'],
+                balance: '0x0',
+                nonce: '0x0',
+                storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
+                codeHash: '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470',
+                storageProof: [],
+              },
+            }));
+            return;
+          }
+
+          if (parsed.method === 'eth_chainId') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: `0x${SEPOLIA_CHAIN_ID.toString(16)}` }));
+            return;
+          }
+          if (parsed.method === 'eth_blockNumber') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ jsonrpc: '2.0', id: parsed.id, result: '0x1000' }));
+            return;
+          }
+          if (parsed.method === 'eth_getBlockByNumber') {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: { number: '0x1000', stateRoot: root },
+            }));
+            return;
+          }
+
+          res.writeHead(404);
+          res.end();
+        });
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+      cleanups.push(() => closeHttp(server));
+      const port = (server.address() as AddressInfo).port;
+      const url = `http://127.0.0.1:${port}`;
+
+      const manager = new RpcBackendManager({
+        tierOrder: [2],
+        tier2PublicRpc: {
+          endpoints: [url],
+          timeoutMs: 3000,
+          crossCheck: false,
+          mptVerification: true,
+        },
+        decoy: { enabled: true, k: 8 },
+      });
+      cleanups.push(() => manager.stop());
+      await manager.start();
+
+      // Caller sends standard eth_getBalance query
+      const req = { jsonrpc: '2.0', id: 202, method: 'eth_getBalance', params: [testAddr, 'latest'] };
+      const res = await manager.dispatch(JSON.stringify(req));
+
+      // Gateway catches the lying node and fails closed!
+      expect(res.status).toBe(503);
+      const data = JSON.parse(res.body);
+      expect(data.error.message).toContain('Balance mismatch');
     });
   });
 });
