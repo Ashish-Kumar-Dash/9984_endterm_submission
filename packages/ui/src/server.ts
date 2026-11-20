@@ -151,9 +151,6 @@ const initialSettings = (() => {
 const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 
-/** Whether MetaMask's own traffic reaches the gateway; signing waits for a fresh pass (wallet-route.ts). */
-const walletRoute = new WalletRouteProbe();
-
 /**
  * Accounts whose private keys must never leave or be logged: the connected account and its session key. A raw 32-byte
  * value is a secret only if it derives to one of these (tx hashes look the same and are public). Filled in once both
