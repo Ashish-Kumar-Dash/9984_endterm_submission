@@ -28,9 +28,10 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
-interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; limits: Record<string, { per_tx: string; daily: string }> }
+type WalletRoute = 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
+interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute: WalletRoute; limits: Record<string, { per_tx: string; daily: string }> }
 
 const PRESETS: ReadonlyArray<[Preset, string, string]> = [
   ['CONFIRM_ALL', 'Confirm every transaction', 'Every transaction opens your wallet, and nothing is signed until you approve it there.'],
@@ -67,7 +68,7 @@ async function post(token: string, route: string, body: unknown = {}): Promise<{
 }
 
 function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
-  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
+  return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', walletRoute: s.walletRoute ?? 'WALLET_DEFAULT', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
 export function Settings({ token, open, onClose, onNewConversation, onAppRequest }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void }) {
@@ -115,7 +116,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
         .map((t) => ({ token: t.token, ...draft.limits[t.token]! }))
         // A token left empty keeps what the file has (or stays without a limit).
         .filter((l) => l.per_tx.trim() !== '' || l.daily.trim() !== '');
-      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, trafficJitter: draft.trafficJitter, ...(confirmRaise ? { confirm_raise: true } : {}) });
+      const r = await post(token, 'save', { permission: draft.permission, limits, privacy: draft.privacy, preSignSimulation: draft.preSignSimulation, trafficJitter: draft.trafficJitter, walletRoute: draft.walletRoute, ...(confirmRaise ? { confirm_raise: true } : {}) });
       if (r.status === 200) {
         const transcriptsChanged = draft.privacy.transcripts !== loaded.privacy.transcripts;
         const next = r.body.settings as Loaded;
@@ -232,6 +233,11 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor. Helios is not used while Tor is on (it connects to its nodes outside Tor), so reads are unverified." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
                       <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
+                    </Group>
+                    <Group label="MetaMask's traffic">
+                      <Choice name="walletRoute" checked={draft.walletRoute === 'WALLET_DEFAULT'} label="MetaMask's own provider (default)" text="MetaMask reads and sends the transactions you sign through the RPC it is set to: Infura, for its built-in Sepolia. That provider sees your IP address, your balance reads and the signed transaction, and this computer's gateway does not check or record them. The app's own checks (policy, limits, the two decodes, the after-mining check) run either way." onSelect={() => setDraft({ ...draft, walletRoute: 'WALLET_DEFAULT' })} />
+                      <Choice name="walletRoute" checked={draft.walletRoute === 'GATEWAY_ONLY'} label="Only through this computer's gateway (strict)" text="Before each signature the app checks that MetaMask reads through this computer's gateway; if it does not, nothing is handed to MetaMask to sign. Set it up once in MetaMask: open the network menu, choose Edit on Sepolia, add the RPC URL http://127.0.0.1:8545 and select it (MetaMask does not let a web page change its built-in Sepolia). With your own node set (SEPOLIA_RPC_URL), no outside RPC provider is involved at all." onSelect={() => setDraft({ ...draft, walletRoute: 'GATEWAY_ONLY' })} />
+                      <p className="text-xs text-ink-3">MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's own services whatever the RPC; turn them off in MetaMask.</p>
                     </Group>
                     <Group label="Timing jitter on non-local RPCs">
                       <Choice name="trafficJitter" checked={(draft.trafficJitter ?? 'OFF') === 'OFF'} label="Off for direct connections (default)" text="No added delay on direct connections. Automatically enabled when Tor is selected." onSelect={() => setDraft({ ...draft, trafficJitter: 'OFF' })} />
