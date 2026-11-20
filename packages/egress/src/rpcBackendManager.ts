@@ -14,7 +14,7 @@ import { containsSecret } from '@acl/sanitizer';
 import type { Clock, Mulberry32 } from '@acl/interfaces';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
-import { isCrossChecked, isHashLookup, isHeadRelative, pinToBlock, sameAnswer } from './crossCheck.ts';
+import { asPending, isCrossChecked, isHashLookup, isHeadRelative, minedOnOneSide, pinToBlock, samePendingTransaction, sameAnswer } from './crossCheck.ts';
 import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
@@ -1221,6 +1221,13 @@ export class RpcBackendManager {
         if (!b || b.error || !('result' in b)) return 'noanswer';
         if (isHashLookup(r.method) && (a.result === null || b.result === null)) {
           a.result = null; // one provider has not seen it yet: report "not found yet", never one side's version
+          continue;
+        }
+        if (r.method === 'eth_getTransactionByHash' && minedOnOneSide(a.result, b.result)) {
+          // Mined on one node, pending on the other: the transaction itself must agree; report it pending until both
+          // have the block, rather than one side's block or a 503 on every poll in between.
+          if (!samePendingTransaction(a.result, b.result)) return 'disagree';
+          a.result = asPending(a.result);
           continue;
         }
         if (!sameAnswer(a.result, b.result)) {
