@@ -1,9 +1,11 @@
 # Architecture Integration Guide: Wiring Sepolia Testnet Layer into the Core System
 
+> **Partly stale (audited 2026-11-20).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
+
 This document is the definitive integration guide for wiring the isolated `@acl/sepolia-layer` into the core wallet access layer architecture (`architecture.md` v2.1 §5.7, §5.9, §5.10, §5.12, §5.14, §9.1, §11.5, §16).
 
 In accordance with `AGENTS.md`:
-- All modifications to packages outside `packages/sepolia-layer/` are preserved as unified diff patches in `integration/patches/`.
+- All modifications to packages outside `experiments/sepolia-layer/` are preserved as unified diff patches in `integration/patches/`.
 - Every patch has been verified against the current repository tree with `git apply --check`, but **none are applied autonomously**.
 - This guide provides the rationale, risk assessment, tests to add, sequential integration order, and rollback procedures for every touch point.
 
@@ -17,7 +19,7 @@ In accordance with `AGENTS.md`:
 | **2** | **Signer Chain Guards** | `packages/signer/src/metamask.ts` | `MetaMaskAdapter` strictly refuses local chain 31337; `AnvilTestSigner` strictly refuses non-31337 | `integration/patches/0003-signer-guards.patch` |
 | **3** | **Token Registry Loader** | `packages/config/src/networks.ts` | Wire verified Sepolia USDC and WETH registry records with EIP-55 checksum validation | `integration/patches/0004-networks-sepolia-config.patch` |
 | **4** | **OutcomeAssertions Deployment** | `packages/config/src/networks.ts` | Feed deterministic CREATE2 deployed address (`0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`) to assertion compiler | `integration/patches/0004-networks-sepolia-config.patch` |
-| **5** | **Delegation Framework Addresses** | `packages/config/src/networks.ts` & `packages/builder/src/delegation.ts` | Feed canonical DelegationManager and Caveat Enforcer addresses from `@metamask/smart-accounts-kit` to BC2 | `integration/patches/0004-networks-sepolia-config.patch`<br>`integration/patches/0006-delegation-framework-defaults.patch` |
+| **5** | **Delegation Framework Addresses** | `packages/config/src/networks.ts` & `packages/builder/src/delegation.ts` [TODO: UNVERIFIED - file removed; delegation building now lives in `packages/builder/src/permission.ts`] | Feed canonical DelegationManager and Caveat Enforcer addresses from `@metamask/smart-accounts-kit` to BC2 | `integration/patches/0004-networks-sepolia-config.patch`<br>`integration/patches/0006-delegation-framework-defaults.patch` |
 | **6** | **Capability Decision & Simulation Mode** | `packages/builder/src/builder.ts` | Wire `decide(capabilities)` into builder `atomicSupported` / `simulationMode` fallback | `integration/patches/0005-builder-capability-simulation-mode.patch` |
 | **7** | **Helios & Listener in Gateway [13]** | `packages/egress/src/rpcBackendManager.ts` | Embed checking RPC listener proxy enforcing DNS-rebinding, Origin protection, and Helios sync | `integration/patches/0007-egress-checking-listener.patch` |
 | **8** | **SmokeTarget Adapter & Oracles** | `packages/orchestrator/src/pipeline.ts` & `packages/harness/src/oracles.ts` | Wire `SmokeTarget` adapter in pipeline and map local smoke checks to harness ground-truth oracles G1–G12 | `integration/patches/0008-orchestrator-smoke-target.patch` |
@@ -74,7 +76,7 @@ In accordance with `AGENTS.md`:
 
 - **File / Package**: `packages/config/src/networks.ts` (`@acl/config`) and `packages/wallet-access-layer/src/resolver.ts`
 - **Change**:
-  Update `SEPOLIA_CONFIG.registryTokens` in `@acl/config` to use the verified, EIP-55 checksummed token addresses from `packages/sepolia-layer/data/sepolia.tokens.json`:
+  Update `SEPOLIA_CONFIG.registryTokens` in `@acl/config` to use the verified, EIP-55 checksummed token addresses from `experiments/sepolia-layer/data/sepolia.tokens.json`:
   - `USDC`: `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` (decimals: 6)
   - `WETH`: `0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9` (decimals: 18)
 - **Why**:
@@ -82,7 +84,7 @@ In accordance with `AGENTS.md`:
 - **Risk**:
   None. The addresses are pinned to official Circle Sepolia and canonical WETH9 contracts.
 - **Test to Add**:
-  In `packages/config/test/networks.test.ts`:
+  In `packages/config/test/networks.test.ts` [TODO: UNVERIFIED - no such test on main]:
   1. Ensure all token addresses in `SEPOLIA_CONFIG.registryTokens` equal their `getAddress()` EIP-55 checksums.
   2. Verify that 6-decimal token arithmetic (USDC) converts correctly between display units and base units.
 - **Patch**: `integration/patches/0004-networks-sepolia-config.patch`
@@ -100,7 +102,7 @@ In accordance with `AGENTS.md`:
 - **Risk**:
   None once deployed via `contracts-tooling/DeployOutcomeAssertions.s.sol`.
 - **Test to Add**:
-  In `packages/builder/test/builder.test.ts`:
+  In `packages/builder/test/builder.test.ts` [TODO: UNVERIFIED - no such test on main]:
   1. Verify generated `preCall.to` and `postCall.to` equal `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`.
 - **Patch**: `integration/patches/0004-networks-sepolia-config.patch`
 
@@ -108,9 +110,9 @@ In accordance with `AGENTS.md`:
 
 ### Touch Point 5: Delegation Framework Addresses Feeding BC2
 
-- **File / Package**: `packages/config/src/networks.ts` and `packages/builder/src/delegation.ts`
+- **File / Package**: `packages/config/src/networks.ts` and `packages/builder/src/delegation.ts` [TODO: UNVERIFIED - file removed; delegation building now lives in `packages/builder/src/permission.ts`]
 - **Change**:
-  Add the verified MetaMask Delegation Framework addresses from `@metamask/smart-accounts-kit` (verified on Sepolia) into `SEPOLIA_CONFIG.allowlistedSpenders` and `packages/builder/src/delegation.ts`:
+  Add the verified MetaMask Delegation Framework addresses from `@metamask/smart-accounts-kit` (verified on Sepolia) into `SEPOLIA_CONFIG.allowlistedSpenders` and `packages/builder/src/delegation.ts` [TODO: UNVERIFIED - file removed; delegation building now lives in `packages/builder/src/permission.ts`]:
   - `DelegationManager`: `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3`
   - `AllowedTargetsEnforcer`: `0x7F20f61b1f09b08D970938F6fa563634d65c4EeB`
   - `AllowedMethodsEnforcer`: `0x2c21fD0Cb9DC8445CB3fb0DC5E7Bb0Aca01842B5`
@@ -119,7 +121,7 @@ In accordance with `AGENTS.md`:
 - **Risk**:
   None. The contracts are official MetaMask deployments confirmed on Sepolia.
 - **Test to Add**:
-  In `packages/builder/test/delegation.test.ts`:
+  In `packages/builder/test/delegation.test.ts` [TODO: UNVERIFIED - removed; see `packages/builder/test/permission*.test.ts`]:
   1. Verify that built ERC-7710 typed data domain separator uses verifyingContract `0xdb9B1e94B5b69Df7e401DDbedE43491141047dB3` on chain 11155111.
 - **Patches**:
   - `integration/patches/0004-networks-sepolia-config.patch`
@@ -137,7 +139,7 @@ In accordance with `AGENTS.md`:
 - **Risk**:
   Low. Existing tests with `atomicSupported = true` continue wrapping in `[assertPre, action, assertPost]`.
 - **Test to Add**:
-  In `packages/builder/test/builder.test.ts`:
+  In `packages/builder/test/builder.test.ts` [TODO: UNVERIFIED - no such test on main]:
   1. `atomicSupported = true` -> returns 3 calls (`preCall`, `actionCall`, `postCall`), `atomicRequired: true`.
   2. `atomicSupported = false` -> returns 1 call (`actionCall`), `atomicRequired: false`, `simulationMode: true`.
 - **Patch**: `integration/patches/0005-builder-capability-simulation-mode.patch`

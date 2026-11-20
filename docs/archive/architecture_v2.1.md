@@ -1,5 +1,7 @@
 # architecture.md (v2.1) — Private, user-controlled AI access layer for Ethereum wallets
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
 Inter IIT Tech Meet 15.0 · Ethereum Foundation problem statement · **Status: design baseline v2.1** (v2 team review plus the v2.1 amendments in §0.2; supersedes v1 of 2026-11-05).
 Changes go through `DECISIONS.md` (decision log).
 
