@@ -13,7 +13,9 @@
  * to the caller.
  */
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 /**
  * Verified active Sepolia accounts and transacting addresses.
@@ -55,178 +57,281 @@ export const ACTIVE_SEPOLIA_DECOYS: readonly string[] = [
 ];
 
 /**
- * In-memory pool of active transacting addresses.
+ * Pool of addresses that recently sent a transaction on this chain: what a decoy must look like, since the user is an
+ * account that sends transactions too.
+ *
+ * Two kinds of entry. `live` ones come from blocks the gateway fetched itself (RpcBackendManager.refreshDecoyPool):
+ * senders only, because a recipient is often a contract (a token, a router), which answers eth_getCode and
+ * eth_getTransactionCount unlike any wallet. `seed` entries are ACTIVE_SEPOLIA_DECOYS, a list published in this repo, so
+ * a read node can drop them and see the real address (privacy audit 2026-11-19). Seeds are only a last resort, for
+ * when no block could be read: sample() takes live addresses first, and `liveSize()` says whether it could.
  */
 export class ActiveDecoyPool {
   private readonly addresses: Set<string>;
   private readonly ring: string[];
+  private readonly seeds: Set<string>;
   private readonly capacity: number;
 
-  constructor(initialAddresses: readonly string[] = ACTIVE_SEPOLIA_DECOYS, capacity = 256) {
+  constructor(initialAddresses: readonly string[] = ACTIVE_SEPOLIA_DECOYS, capacity = 512) {
     this.capacity = capacity;
-    this.addresses = new Set(initialAddresses.map((a) => a.toLowerCase().trim()));
-    this.ring = Array.from(this.addresses);
+    this.seeds = new Set(initialAddresses.map((a) => a.toLowerCase().trim()));
+    this.addresses = new Set();
+    this.ring = [];
   }
 
   ingest(candidates: string[]): void {
     for (const raw of candidates) {
       if (!raw || typeof raw !== 'string') continue;
       const lower = raw.toLowerCase().trim();
-      if (/^0x[0-9a-fA-F]{40}$/.test(lower) && !this.addresses.has(lower)) {
-        if (this.ring.length >= this.capacity) {
-          const removed = this.ring.shift();
-          if (removed) this.addresses.delete(removed);
-        }
-        this.addresses.add(lower);
-        this.ring.push(lower);
-      }
+      if (!/^0x[0-9a-f]{40}$/.test(lower)) continue;
+      // Seen again: move it to the fresh end, so the ring keeps the most recently active senders.
+      if (this.addresses.has(lower)) this.ring.splice(this.ring.indexOf(lower), 1);
+      else if (this.ring.length >= this.capacity) this.addresses.delete(this.ring.shift()!);
+      this.addresses.add(lower);
+      this.ring.push(lower);
     }
   }
 
+  /** Senders of a block fetched with full transactions (`eth_getBlockByNumber(tag, true)`). Hashes are skipped. */
   ingestBlock(block: any): void {
     if (!block || !Array.isArray(block.transactions)) return;
-    const addrs: string[] = [];
-    for (const tx of block.transactions) {
-      if (typeof tx === 'object' && tx !== null) {
-        if (typeof tx.from === 'string') addrs.push(tx.from);
-        if (typeof tx.to === 'string') addrs.push(tx.to);
-      }
-    }
-    this.ingest(addrs);
+    const senders: string[] = [];
+    for (const tx of block.transactions) if (tx && typeof tx === 'object' && typeof tx.from === 'string') senders.push(tx.from);
+    this.ingest(senders);
   }
 
+  isLive(address: string): boolean {
+    return this.addresses.has(address.toLowerCase().trim());
+  }
+
+  /** `k` distinct addresses other than `excludeAddress`: live ones first, seeds only to make up a shortfall. */
   sample(k: number, excludeAddress: string): string[] {
     const exclude = excludeAddress.toLowerCase().trim();
-    const candidates = this.ring.filter((a) => a !== exclude);
-    if (candidates.length === 0) return [];
+    const live = this.ring.filter((a) => a !== exclude);
+    const picked = pick(live, k);
+    if (picked.length < k) picked.push(...pick([...this.seeds].filter((a) => a !== exclude && !this.addresses.has(a)), k - picked.length));
+    return picked;
+  }
 
-    const needed = Math.min(k, candidates.length);
-    const pool = [...candidates];
-    const sampled: string[] = [];
-
-    // Fisher-Yates partial shuffle
-    for (let i = 0; i < needed; i++) {
-      const idx = Math.floor(Math.random() * (pool.length - i)) + i;
-      const temp = pool[i]!;
-      pool[i] = pool[idx]!;
-      pool[idx] = temp;
-      sampled.push(pool[i]!);
-    }
-
-    return sampled;
+  /** Live addresses (from fetched blocks). */
+  liveSize(): number {
+    return this.ring.length;
   }
 
   size(): number {
-    return this.ring.length;
+    return this.ring.length + [...this.seeds].filter((a) => !this.addresses.has(a)).length;
   }
+}
+
+/** `n` distinct items of `from`, uniformly, from a CSPRNG (a read node must not predict which slot is real). */
+function pick<T>(from: readonly T[], n: number): T[] {
+  const pool = [...from];
+  const count = Math.min(n, pool.length);
+  for (let i = 0; i < count; i++) {
+    const j = randomInt(i, pool.length);
+    [pool[i], pool[j]] = [pool[j]!, pool[i]!];
+  }
+  return pool.slice(0, count);
+}
+
+/**
+ * Where an account's cohort lives between runs. Without it a restart draws a new cohort, and a read node that keeps
+ * logs intersects them: the real address is in every cohort, a decoy in one, so two runs are enough to find it.
+ */
+export interface DecoyCohortStore {
+  load(): Record<string, string[]>;
+  save(cohorts: Record<string, string[]>): void;
+}
+
+/** A cohort store in a JSON file, readable by its owner only. A missing or unreadable file is an empty store. */
+export function fileCohortStore(path: string): DecoyCohortStore {
+  return {
+    load: () => {
+      try {
+        const data = JSON.parse(readFileSync(path, 'utf8'));
+        return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+      } catch {
+        return {};
+      }
+    },
+    save: (cohorts) => {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      writeFileSync(path, JSON.stringify(cohorts), { mode: 0o600 });
+    },
+  };
 }
 
 export interface PaddedBatch {
   batch: any[];
+  /** The caller's own id, put back on the answer. */
   realId: unknown;
+  /** The id the real request carries in the batch: random, the same shape as every decoy's. */
+  sentId: number;
   targetAddress: string;
+}
+
+/**
+ * A fresh JSON-RPC id. Every request in a padded batch, the real one included, gets one, so the read node cannot pick
+ * out the real request by its id (the caller's id is usually a small counter, a decoy's would otherwise be new).
+ */
+function randomId(): number {
+  return randomBytes(6).readUIntBE(0, 6); // below 2^48, a safe integer
+}
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** ERC-20 reads whose first argument is the owner: balanceOf(owner), allowance(owner, spender). */
+const OWNER_FIRST_SELECTORS = new Set(['0x70a08231', '0xdd62ed3e']);
+const ADDRESS_WORD = /^0{24}([0-9a-fA-F]{40})$/;
+
+/** The account a read names, and how to name another account in its place; null if it is not a paddable read. */
+function paddableRead(req: any): { address: string; withAddress: (a: string) => any } | null {
+  if (!req || typeof req !== 'object' || Array.isArray(req) || !Array.isArray(req.params)) return null;
+  const params: unknown[] = req.params;
+  if (req.method === 'eth_getBalance' || req.method === 'eth_getTransactionCount' || req.method === 'eth_getCode') {
+    const addr = params[0];
+    if (typeof addr !== 'string' || !ADDRESS.test(addr.trim())) return null;
+    return { address: addr.trim().toLowerCase(), withAddress: (a) => ({ ...req, params: [a, ...params.slice(1)] }) };
+  }
+  if (req.method === 'eth_call') {
+    const call = params[0] as Record<string, unknown> | undefined;
+    if (!call || typeof call !== 'object') return null;
+    const field = typeof call.data === 'string' ? 'data' : typeof call.input === 'string' ? 'input' : null;
+    if (!field) return null;
+    const data = (call[field] as string).toLowerCase();
+    const selector = data.slice(0, 10);
+    if (!OWNER_FIRST_SELECTORS.has(selector)) return null;
+    const owner = ADDRESS_WORD.exec(data.slice(10, 74))?.[1];
+    if (!owner) return null;
+    const address = `0x${owner}`;
+    // A `from` that names the owner would name it in every decoy too: swapped with the owner.
+    const from = typeof call.from === 'string' ? call.from.toLowerCase() : undefined;
+    return {
+      address,
+      withAddress: (a) => ({
+        ...req,
+        params: [{ ...call, [field]: `${selector}${'0'.repeat(24)}${a.slice(2)}${data.slice(74)}`, ...(from === address ? { from: a } : {}) }, ...params.slice(1)],
+      }),
+    };
+  }
+  return null;
 }
 
 export class DecoyPadder {
   private readonly pool: ActiveDecoyPool;
+  private readonly store: DecoyCohortStore | undefined;
+  private cohorts: Map<string, string[]> | null = null;
+  /** Accounts whose cohort is in the store (drawn from live senders). */
+  private stored = new Set<string>();
 
-  constructor(pool?: ActiveDecoyPool) {
+  constructor(pool?: ActiveDecoyPool, opts: { store?: DecoyCohortStore } = {}) {
     this.pool = pool ?? new ActiveDecoyPool();
+    this.store = opts.store;
   }
 
   getPool(): ActiveDecoyPool {
     return this.pool;
   }
 
+  private all(): Map<string, string[]> {
+    if (!this.cohorts) {
+      this.cohorts = new Map(Object.entries(this.store?.load() ?? {}).filter(([, v]) => Array.isArray(v) && v.every((a) => typeof a === 'string' && ADDRESS.test(a))));
+      this.stored = new Set(this.cohorts.keys());
+    }
+    return this.cohorts;
+  }
+
   /**
-   * Identifies single JSON-RPC queries that leak the user's account address:
-   * eth_getBalance, eth_getTransactionCount, eth_getCode.
+   * Called on every account connect (RpcBackendManager.newCircuitSession). Cohorts are keyed by account and are NOT
+   * dropped: a new cohort per session is exactly what an intersection attack needs. With a store, the next use reads
+   * it again; without one, the cohorts held in memory stay.
+   */
+  resetSessionCohort(_sessionId?: string): void {
+    if (!this.store) return;
+    this.cohorts = null;
+    this.stored.clear();
+  }
+
+  /**
+   * The k-1 decoys that go with `realAddress`, the same set every time, so the real address appears exactly as often as
+   * each decoy and intersecting batches leaves all k. Drawn once from live senders and stored. A cohort that had to
+   * use seed addresses (no block read yet) is not stored, and is drawn again once live senders are known.
+   */
+  getCohort(realAddress: string, k = 8, _sessionId?: string): string[] {
+    const key = realAddress.toLowerCase().trim();
+    const needed = Math.max(1, k - 1);
+    const all = this.all();
+    const existing = all.get(key);
+    // Kept while it is a live (or stored) cohort, and also while nothing better can be drawn: a cohort that changes on
+    // every read is the intersection attack's best case.
+    if (existing && existing.length === needed && (this.stored.has(key) || existing.every((a) => this.pool.isLive(a)) || this.pool.liveSize() < needed)) {
+      if (!this.stored.has(key) && existing.every((a) => this.pool.isLive(a))) this.persist(key);
+      return existing;
+    }
+    const sampled = this.pool.sample(needed, key);
+    all.set(key, sampled);
+    if (sampled.length === needed && sampled.every((a) => this.pool.isLive(a))) this.persist(key);
+    return sampled;
+  }
+
+  private persist(key: string): void {
+    if (!this.store) return;
+    const saved = this.store.load();
+    saved[key] = this.all().get(key)!;
+    this.store.save(saved);
+    this.stored.add(key);
+  }
+
+  /**
+   * Reads that name the user's account and can be asked for other accounts in the same breath: eth_getBalance,
+   * eth_getTransactionCount, eth_getCode, and the ERC-20 owner reads balanceOf / allowance (as eth_call).
    */
   isCandidate(req: any): boolean {
-    if (!req || typeof req !== 'object' || Array.isArray(req)) return false;
-    const method = req.method;
-    if (
-      method !== 'eth_getBalance' &&
-      method !== 'eth_getTransactionCount' &&
-      method !== 'eth_getCode'
-    ) {
-      return false;
-    }
-    const addr = req.params?.[0];
-    return typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr.trim());
+    return paddableRead(req) !== null;
   }
 
   /**
    * Builds a JSON-RPC batch of k requests containing the real request and k-1 decoys,
    * shuffled so the real request position is uniformly distributed across [0, k-1].
    */
-  pad(req: any, k = 8): PaddedBatch {
-    const realAddress = (req.params[0] as string).toLowerCase().trim();
+  pad(req: any, k = 8, sessionId?: string): PaddedBatch {
+    const read = paddableRead(req);
+    if (!read) throw new Error('DecoyPadder.pad: not a paddable read');
     const realId = req.id;
-    const decoysNeeded = Math.max(1, k - 1);
-    const decoys = this.pool.sample(decoysNeeded, realAddress);
-
-    const method = req.method;
-    const paramsTail = Array.isArray(req.params) ? req.params.slice(1) : ['latest'];
-
-    const requests: any[] = [];
-
-    // 1. Real request
-    requests.push({
-      jsonrpc: '2.0',
-      id: realId,
-      method,
-      params: [realAddress, ...paramsTail],
-    });
-
-    // 2. Decoy requests with random suffixes
-    for (let i = 0; i < decoys.length; i++) {
-      const decoyAddr = decoys[i]!;
-      const randomSuffix = randomBytes(4).toString('hex');
-      requests.push({
-        jsonrpc: '2.0',
-        id: `d_${i}_${randomSuffix}`,
-        method,
-        params: [decoyAddr, ...paramsTail],
-      });
-    }
-
-    // 3. Shuffle batch in-place
-    for (let i = requests.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      const temp = requests[i]!;
-      requests[i] = requests[j]!;
-      requests[j] = temp;
-    }
-
-    return {
-      batch: requests,
-      realId,
-      targetAddress: realAddress,
+    const used = new Set<number>();
+    const freshId = (): number => {
+      let id = randomId();
+      while (used.has(id)) id = randomId();
+      used.add(id);
+      return id;
     };
+    const sentId = freshId();
+    const requests = [
+      { jsonrpc: '2.0', ...read.withAddress(read.address), id: sentId },
+      ...this.getCohort(read.address, k, sessionId).map((a) => ({ jsonrpc: '2.0', ...read.withAddress(a), id: freshId() })),
+    ];
+    return { batch: pick(requests, requests.length), realId, sentId, targetAddress: read.address };
   }
 
   /**
-   * Demuxes a batch response from the read node, returning only the single
-   * response object corresponding to the real request ID.
+   * Demuxes a batch response from the read node: the answer to the real request, under the caller's own id.
+   * With no answer carrying the real request's id this is an error, never another item: any other item answers a
+   * decoy's address.
    */
-  demux(response: any, realId: unknown): any {
+  demux(response: any, padded: Pick<PaddedBatch, 'realId' | 'sentId'>): any {
     if (!Array.isArray(response)) {
       // If the provider returned a non-array response (e.g. gateway error), return as-is
       return response;
     }
 
-    const realIdStr = JSON.stringify(realId ?? null);
     for (const item of response) {
-      if (item && typeof item === 'object' && JSON.stringify(item.id ?? null) === realIdStr) {
-        return item;
+      if (item && typeof item === 'object' && item.id === padded.sentId) {
+        return { ...item, id: padded.realId ?? null };
       }
     }
 
-    // Fallback: if id match was not found, return first response or synthetic error
-    return response[0] ?? {
+    return {
       jsonrpc: '2.0',
-      id: realId,
+      id: padded.realId ?? null,
       error: { code: -32603, message: 'Internal error: decoy demux missing response for original id' },
     };
   }

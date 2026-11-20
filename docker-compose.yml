@@ -2,7 +2,10 @@
 # All exposed ports are strictly bound to 127.0.0.1 (never 0.0.0.0)
 
 services:
-  # Tier 1: Helios Ethereum Sepolia Light Client
+  # Tier 1: Helios Ethereum Sepolia Light Client. Standalone: the app does not use this service (the UI server starts
+  # its own Helios from PATH on the same port), so stop it before starting the app. Consensus is Lodestar's, because
+  # publicnode's beacon API answers 404 to the light-client bootstrap. No checkpoint is pinned here (a pinned one goes
+  # stale within weeks): Helios fetches a recent one from its external fallback, which is trust-on-first-use.
   helios:
     profiles: ["helios"]
     image: ghcr.io/a16z/helios:latest
@@ -13,8 +16,8 @@ services:
       --rpc-bind-ip 0.0.0.0
       --rpc-port 8546
       --execution-rpc https://ethereum-sepolia-rpc.publicnode.com
-      --consensus-rpc https://ethereum-sepolia-beacon-api.publicnode.com
-      --checkpoint 0x32132d744b8ee7ea4563a15dc45492dcfd466981881b5ffcfb7ce6ff037d4e3e
+      --consensus-rpc https://lodestar-sepolia.chainsafe.io
+      --load-external-fallback
     ports:
       - "127.0.0.1:8546:8546"
     networks:

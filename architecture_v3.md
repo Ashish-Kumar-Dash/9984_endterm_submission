@@ -64,7 +64,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
                                                 │ signable
                           [7] builder + [8] assertions ─► unsigned payload (+ spec)
                                                 │
-                          [9] verifier K1–K5 ─► [6] policy again ─► render model + approval digest
+                          [9] verifier K1–K4 ─► [6] policy again ─► render model + approval digest
                                                 │
                           [U] confirmation screen ─► user approves the digest
                                                 │ [6] policy re-checked at confirm
@@ -194,8 +194,8 @@ checks itself: `status` must equal `combineOutcomes(outcomes)`, each outcome mus
 
 Payload kinds: `TX` (exactly one call), `BATCH` (1–16 calls, `atomic_required: true`), `TYPED_DATA` (EIP-712 JSON). The
 bundle carries the payload, decoded fields, state and allowance diffs, events, the assertion spec, public disclosure,
-the approval digest, `cast_decode_match`, `atomic_capability`, `risk_flags`, `untrusted_strings` (max 64),
-`simulation_mode`, `checks: { K1…K5 }` and `verified`. Risk flags: `UNLIMITED_APPROVAL`, `SET_APPROVAL_FOR_ALL`,
+`cast_decode_match`, `atomic_capability`, `risk_flags`, `untrusted_strings` (max 64),
+`simulation_mode`, `checks: { K1…K4 }` and `verified`. Risk flags: `UNLIMITED_APPROVAL`, `SET_APPROVAL_FOR_ALL`,
 `PERMIT`, `PERMIT2`, `EIP7702_AUTHORIZATION`, `DELEGATION_GRANT`, `UNKNOWN_VERIFYING_CONTRACT`, `CHAIN_MISMATCH` (these
 eight are HIGH), `LONG_DEADLINE`, `INCREASE_ALLOWANCE`, `MULTICALL_WRAPPED`, `UNKNOWN_CONTRACT`,
 `FIRST_TIME_COUNTERPARTY`, `NATIVE_VALUE_TO_CONTRACT`.
@@ -212,11 +212,11 @@ What the confirmation screen shows, as data: `fields[]` (`key`, `canonical`, `di
 `keccak256("EF-AL/approval/v1" ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)))`, where
 `core = canonical(chainId, from, calls[(to, value, data)])` for transactions, or `canonical(chainId, from,
 typedDataHash)` for typed data. Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
-bytes. One implementation is shared by the verifier (K5), the state machine and the harness.
+bytes. One implementation is shared by the state machine (`[10] RequestFlow`), the signer process (`[S]`) and the harness.
 
 ### 3.11 Invariant registry (`invariants.ts`)
 
-R1–R17, P1–P6, K1–K6 and G1–G12 as data: title, text, the `PolicyInput` fields each rule reads, the outcomes it may
+R1–R18, P1–P6, K1–K6 and G1–G12 as data: title, text, the `PolicyInput` fields each rule reads, the outcomes it may
 produce, and the oracles that check it. `ACTION_REQUIRES` gives each action's required slots and payloads.
 [`docs/INVARIANTS.md`](docs/INVARIANTS.md) is generated from it.
 
@@ -697,8 +697,7 @@ Deterministic viem encoding from resolved slots and settings only (I-E2):
 
 Calldata length is fixed per action (68 bytes for ERC-20 calls; a test checks it), so no note or extra data can ride
 along (R10). With an assertion contract and an atomic-batch wallet, it emits a `BATCH`
-`[assertPre, action, assertPost]` instead. `builder/src/delegation.ts` builds ERC-7710 delegations for the Sepolia
-Delegation Framework (**not wired**).
+`[assertPre, action, assertPost]` instead. `builder/src/permission.ts` builds ERC-7710 delegations and ERC-7715 permission requests.
 
 ### 8.2 [8] Assertions (`assertions`)
 
@@ -987,7 +986,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Wallet on another chain or account                                   | Nothing sent, `FAILED`                                                                                                      | `signer/src/metamask.ts`                  |
 | No receipt in 180 s / reverted                                       | `FAILED: RECEIPT_TIMEOUT` / `FAILED: REVERTED` (K6 skipped)                                                                 | `pipeline.ts`                             |
 | Mined transaction differs                                            | `FAILED: K6_MISMATCH`; history marks it `UNVERIFIED`                                                                        | `k6PostVerify.ts`                         |
-| Batch or typed data after signing                                    | No K6 evidence: stays `SENT_TO_WALLET`, never claims success                                                                | `pipeline.ts`                             |
+| Batch or typed data after signing                                    | Batch calls checked via `callsStatus` + K6; typed data & ERC-7715 grants verified via K6 signature/context check            | `pipeline.ts`, `k6PostVerify.ts`          |
 | RPC tier down or on the wrong chain                                  | Next tier; nothing available → fail closed; no Sepolia answers from the local fallback                                      | `rpcBackendManager.ts`, `server.ts`       |
 | Port 8545 already taken                                              | The server uses the existing endpoint without a checking listener (Anvil case)                                              | `server.ts`                               |
 | Settings file invalid                                                | Every request refused (HTTP 423) until fixed or reset                                                                       | `settings-api.ts`                         |
@@ -1031,8 +1030,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 18. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive** (1.4 s start allowance).
 19. **The MCP gateway's pre-filter uses its own default limits and contacts** (1 ETH / 100 USDC per transaction; Alice).
     The real check is the orchestrator's, with the user's settings.
-20. **Batches and typed data have no K6.**
-21. **`model_hash` in built-in profiles is a model name**, not the GGUF's sha256 (I-F4).
+20. **`model_hash` in built-in profiles is a model name**, not the GGUF's sha256 (I-F4).
 
 ## 12. Differences from architecture v2.1
 

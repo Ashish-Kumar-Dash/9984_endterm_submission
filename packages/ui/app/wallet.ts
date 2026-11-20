@@ -1,6 +1,11 @@
 /**
- * MetaMask in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so this
- * file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ * The wallet in the page. Signing goes through BC2's `MetaMaskAdapter` (the same code the signer package tests), so
+ * this file only finds the provider, connects, and turns the adapter's result into what the server accepts.
+ *
+ * Finding and connecting are wallet-agnostic: EIP-6963 announces whatever is installed, and `eth_requestAccounts`,
+ * `wallet_switchEthereumChain` and `wallet_addEthereumChain` are standard everywhere. Signing is not, because
+ * `MetaMaskAdapter` is the only `SignerAdapter` for a browser extension. `unverifiedSigningWallet()` is where that
+ * boundary is stated, and `sign()` below is where it is enforced.
  */
 import type { UnsignedPayload } from '@acl/interfaces';
 import { SignerError } from '../../signer/src/adapter.ts';
@@ -60,6 +65,32 @@ function choose(rdns: string | null): void {
   try { rdns ? localStorage.setItem(CHOSEN_KEY, rdns) : localStorage.removeItem(CHOSEN_KEY); } catch { /* private window: this page load only */ }
 }
 
+/** MetaMask's EIP-6963 rdns, and its Flask and beta builds (`io.metamask.flask`). */
+const VERIFIED_SIGNING_RDNS = /^io\.metamask(\.|$)/;
+
+/**
+ * The connected wallet's name when this build does not cover signing with it, else null.
+ *
+ * Any announced wallet can connect: that path uses only standard methods. Signing cannot, because the batch
+ * (EIP-5792) and permission (ERC-7715) paths in `MetaMaskAdapter` depend on behaviour only MetaMask is tested
+ * against, and because the gateway workaround in `manualGatewaySteps` reads MetaMask's own validation messages. So
+ * the UI names the boundary instead of sending a signature request through an adapter no test covers.
+ *
+ * This bounds compatibility, not security, and is not an anti-impersonation check: both an EIP-6963 `rdns` and the
+ * `isMetaMask` flag are asserted by the extension and cannot be verified from the page. An extension claiming to be
+ * MetaMask reaches exactly the adapter it reached before this function existed. What it does is stop a wallet that
+ * reports itself honestly from being driven through an adapter written for a different one. Nothing the access layer
+ * checks rests on it either way: by the time any adapter is called the payload is already the one bound to the
+ * approved digest (signer/src/adapter.ts).
+ */
+export function unverifiedSigningWallet(): string | null {
+  if (chosen) return VERIFIED_SIGNING_RDNS.test(chosen) ? null : (found.get(chosen)?.name ?? chosen);
+  // No pick: `window.ethereum`, which announced nothing, so its own flag is all there is to go on.
+  const p = provider() as (Provider & { isMetaMask?: boolean }) | null;
+  // Nothing connected at all is the "Connect a wallet to sign" case, not this one.
+  return !p || p.isMetaMask === true ? null : 'This wallet';
+}
+
 /**
  * Where the checking gateway listens, for the callers that have no value to pass.
  *
@@ -95,9 +126,9 @@ export function manualGatewaySteps(message: string, chainId: number, rpcUrl: str
 /**
  * Points MetaMask at the local checking gateway for this chain, on purpose rather than only as a fallback.
  *
- * EIP-1193 has no way to read which RPC URL a wallet is using for a chain, so the app finds out by asking: a probe
- * read must reach the gateway from the extension (App `checkWalletRoute`, src/wallet-route.ts), and the server hands
- * nothing to MetaMask to sign until it has. MetaMask shows its own add-network prompt; declining changes nothing.
+ * EIP-1193 has no way to read which RPC URL a wallet is using for a chain, so the app cannot detect that MetaMask is
+ * on its own provider (Infura, for a preconfigured Sepolia) and must not pretend it can. It offers the switch instead
+ * and leaves the decision with the user: MetaMask shows its own add-network prompt, and declining changes nothing.
  *
  * Without this, `connect()` only reaches `wallet_addEthereumChain` through the 4902 "unrecognized chain" path, which
  * never fires for a chain the wallet already knows - so MetaMask's balance reads and its broadcast stay outside the
@@ -119,9 +150,13 @@ export async function useLocalGateway(chainId: number, rpcUrl: string = DEFAULT_
 
 /**
  * Asks MetaMask for the account and moves it to the server's chain (prompting to add it via Egress Gateway if needed).
- * Returns the account, or a message to show. Where MetaMask's traffic goes is checked separately (`checkWalletRoute`).
+ * Returns the account, or a message to show.
+ *
+ * `gatewayAdded` says whether this call is what put the gateway network into MetaMask. It is false whenever the wallet
+ * already knew the chain, which is the common case for Sepolia - the UI uses it to offer `useLocalGateway()`, never to
+ * claim where MetaMask's traffic actually goes.
  */
-export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC, rdns?: string): Promise<{ address: string } | { error: string }> {
+export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_RPC, rdns?: string): Promise<{ address: string; gatewayAdded: boolean } | { error: string }> {
   // No announced wallet clears an old pick, so a stale one never blocks `window.ethereum`.
   choose(rdns && found.has(rdns) ? rdns : null);
   const p = provider();
@@ -135,6 +170,7 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
     if (!address) return { error: `${name} did not share an account.` };
 
     const chainIdHex = `0x${chainId.toString(16)}`;
+    let gatewayAdded = false;
     try {
       await p.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: chainIdHex }] });
     } catch (switchErr: any) {
@@ -143,6 +179,7 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
       if (switchCode === 4902 || switchErr?.message?.includes('Unrecognized chain') || switchErr?.message?.includes('wallet_addEthereumChain')) {
         try {
           await p.request({ method: 'wallet_addEthereumChain', params: [gatewayChainParams(chainId, rpcUrl)] });
+          gatewayAdded = true;
         } catch (addErr: any) {
           if (addErr?.code === 4001) return { error: `You declined adding the network in ${name}.${said(addErr)}` };
           return { error: `Failed to add network in ${name}: ${addErr?.message || 'Unknown error'}` };
@@ -153,7 +190,7 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
         throw switchErr;
       }
     }
-    return { address };
+    return { address, gatewayAdded };
   } catch (e: any) {
     if (e?.code === 4001) return { error: `You declined in ${name}.${said(e)}` };
     return { error: `${name} could not connect: ${e?.message || 'Unlock it and try again.'}` };
@@ -196,6 +233,10 @@ async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<stri
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
+  // The Confirm button is already disabled for an unverified wallet (Chat `Confirm`). This is the same refusal where
+  // it does not depend on the UI having got it right: nothing reaches `MetaMaskAdapter` through another extension.
+  const unverified = unverifiedSigningWallet();
+  if (unverified) return { status: 'ERROR', code: 'WALLET_ERROR', detail: `${unverified} is not a verified signing wallet in this build. Signing is tested only with MetaMask.` };
   const payload = req.payload as UnsignedPayload;
   try {
     const adapter = new MetaMaskAdapter(withGas(p, gas));
