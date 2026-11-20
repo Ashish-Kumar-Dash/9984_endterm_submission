@@ -34,9 +34,13 @@ export interface StorageProofResult {
 
 export interface MerkleVerifierConfig {
   /** Source-of-truth for state roots, e.g. http://127.0.0.1:8546 */
-  heliosRpcUrl: string;
+  heliosRpcUrl?: string;
+  /** Direct trusted state root (e.g. from consensus beacon checkpoint or cross-checked block header) */
+  trustedStateRoot?: Hex;
   /** The untrusted node being verified */
-  executionRpcUrl: string;
+  executionRpcUrl?: string;
+  /** Optional custom RPC dispatcher (e.g. routing through CentralEgress) */
+  dispatcher?: (url: string, method: string, params: unknown[]) => Promise<unknown>;
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +446,7 @@ export async function getVerifiedStateRoot(heliosRpcUrl: string): Promise<Hex> {
 }
 
 /** eth_getProof response shape (relevant fields only). */
-interface EthProofResponse {
+export interface EthProofResponse {
   accountProof: Hex[];
   balance: string;
   nonce: string;
@@ -456,33 +460,15 @@ interface EthProofResponse {
 }
 
 /**
- * Verify an account's state (balance, nonce, codeHash, storageRoot) against the Helios-anchored state root.
- *
- * Uses `eth_getProof` from `executionRpcUrl` and verifies the proof against `heliosRpcUrl`'s state root.
- * Fail-closed: returns `verified: false` on any anomaly.
+ * Synchronously verifies an already-fetched EthProofResponse against a trusted state root.
+ * Pure mathematical verification — no network I/O.
  */
-export async function verifyAccount(
+export function verifyAccountProofData(
   address: Address,
-  config: MerkleVerifierConfig,
-  blockTag: 'latest' | Hex = 'latest',
-): Promise<AccountProofResult> {
-  let stateRoot: Hex;
-  try {
-    stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-  } catch (err: any) {
-    return { verified: false, stateRoot: '0x', reason: `Failed to get Helios state root: ${err.message}` };
-  }
-
-  let proof: EthProofResponse;
-  try {
-    proof = (await jsonRpc(config.executionRpcUrl, 'eth_getProof', [address, [], blockTag])) as EthProofResponse;
-  } catch (err: any) {
-    return { verified: false, stateRoot, reason: `eth_getProof failed: ${err.message}` };
-  }
-
-  // The key into the account trie is keccak256(address)
+  proof: { accountProof: Hex[] },
+  stateRoot: Hex,
+): AccountProofResult {
   const key = keccak256(address);
-
   const leafValue = verifyMptProof(proof.accountProof, stateRoot, key);
 
   if (leafValue === null) {
@@ -511,7 +497,49 @@ export async function verifyAccount(
 }
 
 /**
- * Verify a specific storage slot against the Helios-anchored state root.
+ * Verify an account's state (balance, nonce, codeHash, storageRoot) against a trusted state root.
+ *
+ * Uses `eth_getProof` from `executionRpcUrl` (or `dispatcher`) and verifies the proof against
+ * `trustedStateRoot` or `heliosRpcUrl`'s state root.
+ * Fail-closed: returns `verified: false` on any anomaly.
+ */
+export async function verifyAccount(
+  address: Address,
+  config: MerkleVerifierConfig,
+  blockTag: 'latest' | Hex = 'latest',
+): Promise<AccountProofResult> {
+  let stateRoot: Hex;
+  if (config.trustedStateRoot) {
+    stateRoot = config.trustedStateRoot;
+  } else if (config.heliosRpcUrl) {
+    try {
+      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
+    } catch (err: any) {
+      return { verified: false, stateRoot: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+    }
+  } else {
+    return { verified: false, stateRoot: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
+  }
+
+  if (!config.executionRpcUrl && !config.dispatcher) {
+    return { verified: false, stateRoot, reason: 'No executionRpcUrl or dispatcher provided' };
+  }
+
+  let proof: EthProofResponse;
+  try {
+    const callRpc = config.dispatcher
+      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
+      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
+    proof = (await callRpc('eth_getProof', [address, [], blockTag])) as EthProofResponse;
+  } catch (err: any) {
+    return { verified: false, stateRoot, reason: `eth_getProof failed: ${err.message}` };
+  }
+
+  return verifyAccountProofData(address, proof, stateRoot);
+}
+
+/**
+ * Verify a specific storage slot against a trusted state root.
  *
  * Returns the verified storage value, or `verified: false` on any anomaly.
  */
@@ -522,16 +550,29 @@ export async function verifyStorageSlot(
   blockTag: 'latest' | Hex = 'latest',
 ): Promise<StorageProofResult> {
   let stateRoot: Hex;
-  try {
-    stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-  } catch (err: any) {
-    return { verified: false, value: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+  if (config.trustedStateRoot) {
+    stateRoot = config.trustedStateRoot;
+  } else if (config.heliosRpcUrl) {
+    try {
+      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
+    } catch (err: any) {
+      return { verified: false, value: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+    }
+  } else {
+    return { verified: false, value: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
+  }
+
+  if (!config.executionRpcUrl && !config.dispatcher) {
+    return { verified: false, value: '0x', reason: 'No executionRpcUrl or dispatcher provided' };
   }
 
   // First verify the account to get its storageRoot
   let accountProof: EthProofResponse;
   try {
-    accountProof = (await jsonRpc(config.executionRpcUrl, 'eth_getProof', [address, [slot], blockTag])) as EthProofResponse;
+    const callRpc = config.dispatcher
+      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
+      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
+    accountProof = (await callRpc('eth_getProof', [address, [slot], blockTag])) as EthProofResponse;
   } catch (err: any) {
     return { verified: false, value: '0x', reason: `eth_getProof failed: ${err.message}` };
   }

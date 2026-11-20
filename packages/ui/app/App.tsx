@@ -658,8 +658,31 @@ export function App() {
               <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && (
-              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              <span
+                className={`${CHIP} hidden font-mono lg:inline-flex ${
+                  session.rpc_tier === 1 || session.rpc_trust === 'MPT_VERIFIED'
+                    ? 'border-accent/40 text-accent'
+                    : 'border-line text-ink-2'
+                }`}
+                title={
+                  session.rpc_trust === 'MPT_VERIFIED'
+                    ? 'Tier 1+2 Hybrid: State reads cryptographically verified via Merkle Patricia Trie proofs against block state root with active decoy padding (k=8) and Tor anonymity.'
+                    : session.rpc_trust === 'USER_NODE'
+                    ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.'
+                    : session.rpc_trust === 'CROSS_CHECKED'
+                    ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.'
+                    : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`
+                }
+              >
+                {session.rpc_tier === 1
+                  ? 'Tier 1 (Helios)'
+                  : session.rpc_trust === 'MPT_VERIFIED'
+                  ? 'Tier 2 (MPT verified)'
+                  : session.rpc_trust === 'USER_NODE'
+                  ? 'Your node'
+                  : session.rpc_trust === 'CROSS_CHECKED'
+                  ? 'Tier 2 (cross-checked)'
+                  : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
             {session.model && (

@@ -981,6 +981,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet_route: userSettings.walletRoute(),
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
+        mpt_verified: st?.mptVerificationActive ?? false,
         wallet,
         from: account,
         components: config,
