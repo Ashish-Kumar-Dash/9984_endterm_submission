@@ -185,7 +185,34 @@ function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
   return mgr;
 }
 
-function buildAllowedHosts(config: RpcBackendConfig): string[] {
+/**
+ * The user's own node replaces every public pool: Tier 2 is that one endpoint (so nothing is cross-checked against a
+ * public provider), there is no role split and no Helios, and `buildAllowedHosts` lets CentralEgress reach its host only.
+ */
+export function withOwnNode(config: RpcBackendConfig): RpcBackendConfig {
+  if (!config.ownNode) return config;
+  if (config.strictHelios) {
+    throw new Error('Strict Helios needs the Helios light client, and your own node (ownNode) replaces it; choose one.');
+  }
+  const url = config.ownNode.url;
+  const { roleSplit: _dropped, ...rest } = config;
+  return {
+    ...rest,
+    tierOrder: [2],
+    tier1Helios: { ...config.tier1Helios, executionRpcUrls: [url] },
+    tier2PublicRpc: { ...config.tier2PublicRpc, endpoints: [url], crossCheck: false },
+  };
+}
+
+/** The hosts CentralEgress may reach (everything else is denied). With `ownNode`, only that node. */
+export function buildAllowedHosts(config: RpcBackendConfig): string[] {
+  if (config.ownNode) {
+    try {
+      return [new URL(config.ownNode.url).hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  }
   const consensusUrls = [
     config.tier1Helios.consensusRpcUrl,
     ...(config.tier1Helios.consensusRpcUrls ?? []),
@@ -285,7 +312,7 @@ export class RpcBackendManager {
   private poolRefresh: Promise<void> | null = null;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
-    this.config = RpcBackendConfigSchema.parse(userConfig);
+    this.config = withOwnNode(RpcBackendConfigSchema.parse(userConfig));
     this.onBackendSwitch = options.onBackendSwitch;
     this.onEgressRecord = options.onEgressRecord;
     if (options.dlpKnownAddresses) {
@@ -446,6 +473,9 @@ export class RpcBackendManager {
    */
   async start(): Promise<void> {
     const isStrictHelios = this.config.strictHelios || process.env.STRICT_HELIOS === 'true' || process.env.STRICT_HELIOS === '1';
+    if (isStrictHelios && this.config.ownNode) {
+      throw new Error('STRICT_HELIOS is set, but your own node (ownNode) replaces Helios; unset one of them.');
+    }
     const effectiveTiers = isStrictHelios ? this.config.tierOrder.filter((t) => t === 1) : this.config.tierOrder;
     for (const tier of effectiveTiers) {
       const ok = await this.tryActivateTier(tier);
@@ -461,7 +491,9 @@ export class RpcBackendManager {
       chainId: null,
       lastSwitchReason: isStrictHelios
         ? 'Strict Helios mode: Tier 1 consensus light client failed health check'
-        : 'All RPC backend tiers failed health checks',
+        : this.config.ownNode
+          ? `Your node ${redactUrl(this.config.ownNode.url)} failed its health check (it must answer on chain ${SEPOLIA_CHAIN_ID} and not be syncing); public nodes are not used in its place`
+          : 'All RPC backend tiers failed health checks',
     });
   }
 
@@ -682,31 +714,36 @@ export class RpcBackendManager {
         continue;
       }
 
-      const health = await this.checkEndpointHealth(
+      let health = await this.checkEndpointHealth(
         ep,
         SEPOLIA_CHAIN_ID,
         this.config.tier2PublicRpc.timeoutMs,
         this.config.tier2PublicRpc.maxStaleBlocks
       );
+      // A lone node has nothing to compare its head with, so it must say itself that it is not still syncing.
+      if (health.healthy && this.config.ownNode) health = await this.ownNodeSynced(ep);
 
       if (health.healthy) {
         breaker?.recordSuccess();
         this.activeTier2EndpointIndex = idx;
         this.activeInternalUrl = ep;
+        const own = this.config.ownNode !== undefined;
         this.setStatus({
           tier: 2,
-          mode: 'PUBLIC_RPC',
-          trust: this.crossCheckEnabled() ? 'CROSS_CHECKED' : 'UNVERIFIED',
+          mode: own ? 'USER_NODE' : 'PUBLIC_RPC',
+          trust: own ? 'USER_NODE' : this.crossCheckEnabled() ? 'CROSS_CHECKED' : 'UNVERIFIED',
           urlRedacted: redactUrl(ep),
           healthy: true,
           chainId: SEPOLIA_CHAIN_ID,
-          lastSwitchReason: reason ?? `Activated Tier 2 (Public RPC ${redactUrl(ep)})`,
+          lastSwitchReason: reason ?? (own ? `Activated your node (${redactUrl(ep)})` : `Activated Tier 2 (Public RPC ${redactUrl(ep)})`),
         });
         return true;
       } else {
         breaker?.recordFailure();
         console.warn(
-          `[RpcBackendManager] Public RPC ${redactUrl(ep)} failed check (${health.reason}); trying next in pool.`
+          this.config.ownNode
+            ? `[RpcBackendManager] Your node ${redactUrl(ep)} failed check (${health.reason}); no public node is used in its place.`
+            : `[RpcBackendManager] Public RPC ${redactUrl(ep)} failed check (${health.reason}); trying next in pool.`
         );
       }
     }
@@ -871,6 +908,25 @@ export class RpcBackendManager {
       }
 
       return { healthy: true };
+    } catch (err: any) {
+      return { healthy: false, reason: err.message };
+    }
+  }
+
+  /** `eth_syncing` on the user's node: false means synced. A node that does not offer the method is taken as synced. */
+  private async ownNodeSynced(url: string): Promise<{ healthy: boolean; reason?: string }> {
+    try {
+      const res = await this.centralEgress.dispatch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'eth_syncing', params: [] }),
+        timeoutMs: this.config.tier2PublicRpc.timeoutMs,
+      });
+      if (res.status < 200 || res.status >= 300) return { healthy: false, reason: `SYNCING_HTTP_${res.status}` };
+      const data = JSON.parse(res.body) as any;
+      if (data.error || data.result === false) return { healthy: true };
+      const at = data.result?.currentBlock, of = data.result?.highestBlock;
+      return { healthy: false, reason: `NODE_SYNCING${at && of ? ` (block ${BigInt(at)} of ${BigInt(of)})` : ''}` };
     } catch (err: any) {
       return { healthy: false, reason: err.message };
     }
