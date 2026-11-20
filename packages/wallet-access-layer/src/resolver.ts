@@ -149,8 +149,8 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
   const activeFlags = intake.flags.filter((f) => CRITICAL_INTAKE_FLAGS.has(f as string));
   if (activeFlags.length === 0) return false;
 
-  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null;
-  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null;
+  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null || Boolean(intent.slots.batch?.some((b) => b.amount != null));
+  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null || Boolean(intent.slots.batch?.some((b) => b.recipient != null || b.spender != null));
 
   for (const flag of activeFlags) {
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
@@ -1737,6 +1737,110 @@ export class DeterministicResolver {
       clarifyReasons.push('Intent mode is CLARIFY');
     }
 
+    // Bidirectional handle coverage guard:
+    // (b) Every handle referenced by the intent must exist in requestHandles (this message or prior turns of this request).
+    const intentRefs: string[] = [];
+    const addRef = (v: string | undefined | null) => {
+      if (!v) return;
+      const dot = v.indexOf('.');
+      intentRefs.push(dot === -1 ? v : v.slice(0, dot));
+    };
+    const slotRef = (s: { kind: string; value: string } | null | undefined) => {
+      if (s && (s.kind === 'handle' || s.kind === 'doc_role')) addRef(s.value);
+    };
+    slotRef(intent.slots.recipient);
+    slotRef(intent.slots.spender);
+    slotRef(intent.slots.amount);
+    slotRef(intent.slots.asset);
+    slotRef(intent.slots.subject);
+    if (intent.slots.limit?.amount?.startsWith('$')) addRef(intent.slots.limit.amount);
+    if (intent.slots.expiry?.startsWith('$')) addRef(intent.slots.expiry);
+    if (intent.slots.batch) {
+      for (const item of intent.slots.batch) {
+        slotRef(item.recipient);
+        slotRef(item.spender);
+        slotRef(item.amount);
+        slotRef(item.asset);
+      }
+    }
+    const missingRefs = [...new Set(intentRefs.filter((id) => !requestHandles.has(id)))];
+    let coverageQuestion: string | null = null;
+    if (missingRefs.length > 0 && intent.mode !== 'CLARIFY') {
+      clarifyReasons.push(`Intent references unknown handle(s): ${missingRefs.join(', ')}`);
+      coverageQuestion = `The planned action references values not found in your message (${missingRefs.join(', ')}). Please clarify your request.`;
+    }
+
+    // (a) For EXECUTE / PREPARE, every amount and payee handle in the raw message must be consumed by the intent.
+    // Exception: exact repeats of an already-consumed address (and for GRANT_PERMISSION, duplicate/clarified-away durations).
+    if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
+      const consumedHandles = new Set<string>();
+      const consumeSlot = (s: { kind: string; value: string } | null | undefined) => {
+        if (s?.kind === 'handle') consumedHandles.add(s.value);
+      };
+      consumeSlot(intent.slots.recipient);
+      consumeSlot(intent.slots.spender);
+      consumeSlot(intent.slots.amount);
+      if (intent.slots.limit?.amount?.startsWith('$')) consumedHandles.add(intent.slots.limit.amount);
+      if (intent.slots.expiry?.startsWith('$')) consumedHandles.add(intent.slots.expiry);
+      if (intent.action === 'GRANT_PERMISSION') {
+        if (clarifiedGrantSlots?.limit?.startsWith('$')) consumedHandles.add(clarifiedGrantSlots.limit);
+        if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumedHandles.add(clarifiedGrantSlots.expiry);
+      }
+      if (intent.slots.batch) {
+        for (const item of intent.slots.batch) {
+          consumeSlot(item.recipient);
+          consumeSlot(item.spender);
+          consumeSlot(item.amount);
+        }
+      }
+
+      const addrOfHandle = (h: Handle): string | null => {
+        if (h.kind === 'ADDRESS') return h.value.toLowerCase();
+        if (h.kind === 'CONTACT') {
+          const matches = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+          return matches.length === 1 ? matches[0]!.address.toLowerCase() : null;
+        }
+        if (h.kind === 'ENS') {
+          const resolved = this.env.ensRegistry?.[h.value] ?? this.ensCache.get(h.value);
+          return resolved ? resolved.toLowerCase() : null;
+        }
+        return null;
+      };
+      const consumedAddrs = new Set<string>();
+      const consumedDurations = new Set<string>();
+      for (const h of intake.handles) {
+        if (!consumedHandles.has(h.id)) continue;
+        if (h.kind === 'AMOUNT' && h.unit && DURATION_UNIT_SECONDS[h.unit] !== undefined) {
+          consumedDurations.add(`${h.decimal}|${h.unit}`);
+          continue;
+        }
+        const a = addrOfHandle(h);
+        if (a) consumedAddrs.add(a);
+      }
+
+      const unconsumed: string[] = [];
+      for (const h of intake.handles) {
+        if (h.kind !== 'AMOUNT' && h.kind !== 'ADDRESS' && h.kind !== 'CONTACT' && h.kind !== 'ENS') continue;
+        if (consumedHandles.has(h.id)) continue;
+        if (h.kind !== 'AMOUNT') {
+          const a = addrOfHandle(h);
+          if (a && consumedAddrs.has(a)) continue;
+        } else if (intent.action === 'GRANT_PERMISSION' && h.unit && DURATION_UNIT_SECONDS[h.unit] !== undefined) {
+          if (clarifiedGrantSlots?.expiry || consumedDurations.has(`${h.decimal}|${h.unit}`)) continue;
+        }
+        const label =
+          h.kind === 'AMOUNT' ? h.raw :
+          h.kind === 'CONTACT' ? h.display_label :
+          h.value;
+        unconsumed.push(`${h.id} (${label})`);
+      }
+
+      if (unconsumed.length > 0) {
+        clarifyReasons.push(`Unconsumed message handle(s): ${unconsumed.join(', ')}`);
+        coverageQuestion ??= `Your message includes additional values that were not included in the action (${unconsumed.join(', ')}). Please clarify whether you want to include all of them or specify a single transfer.`;
+      }
+    }
+
     // Kept when the user picks the document's payee over the contact it mentions, so the screen still warns (P5).
     const vendor = namedVendor(extractions, this.env.addressBook);
     const party = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
@@ -1746,13 +1850,13 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      clarificationQuestion = (domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+      clarificationQuestion = coverageQuestion ?? ((domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
         recipient: resolvedRecipient,
         amount: resolvedAmount,
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
-      }, conflictFields, vendor);
+      }, conflictFields, vendor));
     }
 
     const slots: ResolvedSlots = {
