@@ -247,7 +247,24 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
       return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
-      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
+      if (v.sign_request) {
+        return (
+          <div className="space-y-2">
+            <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>
+            {turn.running && (
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => onAct(turn, 'reject')}
+                  className="text-xs text-ink-3 hover:text-ink underline cursor-pointer"
+                >
+                  Stop waiting (cancel)
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      }
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
       if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;

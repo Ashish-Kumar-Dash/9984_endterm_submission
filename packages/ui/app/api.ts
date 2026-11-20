@@ -50,6 +50,8 @@ export interface Session {
   can_switch?: boolean;
   /** The model behind the planner and reader; null when stubbed or not configured. */
   model: { provider: string; name: string | null; remote: boolean } | null;
+  /** Active in-flight request waiting on the server, if any. */
+  active_request_id?: string | null;
 }
 
 export interface TraceEvent {

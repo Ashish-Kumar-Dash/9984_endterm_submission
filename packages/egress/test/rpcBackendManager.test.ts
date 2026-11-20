@@ -466,4 +466,44 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
     expect(result.root).toBe('0x111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000');
     expect(result.activeEndpoint).toBe('https://secondary-working-beacon.example.com');
   });
+
+  // =========================================================================
+  // 14. Provider error failover: HTTP 400 plan restrictions trigger failover
+  // =========================================================================
+  it('14. Provider error failover: HTTP 400 with free plan / rate limit triggers failover', async () => {
+    // Primary Tier 2 fails with HTTP 400 "chain is not available on free plan"
+    tier2ProxyA.setFault({
+      mode: 'fault',
+      status: 400,
+      body: JSON.stringify({ error: { message: 'chain is not available on free plan' } }),
+    });
+    tier2ProxyB.setFault({ mode: 'healthy', chainId: SEPOLIA_CHAIN_ID, blockNumber: 1000000n });
+
+    const manager = new RpcBackendManager({
+      tierOrder: [2, 3],
+      tier2PublicRpc: {
+        endpoints: [`http://127.0.0.1:${PORT_T2_A}`, `http://127.0.0.1:${PORT_T2_B}`],
+        timeoutMs: 1500,
+        maxStaleBlocks: 5,
+        crossCheck: false,
+      },
+      tier3LocalAnvil: {
+        internalPort: PORT_T3,
+        chainId: ANVIL_CHAIN_ID,
+      },
+    });
+
+    await manager.start();
+    const res = await manager.dispatch(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_blockNumber',
+      params: [],
+    }));
+
+    // Successfully failed over to Tier 2 Proxy B
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.body).result).toBe('0xf4240');
+    await manager.stop();
+  });
 });

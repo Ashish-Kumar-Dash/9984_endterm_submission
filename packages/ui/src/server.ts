@@ -971,6 +971,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         components: config,
         can_switch: SUPERVISED,
         model: await modelInfo(),
+        active_request_id: (busy && lastJobId) ? lastJobId : null,
       },
     };
   }
@@ -1292,6 +1293,13 @@ async function handler(path: string, body: string): Promise<Reply> {
     const s = job.submission;
     const o = job.o;
     if (path === '/api/reject') {
+      if (job.wallet?.pending) {
+        job.wallet.pending.settle({ status: 'REJECTED' });
+        proposalSink?.reject(input.request_id);
+        s?.flow.deny('USER_REJECTED');
+        if (s) job.submission = { ...s, state: s.flow.state };
+        return { status: 200, body: { ok: true } };
+      }
       if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');

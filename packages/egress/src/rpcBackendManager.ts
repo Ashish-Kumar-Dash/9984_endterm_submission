@@ -1044,6 +1044,56 @@ export class RpcBackendManager {
     return this.poolRefresh;
   }
 
+  /**
+   * Detects upstream provider limits, restricted plans, rate limits, or transient gateway failures.
+   *
+   * Covers:
+   * - HTTP 429 (Too Many Requests) or HTTP 5xx (Server Error / Bad Gateway)
+   * - HTTP 400 with provider plan/quota messages (e.g. 1rpc / dRPC "chain is not available on free plan")
+   * - JSON-RPC rate-limit errors (-32005 / -32029 / daily limit / quota exceeded)
+   */
+  private isProviderUpstreamError(status: number, body: string): boolean {
+    if (status === 429 || status >= 500) return true;
+    if (status === 400) {
+      const lower = body.toLowerCase();
+      if (
+        lower.includes('chain is not available') ||
+        lower.includes('free plan') ||
+        lower.includes('rate limit') ||
+        lower.includes('too many') ||
+        lower.includes('quota') ||
+        lower.includes('limit reached') ||
+        lower.includes('tier')
+      ) {
+        return true;
+      }
+    }
+    if (body.includes('"error"')) {
+      try {
+        const parsed = JSON.parse(body);
+        const err = Array.isArray(parsed) ? parsed[0]?.error : parsed?.error;
+        if (err) {
+          const code = Number(err.code);
+          const msg = String(err.message || '').toLowerCase();
+          if (code === -32005 || code === -32029) return true;
+          if (
+            msg.includes('rate limit') ||
+            msg.includes('daily request limit') ||
+            msg.includes('too many requests') ||
+            msg.includes('quota') ||
+            msg.includes('exceeded') ||
+            msg.includes('credits')
+          ) {
+            return true;
+          }
+        }
+      } catch {
+        // not JSON
+      }
+    }
+    return false;
+  }
+
   private async executeWithFailover(
     bodyStr: string,
     requests: any[]
@@ -1104,11 +1154,11 @@ export class RpcBackendManager {
           this.status = { ...this.status, torStatus: 'connected' };
         }
 
-        if (res.status === 429 || res.status >= 500) {
+        if (this.isProviderUpstreamError(res.status, res.body)) {
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
           } else {
-            await this.handleActiveFailure(`HTTP status ${res.status}`);
+            await this.handleActiveFailure(`HTTP status ${res.status}${res.body ? `: ${res.body.slice(0, 100)}` : ''}`);
           }
           continue;
         }

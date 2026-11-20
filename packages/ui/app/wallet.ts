@@ -215,18 +215,42 @@ const BATCH_POLL_MS = 2_000;
 /** Under the server's 10-minute wallet timeout, which also covers the time the user spends in MetaMask. */
 const BATCH_WAIT_MS = 5 * 60_000;
 
+export interface LandedOutcome {
+  ok: boolean;
+  tx_hash?: string;
+  detail?: string;
+}
+
 /**
- * The one transaction a sent batch landed in, or null. EIP-5792 status 100 is pending; from 200 on the batch is done,
- * including 500 (reverted on-chain), which still names the transaction so the server records the revert.
+ * The one transaction a sent batch landed in, or an informative failure detail. EIP-5792 status 100 is pending;
+ * from 200 on the batch is done, including 500 (reverted on-chain), which still names the transaction so the
+ * server records the revert.
  */
-async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<string | null> {
+async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<LandedOutcome> {
   const deadline = Date.now() + BATCH_WAIT_MS;
+  let lastStatus: number | null = null;
+  let lastError: string | null = null;
   while (Date.now() < deadline) {
-    const r = await adapter.callsStatus(callsId).catch(() => null);
-    if (r && r.status >= 200) return r.tx_hashes.length === 1 ? r.tx_hashes[0]! : null;
+    try {
+      const r = await adapter.callsStatus(callsId);
+      lastStatus = r.status;
+      if (r.status >= 200) {
+        if (r.tx_hashes.length === 1) return { ok: true, tx_hash: r.tx_hashes[0]! };
+        if (r.status === 500) {
+          const tx = r.tx_hashes[0];
+          return { ok: false, detail: `Batch reverted on-chain (status 500)${tx ? `; transaction: ${tx}` : ''}` };
+        }
+        return { ok: false, detail: `Batch completed with status ${r.status} but unexpected transaction count (${r.tx_hashes.length})` };
+      }
+    } catch (e: any) {
+      lastError = String(e?.message || e || '');
+    }
     await new Promise((done) => setTimeout(done, BATCH_POLL_MS));
   }
-  return null;
+  return {
+    ok: false,
+    detail: `Batch timed out waiting to confirm after 5 minutes (calls ID: ${callsId}${lastStatus !== null ? `, last status: ${lastStatus}` : ''}${lastError ? `, last error: ${lastError}` : ''})`,
+  };
 }
 
 /** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
@@ -246,8 +270,10 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
     const outcome = await adapter.sign({ request_id, payload, approval_digest: req.approval_digest as `0x${string}` });
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'TX') return { status: 'SUBMITTED', kind: 'TX', tx_hash: outcome.tx_hash };
     if (outcome.status === 'SUBMITTED' && outcome.kind === 'CALLS') {
-      const tx_hash = await landedIn(adapter, outcome.calls_id);
-      return tx_hash ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash } : { status: 'ERROR', code: 'WALLET_ERROR' };
+      const landed = await landedIn(adapter, outcome.calls_id);
+      return landed.ok && landed.tx_hash
+        ? { status: 'SUBMITTED', kind: 'CALLS', calls_id: outcome.calls_id, tx_hash: landed.tx_hash }
+        : { status: 'ERROR', code: 'WALLET_ERROR', detail: landed.detail ?? 'Batch failed in wallet' };
     }
     if (outcome.status === 'REJECTED') return outcome;
     // The server recovers the signer over the approved typed data itself (K6 for typed data) before claiming anything.
