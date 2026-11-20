@@ -20,8 +20,7 @@ import {
 import { RoleSplitManager } from '../src/roleSplitManager.ts';
 import { JitterManager } from '../src/jitter.ts';
 import { CentralEgress, EgressDeniedError } from '../src/centralEgress.ts';
-import { VirtualClock } from '../../../experiments/linkability/clock.ts';
-import { Mulberry32 } from '../../../experiments/linkability/prng.ts';
+import { Mulberry32, VirtualClock } from '@acl/interfaces';
 
 describe('Phase 2B: Access Layer Protections', () => {
   describe('1. Tor / SOCKS5 Fail-Closed Guarantee', () => {
