@@ -24,6 +24,7 @@ export {
   fetchFinalizedBeaconCheckpoint,
   isLocalTier,
   roleSplitFromEnv,
+  providerRefused,
   SEPOLIA_CHAIN_ID,
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
