@@ -7,9 +7,7 @@
  * Designed with an injectable Clock and PRNG for deterministic fast testing.
  */
 
-import type { Clock } from '../../../experiments/linkability/clock.ts';
-import { RealClock } from '../../../experiments/linkability/clock.ts';
-import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
+import { RealClock, type Clock, type Mulberry32 } from '@acl/interfaces';
 
 export interface JitterConfig {
   enabled: boolean;

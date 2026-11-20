@@ -11,8 +11,7 @@ import {
   type TransactionSerializable,
 } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
-import type { Clock } from '../../../experiments/linkability/clock.ts';
-import type { Mulberry32 } from '../../../experiments/linkability/prng.ts';
+import type { Clock, Mulberry32 } from '@acl/interfaces';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
 import { isCrossChecked, isHashLookup, isHeadRelative, pinToBlock, sameAnswer } from './crossCheck.ts';
