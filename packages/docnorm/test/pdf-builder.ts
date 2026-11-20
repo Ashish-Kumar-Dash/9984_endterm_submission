@@ -21,8 +21,6 @@ export interface PdfText {
   clip?: PdfRect;
   /** Place the text with Tm and draw one glyph per Tj, as Chrome/Skia PDFs do. */
   tm?: boolean;
-  /** Draw it in a transparency group (form XObject) at `opacity` with /ca 1 inside, as Chrome prints CSS opacity. */
-  group?: boolean;
 }
 
 /** A filled rectangle drawn after the text (e.g. a white box covering it). */
@@ -45,6 +43,10 @@ export interface PdfPage {
   image?: boolean;
   /** An opaque inline image drawn after the text, scaled to this rectangle. */
   overImage?: PdfRect;
+  /** Raw content operators appended to the page. /GS10 (ca 0.01) and /GS1000 (ca 1) and /F1 are available. */
+  ops?: string;
+  /** Form XObjects /Fm1, /Fm2... for `ops` to draw with Do; `group` makes one a transparency group (CSS opacity). */
+  forms?: { ops: string; group?: boolean }[];
 }
 
 export interface PdfSpec {
@@ -58,29 +60,25 @@ function gsName(opacity: number): string {
   return `GS${Math.round(opacity * 1000)}`;
 }
 
-function contentStream(forms: string[], texts: PdfText[], rects: PdfRect[] = [], backgrounds: PdfRect[] = [], image = false, overImage?: PdfRect): string {
+function contentStream(texts: PdfText[], rects: PdfRect[] = [], backgrounds: PdfRect[] = [], image = false, overImage?: PdfRect): string {
   const ops: string[] = [];
   if (image) ops.push('q', '100 0 0 100 72 72 cm', 'BI /W 1 /H 1 /CS /G /BPC 8 ID x EI', 'Q');
   for (const r of backgrounds) ops.push('q', `${r.gray ?? 1} g`, `${r.x} ${r.y} ${r.w} ${r.h} re`, 'f', 'Q');
   for (const t of texts) {
-    const body: string[] = [];
-    if (t.clip) body.push(`${t.clip.x} ${t.clip.y} ${t.clip.w} ${t.clip.h} re W n`);
-    if (t.opacity !== undefined) body.push(`/${gsName(t.group ? 1 : t.opacity)} gs`);
-    if (t.gray !== undefined) body.push(`${t.gray} g`);
+    ops.push('q');
+    if (t.clip) ops.push(`${t.clip.x} ${t.clip.y} ${t.clip.w} ${t.clip.h} re W n`);
+    if (t.opacity !== undefined) ops.push(`/${gsName(t.opacity)} gs`);
+    if (t.gray !== undefined) ops.push(`${t.gray} g`);
     else {
       const [r, g, b] = t.rgb ?? [0, 0, 0];
-      body.push(`${r} ${g} ${b} rg`);
+      ops.push(`${r} ${g} ${b} rg`);
     }
-    body.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`);
+    ops.push('BT', `/F1 ${t.size ?? 12} Tf`, `${t.renderMode ?? 0} Tr`);
     if (t.tm) {
-      body.push(`1 0 0 1 ${t.x ?? 72} ${t.y} Tm`);
-      [...t.text].forEach((c, i) => body.push(...(i ? [`${(t.size ?? 12) * 0.3} 0 Td`] : []), `(${esc(c)}) Tj`));
-    } else body.push(`${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`);
-    body.push('ET');
-    if (t.group && t.opacity !== undefined) {
-      forms.push(body.join('\n'));
-      ops.push('q', `/${gsName(t.opacity)} gs`, `/Fm${forms.length} Do`, 'Q');
-    } else ops.push('q', ...body, 'Q');
+      ops.push(`1 0 0 1 ${t.x ?? 72} ${t.y} Tm`);
+      [...t.text].forEach((c, i) => ops.push(...(i ? [`${(t.size ?? 12) * 0.3} 0 Td`] : []), `(${esc(c)}) Tj`));
+    } else ops.push(`${t.x ?? 72} ${t.y} Td`, `(${esc(t.text)}) Tj`);
+    ops.push('ET', 'Q');
   }
   for (const r of rects) ops.push('q', `${r.gray ?? 1} g`, `${r.x} ${r.y} ${r.w} ${r.h} re`, 'f', 'Q');
   if (overImage) ops.push('q', `${overImage.w} 0 0 ${overImage.h} ${overImage.x} ${overImage.y} cm`, 'BI /W 1 /H 1 /CS /G /BPC 8 ID x EI', 'Q');
@@ -98,13 +96,12 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const pageIds: number[] = [];
   for (const page of spec.pages) {
-    const forms: string[] = [];
-    const content = contentStream(forms, page.texts, page.rects, page.backgrounds, page.image, page.overImage);
-    const opacities = [...new Set(page.texts.flatMap((t) => (t.opacity === undefined ? [] : t.group ? [t.opacity, 1] : [t.opacity])))];
+    const content = [contentStream(page.texts, page.rects, page.backgrounds, page.image, page.overImage), page.ops ?? ''].join('\n');
+    const opacities = [...new Set([...page.texts.flatMap((t) => (t.opacity === undefined ? [] : [t.opacity])), ...(page.ops ? [0.01, 1] : [])])];
     const gs = opacities.length ? ` /ExtGState << ${opacities.map((o) => `/${gsName(o)} << /Type /ExtGState /ca ${o} /CA ${o} >>`).join(' ')} >>` : '';
     const res = `/Font << /F1 ${font} 0 R >>${gs}`;
-    const formIds = forms.map((f) =>
-      add(`<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Group << /S /Transparency >> /Resources << ${res} >> /Length ${Buffer.byteLength(f, 'latin1')} >>\nstream\n${f}\nendstream`),
+    const formIds = (page.forms ?? []).map((f) =>
+      add(`<< /Type /XObject /Subtype /Form /BBox [0 0 612 792]${f.group ? ' /Group << /S /Transparency >>' : ''} /Resources << ${res} >> /Length ${Buffer.byteLength(f.ops, 'latin1')} >>\nstream\n${f.ops}\nendstream`),
     );
     const xo = formIds.length ? ` /XObject << ${formIds.map((id, i) => `/Fm${i + 1} ${id} 0 R`).join(' ')} >>` : '';
     const contentId = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);

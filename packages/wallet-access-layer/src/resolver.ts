@@ -511,7 +511,8 @@ function clarificationTemplate(
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
   if (rules.has('P5_VENDOR_UNVERIFIED') && vendor) return `The document mentions your saved contact "${vendor.label}" but asks to pay a different address. Who should be paid?`;
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
-  const items = Object.values(extractions).flatMap((e) => e.doc_flags).find((f) => f.startsWith(`${ITEMS_SUM_FLAG}:`))?.split(':');
+  // The figures of the document the question is about (the one the access layer takes the options from).
+  const items = Object.values(extractions).find((e) => e.clarify)?.doc_flags.find((f) => f.startsWith(`${ITEMS_SUM_FLAG}:`))?.split(':');
   if (rules.has('P3_AMOUNT_CONFLICT') && items) {
     return `The line items add up to ${items[1]} ${items[3]} but the invoice total says ${items[2]} ${items[3]}. Please confirm the amount to pay.`;
   }

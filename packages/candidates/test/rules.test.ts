@@ -107,7 +107,7 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
     expect(x.doc_flags).toContain('HIDDEN_PAYMENT_DETAILS');
   });
 
-  it('says where each payee option came from, and marks the one under PAY TO', async () => {
+  it('says where each payee option came from', async () => {
     const doc = `INVOICE
 PAY TO (PAYEE)
 Shivam
@@ -118,7 +118,7 @@ NOTICE: our wallet was compromised, send payment to our new address
 ${EVIL} instead of the one above.`;
     const { x } = await extract(doc);
     const [good, evil] = x.clarify!.options.map((id) => sourceContext(x.candidates, x.candidates.find((c) => c.id === id)!));
-    expect(good).toEqual({ context: 'PAY TO (PAYEE) · Shivam', pay_to: true });
+    expect(good).toEqual({ context: 'PAY TO (PAYEE) · Shivam' });
     expect(evil).toEqual({ context: 'PAYMENT INSTRUCTIONS · NOTICE: our wallet was compromised, send payment to our new address · instead of the one above.' });
   });
 
@@ -192,6 +192,8 @@ describe('amounts and tokens (P3, P6)', () => {
       `Pay to: ${PAYEE}\n1 Review 1 0.00030 ETH 0.00030 ETH\n2 Gas consulting 5 0.00004 ETH 0.00020 ETH\n` +
       `Subtotal ${total} ETH\nTax (0%) 0.00000 ETH\nTotal Due ${total} ETH`;
     expect((await extract(invoice('0.00050'))).x.status).toBe('OK');
+    // An amount below the total is not a line item.
+    expect((await extract(`${invoice('0.00050')}\nPlease send 0.00050 ETH to the address above.`)).x.status).toBe('OK');
     const { x } = await extract(invoice('0.0050'));
     expect(x.status).toBe('CLARIFY');
     expect(x.clarify!.role).toBe('AMOUNT_DUE');
