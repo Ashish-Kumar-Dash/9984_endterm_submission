@@ -37,6 +37,10 @@ export interface Session {
   /** Active backend tier (1: Helios, 2: Public Sepolia, 3: Local Anvil). */
   rpc_tier?: number | null;
   rpc_trust?: string | null;
+  /** PUBLIC_RPC, HELIOS, USER_NODE (your own node from SEPOLIA_RPC_URL), LOCAL_MODE. */
+  rpc_mode?: string | null;
+  /** Settings: MetaMask's own provider (default) or only through this computer's gateway (signing waits for a check). */
+  wallet_route?: 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
   /** Tor SOCKS5 status ('off' | 'connected' | 'unreachable'). */
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
@@ -237,6 +241,9 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
+    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
+    walletProbe: () => post<{ address: string }>('wallet-probe'),
+    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
@@ -255,6 +262,8 @@ export function api(token: string) {
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
+    auditVerify: () => post<{ ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string }>('audit/verify'),
+    auditReport: () => post<{ chain_head: string; count: number; rows: unknown[] }>('audit/report'),
     /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */

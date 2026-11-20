@@ -113,6 +113,8 @@ export function App() {
    * RPC a wallet is using, so this is an offer, never a claim about where MetaMask's traffic goes.
    */
   const [gatewayOffer, setGatewayOffer] = useState(false);
+  /** Settings say "only through this computer's gateway" and the last check found MetaMask on its own provider. */
+  const [routeBlocked, setRouteBlocked] = useState(false);
   const [walletChoices, setWalletChoices] = useState<WalletChoice[] | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
@@ -362,6 +364,26 @@ export function App() {
     void follow(request_id, 0);
   }, [follow]);
 
+  /**
+   * Does MetaMask read through this computer's gateway? The server picks a random address, MetaMask is asked its
+   * balance, and the server says whether that read reached the gateway from the extension (src/wallet-route.ts).
+   * Asked only when the "only through this computer's gateway" setting made the server refuse to sign (428).
+   */
+  const checkWalletRoute = useCallback(async (): Promise<boolean> => {
+    const p = provider();
+    if (!client || !p || session?.wallet !== 'metamask') return true;
+    try {
+      const { address } = await client.walletProbe();
+      await p.request({ method: 'eth_getBalance', params: [address, 'latest'] }).catch(() => null);
+      const { on_gateway } = await client.walletRoute();
+      setRouteBlocked(!on_gateway);
+      if (on_gateway) setGatewayOffer(false);
+      return on_gateway;
+    } catch {
+      return false;
+    }
+  }, [client, session?.wallet]);
+
   const act = useCallback(async (turn: Turn, action: Action) => {
     if (!client) return;
     if (action === 'stopWaiting') {
@@ -372,14 +394,26 @@ export function App() {
     }
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
+    const offGateway = (e: unknown) => e instanceof ApiError && e.status === 428 && e.code === 'WALLET_NOT_ON_GATEWAY';
     try {
-      await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
+      try {
+        await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
+      } catch (e) {
+        // The setting asks for the gateway: check where MetaMask reads now, and sign if it passes.
+        if (action !== 'confirm' || !offGateway(e) || !(await checkWalletRoute())) throw e;
+        await client.confirm(turn.id, gas);
+      }
     } catch (e) {
+      if (offGateway(e)) {
+        setRouteBlocked(true);
+        patch(turn.id, (t) => ({ ...t, running: false, error: "Your Settings send MetaMask's traffic only through this computer's gateway, and MetaMask is still using its own RPC provider, so nothing was handed to it to sign. Point MetaMask's Sepolia at the gateway (see below), then press Sign again. The request was not changed." }));
+        return;
+      }
       patch(turn.id, (t) => ({ ...t, running: false, error: 'That action did not go through. The request was not changed.', errorDetail: errorDetail(e) }));
       return;
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
-  }, [client, follow, patch, gas]);
+  }, [client, follow, patch, gas, checkWalletRoute]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {
@@ -409,7 +443,8 @@ export function App() {
     if ('error' in r) setNotice(r.error);
     else {
       // We only know the wallet is on the gateway when this call is what put it there.
-      setGatewayOffer(session.wallet === 'metamask' && !r.gatewayAdded);
+      // Built-in Sepolia (11155111) cannot be switched via wallet_addEthereumChain from a web page.
+      setGatewayOffer(session.wallet === 'metamask' && session.chain_id !== 11155111 && !r.gatewayAdded);
       await switchAccount(r.address);
     }
   }, [session, switchAccount]);
@@ -419,8 +454,9 @@ export function App() {
     if (!session) return;
     const r = await walletUseLocalGateway(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
-    else setGatewayOffer(false);
-  }, [session]);
+    else if (!routeBlocked) setGatewayOffer(false);
+    else if (await checkWalletRoute()) setNotice(null);
+  }, [session, routeBlocked, checkWalletRoute]);
 
   /** The server forgets the account first: if it refuses (a step is running), MetaMask keeps its permission too. */
   const disconnectWallet = useCallback(async () => {
@@ -622,8 +658,8 @@ export function App() {
               <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && (
-              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
+              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
             {session.model && (
@@ -717,12 +753,68 @@ export function App() {
         <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
-          {gatewayOffer && session && (
-            <p role="status" className="mb-2 flex flex-wrap items-center gap-2 text-sm text-warn">
-              <span>MetaMask may be using its own RPC provider. Its balance reads and your broadcast would go there instead of through this machine's checking gateway.</span>
-              <button type="button" className="underline" onClick={() => void useGateway()}>Use the local gateway</button>
-              <button type="button" className="underline" onClick={() => setGatewayOffer(false)}>Keep MetaMask's</button>
-            </p>
+          {routeBlocked && session && (
+            <div role="status" className="mb-2 p-3 rounded border border-warn/40 bg-warn/10 text-sm text-ink">
+              <div className="font-semibold text-warn mb-1">MetaMask Gateway Routing Required</div>
+              <p className="mb-2 text-ink-2">
+                Signing waits until MetaMask reads through this computer's gateway (Settings: MetaMask's traffic).
+                In MetaMask, open the network menu, choose Edit on Sepolia, and set the RPC URL to:
+                <code className="mx-1 px-1.5 py-0.5 rounded bg-line/40 font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
+                    setNotice('Copied RPC URL to clipboard!');
+                    setTimeout(() => setNotice(null), 3000);
+                  }}
+                >
+                  📋 Copy RPC URL
+                </button>
+                {session.chain_id !== 11155111 && (
+                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                    Use the local gateway
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-accent/20 border border-accent/40 text-accent hover:bg-accent/30 cursor-pointer font-medium"
+                  onClick={() => void checkWalletRoute().then((ok) => setNotice(ok ? "MetaMask now reads through this computer's gateway. Press Sign again." : "MetaMask is still not reading through the gateway. Check that the RPC URL is saved in MetaMask."))}
+                >
+                  🔄 Check again
+                </button>
+              </div>
+            </div>
+          )}
+          {gatewayOffer && !routeBlocked && session && (
+            <div role="status" className="mb-2 p-3 rounded border border-line bg-surface/60 text-sm text-ink">
+              <p className="mb-2 text-ink-2">
+                MetaMask is currently using its own provider. Point MetaMask to your local gateway (<code className="font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>) to protect your reads with decoy padding, role-splitting and DLP.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
+                    setNotice('Copied RPC URL to clipboard!');
+                    setTimeout(() => setNotice(null), 3000);
+                  }}
+                >
+                  📋 Copy RPC URL
+                </button>
+                {session.chain_id !== 11155111 && (
+                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                    Use the local gateway
+                  </button>
+                )}
+                <button type="button" className="px-2.5 py-1 text-xs rounded border border-line text-ink-2 hover:text-ink cursor-pointer" onClick={() => setGatewayOffer(false)}>
+                  Keep MetaMask's
+                </button>
+              </div>
+            </div>
           )}
           <Composer
             disabled={!session?.from || busy}

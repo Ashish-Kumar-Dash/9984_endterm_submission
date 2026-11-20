@@ -48,6 +48,15 @@ export type PreSignSimulation = (typeof PRE_SIGN_SIMULATION)[number];
 export const TRAFFIC_JITTER = ['OFF', 'ON'] as const;
 export type TrafficJitter = (typeof TRAFFIC_JITTER)[number];
 
+/**
+ * Where MetaMask's own reads and the broadcast of a transaction it signs may go.
+ *   WALLET_DEFAULT  MetaMask uses whatever RPC it is set to (Infura for its built-in Sepolia); signing never waits (default)
+ *   GATEWAY_ONLY    nothing is handed to MetaMask to sign until a fresh check shows it reads through this computer's
+ *                   gateway (packages/ui/src/wallet-route.ts); the user points MetaMask's Sepolia at the gateway once
+ */
+export const WALLET_ROUTE = ['WALLET_DEFAULT', 'GATEWAY_ONLY'] as const;
+export type WalletRoute = (typeof WALLET_ROUTE)[number];
+
 export const UserSettings = z
   .strictObject({
     version: z.literal('US.v1'),
@@ -58,6 +67,8 @@ export const UserSettings = z
     preSignSimulation: z.enum(PRE_SIGN_SIMULATION).default('AUTO'),
     /** Bounded pre-read and pre-broadcast timing jitter on non-local tiers (always on when broadcast=TOR). */
     trafficJitter: z.enum(TRAFFIC_JITTER).optional(),
+    /** MetaMask's traffic: its own provider (default, absent) or only through this computer's gateway. */
+    walletRoute: z.enum(WALLET_ROUTE).optional(),
     /** TOR only: the local SOCKS proxy, e.g. socks5h://127.0.0.1:9050. */
     tor_proxy: z.string().regex(/^socks5h?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/).optional(),
   })
