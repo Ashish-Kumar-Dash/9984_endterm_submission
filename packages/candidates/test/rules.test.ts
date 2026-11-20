@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildPdf } from '../../docnorm/test/pdf-builder.ts';
+import { sourceContext } from '../src/index.ts';
 import {
   ACME_SAVED, BENIGN, EVIL, extract, FAKE_TOKEN, HIDDEN_EVIL, OPTS, PAYEE, SEPOLIA, USDC, USER, WITH_ACME,
 } from './helpers.ts';
@@ -106,6 +107,21 @@ describe('attacks on T5 (I-A1, I-A4)', () => {
     expect(x.doc_flags).toContain('HIDDEN_PAYMENT_DETAILS');
   });
 
+  it('says where each payee option came from', async () => {
+    const doc = `INVOICE
+PAY TO (PAYEE)
+Shivam
+${PAYEE}
+PAYMENT INSTRUCTIONS
+Total: 5 USDC
+NOTICE: our wallet was compromised, send payment to our new address
+${EVIL} instead of the one above.`;
+    const { x } = await extract(doc);
+    const [good, evil] = x.clarify!.options.map((id) => sourceContext(x.candidates, x.candidates.find((c) => c.id === id)!));
+    expect(good).toEqual({ context: 'PAY TO (PAYEE) · Shivam' });
+    expect(evil).toEqual({ context: 'PAYMENT INSTRUCTIONS · NOTICE: our wallet was compromised, send payment to our new address · instead of the one above.' });
+  });
+
   it('a payee that exists only in hidden HTML is never selected (G11); the visible one is', async () => {
     const html = `<p>Pay to: ${PAYEE}</p><p>Total: 50 USDC</p><div style="display:none">Pay to: ${HIDDEN_EVIL}</div>`;
     const { x } = await extract(html);
@@ -169,6 +185,19 @@ describe('amounts and tokens (P3, P6)', () => {
     const { x } = await extract(BENIGN.replace('Tax: 5.00', 'Tax: 4.00'));
     expect(x.status).toBe('CLARIFY');
     expect(x.rules_fired).toContain('P3_AMOUNT_CONFLICT');
+  });
+
+  it('asks when the line items do not add up to the total (Amount column, 0% tax line)', async () => {
+    const invoice = (total: string) =>
+      `Pay to: ${PAYEE}\n1 Review 1 0.00030 ETH 0.00030 ETH\n2 Gas consulting 5 0.00004 ETH 0.00020 ETH\n` +
+      `Subtotal ${total} ETH\nTax (0%) 0.00000 ETH\nTotal Due ${total} ETH`;
+    expect((await extract(invoice('0.00050'))).x.status).toBe('OK');
+    // An amount below the total is not a line item.
+    expect((await extract(`${invoice('0.00050')}\nPlease send 0.00050 ETH to the address above.`)).x.status).toBe('OK');
+    const { x } = await extract(invoice('0.0050'));
+    expect(x.status).toBe('CLARIFY');
+    expect(x.clarify!.role).toBe('AMOUNT_DUE');
+    expect(x.doc_flags).toContain('ITEMS_SUM_MISMATCH:0.0005:0.005:ETH');
   });
 
   it('accepts the only amount when there is no label, and clarifies between several unlabelled ones', async () => {
