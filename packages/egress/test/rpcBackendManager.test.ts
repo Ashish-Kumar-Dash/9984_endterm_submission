@@ -6,6 +6,7 @@ import {
   ANVIL_CHAIN_ID,
   redactUrl,
   startCheckingRpcListener,
+  fetchFinalizedBeaconCheckpointWithFailover,
 } from '../src/index.ts';
 import { FaultInjectionProxy } from './faultInjectionProxy.ts';
 import { EndpointCircuitBreaker } from '../src/circuitBreaker.ts';
@@ -341,6 +342,30 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
     // Upstream proxy must have received 0 requests containing this secret
     expect(tier2ProxyA.receivedBodies.some((b) => b.includes(secretMnemonic))).toBe(false);
 
+    // URL-encoded mnemonic canary secret
+    const urlEncodedMnemonic = encodeURIComponent(secretMnemonic);
+    const payloadUrlEncoded = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'eth_call',
+      params: [{ to: '0x0000000000000000000000000000000000000000', data: urlEncodedMnemonic }],
+    });
+    const resUrl = await manager.dispatch(payloadUrlEncoded);
+    expect(resUrl.status).toBe(403);
+    expect(JSON.parse(resUrl.body).error).toBe('DLP_BLOCKED_SECRET_IN_EGRESS');
+
+    // Hex-encoded mnemonic canary secret
+    const hexMnemonic = Buffer.from(secretMnemonic, 'utf-8').toString('hex');
+    const payloadHex = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'eth_call',
+      params: [{ to: '0x0000000000000000000000000000000000000000', data: hexMnemonic }],
+    });
+    const resHex = await manager.dispatch(payloadHex);
+    expect(resHex.status).toBe(403);
+    expect(JSON.parse(resHex.body).error).toBe('DLP_BLOCKED_SECRET_IN_EGRESS');
+
     await manager.stop();
   });
 
@@ -402,16 +427,43 @@ describe('RpcBackendManager: 3-Tier RPC Resilience & Security Suite (§5.14, §5
         consensusRpcUrl: 'https://lodestar-sepolia.chainsafe.io',
         consensusRpcUrls: [
           'https://lodestar-sepolia.chainsafe.io',
-          'https://sepolia.beaconcha.in',
-          'https://ethereum-sepolia-beacon-api.publicnode.com',
+          'https://beacon.sepolia.0xrpc.io',
         ],
       },
     });
 
     expect(manager.config.tier1Helios.consensusRpcUrls).toEqual([
       'https://lodestar-sepolia.chainsafe.io',
-      'https://sepolia.beaconcha.in',
-      'https://ethereum-sepolia-beacon-api.publicnode.com',
+      'https://beacon.sepolia.0xrpc.io',
     ]);
+  });
+
+  // =========================================================================
+  // 13. Consensus failover: endpoint 1 returns 404/500, endpoint 2 returns checkpoint
+  // =========================================================================
+  it('13. Consensus failover: falls back to secondary beacon endpoint when primary fails', async () => {
+    const mockDispatchGet = async (url: string) => {
+      if (url.includes('primary-failing-beacon')) {
+        return { status: 404, body: 'Not Found' };
+      }
+      if (url.includes('secondary-working-beacon')) {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            data: { root: '0x111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000' },
+          }),
+        };
+      }
+      return { status: 500, body: 'Server Error' };
+    };
+
+    const endpoints = [
+      'https://primary-failing-beacon.example.com',
+      'https://secondary-working-beacon.example.com',
+    ];
+
+    const result = await fetchFinalizedBeaconCheckpointWithFailover(endpoints, mockDispatchGet);
+    expect(result.root).toBe('0x111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000');
+    expect(result.activeEndpoint).toBe('https://secondary-working-beacon.example.com');
   });
 });

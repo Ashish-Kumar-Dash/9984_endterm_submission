@@ -250,5 +250,43 @@ function detectEncodedAt(text: string, opts: { bare32?: boolean }, depth: number
       out.push({ kind: 'BIP39', action: 'BLOCK', start: 0, end: text.length });
     }
   }
+
+  // 5. URL-encoded text (%20, %2B, %2f, etc.)
+  if (/%[0-9a-fA-F]{2}/.test(text)) {
+    try {
+      const decoded = decodeURIComponent(text.replace(/\+/g, ' '));
+      if (decoded !== text && PRINTABLE.test(decoded)) {
+        if (detectBip39(decoded).findings.some((f) => f.action === 'BLOCK')) {
+          out.push({ kind: 'BIP39', action: 'BLOCK', start: 0, end: text.length });
+        }
+        for (const k of innerKinds(decoded)) {
+          out.push({ kind: k, action: 'BLOCK', start: 0, end: text.length });
+        }
+      }
+    } catch {
+      // malformed URL escape sequence
+    }
+  }
+
+  // 6. Hex-encoded ASCII text (runs of >= 48 hex chars decoding to printable text)
+  for (const m of text.matchAll(/(?<![0-9a-fA-F])([0-9a-fA-F]{48,})(?![0-9a-fA-F])/g)) {
+    const hex = m[1]!;
+    if (hex.length % 2 === 0) {
+      try {
+        const decoded = Buffer.from(hex, 'hex').toString('utf8');
+        if (PRINTABLE.test(decoded) && /\p{L}/u.test(decoded)) {
+          if (detectBip39(decoded).findings.some((f) => f.action === 'BLOCK')) {
+            out.push({ kind: 'BIP39', action: 'BLOCK', start: m.index, end: m.index + hex.length });
+          }
+          for (const k of innerKinds(decoded)) {
+            out.push({ kind: k, action: 'BLOCK', start: m.index, end: m.index + hex.length });
+          }
+        }
+      } catch {
+        // invalid hex decode
+      }
+    }
+  }
+
   return out;
 }

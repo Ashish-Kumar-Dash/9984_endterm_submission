@@ -50,6 +50,20 @@ describe('plain text', () => {
     expect(d.doc_flags).toContain('HAS_INVISIBLE_CHARS');
     expect(d.origin).toBe('PASTED');
   });
+
+  it('detects homoglyphs, non-ASCII digits, and lookalike punctuation and flags HAS_INVISIBLE_CHARS', async () => {
+    // Non-ASCII fullwidth digits: "１０"
+    const dDigits = await normalisePastedText('Pay １０ ETH to Alice', { sandbox: false });
+    expect(dDigits.doc_flags).toContain('HAS_INVISIBLE_CHARS');
+
+    // Lookalike punctuation: U+2024 ONE DOT LEADER next to digits
+    const dPunct = await normalisePastedText('Pay 1\u20245 ETH to Alice', { sandbox: false });
+    expect(dPunct.doc_flags).toContain('HAS_INVISIBLE_CHARS');
+
+    // Mixed script homoglyph in recipient name: Cyrillic А in "Аlice"
+    const dMixed = await normalisePastedText('Pay 10 ETH to \u0410lice', { sandbox: false });
+    expect(dMixed.doc_flags).toContain('HAS_INVISIBLE_CHARS');
+  });
 });
 
 describe('HTML: de-style + flag', () => {

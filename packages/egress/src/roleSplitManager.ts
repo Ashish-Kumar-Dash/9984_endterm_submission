@@ -56,6 +56,16 @@ export class RoleSplitManager {
     return list[idx]!;
   }
 
+  /**
+   * Returns all configured endpoints for a given role.
+   * Used by cross-check witness scoping: witnesses for a read request must come from
+   * the read pool, witnesses for a broadcast receipt check from the broadcast pool.
+   * This ensures the broadcast provider never receives read cross-checks.
+   */
+  getEndpointsForRole(role: RpcRole): string[] {
+    return [...this.config[role]];
+  }
+
   failover(role: RpcRole, failedUrl: string): string {
     const list = this.config[role];
     const currentIndex = this.currentIndices[role] % list.length;

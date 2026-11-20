@@ -58,6 +58,11 @@ describe('a message that names two different payees', () => {
     expect(resolve([usdcAmt, alice, addr(USDC, false)], slots, 'TRANSFER_ERC20').resolver_flags).not.toContain('CONFLICTING_VALUES');
   });
 
+  it('asks when the message names a contact and an ENS name as two different payees', () => {
+    const ensHandle = { id: '$ens_1', kind: 'ENS', value: 'evil.eth', pasted: false, label: 'USER' } as const;
+    expect(resolve([amt, alice, ensHandle], pay('$contact_1')).resolver_flags).toContain('CONFLICTING_VALUES');
+  });
+
   it('does not ask for a single payee', () => {
     expect(resolve([amt, alice], pay('$contact_1')).resolver_flags).not.toContain('CONFLICTING_VALUES');
     expect(resolve([amt, addr(EVIL, false)], pay('$addr_1')).resolver_flags).not.toContain('CONFLICTING_VALUES');

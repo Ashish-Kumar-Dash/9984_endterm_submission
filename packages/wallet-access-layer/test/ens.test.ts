@@ -23,6 +23,7 @@ describe('ENS On-Chain Resolver', () => {
     expect(res).toBe(VITALIK);
     expect(mockClient.getEnsAddress).toHaveBeenCalledWith({
       name: 'vitalik.eth',
+      gatewayUrls: [],
       universalResolverAddress: SEPOLIA_UNIVERSAL_RESOLVER,
       gatewayUrls: [],
     });
@@ -36,6 +37,7 @@ describe('ENS On-Chain Resolver', () => {
     await resolveEnsName(mockClient, 'vitalik.eth', 1);
     expect(mockClient.getEnsAddress).toHaveBeenCalledWith({
       name: 'vitalik.eth',
+      gatewayUrls: [],
       universalResolverAddress: MAINNET_UNIVERSAL_RESOLVER,
       gatewayUrls: [],
     });

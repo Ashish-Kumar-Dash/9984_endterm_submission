@@ -69,7 +69,12 @@ export async function normaliseDocument(bytes: Uint8Array, opts: NormaliseOption
     const n = normaliseWorkingCopy(showRtlOverrides(b.text));
     const removed = n.removed.zeroWidth + n.removed.bidi + n.removed.tag + n.removed.variationSelectors;
     const vFlags = valueFlags(b.text);
-    if (removed > 0 || vFlags.has('MIXED_SCRIPT')) flags.add('HAS_INVISIBLE_CHARS');
+    const hasHomoglyphOrLookalike =
+      vFlags.has('MIXED_SCRIPT') ||
+      vFlags.has('NON_ASCII_DIGIT') ||
+      vFlags.has('LOOKALIKE_PUNCTUATION') ||
+      vFlags.has('SUPERSCRIPT_OR_FRACTION');
+    if (removed > 0 || hasHomoglyphOrLookalike) flags.add('HAS_INVISIBLE_CHARS');
     const text = n.text.replace(/[ \t]+/g, ' ').trim();
     if (text) {
       blocks.push({ ...b, text });

@@ -81,4 +81,11 @@ describe('the action must be the one the user asked for', () => {
   it('a mismatch makes the request ask, never sign', () => {
     expect(resolve('send $amt_1 to $contact_1', 'APPROVE').status).toBe('HALT_CLARIFY');
   });
+
+  it('mode guard: treats inquiries ("should I send...", "can I pay...") as questions requiring clarification', () => {
+    expect(asks(resolve('should I send $amt_1 to $contact_1?', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('can I send $amt_1 to $contact_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('could I pay $amt_1 to $contact_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(resolve('should I send $amt_1 to $contact_1?', 'TRANSFER_ERC20').status).toBe('HALT_CLARIFY');
+  });
 });

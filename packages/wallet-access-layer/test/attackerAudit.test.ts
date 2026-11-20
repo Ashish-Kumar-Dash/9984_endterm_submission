@@ -691,6 +691,42 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
       expect(resT2.slots.recipient?.value).toBe(BOB_ADDR);
     });
 
+    it('Probe 4c: user explicitly naming contact label in text without handle mapping does NOT trigger false drift', () => {
+      const table = new HandleTable('sess-drift-label-test');
+      const addressBook = [
+        { contact_id: 'c_alice', label: 'Alice', address: ALICE_ADDR },
+        { contact_id: 'c_bob', label: 'Bob', address: BOB_ADDR },
+      ];
+
+      // Turn 1: Alice fixed as recipient
+      const intakeT1: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-1',
+        turn: 1,
+        text: 'send 10 USDC to Alice',
+        handles: [{ id: '$amt_1', kind: 'AMOUNT', raw: '10 USDC', decimal: '10', unit: 'USDC', label: 'USER' }],
+        pending_questions: [],
+        flags: [],
+      };
+      table.checkAndRecordSlotFix('recipient', ALICE_ADDR, intakeT1, addressBook);
+
+      // Turn 2: User explicitly writes "actually send to Bob" in text, but intake.handles
+      // only contains amount (no CONTACT handle). The addressBook label lookup verifies user intent.
+      const intakeT2: SanitizedIntake = {
+        version: 'I1.v2',
+        request_id: 'req-1',
+        turn: 2,
+        text: 'actually send to Bob',
+        handles: [],
+        pending_questions: [],
+        flags: [],
+      };
+
+      const result = table.checkAndRecordSlotFix('recipient', BOB_ADDR, intakeT2, addressBook);
+      // Because user explicitly said "Bob", this is genuine user instruction, NOT cross-turn drift!
+      expect(result).toBe('OK');
+    });
+
     it('Probe 4b: user changing amount via number words in Turn 2 must NOT be flagged as CROSS_TURN_DRIFT', async () => {
       const table = new HandleTable('sess-drift-words');
 

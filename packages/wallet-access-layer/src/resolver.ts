@@ -111,6 +111,7 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
 const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
 const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
+const INQUIRY_WORDS = /\b(?:should|could|would|can|shall|do\s+i\s+need\s+to|is\s+it\s+safe\s+to|must)\s+(?:i|we)\s+(?:send|pay|transfer|approve|revoke|give|remit)\b/i;
 
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
@@ -120,8 +121,12 @@ const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE
  * (the exhaustive adversary found 144 such runs). `text` is the user's typed text: a paste sits behind a `$doc` handle,
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
+ *
+ * Mode guard: Inquiries ("should I send...", "could I pay...", "can I transfer...") are treated as requests for advice,
+ * NOT imperative instructions to execute an on-chain transaction.
  */
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
+  if (INQUIRY_WORDS.test(text)) return false;
   const approve = APPROVE_WORDS.test(text);
   const revoke = REVOKE_WORDS.test(text);
   if (action === 'APPROVE') return approve && !revoke;
@@ -492,6 +497,12 @@ function clarificationTemplate(
 
   if (Object.values(extractions).some((e) => e.doc_flags.includes('NO_TEXT_LAYER'))) {
     return 'This document has content we cannot read, such as a scanned page. Please paste the payment details.';
+  }
+  // HAS_INVISIBLE_CHARS: the document contains zero-width characters, bidirectional overrides, Unicode tag
+  // characters, or mixed-script tokens (potential homoglyph spoofing). Require the user to confirm the displayed
+  // values match what they intend before the wallet processes the document.
+  if (Object.values(extractions).some((e) => e.doc_flags.includes('HAS_INVISIBLE_CHARS'))) {
+    return 'This document contains unusual Unicode characters that could disguise values. Please confirm the displayed payee address and amount are correct before proceeding.';
   }
   if (intake.pending_questions.length > 0) return 'A 32-byte value was found. Please confirm whether it is a transaction hash.';
   if (flags.has('ACTION_NOT_IN_REQUEST')) return 'Your message does not say whether to send, approve or revoke. Please say which one you want.';
@@ -1055,6 +1066,10 @@ export class DeterministicResolver {
         else if (h.kind === 'CONTACT') {
           const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
           if (m.length === 1) named = m[0]!.address;
+        } else if (h.kind === 'ENS') {
+          const ensLower = h.value.toLowerCase();
+          const resolvedEns = this.ensCache.get(ensLower) ?? this.env.ensRegistry?.[ensLower];
+          named = resolvedEns ?? ensLower;
         }
         const n = named?.toLowerCase();
         if (n && n !== chosen && !notPayees.has(n)) {

@@ -22,6 +22,7 @@ export {
   redactUrl,
   findBinary,
   fetchFinalizedBeaconCheckpoint,
+  fetchFinalizedBeaconCheckpointWithFailover,
   isLocalTier,
   roleSplitFromEnv,
   SEPOLIA_CHAIN_ID,

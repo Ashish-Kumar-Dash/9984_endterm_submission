@@ -200,6 +200,23 @@ export async function fetchFinalizedBeaconCheckpoint(
   }
 }
 
+/**
+ * Sequential failover across consensus RPC endpoints to retrieve the finalized beacon root.
+ * Guarantees no single point of failure (SPoF) for light-client weak subjectivity bootstrap.
+ */
+export async function fetchFinalizedBeaconCheckpointWithFailover(
+  endpoints: string[],
+  dispatchGet?: (url: string) => Promise<{ status: number; body: string }>
+): Promise<{ root: string | null; activeEndpoint: string | null }> {
+  for (const ep of endpoints) {
+    const root = await fetchFinalizedBeaconCheckpoint(ep, dispatchGet);
+    if (root) {
+      return { root, activeEndpoint: ep };
+    }
+  }
+  return { root: null, activeEndpoint: null };
+}
+
 const ROLES: readonly RpcRole[] = ['read', 'verify', 'broadcast'];
 /** Background refresh of the decoy pool, and the wait before a failed first refresh is tried again. */
 const POOL_REFRESH_MS = 5 * 60_000;
@@ -257,6 +274,7 @@ export class RpcBackendManager {
   /** When the decoy pool last asked for a block (ms), and the request in flight, so reads share one refresh. */
   private lastPoolRefresh = 0;
   private poolRefresh: Promise<void> | null = null;
+  private readonly isCustomUserNode: boolean;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = RpcBackendConfigSchema.parse(userConfig);
@@ -278,7 +296,15 @@ export class RpcBackendManager {
       fallbackOnUnreachable: false,
     };
 
-    this.roleSplitManager = this.config.roleSplit ? validateRoleSplit(this.config.roleSplit) : null;
+    // If the user explicitly configured their own Tier 2 endpoint(s) without specifying role split,
+    // respect their choice and do NOT override their node with default role-split providers.
+    const userSetCustomTier2 = Boolean(userConfig.tier2PublicRpc?.endpoints && userConfig.tier2PublicRpc.endpoints.length > 0);
+    const userSetRoleSplit = Boolean(userConfig.roleSplit);
+    this.isCustomUserNode = userSetCustomTier2 && !userSetRoleSplit;
+
+    this.roleSplitManager = (this.config.roleSplit && !this.isCustomUserNode)
+      ? validateRoleSplit(this.config.roleSplit)
+      : null;
     this.centralEgress = new CentralEgress({
       allowedHosts: buildAllowedHosts(this.config),
       proxyConfig,
@@ -606,12 +632,21 @@ export class RpcBackendManager {
     ];
     // A pinned checkpoint is only usable while it is inside the weak-subjectivity period, so an unpinned config
     // asks the beacon node for the current finalized root instead of shipping a root that goes stale on a shelf
-    // (§5.14). If the beacon node cannot be reached, Helios starts without --checkpoint and applies its own default.
-    const checkpoint =
-      this.config.tier1Helios.weakSubjectivityCheckpoint ??
-      (await fetchFinalizedBeaconCheckpoint(consensusRpc, (url) =>
+    // (§5.14). If the primary beacon node cannot be reached, fallback consensus endpoints are tried in order.
+    const consensusCandidates = [
+      consensusRpc,
+      ...(this.config.tier1Helios.consensusRpcUrls ?? []),
+    ].filter((v, i, a) => a.indexOf(v) === i);
+
+    let checkpoint = this.config.tier1Helios.weakSubjectivityCheckpoint;
+    if (!checkpoint) {
+      const res = await fetchFinalizedBeaconCheckpointWithFailover(consensusCandidates, (url) =>
         this.centralEgress.dispatch(url, { method: 'GET', timeoutMs: 4000 })
-      ));
+      );
+      if (res.root) {
+        checkpoint = res.root;
+      }
+    }
     if (checkpoint) {
       args.push('--checkpoint', checkpoint);
     }
