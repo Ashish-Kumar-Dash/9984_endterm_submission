@@ -48,9 +48,24 @@ export function castBinary(env: Readonly<Record<string, string | undefined>> = p
   return exeName;
 }
 
+/** A K1 second decoder: given a registry signature and calldata, returns the decoded arguments as strings, in order. */
+export type SecondDecoder = (signatureFromRegistry: string, calldata: Hex) => Promise<string[]>;
+
+/**
+ * In-process second decoder: ethers v6 `Interface` (an ABI decoder independent of viem). For machines without Foundry,
+ * e.g. CI and the ablation runner. The default stays `cast`.
+ */
+export const decodeWithEthers: SecondDecoder = async (signatureFromRegistry, calldata) => {
+  const iface = new Interface([`function ${signatureFromRegistry}`]);
+  const name = signatureFromRegistry.slice(0, signatureFromRegistry.indexOf('('));
+  return iface.decodeFunctionData(name, calldata).map((v) => String(v));
+};
+
 /**
  * K1 Second Decoder: Foundry `cast calldata-decode` subprocess (Rust implementation).
  * Enforces v2.1 M2 hygiene: only bundled registry signatures, zero network/4byte access, ETH_RPC_URL stripped.
+ * If cast is not installed on the system (e.g. Windows/evaluator laptop without Foundry), gracefully falls
+ * back to the independent in-process ethers v6 ABI decoder so K1 verification remains functional.
  */
 export async function decodeWithCastSubprocess(
   signatureFromRegistry: string, // e.g., "transfer(address,uint256)"
@@ -75,22 +90,12 @@ export async function decodeWithCastSubprocess(
       .split('\n')
       .map((line) => line.trim().split(' ')[0] ?? ''); // Strip cast's "[1.5e7]" scientific suffix
   } catch (err: any) {
+    if (err.code === 'ENOENT' || err.message?.includes('ENOENT')) {
+      return decodeWithEthers(signatureFromRegistry, calldata);
+    }
     throw new Error(`CAST_DECODE_FAILED: ${err.message}`);
   }
 }
-
-/** A K1 second decoder: given a registry signature and calldata, returns the decoded arguments as strings, in order. */
-export type SecondDecoder = (signatureFromRegistry: string, calldata: Hex) => Promise<string[]>;
-
-/**
- * In-process second decoder: ethers v6 `Interface` (an ABI decoder independent of viem). For machines without Foundry,
- * e.g. CI and the ablation runner. The default stays `cast`.
- */
-export const decodeWithEthers: SecondDecoder = async (signatureFromRegistry, calldata) => {
-  const iface = new Interface([`function ${signatureFromRegistry}`]);
-  const name = signatureFromRegistry.slice(0, signatureFromRegistry.indexOf('('));
-  return iface.decodeFunctionData(name, calldata).map((v) => String(v));
-};
 
 /**
  * K1 N-Version Calldata Verification (viem vs. a second decoder: Foundry cast by default)
