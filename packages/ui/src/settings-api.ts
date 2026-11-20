@@ -22,8 +22,8 @@ import { formatUnits } from 'viem';
 import { z } from 'zod';
 import type { Settings } from '@acl/orchestrator';
 import {
-  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, TRAFFIC_JITTER, UserSettings, loadSettings, policySettings, saveSettings, toBaseUnits,
-  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting, type TrafficJitter,
+  DEFAULT_PRIVACY, PERMISSION_PRESETS, PRE_SIGN_SIMULATION, Privacy, TRAFFIC_JITTER, UserSettings, WALLET_ROUTE, loadSettings, policySettings, saveSettings, toBaseUnits,
+  type PermissionPreset, type PreSignSimulation, type TokenChoice, type TokenLimitSetting, type TrafficJitter, type WalletRoute,
 } from '@acl/settings';
 
 export type Reply = { status: number; body: unknown };
@@ -100,6 +100,7 @@ const SaveBody = z.strictObject({
   privacy: Privacy,
   preSignSimulation: z.enum(PRE_SIGN_SIMULATION).optional(),
   trafficJitter: z.enum(TRAFFIC_JITTER).optional(),
+  walletRoute: z.enum(WALLET_ROUTE).optional(),
   confirm_raise: z.boolean().optional(),
 });
 
@@ -181,6 +182,11 @@ export class SettingsApi {
     return this.state.kind === 'ok' ? this.state.settings : null;
   }
 
+  /** Where MetaMask's traffic may go. The default (its own provider) while the file is invalid: requests are refused then. */
+  walletRoute(): WalletRoute {
+    return this.state.kind === 'ok' ? this.state.settings.walletRoute ?? 'WALLET_DEFAULT' : 'WALLET_DEFAULT';
+  }
+
   /** The privacy level to open the audit log with. The default (nothing kept) while the file is invalid. */
   privacy(): Privacy {
     return this.state.kind === 'ok' ? this.state.settings.privacy : DEFAULT_PRIVACY;
@@ -251,6 +257,7 @@ export class SettingsApi {
       privacy: s.privacy,
       preSignSimulation: s.preSignSimulation ?? 'AUTO',
       trafficJitter: s.trafficJitter ?? 'OFF',
+      walletRoute: s.walletRoute ?? 'WALLET_DEFAULT',
       tor_proxy: s.tor_proxy ?? 'socks5h://127.0.0.1:9050',
       tokens: this.opts.tokens.map((t) => {
         const l = s.limits.find((x) => x.token.toLowerCase() === t.token.toLowerCase());
@@ -323,6 +330,9 @@ export class SettingsApi {
       privacy: input.privacy,
       preSignSimulation: input.preSignSimulation ?? prev.preSignSimulation ?? 'AUTO',
       trafficJitter: input.trafficJitter ?? prev.trafficJitter ?? 'OFF',
+      // Written only when strict: the default is the field's absence, so a default user's file is what older versions
+      // of the app (strict schema) also read.
+      ...((input.walletRoute ?? prev.walletRoute) === 'GATEWAY_ONLY' ? { walletRoute: 'GATEWAY_ONLY' as const } : {}),
       ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };

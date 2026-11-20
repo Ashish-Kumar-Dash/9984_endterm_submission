@@ -1,9 +1,13 @@
 import { z } from 'zod';
 
 export type TierNumber = 1 | 2 | 3;
-export type ModeType = 'HELIOS' | 'PUBLIC_RPC' | 'LOCAL_MODE' | 'NONE';
-/** CROSS_CHECKED: Tier 2 answers agreed between two independent providers (crossCheck.ts); not a proof. */
-export type TrustType = 'VERIFIED' | 'CROSS_CHECKED' | 'UNVERIFIED' | 'LOCAL' | 'NONE';
+/** USER_NODE: the one node the user configured (`ownNode`) serves every request in place of the public pools. */
+export type ModeType = 'HELIOS' | 'PUBLIC_RPC' | 'USER_NODE' | 'LOCAL_MODE' | 'NONE';
+/**
+ * CROSS_CHECKED: Tier 2 answers agreed between two independent providers (crossCheck.ts); not a proof.
+ * USER_NODE: answers come from the user's own node and are trusted as that node is (not cross-checked, not a proof).
+ */
+export type TrustType = 'VERIFIED' | 'CROSS_CHECKED' | 'UNVERIFIED' | 'USER_NODE' | 'LOCAL' | 'NONE';
 
 export const CircuitBreakerConfigSchema = z.object({
   failureThreshold: z.number().int().positive().default(3),
@@ -78,10 +82,10 @@ export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: 
     'https://rpc.sepolia.ethpandaops.io',
   ],
   broadcast: [
-    'https://1rpc.io/sepolia',
     // No batch calls on the keyless plan, so it is not a Tier 2 endpoint (decoy reads are batches); a broadcast and
     // a receipt lookup are single requests.
     'https://ethereum-sepolia.gateway.tatum.io',
+    'https://1rpc.io/sepolia',
   ],
 };
 
@@ -114,6 +118,12 @@ export const RpcBackendConfigSchema = z.object({
   tier3LocalAnvil: Tier3LocalAnvilConfigSchema.default({}),
   tor: TorConfigSchema.default({}),
   roleSplit: RoleSplitConfigSchema.optional(),
+  /**
+   * The user's own Sepolia node (`SEPOLIA_RPC_URL`). When set it is the only upstream: it replaces the Helios and Tier 2
+   * pools and the role split, Tier 2 has no second provider to cross-check against, and CentralEgress allows its host
+   * and no other. Not combinable with `strictHelios`.
+   */
+  ownNode: z.object({ url: z.string().url() }).optional(),
   decoy: DecoyConfigSchema.default({}),
   jitter: JitterConfigSchema.default({}),
   secretsToBlock: z.array(z.string()).default([]),
