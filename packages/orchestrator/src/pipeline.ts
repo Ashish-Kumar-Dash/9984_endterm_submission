@@ -5,7 +5,7 @@
  * Which parts are real is decided by the registry. The state machine, policy engine, bridge, audit log and signer adapter are
  * always real.
  */
-import { approvalDigest, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { approvalDigest, chainLabel, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
 import { findLookalike, type KnownAddress } from '@acl/lookalike';
 import { evaluatePolicies } from '@acl/policy';
 import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
@@ -186,10 +186,11 @@ function grantLines(bundle: SimulatedBundle): string[] {
 }
 
 /** The policy's warnings as the screen says them (the render model carries the words, and the digest binds them). */
-const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string | null) => string> = {
+const WARNING_TEXT: Record<PolicyVerdict['warnings'][number], (contact: string | null, r: Resolved) => string> = {
   R11_FIRST_TIME_RECIPIENT: () => 'You have never paid this address before.',
   HIDDEN_PAYMENT_DETAILS: () => 'The document hides payment details that differ from the ones it shows.',
   VENDOR_NAME_MATCH: (c) => `The document mentions your saved contact "${c}", but this is not its address.`,
+  DOC_CHAIN_MISMATCH: (_, r) => `The invoice names ${r.doc_chain_label}; you are paying on ${chainLabel(r.slots.chain?.chainId ?? 0)}.`,
   LOOKALIKE_LINK: () => 'The document links to a site that imitates a known wallet or dApp site. Do not open it or connect your wallet there.',
   ADDRESS_BOOK_FROM_EXTERNAL: (c) => `${c ? `Contact "${c}"` : 'This contact'} was saved from pasted text: check the address.`,
 };
@@ -289,7 +290,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     version: 'RM.v1',
     request_id,
     fields: bundle.decoded.map((f) => ({ key: f.key, canonical: f.canonical, display: displayFor(f.key, f.canonical, f.display, bundle, resolved, permissionAsset), ...sourceOf(f.key) })),
-    warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](w === 'VENDOR_NAME_MATCH' ? resolved.vendor_contact_label ?? null : resolved.pasted_contact_label ?? contactLabel)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
+    warnings: [...verdict.warnings.map((w) => WARNING_TEXT[w](w === 'VENDOR_NAME_MATCH' ? resolved.vendor_contact_label ?? null : resolved.pasted_contact_label ?? contactLabel, resolved)), ...(action === 'grant_permission' ? grantWarnings(bundle) : [])],
     assertions_plain: permissionLines ?? ((bundle.checks.K2 === 'SKIPPED' || bundle.checks.K3 === 'SKIPPED')
       ? ['Simulation not run']
       : bundle.assertion_spec
@@ -461,7 +462,8 @@ export class Orchestrator {
       clarifications: input.clarifications ?? [],
       ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
     });
-    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
+    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
     flow.interpreted(intent.mode);
     out.intent = intent;
     out.resolved = resolved;
