@@ -241,9 +241,6 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
-    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
-    walletProbe: () => post<{ address: string }>('wallet-probe'),
-    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
