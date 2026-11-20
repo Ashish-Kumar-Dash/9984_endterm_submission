@@ -321,6 +321,9 @@ export const PendingClarificationOption = z.strictObject({
   candidate_id: z.string(),
   label: z.string(),
   kind: z.string(),
+  /** Payee options: the document text around the value (untrusted, sanitised, short) and whether it sits under PAY TO. */
+  context: z.string().optional(),
+  pay_to: z.boolean().optional(),
 });
 export type PendingClarificationOption = z.infer<typeof PendingClarificationOption>;
 
