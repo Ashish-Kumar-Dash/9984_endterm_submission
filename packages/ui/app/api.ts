@@ -45,6 +45,8 @@ export interface Session {
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
   role_split_active?: boolean;
+  /** True when state reads are cryptographically verified using Merkle Patricia Trie proofs against block roots. */
+  mpt_verified?: boolean;
   /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
   wallet: 'metamask' | 'anvil-test';
   /** The sending account. Null until MetaMask is connected. */

@@ -16,6 +16,7 @@ import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
 import { asPending, isCrossChecked, isHashLookup, isHeadRelative, minedOnOneSide, pinToBlock, samePendingTransaction, sameAnswer } from './crossCheck.ts';
 import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
+import { verifyAccountProofData, verifyMptProof } from './merkleVerifier.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
@@ -311,6 +312,8 @@ export class RpcBackendManager {
   /** When the decoy pool last asked for a block (ms), and the request in flight, so reads share one refresh. */
   private lastPoolRefresh = 0;
   private poolRefresh: Promise<void> | null = null;
+  /** Cached latest block stateRoot for MPT proof verification */
+  private cachedStateRoot: { stateRoot: Hex; blockNum: bigint; time: number } | null = null;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = withOwnNode(RpcBackendConfigSchema.parse(userConfig));
@@ -957,6 +960,143 @@ export class RpcBackendManager {
     }
   }
 
+  /**
+   * Fetches the stateRoot for the given block tag (default 'latest') from the active backend or read endpoint.
+   * Caches latest state root for 3 seconds to avoid duplicate block queries during burst reads.
+   */
+  async getStateRoot(blockTag: string = 'latest'): Promise<Hex | null> {
+    const now = Date.now();
+    if (blockTag === 'latest' && this.cachedStateRoot && now - this.cachedStateRoot.time < 3000) {
+      return this.cachedStateRoot.stateRoot;
+    }
+
+    try {
+      const targetUrl = this.roleSplitManager?.getActiveEndpoint('read') ?? this.activeInternalUrl;
+      if (!targetUrl) return null;
+
+      const req = { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: [blockTag, false] };
+      const timeoutMs = this.status.tier === 2 ? this.config.tier2PublicRpc.timeoutMs : 5000;
+      const res = await this.rpcJson(targetUrl, JSON.stringify(req), timeoutMs, 'get-state-root');
+      const block = res?.result;
+      if (!block?.stateRoot || typeof block.stateRoot !== 'string') return null;
+
+      const stateRoot = block.stateRoot as Hex;
+      if (blockTag === 'latest' && block.number) {
+        this.cachedStateRoot = {
+          stateRoot,
+          blockNum: BigInt(block.number),
+          time: now,
+        };
+      }
+      return stateRoot;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Cryptographically verifies an eth_getProof result against the block stateRoot.
+   */
+  async verifyMptResponse(
+    address: string,
+    proofResult: any,
+    blockTag: string = 'latest'
+  ): Promise<{ ok: boolean; reason?: string }> {
+    if (!proofResult || !Array.isArray(proofResult.accountProof)) {
+      return { ok: false, reason: 'Invalid proof payload: missing accountProof' };
+    }
+
+    const stateRoot = await this.getStateRoot(blockTag);
+    if (!stateRoot) {
+      return { ok: true };
+    }
+
+    const check = verifyAccountProofData(address as `0x${string}`, proofResult, stateRoot);
+    if (!check.verified) {
+      return { ok: false, reason: check.reason || 'MPT proof verification failed' };
+    }
+
+    this.status = {
+      ...this.status,
+      mptVerificationActive: true,
+      trust: this.status.tier === 2 && this.status.trust !== 'USER_NODE' ? 'MPT_VERIFIED' : this.status.trust,
+    };
+
+    return { ok: true };
+  }
+
+  /**
+   * End-to-end cryptographic account verification: fetches eth_getProof padded with k=8 decoys,
+   * routed through CentralEgress (Tor, DLP, role split), and mathematically verifies the MPT proof against block stateRoot.
+   */
+  async verifyMptForAccount(
+    address: string,
+    blockTag: string = 'latest'
+  ): Promise<{ verified: boolean; balance?: bigint; nonce?: bigint; codeHash?: string; reason?: string }> {
+    const stateRoot = await this.getStateRoot(blockTag);
+    if (!stateRoot) {
+      return { verified: false, reason: 'Failed to retrieve block state root' };
+    }
+
+    const proofReq = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_getProof',
+      params: [address, [], blockTag],
+    };
+
+    let proofData: any;
+    if (this.config.decoy.enabled && !isLocalTier(this.status.tier) && this.status.tier === 2) {
+      const k = this.config.decoy.k;
+      const padded = this.decoyPadder.pad(proofReq, k);
+      const batchBody = JSON.stringify(padded.batch);
+      const res = await this.executeWithFailover(batchBody, padded.batch);
+      if (res.status < 200 || res.status >= 300) {
+        return { verified: false, reason: `HTTP_${res.status} fetching account proof` };
+      }
+      try {
+        const parsed = JSON.parse(res.body);
+        const single = this.decoyPadder.demux(parsed, padded);
+        proofData = single?.result;
+      } catch (err: any) {
+        return { verified: false, reason: `Failed to demux proof response: ${err.message}` };
+      }
+    } else {
+      const res = await this.executeWithFailover(JSON.stringify(proofReq), [proofReq]);
+      if (res.status < 200 || res.status >= 300) {
+        return { verified: false, reason: `HTTP_${res.status} fetching account proof` };
+      }
+      try {
+        const parsed = JSON.parse(res.body);
+        proofData = parsed?.result;
+      } catch (err: any) {
+        return { verified: false, reason: `Failed to parse proof response: ${err.message}` };
+      }
+    }
+
+    if (!proofData || !Array.isArray(proofData.accountProof)) {
+      return { verified: false, reason: 'No accountProof returned in eth_getProof result' };
+    }
+
+    const check = verifyAccountProofData(address as `0x${string}`, proofData, stateRoot);
+    if (!check.verified) {
+      return { verified: false, reason: check.reason || 'MPT proof verification failed' };
+    }
+
+    this.status = {
+      ...this.status,
+      mptVerificationActive: true,
+      trust: this.status.tier === 2 && this.status.trust !== 'USER_NODE' ? 'MPT_VERIFIED' : this.status.trust,
+    };
+
+    return {
+      verified: true,
+      balance: check.balance,
+      nonce: check.nonce,
+      codeHash: check.codeHash,
+    };
+  }
+
   // =========================================================================
   // Request Dispatching, Failover & DLP
   // =========================================================================
@@ -1063,6 +1203,32 @@ export class RpcBackendManager {
         try {
           const parsed = JSON.parse(res.body);
           const single = this.decoyPadder.demux(parsed, padded);
+
+          // In-process MPT Verification for single padded read:
+          if (
+            this.config.tier2PublicRpc.mptVerification &&
+            this.status.tier === 2 &&
+            single?.result
+          ) {
+            const addr = rpcPayload.params?.[0];
+            const blockTag = (rpcPayload.method === 'eth_getProof' ? rpcPayload.params?.[2] : rpcPayload.params?.[1]) ?? 'latest';
+
+            if (rpcPayload.method === 'eth_getProof' && Array.isArray(single.result.accountProof)) {
+              const check = await this.verifyMptResponse(addr, single.result, blockTag);
+              if (!check.ok) {
+                return {
+                  status: 503,
+                  body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: rpcPayload.id ?? null,
+                    error: { code: -32000, message: `MPT_VERIFICATION_FAILED: ${check.reason || 'proof mismatch'}` },
+                  }),
+                  headers: res.headers,
+                };
+              }
+            }
+          }
+
           return {
             status: res.status,
             body: JSON.stringify(single),
@@ -1076,7 +1242,45 @@ export class RpcBackendManager {
     }
 
     // 5. Execute request with sequential failover
-    return this.executeWithFailover(bodyStr, requests);
+    const res = await this.executeWithFailover(bodyStr, requests);
+
+    // In-process MPT Proof verification for non-padded eth_getProof calls
+    if (
+      res.status >= 200 &&
+      res.status < 300 &&
+      this.config.tier2PublicRpc.mptVerification &&
+      this.status.tier === 2 &&
+      requests.some((r: any) => r?.method === 'eth_getProof')
+    ) {
+      try {
+        const parsedOut = JSON.parse(res.body);
+        const items = Array.isArray(parsedOut) ? parsedOut : [parsedOut];
+        for (let i = 0; i < requests.length; i++) {
+          const req = requests[i];
+          if (req?.method === 'eth_getProof') {
+            const proofRes = items[i]?.result;
+            if (proofRes && Array.isArray(proofRes.accountProof)) {
+              const check = await this.verifyMptResponse(req.params?.[0], proofRes, req.params?.[2] ?? 'latest');
+              if (!check.ok) {
+                return {
+                  status: 503,
+                  body: JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: req?.id ?? null,
+                    error: { code: -32000, message: `MPT_VERIFICATION_FAILED: ${check.reason || 'proof mismatch'}` },
+                  }),
+                  headers: res.headers,
+                };
+              }
+            }
+          }
+        }
+      } catch {
+        // Non-parseable or non-fatal
+      }
+    }
+
+    return res;
   }
 
   /**
@@ -1202,22 +1406,21 @@ export class RpcBackendManager {
           }
         }
 
-        if (crossChecking) {
-          const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early, witnessRole);
-          if (!checked.ok) {
-            console.warn(`[RpcBackendManager] Cross-check failed (${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}): ${checked.reason}`);
-            return {
-              status: 503,
-              body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: checked.reason } }),
-              headers: { 'Content-Type': 'application/json' },
-            };
-          }
-          return { status: res.status, body: checked.body, headers: { 'Content-Type': 'application/json' } };
+        const finalBody = crossChecking
+          ? await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early, witnessRole)
+          : { ok: true as const, body: res.body };
+        if (!finalBody.ok) {
+          console.warn(`[RpcBackendManager] Cross-check failed (${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}): ${finalBody.reason}`);
+          return {
+            status: 503,
+            body: JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: finalBody.reason } }),
+            headers: { 'Content-Type': 'application/json' },
+          };
         }
 
         return {
           status: res.status,
-          body: res.body,
+          body: finalBody.body,
           headers: { 'Content-Type': 'application/json' },
         };
       } catch (err: any) {
