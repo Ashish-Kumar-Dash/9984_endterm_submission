@@ -36,6 +36,8 @@ interface GState {
   leading: number;
   /** Fill alpha from the ExtGState (/ca), times that of every transparency group drawn into (Chrome's CSS opacity). */
   alpha: number;
+  /** Alpha the enclosing transparency group is composited at: /ca inside a group is relative to it. */
+  group: number;
   /** Bounding box of the clipping path in device space (x0, y0, x1, y1), or null for none. */
   clip: Box | null;
 }
@@ -139,10 +141,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const ol = await page.getOperatorList();
       const visibleBeforePage = visibleChars;
       const stack: GState[] = [];
-      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, clip: null };
+      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, group: 1, clip: null };
       let clipNext = false;
-      let groupAlpha = 1;
-      const groupStack: number[] = [];
       const boxes: FilledBox[] = [];
       let opIndex = 0;
       let tm: M = [...IDENTITY];
@@ -203,16 +203,21 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         switch (fn) {
           case OP.setGState:
             for (const pair of (args[0] ?? []) as [string, unknown][]) {
-              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = groupAlpha * pair[1];
+              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = gs.group * pair[1];
             }
             break;
+          // pdf.js emits no save/restore around a form XObject or a group: its graphics state must not leak out.
           case OP.beginGroup:
-            // A group is composited at the alpha it was drawn with; inside it "/ca 1" is relative to that.
-            groupStack.push(groupAlpha);
-            groupAlpha = gs.alpha;
+          case OP.paintFormXObjectBegin: {
+            stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
+            if (fn === OP.beginGroup) gs.group = gs.alpha;
+            const fm = args[0];
+            if (fn === OP.paintFormXObjectBegin && (Array.isArray(fm) || ArrayBuffer.isView(fm))) gs.ctm = mul(Array.from(fm as ArrayLike<number>).slice(0, 6) as M, gs.ctm);
             break;
+          }
           case OP.endGroup:
-            groupAlpha = groupStack.pop() ?? 1;
+          case OP.paintFormXObjectEnd:
+            gs = stack.pop() ?? gs;
             break;
           case OP.constructPath: {
             // pdf.js 6: [paintOp, [path data], [minX, minY, maxX, maxY]] in user space.
