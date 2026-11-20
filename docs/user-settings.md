@@ -168,7 +168,7 @@ To prevent the browser extension from leaking transaction simulations, IP addres
 | --- | --- | --- |
 | MetaMetrics Telemetry | `OFF` | Background telemetry leakage to Segment / Infura |
 | Smart Transactions | `OFF` | Premature remote transaction simulation before policy approval |
-| Phishing Detection | `OFF` | URL / hostname leakage to remote lookup lists |
+| Phishing Detection | `OFF` [TODO: UNVERIFIED - team decision: the README recommends only MetaMetrics, Smart Transactions and Token Auto-Detection off; turning this off also removes MetaMask's phishing warnings] | URL / hostname leakage to remote lookup lists |
 | Auto-detect tokens & price data | `OFF` | Third-party balance and price API queries |
 | RPC Endpoint | `http://127.0.0.1:8545` | Routes all JSON-RPC through hardened checking listener |
 

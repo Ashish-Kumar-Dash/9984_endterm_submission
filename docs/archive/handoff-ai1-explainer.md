@@ -1,5 +1,7 @@
 # Hand-off to AI1: the [4b] explainer and its G10 tests
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
 v2.1 M6 (CONFIRM at sync) moves the T3 explainer to AI1. AI2 keeps the adversarial tests (oracle G10). Everything below
 is already implemented as reference code in `packages/attackgen/src/g10.ts` and exercised by
 `packages/attackgen/test/g10.test.ts`.

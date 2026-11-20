@@ -1,5 +1,7 @@
 # AI2 → architecture doc sync (for H1, v2.1 → v2.2)
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
 AI2's code now has defences and rules that `architecture_v2.1.md` does not describe yet. Most came from attack testing
 (`packages/attackgen`); some came from the v2.1 amendments (M1, M3, M9). Each item names the v2.1 section, quotes the
 current text, and gives text that can be pasted in. Section numbers match v2.1. AI2 does not edit

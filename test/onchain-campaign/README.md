@@ -8,6 +8,13 @@ Last updated 2026-11-17. All paths are relative to the repository root.
 | Every test as a table (tab-separated) | `test/onchain-campaign/all-tests.tsv` (regenerate with `--list`) |
 | Run results (gitignored, local only) | `test/onchain-campaign/results/<run>/results.jsonl` and `logs/` |
 | Raw results of the reported runs (committed) | [`test/onchain-campaign/data/`](data/README.md) |
+| **50-test slice with expected results** (about 25 min on a CPU) | [`slice-50.md`](slice-50.md) |
+
+> **Read the results with these limits (2026-11-20 docs audit).** (1) Every run here predates the fixes for bugs 32–36
+> (see [`../BUGS.md`](../BUGS.md)). The campaign did not catch those; the exhaustive adversary in `packages/ablation`
+> did. "LOSS 0" therefore describes the code of 2026-11-14 to 17, not today's `main`. (2) The model ran through Ollama.
+> The app's default runtime is llama.cpp, with the same model and quantisation. (3) Raw rows are committed for the
+> 656-test CPU run only. The 2,468-test GPU run's rows are not in the repo yet ([`data/README.md`](data/README.md)).
 
 ---
 
