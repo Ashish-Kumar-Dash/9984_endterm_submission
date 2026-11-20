@@ -262,6 +262,8 @@ export function api(token: string) {
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
+    auditVerify: () => post<{ ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string }>('audit/verify'),
+    auditReport: () => post<{ chain_head: string; count: number; rows: unknown[] }>('audit/report'),
     /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */

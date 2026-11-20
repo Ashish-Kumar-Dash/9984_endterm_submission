@@ -82,10 +82,10 @@ export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: 
     'https://rpc.sepolia.ethpandaops.io',
   ],
   broadcast: [
-    'https://1rpc.io/sepolia',
     // No batch calls on the keyless plan, so it is not a Tier 2 endpoint (decoy reads are batches); a broadcast and
     // a receipt lookup are single requests.
     'https://ethereum-sepolia.gateway.tatum.io',
+    'https://1rpc.io/sepolia',
   ],
 };
 
