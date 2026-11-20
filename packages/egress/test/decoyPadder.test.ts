@@ -39,7 +39,7 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
       expect(unique.size).toBe(7);
     });
 
-    it('ingests active senders and recipients from block transactions', () => {
+    it('ingests active senders (not recipients, often contracts) from block transactions', () => {
       const pool = new ActiveDecoyPool(['0x1111111111111111111111111111111111111111']);
       expect(pool.size()).toBe(1);
 
@@ -56,12 +56,15 @@ describe('Active Decoy Padder (§PHASE 2B.5)', () => {
         ],
       });
 
-      expect(pool.size()).toBe(4);
+      // Two live senders plus the one seed; the recipient 0x3333... is not a decoy (a token or router answers
+      // eth_getCode unlike a wallet).
+      expect(pool.size()).toBe(3);
+      expect(pool.liveSize()).toBe(2);
       const samples = pool.sample(3, '0x1111111111111111111111111111111111111111');
-      expect(samples).toHaveLength(3);
+      expect(samples).toHaveLength(2);
       expect(samples).toContain('0x2222222222222222222222222222222222222222');
-      expect(samples).toContain('0x3333333333333333333333333333333333333333');
       expect(samples).toContain('0x4444444444444444444444444444444444444444');
+      expect(samples).not.toContain('0x3333333333333333333333333333333333333333');
     });
   });
 

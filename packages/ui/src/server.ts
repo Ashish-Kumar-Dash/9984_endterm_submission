@@ -23,13 +23,14 @@
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
-import { AuditLog, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
 import { shouldContinueClarification } from './clarification.ts';
@@ -37,7 +38,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret } from '@acl/sanitizer';
+import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
@@ -60,7 +61,6 @@ import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
-import { WalletRouteProbe } from './wallet-route.ts';
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
@@ -154,6 +154,13 @@ const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 /** Whether MetaMask's own traffic reaches the gateway; signing waits for a fresh pass (wallet-route.ts). */
 const walletRoute = new WalletRouteProbe();
 
+/**
+ * Accounts whose private keys must never leave or be logged: the connected account and its session key. A raw 32-byte
+ * value is a secret only if it derives to one of these (tx hashes look the same and are public). Filled in once both
+ * exist (below); the egress DLP and the audit log read it on every request.
+ */
+const ownAccounts = { list: (): string[] => [] };
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -163,8 +170,10 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   internalSecret: GATEWAY_INTERNAL_SECRET,
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
   secretsToBlock: [],
+  dlpKnownAddresses: () => ownAccounts.list(),
+  // Each account keeps its decoy cohort across runs (decoyPadder.ts): a new one per run lets logs be intersected.
+  decoyCohortPath: process.env.ACL_DECOY_COHORTS || join(homedir(), '.acl', 'decoy-cohorts-sepolia.json'),
   onEgressRecord: recordEgress,
-  onExtensionRpc: (method, params) => walletRoute.observe(method, params),
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -220,14 +229,15 @@ if (llm) {
  * who wants to see what the system did last week can read it; `AuditLog.prune()` re-anchors the hash chain to the last
  * removed row, so a pruned log still verifies end to end. Set ACL_AUDIT_RETENTION_DAYS=0 to keep everything.
  *
- * Privacy is unchanged: redaction runs at write time and transcripts stay OFF by default, so the log holds an HMAC of
- * the request text rather than the text itself.
+ * Privacy is unchanged: redaction runs at write time (`redactSecrets`: phrases, xprv, keystores, encoded secrets and the
+ * keys of the user's own accounts, while tx hashes and digests stay readable), and transcripts stay OFF by default, so
+ * the log holds an HMAC of the request text rather than the text itself.
  */
 const AUDIT_DB = auditDbPath();
 mkdirSync(dirname(AUDIT_DB), { recursive: true, mode: 0o700 });
 const logOptions = (() => {
   try {
-    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)) };
+    return { path: AUDIT_DB, keyHex: loadOrCreateAuditKey(auditKeyPathFor(AUDIT_DB)), detector: (text: string) => redactSecrets(text, { knownAddresses: ownAccounts.list() }) };
   } catch (e) {
     console.error(`[ui-server] cannot open the audit log: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
@@ -369,6 +379,8 @@ async function withAdmission<T = Reply>(
 
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
 let log = new AuditLog({ ...logOptions, keepRawText: logKeepsText });
+// A crash trace can carry request text: it goes through the same redactor before the log or stderr sees it.
+installCrashRedaction(() => log);
 
 // Retention, once per start: old rows go, the rest still verifies (prune re-anchors the chain to the last removed row).
 (() => {
@@ -468,7 +480,8 @@ function orchestratorFor(from: string): Orchestrator {
   });
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
+    // The session key's address too: a 32-byte value that derives to it is its private key, never a tx hash to ask about.
+    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from, ...(sessionSigner ? [sessionSigner.address()] : [])] }),
     resolverEnv: {
       addressBook: BOOK,
       userAddresses: [from],
@@ -612,6 +625,7 @@ if (wallet === 'anvil-test') {
 }
 
 let account: string | null = wallet === 'anvil-test' ? ADDR.user : null;
+ownAccounts.list = () => [...(account ? [account] : []), ...(sessionSigner ? [sessionSigner.address()] : [])];
 await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
@@ -655,9 +669,11 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
   void record(request_id, kind, step)
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
-      console.error('[ui-server] step failed:', e);
+      // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
+      const known = { knownAddresses: ownAccounts.list() };
+      console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
       job.error = 'This request stopped with an internal error.';
-      job.errorDetail = (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 500);
+      job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
     })
     .finally(() => { busy = false; job.running = false; });
 }
@@ -1266,24 +1282,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
-  // The page asks MetaMask for this address's balance; `/api/wallet-route` then says whether the gateway saw it.
-  if (path === '/api/wallet-probe') {
-    if (wallet !== 'metamask') return bad;
-    return { status: 200, body: { address: walletRoute.start() } };
-  }
-  if (path === '/api/wallet-route') {
-    return { status: 200, body: { on_gateway: wallet !== 'metamask' || walletRoute.onGateway() } };
-  }
-
   if (path === '/api/confirm' || path === '/api/reject') {
     const confirm = path === '/api/confirm' ? parse(Confirm, body) : null;
     const input = confirm ?? (path === '/api/reject' ? parse(ById, body) : null);
     if (!input) return bad;
-    // MetaMask broadcasts through whatever RPC it uses. Nothing is handed to it to sign unless a fresh probe showed
-    // that RPC is this gateway, so the broadcast cannot silently go to MetaMask's own provider (wallet-route.ts).
-    if (confirm && wallet === 'metamask' && !walletRoute.onGateway()) {
-      return { status: 428, body: { error: 'WALLET_NOT_ON_GATEWAY' } };
-    }
     const gas: GasMode = confirm?.gas ?? 'medium';
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
