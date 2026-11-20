@@ -47,7 +47,7 @@ import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
-import { loadRepoEnv } from './env.ts';
+import { loadRepoEnv, unreadEnvWarning } from './env.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
@@ -68,6 +68,8 @@ const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> =
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
+const unreadEnv = unreadEnvWarning(process.env);
+if (unreadEnv) console.warn(unreadEnv);
 import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const argv = process.argv.slice(2);
