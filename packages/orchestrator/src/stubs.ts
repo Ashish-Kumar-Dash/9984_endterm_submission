@@ -73,7 +73,7 @@ function intakeFor(world: StubWorld) {
 }
 
 function planner(intake: SanitizedIntake): IntentIR {
-  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr)_\d+)/i.exec(intake.text);
+  const match = /(?:send|pay|transfer)\s+(\$amt_\d+)\s+(?:to\s+)?(?:pasted:\s*)?(\$(?:contact|addr)_\d+)/i.exec(intake.text);
   const none = { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: { amount: null, period: null }, expiry: null, subject: null };
   if (!match) return IntentIR.parse({ _slot_verification: '', mode: 'CLARIFY', action: 'NONE', slots: none, ambiguity_flags: [], clarification_question: 'What would you like to do?' });
   const amount = intake.handles.find((h) => h.id === match[1]);

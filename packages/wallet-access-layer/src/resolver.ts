@@ -505,6 +505,9 @@ function clarificationTemplate(
     return 'This document contains unusual Unicode characters that could disguise values. Please confirm the displayed payee address and amount are correct before proceeding.';
   }
   if (intake.pending_questions.length > 0) return 'A 32-byte value was found. Please confirm whether it is a transaction hash.';
+  if (flags.has('LLM_FAILURE') || intent.ambiguity_flags?.includes('LLM_FAILURE')) {
+    return intent.clarification_question ?? 'LLM planner encountered an error. Please clarify your request.';
+  }
   if (flags.has('ACTION_NOT_IN_REQUEST')) return 'Your message does not say whether to send, approve or revoke. Please say which one you want.';
   if (flags.has('CROSS_TURN_DRIFT')) return 'A value changed from an earlier turn without you asking. Please confirm the transaction details before proceeding.';
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';

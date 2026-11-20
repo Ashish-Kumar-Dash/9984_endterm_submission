@@ -71,7 +71,7 @@ import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const argv = process.argv.slice(2);
 const isAnvil = argv.includes('anvil');
-const useStubs = argv.includes('--stub');
+let useStubs = argv.includes('--stub');
 const anvilPort = (() => {
   try {
     return Number(new URL(ANVIL_CONFIG.rpcUrl).port) || ANVIL_DEFAULT_PORT;
@@ -210,15 +210,40 @@ const contactBook = new ContactBook({
 });
 const BOOK = contactBook.entries;
 
+async function isLlmAvailable(endpoint: string): Promise<boolean> {
+  try {
+    await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(600),
+    });
+    return true;
+  } catch (e: any) {
+    if (e?.cause?.code === 'ECONNREFUSED' || e?.code === 'ECONNREFUSED' || e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+      return false;
+    }
+    return true;
+  }
+}
+
 /**
  * The clients [3] and [4] call, from ACL_LLM_* (see `createModelClients`). Two instances, not one: the planner and the
  * quarantined reader sit on opposite sides of a trust boundary and must not share record/replay state. Not built with
  * `--stub`, which runs no model.
  */
-const llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
+let llm = useStubs ? undefined : createModelClients(process.env, profileId ? { profileId } : {});
 if (llm) {
   const p = llm.planner.getProvider();
-  console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+  const available = await isLlmAvailable(p.endpoint);
+  if (!available) {
+    console.warn(`[ui-server] model server at ${p.endpoint} is not responding (no ${p.kind} server running).`);
+    console.warn(`[ui-server] falling back to scripted planner (--stub) so transactions can still be processed.`);
+    useStubs = true;
+    llm = undefined;
+  } else {
+    console.log(`[ui-server] model ${p.kind}${p.model ? ` ${p.model}` : ''} at ${p.endpoint}, profile ${profileId ?? '(access-layer default)'}${p.leavesDevice ? ' - LEAVES THIS DEVICE' : ''}`);
+  }
 } else {
   console.log('[ui-server] no model: [1a] and [2]-[5] are stubs, so the planner is scripted, not inferred');
 }

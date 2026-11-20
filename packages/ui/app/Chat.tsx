@@ -91,7 +91,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
                   <p className="break-words whitespace-pre-wrap">
                     {t.segments.map((s, i) =>
                       s.pasted ? (
-                        <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
+                        <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only select-none" aria-hidden="true">Pasted: </span>{s.text}</mark>
                       ) : (
                         <span key={i}>{s.text}</span>
                       ),
