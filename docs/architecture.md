@@ -114,7 +114,7 @@ Valid examples are in [`schemas/examples/`](../schemas/examples), and llama.cpp 
 | `NormalisedDoc` | [1b] → [1c]/[4] | `version, doc_id, sha256, origin, type, blocks, doc_flags, blocked` |
 | I2 `IntentIR` | [3] planner → [5] | `version, _slot_verification, mode, action, slots, ambiguity_flags, clarification_question` |
 | I3 `QuarantinedExtraction` | [4] reader → [5] | `version, doc_id, doc_sha256, origin, requested_roles, candidates, llm, resolved, rules_fired, rule_fields, status, clarify, doc_flags` |
-| `PolicyInput` | bridge → [6] | 35 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
+| `PolicyInput` | bridge → [6] | 36 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
 | I4 `PolicyVerdict` | [6] → [10] | `version, request_id, status, rule_ids, outcomes, reason, clarification_question, warnings` |
 | I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
 | `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei` |
@@ -137,7 +137,7 @@ The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md). Summary:
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
 | R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts | block |
