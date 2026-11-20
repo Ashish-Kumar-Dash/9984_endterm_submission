@@ -120,7 +120,7 @@ export function gatewayChainParams(chainId: number, rpcUrl: string) {
 export function manualGatewaySteps(message: string, chainId: number, rpcUrl: string): string | null {
   if (!/does not match currency symbol|1-6 character string 'nativeCurrency\.symbol'/.test(message)) return null;
   const name = chainId === 11155111 ? 'Sepolia' : `chain ${chainId}`;
-  return `MetaMask cannot switch its built-in ${name} network to this machine's gateway from a web page. In MetaMask, open the network menu, choose Edit on ${name}, add the RPC URL ${rpcUrl}, select it, then press Check again.`;
+  return `MetaMask cannot switch its built-in ${name} network to this machine's gateway from a web page. In MetaMask, open the network menu, choose Edit on ${name}, add the RPC URL ${rpcUrl} and select it. Signing works either way; this keeps MetaMask's reads and broadcast on the gateway.`;
 }
 
 /**
