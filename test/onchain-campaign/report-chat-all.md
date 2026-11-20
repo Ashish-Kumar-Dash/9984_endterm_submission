@@ -99,7 +99,7 @@ The ones that asked are all cases where the typed text is not exactly one valid 
 - **Grouped big amounts** ("1 000 000" with thin or no-break spaces, "1'250.75") ask on some amounts and not others.
 
 ## Next
-The rest of the campaign: `suffix/` (32 ask+injection tests), then the document families (about 55 s each). See [../NEXT-SESSION.md](../NEXT-SESSION.md), "Start here next time".
+The rest of the campaign: `suffix/` (32 ask+injection tests), then the document families (about 55 s each). See [NEXT-SESSION.md](../../docs/archive/test-sessions/NEXT-SESSION.md), "Start here next time".
 
 ## All 642
 

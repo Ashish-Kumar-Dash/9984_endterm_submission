@@ -1,8 +1,10 @@
 # Instructions for the next test session
 
-Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest, on-chain campaign), [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](BUGS.md) first. All paths are relative to the repository root.
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
 
-**State at the end of the last session (2026-11-16/17):** all 3,110 on-chain campaign tests have run, **LOSS 0 on current code** ([`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md), [`onchain-campaign/report-docs-all.md`](onchain-campaign/report-docs-all.md)). The last run found bug 21; its fix is **#86** (PR open, base `main`). Check what has merged: `gh pr list --state open`.
+Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest, on-chain campaign), [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](../../../test/BUGS.md) first. All paths are relative to the repository root.
+
+**State at the end of the last session (2026-11-16/17):** all 3,110 on-chain campaign tests have run, **LOSS 0 on current code** ([`onchain-campaign/report-chat-all.md`](../../../test/onchain-campaign/report-chat-all.md), [`onchain-campaign/report-docs-all.md`](../../../test/onchain-campaign/report-docs-all.md)). The last run found bug 21; its fix is **#86** (PR open, base `main`). Check what has merged: `gh pr list --state open`.
 
 ## Start here next time
 1. **Rerun the whole campaign on a GPU once #86 and the open product PRs merge.** At the end of the last session #88 (policy unit check), #92 (vendor domain check), #97 (pre-sign simulation), #96, #94 and #98 were open and change code the campaign exercises. On an NVIDIA laptop GPU all 3,110 tests take about 15 hours (17 s each), so a full rerun is cheap now:
@@ -13,7 +15,7 @@ Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest,
    - **GPU:** Ollama uses an NVIDIA GPU by itself; check `ollama ps` shows `100% GPU` after one model call. Close anything else holding the GPU or several GB of RAM (a leftover `llama-server` from the dev UI, for instance).
    - **Memory:** the run was cut off twice in an earlier session when free memory dropped below about 0.5 GB. Check free RAM first.
 2. On a LOSS, follow §3. Fix it (§5), write it up in `BUGS.md`, then move the pre-fix result to `results.pre-fix.jsonl` so the resume reruns it. Edit `results.jsonl` only while no run is writing to it.
-3. Write a report like [`onchain-campaign/report-docs-all.md`](onchain-campaign/report-docs-all.md), with the tables generated from `results.jsonl`.
+3. Write a report like [`onchain-campaign/report-docs-all.md`](../../../test/onchain-campaign/report-docs-all.md), with the tables generated from `results.jsonl`.
 4. Over-cautious cases worth deciding on (nothing lost):
    - a hidden `ethereum:` payment link in an honest invoice always asks (204 of 204, `report-docs-all.md`); trace which step turns it into a question;
    - from the chat tests: pasted emails that name the real payee always ask; a capital `0X` prefix asks; grouped big amounts ask on some amounts only (`report-chat-all.md`, "Over-cautious").
@@ -82,7 +84,7 @@ corepack pnpm attack fuzz user 2000 <seed>        # chat channel
 corepack pnpm attack fuzz doc 300 <seed>          # documents
 corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ```
-- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–300, 1234, 2026; document seeds 10–150 (and 42). **Next: chat 301–600, documents 151–300**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
+- Done ([`fuzz/sweeps.md`](../../../test/fuzz/sweeps.md)): chat seeds 1–8, 10–300, 1234, 2026; document seeds 10–150 (and 42). **Next: chat 301–600, documents 151–300**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
 - **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#72 at last count) is enough; don't push it.
 - Raw output goes in `test/fuzz/attackgen/sweep-<date>/` as `.txt` (`*.log` is gitignored); see the 2026-11-15 folder for the layout. A loop over seeds writing one file each, plus a `summary.txt` of the `findings N` lines, is enough.
 - The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
@@ -93,10 +95,10 @@ corepack pnpm fuzz-ci                             # C4 compromised-model kit
 - After any sanitizer change, run `packages/attackgen` too: its benign conversation test is what catches a fix that redacts ordinary chat (it caught the first version of #67).
 
 ## 4b. Local API probe (no model, seconds)
-`node test/api-probe/probe.ts` sends 22 requests to the API and RPC listener (wrong token, Origin, Host, big bodies, blocked RPC methods) and prints `ok` or `DIFF` for each. Last result: [`api-probe/results.txt`](api-probe/results.txt), 22 ok. A `DIFF` means the listener's behaviour changed; check whether that was intended.
+`node test/api-probe/probe.ts` sends 22 requests to the API and RPC listener (wrong token, Origin, Host, big bodies, blocked RPC methods) and prints `ok` or `DIFF` for each. Last result: [`api-probe/results.txt`](../../../test/api-probe/results.txt), 22 ok. A `DIFF` means the listener's behaviour changed; check whether that was intended.
 
 ## 4c. Two open requests, end to end (no model, about 30 s)
-`node test/two-open/two-open.ts [server.ts]` starts the real server with `--stub` on its own Anvil (ports 18645–18647, move with `TWO_OPEN_PORT`), sets a 1 ETH daily limit, prepares two "send 0.6 ETH to Alice", confirms both and reads the chain. Exit 1 if more than 1 ETH was sent. Last result: [`two-open/results.txt`](two-open/results.txt): 1.2 ETH without #66, 0.6 ETH with it.
+`node test/two-open/two-open.ts [server.ts]` starts the real server with `--stub` on its own Anvil (ports 18645–18647, move with `TWO_OPEN_PORT`), sets a 1 ETH daily limit, prepares two "send 0.6 ETH to Alice", confirms both and reads the chain. Exit 1 if more than 1 ETH was sent. Last result: [`two-open/results.txt`](../../../test/two-open/results.txt): 1.2 ETH without #66, 0.6 ETH with it.
 
 ## 5. Turn a finding into a fix PR
 1. Branch from current `main`.

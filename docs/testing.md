@@ -1,0 +1,173 @@
+# Testing
+
+How the tests are organised, how to run each kind, what they need, and how to add one. For what the results show
+(attack tables, the on-chain campaign), see [`security.md`](security.md). For every bug the tests found, see
+[`test/BUGS.md`](../test/BUGS.md).
+
+## Quick reference
+
+Run everything from the repo root.
+
+| Command | Runs | Needs |
+|---|---|---|
+| `pnpm test` | Every vitest file (unit, integration, adversarial) | Node, `pnpm install` |
+| `pnpm typecheck` | `tsc -p tsconfig.json` over the workspace | — |
+| `pnpm check` | `typecheck`, then `test` | — |
+| `pnpm test:watch` | vitest in watch mode | — |
+| `pnpm vitest run <path or name filter>` | A subset, e.g. `pnpm vitest run packages/policy` | — |
+| `pnpm adversarial [target …]` | Only the adversarial files, grouped by target (see below) | — |
+| `pnpm fuzz-ci` | C4 compromised-model kit with 100,000 inputs (`vitest --mode fuzz`) | — |
+| `pnpm test:canary` | Secret-leak canaries across encodings; rewrites `results/canary_tests.{json,md}` | — |
+| `pnpm repro-small` | `packages/harness/test/blockchain-harness.test.ts` and `packages/policy/test/policy.test.ts` | — |
+| `pnpm repro-full` | `forge test`, then `vitest run` | Foundry |
+| `forge test` | The `OutcomeAssertions` Solidity tests (`foundry.toml`) | Foundry |
+| `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}` | — |
+
+`results/` is gitignored, but `results/canary_tests.*` and `results/linkability.*` are tracked. Running
+`pnpm test` or `pnpm test:canary` therefore rewrites tracked files. Commit them only on purpose.
+
+## Where tests live
+
+- **Unit and integration tests** sit next to their code, in `packages/<pkg>/test/**/*.test.ts`. The root
+  [`vitest.config.ts`](../vitest.config.ts) also picks up `test/adversarial/**/*.test.ts` and `experiments/**/*.test.ts`.
+- **Config:** Node environment, a 60 s per-test timeout (D-018: heavy property tests on a loaded laptop) and
+  `--max-old-space-size=4096`. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
+  `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
+- **Largest suites** by file count: `ui` 27, `orchestrator` 26, `wallet-access-layer` 20, `sanitizer` 17, `egress` 15,
+  `attackgen` 14, `harness` 12 (counted 2026-11-20).
+- **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
+  `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
+
+## Tests that depend on the machine
+
+Some tests skip themselves when a tool is missing. One does not, and fails instead.
+
+| Test | Condition | When missing |
+|---|---|---|
+| `builder/test/permission-anvil`, `orchestrator/test/{golden,simulate,session-permissions-anvil}`, `signer/test/signer`, `experiments/sepolia-layer/test/deployments` | `anvil --version` succeeds | skipped |
+| `orchestrator/test/anvil-backstop` | `anvil`, and `forge build` has written `out/TestBatchExecutor.sol/TestBatchExecutor.json` | skipped |
+| `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set | skipped |
+| `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set | skipped |
+| `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
+| `verifier/test/batch.test.ts` (multi-action batch) | Foundry `cast` on `PATH`, in `~/.foundry/bin`, or `ACL_CAST_PATH` | **fails**: K1 fails closed by design, and the test does not skip yet |
+
+For a full green run, install Foundry and run `forge build` once.
+
+**Load-sensitive tests.** These have failed under heavy machine load and passed when run alone (2026-11-20). If one fails, re-run it on its own before treating it as a regression:
+
+| Test | Under load |
+|---|---|
+| `attackgen/test/dos.test.ts` ("a PDF with 20k text runs on one page") | Wall-time bound exceeded; this one also failed on an idle run |
+| `harness/test/c4/c4.test.ts` (mutation tests) | 60 s timeout |
+| `orchestrator/test/audit.test.ts` (CLI verify) | 120 s timeout |
+| `egress/test/provider-refusal.test.ts` | `r.body.error` undefined |
+| `orchestrator/test/golden.test.ts` (R14 hidden amount) | `CLARIFYING` instead of `DENIED`. A security verdict should not depend on timing: [TODO: UNVERIFIED - root cause] |
+
+## Files that tests keep in sync
+
+These tests fail when a generated or hand-maintained file drifts from the code:
+
+| File | Checked by | Regenerate with |
+|---|---|---|
+| `docs/INVARIANTS.md` | `packages/interfaces/test/h1-invariants.test.ts`, CI | `pnpm invariants:doc` |
+| `schemas/*.schema.json` | CI (`git diff --exit-code` after `pnpm schemas`) | `pnpm schemas` |
+| `test/adversarial/README.md` | `test/adversarial/manifest.test.ts` | `node test/adversarial/run.ts --markdown > test/adversarial/README.md` |
+| Mermaid diagram in `packages/orchestrator/README.md` | `packages/orchestrator/test/diagram.test.ts` (must equal `EDGES`) | edit by hand |
+
+## CI
+
+`.github/workflows/`:
+
+| Workflow | Trigger | Steps |
+|---|---|---|
+| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
+| `golden.yml` | changes under `orchestrator`, `policy`, `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` |
+| `sqlcipher.yml` | changes under `orchestrator` | `pnpm vitest run packages/orchestrator/test/audit` on an OS matrix |
+
+`golden.yml` also lists `packages/resolver/**` as a trigger, but that package no longer exists.
+
+## Property tests and fuzzing
+
+- **C4 kit** (`packages/harness/test/c4/c4.test.ts`): random schema-valid `PolicyInput`s are checked against the
+  reference policy, and every deliberately broken policy mutant must be caught. A normal run uses 3,000 inputs;
+  `pnpm fuzz-ci` uses 100,000.
+- **attackgen** (`pnpm attack …`): generated chat and document attacks judged by deterministic oracles, plus a guided fuzzer:
+
+  ```bash
+  pnpm attack survey              # every generated case once, grouped report of violations
+  pnpm attack fuzz user 2000 42   # chat channel: iterations, seed
+  pnpm attack fuzz doc 300 42     # document channel
+  ```
+
+  The suite builds about 1,800 DOM documents. If a run runs out of memory, set `NODE_OPTIONS=--max-old-space-size=4096`.
+- Results of earlier sweeps: [`test/fuzz/README.md`](../test/fuzz/README.md).
+
+## Adversarial tests
+
+88 test files attack the system. They stay next to their code in `packages/*/test`.
+[`test/adversarial/`](../test/adversarial/README.md) organises them by target: a manifest
+([`targets.ts`](../test/adversarial/targets.ts)) states what every file attacks, and a runner runs any group of them.
+A test fails if a listed file disappears, and the folder's README is generated from the manifest.
+
+```bash
+pnpm adversarial                         # every target
+pnpm adversarial policy reader-rules     # some targets
+pnpm adversarial --list                  # targets, their files, what each attacks
+pnpm adversarial --campaigns             # the campaigns that run outside vitest
+pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
+```
+
+| Target | Component | Files | What it attacks |
+|---|---|---:|---|
+| `sanitiser` | [1a] | 24 | Seed phrases and keys in every format and split across turns, pastes acting as instructions, odd characters in values |
+| `documents` | [1b] | 7 | Hidden text in HTML and PDF, visible injections, file-type lies, secrets inside documents |
+| `reader-rules` | [1c] [4] | 3 | Two payees, hidden-only payees, vendor impersonation, conflicting totals, USD vs USDC, EIP-681 mismatch |
+| `planner-resolver` | [2]–[5] | 9 | A model writing values it should only point at, drift reset by the model, provenance upgrades, 31 attacker probes |
+| `lookalikes` | R15 R17 | 5 | Address poisoning and phishing domains |
+| `explainer` | [4b] | 3 | Untrusted strings steering the summary; reassuring summaries of risky signatures |
+| `policy` | [6] | 4 | Every rule, and the C4 compromised-model kit (random inputs, policy mutants) |
+| `pipeline` | [10] | 5 | Skipped checks, failures turned into signatures, agent proposals without the user |
+| `verifier-signer` | [7]–[11] | 5 | Swapped calldata, wrong chain or account, mined transaction differing from the approved one |
+| `local-surface` | [U] [13] | 8 | Web pages driving the local API or node, DLP, paste and contact laundering in the UI, settings |
+| `audit-log` | [12] | 1 | Reading, editing or truncating the log; raw text or secrets stored |
+| `mcp-gateway` | §5.15 | 6 | An external agent trying to sign, read limits, forge provenance, inject text |
+| `harness` | §11 | 8 | End-to-end oracles, mutators, parser robustness, the ablation, Trojan Source characters |
+
+## Campaigns (outside vitest)
+
+| Command | What | Needs |
+|---|---|---|
+| `pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
+| `pnpm ablation` | The layer-by-layer table in [`security.md`](security.md) | — |
+| `pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
+| `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
+| `node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts` | Exhaustive planner/reader enumeration ([samples](samples/ablation-exhaustive.md)) | — |
+| `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md)) | — |
+| `node test/api-probe/probe.ts` | 22 hostile requests against the local API and RPC listener | — |
+| `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
+| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
+| `pnpm experiment:linkability` | Unlinkability benchmark → `results/linkability.md` ([`PRIVACY.md`](PRIVACY.md)) | — |
+| `pnpm test:helios-live` | Live Sepolia consensus and state check with Helios | Helios at `HELIOS_BINARY_PATH` or `~/.helios/bin/`, network |
+
+## Adding a test
+
+1. Put it next to the code: `packages/<pkg>/test/<topic>.test.ts`. Import from the package's `src/` or its `@acl/*`
+   alias. `pnpm test` picks it up with no registration step.
+2. **Bug fix:** write the failing case first and confirm it fails on `main`, then fix. Record the bug in
+   [`test/BUGS.md`](../test/BUGS.md) with its cause and the fix PR.
+3. **Adversarial test:** add the file to a target in [`test/adversarial/targets.ts`](../test/adversarial/targets.ts),
+   then regenerate the folder README (command above). `manifest.test.ts` fails until you do.
+4. **Needs a tool** (Anvil, `cast`, a model): gate the test with `describe.skipIf(!ready)`, as the tests in the table
+   above do, so a fresh clone stays green.
+5. **Owned by H1** (`packages/interfaces`, `packages/harness`): propose the change in
+   [`INTERFACE_CHANGES.md`](INTERFACE_CHANGES.md) instead of editing those packages directly.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
+| `verifier/test/batch.test.ts` fails with K1 `FAIL` | Install Foundry or set `ACL_CAST_PATH` |
+| Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
+| `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
+| `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |

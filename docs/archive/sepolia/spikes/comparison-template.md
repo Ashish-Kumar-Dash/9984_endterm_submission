@@ -1,5 +1,7 @@
 # Comparison Template: Offline Anvil vs. Live Sepolia
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../../README.md).
+
 ## Overview
 
 This comparison template documents the operational and behavioral differences between the **Offline Anvil Test Environment** (`--chain-id 11155111`) and the **Live Ethereum Sepolia Testnet** (`Chain ID: 11155111`), in accordance with `architecture.md` §5.9, §5.10, and §16.
