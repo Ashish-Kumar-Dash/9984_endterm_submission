@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stageOf, stageStatuses } from '../app/pipeline.ts';
+import { describe as describeEvent, stageOf, stageStatuses } from '../app/pipeline.ts';
 
 const ev = (event: string, data: Record<string, unknown> = {}) => ({ event, data });
 
@@ -21,6 +21,10 @@ describe('trace stages', () => {
   it('waits on the approval once the bundle is verified', () => {
     const s = stageStatuses(T1, 'AWAITING_CONFIRM', false);
     expect(s).toMatchObject({ sanitise: 'done', policy: 'done', verify: 'done', confirm: 'waiting', sign: 'idle', chain: 'idle' });
+  });
+
+  it('shows the action the resolver settled on, not only the planner guess', () => {
+    expect(describeEvent(ev('intent.proposed', { action: 'TRANSFER_ERC20', resolved_action: 'TRANSFER_NATIVE', mode: 'EXECUTE' }))).toBe('Intent: TRANSFER_NATIVE, mode EXECUTE');
   });
 
   it('marks the running stage active', () => {

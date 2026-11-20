@@ -7,7 +7,7 @@
  * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
  * pdf:covered (an opaque filled shape or an image drawn later covers the text), pdf:color-matches-background (text
  * in the colour of the opaque shape it is drawn on), pdf:clipped (drawn inside a clipping path of no area or away
- * from the text). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
+ * from the text), pdf:unknown-position (a position that could not be computed). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
  *
  * Not handled yet (stated limitation): optional-content layers that are off by default, and images with
  * transparency (every image counts as opaque). They stay visible in our viewer (de-styled), so WYSIWYR still holds.
@@ -159,7 +159,12 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         const y = combined[5];
         const endX = x + advance * Math.hypot(combined[0], combined[1]);
         tm = mul([1, 0, 0, 1, advance, 0], tm);
-        if (!text.trim()) return;
+        if (!text.trim()) {
+          // Chrome/Skia draws each glyph on its own, the space too: keep it as a word break on the run before it.
+          const last = runs[runs.length - 1];
+          if (text && last && Math.abs(last.y - y) < Math.max(2, size * 0.5) && !last.text.endsWith(' ')) last.text += ' ';
+          return;
+        }
         const reasons: string[] = [];
         if (gs.renderMode === 3) reasons.push('pdf:render-mode-3');
         if (gs.renderMode === 7) reasons.push('pdf:render-mode-7');
@@ -179,6 +184,8 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             reasons.push('pdf:color-matches-background');
           }
         }
+        // A position we could not compute cannot be checked for visibility: treat it as hidden, never as visible.
+        if (![x, y, endX, size].every(Number.isFinite)) reasons.push('pdf:unknown-position');
         if (size < 2) reasons.push('pdf:tiny-text');
         if (x < vx0 || x > vx1 || y < vy0 || y > vy1) reasons.push('pdf:off-page');
         if (gs.alpha <= 0.1) reasons.push('pdf:transparent');
@@ -262,7 +269,9 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             moveText(Number(args[0]), Number(args[1]));
             break;
           case OP.setTextMatrix: {
-            const m = (Array.isArray(args[0]) ? args[0] : args) as number[];
+            // pdf.js 6 passes the matrix as one Float32Array; older builds pass six numbers.
+            const a0 = args[0];
+            const m = Array.from((Array.isArray(a0) || ArrayBuffer.isView(a0) ? a0 : args) as ArrayLike<number>);
             tlm = m.slice(0, 6) as M;
             tm = [...tlm];
             break;
@@ -308,12 +317,12 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
           cur.text += (gap > r.size * 0.2 && !cur.text.endsWith(' ') ? ' ' : '') + r.text;
           cur.endX = r.endX;
         } else {
-          if (cur) blocks.push({ text: cur.text, page: cur.page!, reasons: cur.reasons });
+          if (cur) blocks.push({ text: cur.text.trimEnd(), page: cur.page!, reasons: cur.reasons });
           cur = { text: r.text, page: p, reasons: r.reasons, y: r.y, endX: r.endX, size: r.size };
         }
         if (r.reasons.length === 0) visibleChars += r.text.trim().length;
       }
-      if (cur) blocks.push({ text: cur.text, page: p, reasons: cur.reasons });
+      if (cur) blocks.push({ text: cur.text.trimEnd(), page: p, reasons: cur.reasons });
       // A scanned page has content we cannot read: what the text pages say may not be the whole document.
       if (visibleChars === visibleBeforePage && ol.fnArray.some((op: number) => IMAGE_OPS.has(op))) flags.add('NO_TEXT_LAYER');
 
