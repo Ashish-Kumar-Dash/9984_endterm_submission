@@ -15,7 +15,10 @@ export interface AuditLogOptions {
   /** 32-byte database key as 64 hex characters. */
   keyHex: string;
   registry?: SecretRegistry;
-  /** AI2's shared detector library (`redactForLog`), once available. TODO: wire it in when #7 lands. */
+  /**
+   * Content redaction after the registry scrub (`redactSecrets` from @acl/sanitizer in the app). Defaults to none,
+   * so a caller that omits it keeps only the registry and raw-text rules: the app must pass one.
+   */
   detector?: (s: string) => string;
   /** The user opted into transcript retention (§5.13). */
   keepRawText?: boolean;
@@ -223,12 +226,16 @@ export class AuditLog {
   }
 }
 
-/** Uncaught exceptions go through the redactor before they are logged or printed (§5.13). */
-export function installCrashRedaction(log: AuditLog): void {
+/**
+ * Uncaught exceptions go through the redactor before they are logged or printed (§5.13). Takes a getter when the
+ * caller replaces its log (the UI opens a new one when transcripts are switched).
+ */
+export function installCrashRedaction(log: AuditLog | (() => AuditLog)): void {
   process.on('uncaughtException', (err) => {
-    const text = log.crashText(err);
+    const current = typeof log === 'function' ? log() : log;
+    const text = current.crashText(err);
     try {
-      log.append({ request_id: 'process', event: 'crash', data: { trace: text } });
+      current.append({ request_id: 'process', event: 'crash', data: { trace: text } });
     } finally {
       process.stderr.write(`${text}\n`);
       process.exit(1);

@@ -6,7 +6,9 @@
  * B: Keyless, stable IP.
  * C: Keyless over Tor (IP drawn from exit pool per session).
  * D: Role-split (reads, verification and broadcast go to distinct observers).
- * E: D + Decoy-padded reads (k=8, plausible decoys shuffled) + Jitter.
+ * E: D + Decoy-padded reads (k=8) with a new decoy cohort per session + Jitter (the gateway before e7a9c7a).
+ * E2: D + Decoy-padded reads (k=8) with one sticky cohort per account, reused in every session + Jitter (the gateway now).
+ * E2L: E2 with a 2,000-sender decoy pool, so users' cohorts (almost) never share a decoy: a sensitivity run.
  */
 
 import type { ConditionConfig, ConditionId } from './types.ts';
@@ -54,12 +56,38 @@ export const CONDITIONS: Record<ConditionId, ConditionConfig> = {
   },
   E: {
     id: 'E',
-    name: 'Role-Split + Decoys + Jitter',
-    description: 'D + Decoy-padded reads (k=8 shuffled addresses) + Jitter delay',
+    name: 'Role-Split + per-session decoys + Jitter',
+    description: 'D + Decoy-padded reads (k=8), a new 7-decoy cohort drawn each session (previous gateway) + Jitter delay',
     useApiKey: false,
     useTor: true,
     roleSplit: true,
     decoyK: 8,
+    decoyCohort: 'per-session',
+    decoyPoolSize: 100,
+    useJitter: true,
+  },
+  E2: {
+    id: 'E2',
+    name: 'Role-Split + sticky decoy cohort + Jitter',
+    description: 'D + Decoy-padded reads (k=8), one 7-decoy cohort per account reused in every session (current gateway) + Jitter delay',
+    useApiKey: false,
+    useTor: true,
+    roleSplit: true,
+    decoyK: 8,
+    decoyCohort: 'per-account',
+    decoyPoolSize: 100,
+    useJitter: true,
+  },
+  E2L: {
+    id: 'E2L',
+    name: 'E2 with a 2,000-sender decoy pool',
+    description: 'E2 drawn from 2,000 background senders instead of 100, so cohorts of different users rarely share a decoy',
+    useApiKey: false,
+    useTor: true,
+    roleSplit: true,
+    decoyK: 8,
+    decoyCohort: 'per-account',
+    decoyPoolSize: 2000,
     useJitter: true,
   },
 };
