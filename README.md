@@ -25,7 +25,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   reachable from the app are listed in [What has been built](#what-has-been-built).
 - **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
   approve or read your limits; you confirm in the UI.
-- **Tests:** 5,958 passed and 7 skipped across 183 files (182 passed, 1 skipped) in the last full `pnpm test` run; the typecheck (`tsc -p tsconfig.json`) is clean. 88 of those files are adversarial (5,207 passed, 4 skipped); they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Tests:** 6,002 passed, 6 failed, and 19 skipped across 185 files (177 passed, 5 failed, 3 skipped) in the 2026-11-19 `corepack pnpm test` run (`wsl`, Node v24.15.0); `corepack pnpm typecheck` (`tsc -p tsconfig.json`) currently **fails with 5 errors** (see [Known limits and failures](#known-limits-and-open-bugs)). 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
 - **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
@@ -254,9 +254,7 @@ works and what does not; "verified" notes say how it was checked for this README
 
 **Core wallet tasks**
 
-- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. ENS names do not resolve in
-  the app yet: the resolver reads ENS from an injected map that the server leaves empty, so a name gets a question
-  (`ENS_NOT_FOUND`); the MCP gateway refuses ENS outright.
+- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally; on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in `packages/wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`); the MCP gateway refuses ENS outright.
 - [x] **Send ERC-20 tokens (USDC, WETH) to a contact or address.** Both are in the Sepolia and Anvil token registries,
   with default limits of 100 USDC and 0.1 WETH per transaction. Needs Foundry's `cast` for K1.
 - [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
@@ -509,7 +507,12 @@ Test counts are in [At a glance](#at-a-glance).
 | `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
 | `forge test` | The OutcomeAssertions contract | Foundry |
 
-Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md).
+Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md). Additional evidence reports:
+
+- [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md): A/B comparison of alternative fixes for Bug 21 (two payees), Bug 20 (bidi overrides), and R15 (look-alikes) under identical conditions (`node packages/ablation/scripts/fixes.ts --snapshot`).
+- [`docs/samples/ablation-exhaustive.md`](docs/samples/ablation-exhaustive.md): exhaustive single-action planner/reader enumeration (34,600 runs over 38 cases at V4; `node packages/ablation/scripts/exhaustive.ts`).
+- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4; `node packages/ablation/scripts/exhaustive-batch.ts`).
+- [`test/BUGS.md`](test/BUGS.md): ledger of bugs 1–35 with root causes, fix PRs, and per-bug reproduction commands.
 
 ## Packages
 
@@ -578,6 +581,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 | R15 | Look-alike of a known address | block |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
+| R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
 
 ### Orchestrator [10], audit log [12] and vault
 
@@ -673,20 +677,56 @@ limit, the signer is not called.
 The ablation table, the adversarial test folder and runner, and the campaign results under [`test/`](test/README.md):
 an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, and a bug log with every fix.
 
+## What the model sees / what the model can do / what the model can never do
+
+Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md)):
+
+- **What the model sees:**
+  - **Planner (`[3]`, `packages/wallet-access-layer/src/planner.ts:141-155`):** The sanitised request (`intake.text` with addresses, ENS names, amounts, hashes, and contacts replaced by `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`), handle kinds/units/contact `display_label` via `plannerView()` (`handleTable.ts`), configured chain name, and windowed turn history (~1,000 tokens, no document text). Unrecognised prose/payment reasons still reach the local model.
+  - **Reader (`[4]`, `packages/wallet-access-layer/src/reader.ts:200-240`):** Only called when `IntentIR` references `$doc_i.<ROLE>` and deterministic rules `P1`–`P6` did not return `BLOCK` or `OK`. Sees only `requestedRoles` and selectable candidates in ±160-character Spotlighting windows (`<<<DATA: ... >>>` with `^` whitespace and split delimiters, `reader.ts:52-84`).
+  - **Explainer (`[4b]`, `packages/wallet-access-layer/src/explainer.ts:48-66`):** Decoded `SimulatedBundle` fields and `risk_flags`, with every untrusted string replaced by `<STR_n>`.
+  - **Remote provider:** **Not implemented** in the running app (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview). The client library (`remote-filter.ts:61-97`) supports `aliasForRemote` (`<ADDR_n>`, `<NAME_n>`, etc.) + `approveEgress` preview when instantiated directly.
+- **What the model can do:**
+  - **Planner:** Emit one `IntentIR` JSON object constrained by `IntentIRGrammar` (`interfaces/src/i2-grammar.ts:36-64`) and parsed by `IntentIRSchema` (`llm.ts:375-382`), choosing `mode` (`EXECUTE`, `PREPARE`, `EXPLAIN`, `CLARIFY`), `action`, handle/`doc_role`/`symbol`/`literal`-word slots, and `PLANNER_AMBIGUITY_FLAGS`.
+  - **Reader:** Label pre-enumerated selectable `candidate_id`s with `requestedRoles` or report `none_found` (`reader.ts:210-245`), which can only add a clarification question in `decide()` (`candidates/src/rules.ts`).
+  - **Explainer:** Emit a 1–2000 char narrative (`explainer.ts:34-36`) subject to `checkG10` (`g10.ts:98-112`).
+- **What the model can never do:**
+  - **Never sees secrets or raw keys:** `Sanitizer.sanitize()` (`sanitize.ts`) blocks BIP-39 phrases, private keys, xprv, keystores, and registered secrets before `HandleTable` or `IntentCompiler` (`planner.ts:53-55`).
+  - **Never emits raw `0x` addresses, numbers, or calldata:** Forbidden by `IntentIRGrammar` (`i2-grammar.ts:25-64`); `builder.ts` builds fixed-length calldata from resolved slots only (`R10`).
+  - **Never resolves values, overrides policy, or moves `PREPARE` to `SIGN`:** `DeterministicResolver` (`resolver.ts`), `evaluatePolicies` (`policy.ts`, `R1`–`R18`), `simulateAndVerify` (`verifier`), and `RequestFlow` (`machine.ts:156-254`) run deterministically outside the model; `PREPARE` stops at `VERIFIED` until the user calls `resume()`.
+  - **Never calls signing tools or reads balances/limits:** Planner/reader/explainer have no tools (`prompts.ts:65,74`).
+
+## Existing components vs what we built
+
+- **Existing open-source components used:** `llama.cpp` (`llama-server`) / `Ollama` (local inference runtime), `Qwen3-4B-Instruct-2507` / `Qwen3-1.7B` GGUF weights, `viem` & `ethers` (ABI/EIP-712/ENS primitives), Foundry `anvil` & `cast` (local EVM & K1 second decoder), `jsdom` & `pdfjs-dist` (HTML/PDF parsing inside the sandbox), `zod` (schema validation), `better-sqlite3-multiple-ciphers` (SQLCipher storage), `@modelcontextprotocol/sdk` (MCP stdio transport), MetaMask Delegation Framework v1.3.0 (`ERC-7710`/`ERC-7715`), Chainlink AggregatorV3 price feeds, and `vitest` / `fast-check` (test runners).
+- **Built in this repo:** `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`), `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` + `G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`), `@acl/signer` (MetaMask, session worker, Anvil test signer), `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+
 ## Known limits and open bugs
 
-Found while writing this README or in this week's testing; none of them lets an attack through, they make honest
-requests fail or ask.
+**Real failures observed in the 2026-11-19 verification run (`wsl`, Node v24.15.0):**
 
-1. **ENS:** names resolve from a local table of your contacts' names (#93), not from the ENS registry; any other name
-   gets a question.
-2. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
+1. **`corepack pnpm typecheck` fails with 5 TypeScript errors:** `packages/orchestrator/src/pipeline.ts(9,50)` (`TS2307: Cannot find module '@acl/lookalike'`) and `packages/verifier/src/simulateAndVerify.ts(105,128,201,217)` (`TS2304: Cannot find name 'Hex'`, `TS2554: Expected 1-2 arguments, but got 3`). *Fix:* not yet implemented.
+2. **`corepack pnpm test` has 6 failing tests across 5 files (6,002 passed, 6 failed, 19 skipped across 185 files):**
+   - `packages/orchestrator/test/approvals.test.ts:97`: `a revoke reaches the confirmation screen as approve(spender, 0) on the token` failed (`expected 'batch' to be 'revoke_approval'`). *Cause:* `RenderModel` action field mismatch; *fix:* not yet implemented.
+   - `packages/orchestrator/test/invoice-eth.test.ts:183`: `case-08: the token and the transfer kind read from an invoice are marked as from the document` failed (`field('action')` / `field('token')` returned `undefined`). *Cause:* `RenderModel` field provenance projection; *fix:* not yet implemented.
+   - `packages/orchestrator/test/session-permissions.test.ts:246`: `the Fund button sends ETH from the account to the session key` failed (`fields(s).amount` returned `undefined`). *Cause:* `RenderModel` amount field missing on fund flow; *fix:* not yet implemented.
+   - `packages/wallet-access-layer/test/ens.test.ts:24,36`: 2 tests failed because `resolveEnsName` (`ens.ts:54`) now passes `gatewayUrls: []` to disable CCIP-Read, while the test mocks did not expect `gatewayUrls: []`. *Fix:* test expectation update needed.
+   - `test/adversarial/manifest.test.ts:25`: `README.md is the generated output of the manifest` failed due to drift on `rpcBackendManager.test.ts`. *Fix:* regenerate manifest README.
+3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
+
+**Other known limitations (some **Not implemented**):**
+
+1. **ENS:** On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) resolves `alice.eth`, `bob.eth`, and `<contact>.eth` locally. On Sepolia, the map is empty and any `.eth` name gets `ENS_NOT_FOUND` (wiring `wallet-access-layer/src/ens.ts` into `ui/src/server.ts` is **Not implemented**).
+2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
+3. **On Windows the vault needs `powershell.exe` on PATH** (DPAPI); a broken system PATH stops the server at start.
    The session key file uses the same protection.
-3. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). The assertion contract is not used by the default app.
-4. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`).
+5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
+6. **ETH invoices without explicit currency ("pay this invoice"):** The planner cannot read documents and guesses `TRANSFER_ERC20`, causing `CONFLICTING_VALUES` in the resolver (`architecture_v3.md:998-999`).
+7. **Unwired/offline-only features:** Decoy-address traffic emission in the running app is **Not implemented** (`experiments/linkability/` only); `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
