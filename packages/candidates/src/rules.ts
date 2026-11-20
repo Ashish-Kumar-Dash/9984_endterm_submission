@@ -13,6 +13,7 @@
  */
 import {
   I3_VERSION,
+  ITEMS_SUM_FLAG,
   QuarantinedExtraction,
   VENDOR_NAMED_FLAG,
   isSelectable,
@@ -26,7 +27,7 @@ import { TracedSet } from '@acl/interfaces/dev-trace';
 import { checkDomain, domainDocFlag, extractDomains, findDomainLookalikes, normaliseHost } from '@acl/lookalike';
 import type { Eip681Details, Enumerated } from './enumerate.ts';
 import { keywordRole } from './enumerate.ts';
-import { toScaled } from './numbers.ts';
+import { fromScaled, toScaled } from './numbers.ts';
 import { FIAT, NATIVE_DECIMALS, NATIVE_SYMBOL, type CandidateOptions, type ContactRef, type TokenInfo } from './options.ts';
 import { bestWindowSimilarity, stripVendorCue } from './similarity.ts';
 
@@ -57,6 +58,29 @@ function nameLike(text: string, blockId: string, all: readonly Candidate[]): boo
   if (NOT_A_NAME.test(text) || FIELD_LINE.test(text)) return false;
   return /\p{L}{2}/u.test(stripVendorCue(text));
 }
+const HEADING = /^(?=(?:.*\p{Lu}){2})[^\p{Ll}]{2,40}$/u;
+const PAY_TO = /^\s*(?:pay\s*to|payee)\b/i;
+
+/**
+ * Where a payee option sits in its document, for the payee question: the nearest all-caps section heading above it
+ * and its own line, plus the line before when the value opens its line. `pay_to` marks a value under a PAY TO heading
+ * or label. This is untrusted text: control and format characters (bidi, zero-width) are dropped and it is cut short.
+ */
+export function sourceContext(candidates: readonly Candidate[], c: Candidate): { context?: string; pay_to?: true } {
+  const lines = candidates.filter((l) => l.kind === 'LINE' && l.visible);
+  const at = lines.findIndex((l) => l.block_id === c.block_id);
+  if (at < 0) return {};
+  const heading = lines.slice(0, at).reverse().find((l) => HEADING.test(l.raw))?.raw;
+  const own = lines[at]!.raw.replace(c.raw, '').trim();
+  const prev = c.span[0] === 0 && at > 0 ? lines[at - 1]!.raw : undefined;
+  const parts = [...new Set([heading, prev, own])].filter((p): p is string => p !== undefined && /\p{L}/u.test(p));
+  const context = parts.join(' · ').replace(/[\p{Cc}\p{Cf}]/gu, '').replace(/\s+/g, ' ').trim();
+  return {
+    ...(context ? { context: context.length > 120 ? `${context.slice(0, 119)}…` : context } : {}),
+    ...(PAY_TO.test(heading ?? '') || PAY_TO.test(own) ? { pay_to: true as const } : {}),
+  };
+}
+
 const CLARIFY_PRIORITY: Role[] = ['PAYEE', 'AMOUNT_DUE', 'TOKEN', 'CHAIN', 'SUBTOTAL', 'TAX', 'VENDOR_NAME'];
 
 /**
@@ -184,18 +208,32 @@ export function decide(
   // Arithmetic: subtotal + tax must equal the total when both are present and nothing else adjusts it.
   const due = resolved.AMOUNT_DUE ? sel.find((c) => c.id === resolved.AMOUNT_DUE!.candidate_id) : undefined;
   const subs = distinctAmounts(forRole('SUBTOTAL'));
-  const taxes = distinctAmounts(forRole('TAX'));
+  const allTaxes = forRole('TAX');
+  const taxes = distinctAmounts(allTaxes);
   const adjustments = amounts.some((c) => keywordRole(c.keyword) === 'OTHER');
   // Several taxes (GST + PST) add up; equal tax lines may be one line repeated or two taxes, so both sums count.
   if (due && subs.length === 1 && taxes.length >= 1 && !adjustments) {
     const s = subs[0]!;
-    const allTaxes = forRole('TAX');
     const units = new Set([amountOf(due)!.unit, amountOf(s)!.unit, ...allTaxes.map((t) => amountOf(t)!.unit)]);
     const sum = (ts: Candidate[]) => ts.reduce((acc, t) => acc + scaled(t)!, scaled(s)!);
     if (units.size === 1 && (sum(taxes) === scaled(due) || sum(allTaxes) === scaled(due))) resolved.AMOUNT_DUE!.corroboration.push('ARITHMETIC');
     else {
       rules.add('P3_AMOUNT_CONFLICT');
       clarify('AMOUNT_DUE', [due, s, ...taxes]);
+    }
+  }
+
+  // Line items: the last amount on each unlabelled line is that line's Amount column (after qty and unit price). With
+  // two or more lines they plus tax must make the total, or a total ten times the items reaches the confirm screen.
+  const labelledBlocks = new Set(amounts.filter((c) => c.keyword).map((c) => c.block_id));
+  const items = [...new Map(amounts.filter((c) => !labelledBlocks.has(c.block_id)).map((c) => [c.block_id, c])).values()];
+  if (due && items.length >= 2 && !adjustments && [...items, ...allTaxes].every((c) => amountOf(c)!.unit === amountOf(due)!.unit && scaled(c) !== null)) {
+    const add = (cs: Candidate[]) => cs.reduce((acc, c) => acc + scaled(c)!, 0n);
+    const itemSum = add(items);
+    if (![[], taxes, allTaxes].some((ts) => itemSum + add(ts) === scaled(due))) {
+      rules.add('P3_AMOUNT_CONFLICT');
+      docFlags.add(`${ITEMS_SUM_FLAG}:${fromScaled(itemSum)}:${fromScaled(scaled(due)!)}:${amountOf(due)!.unit}`);
+      clarify('AMOUNT_DUE', [due]);
     }
   }
 
