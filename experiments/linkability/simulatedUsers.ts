@@ -35,6 +35,7 @@ export class UserSimulator {
   private users: SyntheticUser[] = [];
   private decoyPool: string[] = [];
   private sessionCohorts: Map<string, string[]> = new Map();
+  private accountCohorts: Map<string, string[]> = new Map();
 
   constructor(prng: Mulberry32, userCount = 20) {
     this.prng = prng;
@@ -46,8 +47,19 @@ export class UserSimulator {
     return this.users;
   }
 
-  getDecoyPool(): string[] {
-    return this.decoyPool;
+  /**
+   * The first `size` background senders (decoy candidates). Grown on demand: extra addresses are generated only when a
+   * condition asks for a larger pool, so conditions run before it draw the same random numbers as without it.
+   */
+  getDecoyPool(size = this.decoyPool.length): string[] {
+    if (size > this.decoyPool.length) this.initDecoyPool(size - this.decoyPool.length);
+    return this.decoyPool.slice(0, size);
+  }
+
+  /** Forget every cohort: each condition starts from none. */
+  resetCohorts(): void {
+    this.sessionCohorts.clear();
+    this.accountCohorts.clear();
   }
 
   getDecoys(count: number, excludeAddress: string): string[] {
@@ -57,15 +69,26 @@ export class UserSimulator {
     return this.prng.sample(candidates, count);
   }
 
-  getSessionDecoys(sessionId: string, count: number, excludeAddress: string): string[] {
+  /** A cohort drawn the first time a session asks, reused within that session only. */
+  getSessionDecoys(sessionId: string, count: number, excludeAddress: string, poolSize = this.decoyPool.length): string[] {
     const key = `${sessionId}:${excludeAddress.toLowerCase()}`;
     if (!this.sessionCohorts.has(key)) {
-      const candidates = this.decoyPool.filter(
+      const candidates = this.getDecoyPool(poolSize).filter(
         (a) => a.toLowerCase() !== excludeAddress.toLowerCase()
       );
       this.sessionCohorts.set(key, this.prng.sample(candidates, count));
     }
     return this.sessionCohorts.get(key)!;
+  }
+
+  /** A cohort drawn the first time an account asks, reused for every read in every session (DecoyPadder's sticky cohort). */
+  getAccountDecoys(count: number, excludeAddress: string, poolSize = this.decoyPool.length): string[] {
+    const key = excludeAddress.toLowerCase();
+    if (!this.accountCohorts.has(key)) {
+      const candidates = this.getDecoyPool(poolSize).filter((a) => a.toLowerCase() !== key);
+      this.accountCohorts.set(key, this.prng.sample(candidates, count));
+    }
+    return this.accountCohorts.get(key)!;
   }
 
   private initUsers(count: number): void {
@@ -101,10 +124,18 @@ export class UserSimulator {
     user: SyntheticUser,
     sessionIndex: number,
     actionCount = 10,
-    decoyK = 0
+    decoyK = 0,
+    decoyCohort: 'per-session' | 'per-account' = 'per-session',
+    decoyPoolSize = this.decoyPool.length
   ): SyntheticAction[] {
     const actions: SyntheticAction[] = [];
     const sessionId = `sess_${user.id}_${sessionIndex + 1}`;
+    const cohort = (): string[] => {
+      if (decoyK <= 1) return [];
+      return decoyCohort === 'per-account'
+        ? this.getAccountDecoys(decoyK - 1, user.address, decoyPoolSize)
+        : this.getSessionDecoys(sessionId, decoyK - 1, user.address, decoyPoolSize);
+    };
 
     // Standard EVM wallet flow sequence:
     // Reads (balance, nonce) -> Verify (estimateGas) -> Broadcast (sendRawTransaction)
@@ -114,7 +145,7 @@ export class UserSimulator {
 
       if (actionSeq === 0) {
         // Read: eth_getBalance
-        const decoys = decoyK > 1 ? this.getSessionDecoys(sessionId, decoyK - 1, user.address) : [];
+        const decoys = cohort();
         const allAddresses = this.prng.shuffle([user.address, ...decoys]);
         actions.push({
           id: reqId,
@@ -136,7 +167,7 @@ export class UserSimulator {
         });
       } else if (actionSeq === 1) {
         // Read: eth_getTransactionCount
-        const decoys = decoyK > 1 ? this.getSessionDecoys(sessionId, decoyK - 1, user.address) : [];
+        const decoys = cohort();
         const allAddresses = this.prng.shuffle([user.address, ...decoys]);
         actions.push({
           id: reqId,
