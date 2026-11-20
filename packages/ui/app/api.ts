@@ -174,16 +174,6 @@ export interface Contact {
   added_at: string;
 }
 
-export interface Payment {
-  request_id: string;
-  ts: string;
-  tx_hash: string;
-  status: string;
-  recipient: string | null;
-  amount: string | null;
-  asset: string | null;
-}
-
 export class ApiError extends Error {
   readonly status: number;
   /** The server's error code from the body, e.g. `duplicate_name`, when it sent one. */
@@ -213,7 +203,7 @@ export function takeToken(): string | null {
 }
 
 /** What a user can do to a request from the chat. */
-export type Action = 'confirm' | 'reject' | 'resume';
+export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -247,14 +237,12 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
-    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
-    walletProbe: () => post<{ address: string }>('wallet-probe'),
-    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
-    payments: (offset: number, q = '') => post<{ payments: Payment[]; more: boolean }>('payments', { offset, ...(q ? { q } : {}) }),
     reject: (request_id: string) => post<{ ok: true }>('reject', { request_id }),
+    /** Ends a request still waiting for MetaMask after the page that asked it was reloaded (nothing can answer it now). */
+    stopWaiting: (request_id: string) => post<{ ok: true }>('stop-waiting', { request_id }),
     /** Yes runs the message again as a new request (its id is returned); no ends it (null). */
     answerHash: (request_id: string, is_tx_hash: boolean) => post<{ request_id: string | null }>('answer-hash', { request_id, is_tx_hash }),
     /** Trusted UI confirmation for FX conversion quote; true replays with confirm_fx_conversion: true. */

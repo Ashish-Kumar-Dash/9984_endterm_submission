@@ -1,5 +1,5 @@
 /**
- * InvariantList (§6 cross-cutting spec, H1): R1–R17 policy rules, P1–P6 reader post-rules, K1–K6 verifier checks and
+ * InvariantList (§6 cross-cutting spec, H1): R1–R18 policy rules, P1–P6 reader post-rules, K1–K6 verifier checks and
  * G1–G12 harness oracles, as data. Consumed by the verifier, the harness (oracle registry, coverage reports) and
  * docs/INVARIANTS.md (generated). Wording follows architecture_v2 §5.5, §5.7, §5.10, §11.5.
  */

@@ -66,7 +66,7 @@ export interface SimulateAndVerifyInput {
 
 /**
  * Executes the complete verification pipeline [9] (§5.10):
- * Runs K1–K5 checks, computes risk flags, and produces a validated SimulatedBundle (I5).
+ * Runs K1–K4 checks, computes risk flags, and produces a validated SimulatedBundle (I5).
  */
 export async function simulateAndVerify(
   input: SimulateAndVerifyInput
