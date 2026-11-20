@@ -7,7 +7,7 @@
 | [`fuzz/`](fuzz/README.md) | Automatic fuzzing: C4 compromised-model kit, attackgen, older harness campaign, [seed sweeps](fuzz/sweeps.md) | 7 ways a recovery phrase or private key reached the model or the log (G5); ETH confirm screen hid the token (G8, fixed by #49) |
 | [`api-probe/`](api-probe/probe.ts) | 22 requests against the local API and RPC listener ([results](api-probe/results.txt)) | none |
 | [`two-open/`](two-open/two-open.ts) | Two open requests through the real server (`--stub`, own Anvil): daily limit at confirm ([results](two-open/results.txt)) | bug 12 seen end to end; fixed by #66 |
-| [`BUGS.md`](BUGS.md) | **Every bug found, its cause and its fix PR** | bugs 1–30: fix PRs #58–#98 (#58–#75 merged), 2 not reproduced, 1 model randomness |
+| [`BUGS.md`](BUGS.md) | **Every bug found, its cause and its fix PR** | bugs 1–36: fix PRs #58–#109 and follow-ups (#58–#109 merged), 2 not reproduced, 1 model randomness |
 | [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md) | First session: what was built, run, found and fixed | |
 | [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md) | Second session: seed sweep 30–100, API probe, code reading; bugs 11–14 | |
 | [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) | Third session: seed sweep 101–300, two open requests end to end; bugs 16–19 | |
