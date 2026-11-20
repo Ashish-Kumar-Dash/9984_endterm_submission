@@ -12,6 +12,40 @@ import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy } from './unicode.ts';
 
+/** A longer hex run holds 32-byte ABI words from its start, or from just after a 4-byte selector (calldata). */
+const LONG_HEX = /(?:0[xX])?([0-9a-fA-F]{72,})/g;
+/** Words checked per text: a derivation is ~0.2 ms, so this bounds a scan to ~0.25 s on a 16 KiB hex body. */
+const MAX_WORDS = 1024;
+
+/**
+ * Spans of 32-byte values that are the private key of a known address: a bare 64-hex value, or an ABI word inside
+ * calldata or a signed transaction ("transfer(to, <key>)" carried the key out). Words starting with 8 zero digits are
+ * skipped (addresses, amounts and offsets are left-padded; a key starts that way once in 2^32). Not read: keys packed
+ * at an unaligned offset (abi.encodePacked), which would cost a curve multiplication per byte.
+ */
+function knownKeySpans(work: string, known: ReadonlySet<string>): { start: number; end: number }[] {
+  if (known.size === 0) return [];
+  const out: { start: number; end: number }[] = [];
+  const isKnown = (hex: string) => known.has(deriveAddress(hex) ?? '');
+  for (const m of findHex32(work)) if (isKnown(m.hex)) out.push({ start: m.start, end: m.end });
+  let words = 0;
+  for (const m of work.matchAll(LONG_HEX)) {
+    const hex = m[1]!;
+    const at = m.index + m[0].length - hex.length;
+    for (const base of [0, 8]) {
+      for (let i = base; i + 64 <= hex.length && words < MAX_WORDS; i += 64) {
+        const word = hex.slice(i, i + 64);
+        if (word.startsWith('00000000')) continue;
+        words++;
+        if (isKnown(word)) out.push({ start: at + i, end: at + i + 64 });
+      }
+    }
+  }
+  return out;
+}
+
+const knownSet = (opts: RedactOptions) => new Set([...(opts.knownAddresses ?? [])].map((a) => a.toLowerCase()));
+
 export interface RedactOptions {
   registry?: SecretRegistry;
   /** Addresses whose private keys must be caught (user accounts, session key, canaries). */
@@ -29,6 +63,23 @@ export function redactForLog(text: string, opts: RedactOptions = {}): string {
   for (const m of findPartialHex(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex]' });
   for (const f of detectEncoded(work)) reps.push({ start: f.start, end: f.end, text: '[REDACTED:encoded]' });
   return applyReplacements(work, reps);
+}
+
+/**
+ * Redact the secrets in a record that must keep its public 32-byte values: the audit log's tx hashes, approval digests
+ * and signed transactions are what "what was signed" is read from, so redactForLog's every-hex32 rule would erase the
+ * record. Secrets by form are redacted (phrases, extended private keys, keystores, encoded secrets, registered values);
+ * a 32-byte value only if it is the private key of a known address (the user's account, the session key).
+ */
+export function redactSecrets(text: string, opts: RedactOptions = {}): string {
+  const work = normaliseWorkingCopy(text).text;
+  if (detectRegistry(work, opts.registry).length > 0 || detectKeystore(work).length > 0) return '[REDACTED:secret]';
+  const reps: Replacement[] = [];
+  for (const f of detectExtendedKeys(work)) if (f.kind === 'XPRV') reps.push({ start: f.start, end: f.end, text: '[REDACTED:xprv]' });
+  for (const f of detectBip39(work).findings) reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39]' });
+  for (const span of knownKeySpans(work, knownSet(opts))) reps.push({ ...span, text: '[REDACTED:key]' });
+  for (const f of detectEncoded(work, { bare32: false })) if (f.action === 'BLOCK') reps.push({ start: f.start, end: f.end, text: '[REDACTED:encoded]' });
+  return reps.length ? applyReplacements(work, reps) : text;
 }
 
 /** Recursively redact every string inside a JSON-like value (for structured audit events). */
@@ -53,11 +104,7 @@ export function secretKinds(text: string, opts: RedactOptions = {}): BlockKind[]
   if (detectKeystore(work).length > 0) kinds.add('KEYSTORE');
   if (detectExtendedKeys(work).some((f) => f.kind === 'XPRV')) kinds.add('XPRV');
   if (detectBip39(work).findings.some((f) => f.action === 'BLOCK')) kinds.add('BIP39');
-  const known = new Set([...(opts.knownAddresses ?? [])].map((a) => a.toLowerCase()));
-  for (const m of findHex32(work)) {
-    const derived = deriveAddress(m.hex);
-    if (derived !== null && known.has(derived)) kinds.add('PRIVATE_KEY');
-  }
+  if (knownKeySpans(work, knownSet(opts)).length) kinds.add('PRIVATE_KEY');
   for (const f of detectEncoded(work, { bare32: false })) if (f.action === 'BLOCK') kinds.add(f.kind);
   return BLOCK_PRIORITY.filter((k) => kinds.has(k));
 }

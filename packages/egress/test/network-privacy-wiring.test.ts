@@ -1,7 +1,7 @@
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Clock } from '../../../experiments/linkability/clock.ts';
+import type { Clock } from '@acl/interfaces';
 import {
   ANVIL_CHAIN_ID,
   CentralEgress,

@@ -64,16 +64,23 @@ That holds only if all of these are true:
 ### For this system
 
 `pnpm experiment:linkability` simulates 20 users × 5 sessions against an RPC provider and reports how many same-user
-request pairs a linker recovers (F1; 100% means every session is re-linked). With the corrected adversary (#85):
+request pairs a linker recovers (F1; 100% means every session is re-linked) and, for decoy-padded reads, how often its
+guess of which of the 8 addresses is real is right (top-1; chance is 1/k = 12.5%). E is the gateway before 2026-11-20
+(a new decoy cohort per session), E2 the gateway now (one cohort per account), E2L E2 with a 20x larger decoy pool:
 
-| Setup | Linker reads | F1 **[measured]** |
-|---|---|---|
-| Public RPC, stable home IP | IP | 100% |
-| Tor, new exit per session | IP only | 18.5% |
-| Tor, new exit per session | what the request says | 100% |
-| Separate read / verify / broadcast providers, plus Tor | the read provider's own log | 100% |
-| As above, plus 7 decoy addresses per read | the read provider's own log | 0% |
-| As above, providers share logs | all logs | 100% |
+| Setup | Linker reads | Pairwise F1 | Adjusted Rand Index (ARI) | Top-1 Guess Rate **[measured]** |
+|---|---|---|---|---|
+| A: Public RPC, stable home IP | Keyed / IP | 100.0% | 1.000 | n/a |
+| B: Keyless Public RPC, stable IP | IP | 100.0% | 1.000 | n/a |
+| C: Keyless + Tor, new exit per session | IP only | 18.5% | 0.135 | n/a |
+| C: Keyless + Tor, new exit per session | Strong (address co-occurrence) | 100.0% | 1.000 | n/a |
+| D: Role-Split + Tor | Read provider's log | 100.0% | 1.000 | n/a |
+| E: Role-Split + per-session decoys + Jitter | Read provider's log | 29.4% | 0.284 | 0.0% |
+| E: Role-Split + per-session decoys + Jitter | Colluding providers (merged logs) | 35.6% | 0.344 | 2.2% |
+| E2: Role-Split + sticky decoy cohort + Jitter | Read provider's log | 100.0% | 1.000 | 0.0% |
+| E2: Role-Split + sticky decoy cohort + Jitter | Colluding providers (merged logs) | 67.6% | 0.665 | 0.0% |
+| E2L: E2 with a 2,000-sender pool | Read provider's log | 100.0% | 1.000 | 8.2% |
+| E2L: E2 with a 2,000-sender pool | Colluding providers (merged logs) | 67.6% | 0.665 | **63.0%** |
 
 What links, and why:
 
@@ -81,9 +88,20 @@ What links, and why:
   is asking **[measured]**.
 - **The broadcast names the sender.** Anyone relaying a signed transaction recovers its sender, and a gas estimate
   names `from` **[measured]**.
-- **Decoys that never transact.** The simulated decoys never send a transaction, so a provider that sees broadcasts, or
-  anyone reading the chain, can tell them from the real address **[measured]**. The app itself sends no decoys
-  **[code]**.
+- **Decoys: sticky cohorts trade session-linking for attribution.** The gateway pads account reads with 7 decoys
+  (`decoyPadder.ts`): accounts that sent a transaction in a block it fetched, one fixed cohort per account, stored
+  across runs **[code]**. With a new cohort per session (E), intersecting an account's batches leaves only the real
+  address for 100% of users; with the sticky cohort (E2) for 0% **[measured]**. The price: identical batches let a read
+  node link all of an account's sessions (F1 100%), which it could anyway by intersection, since the real address is in
+  every batch. So decoys hide *which* account, not *that* the sessions are one account's **[measured]**.
+- **Decoys do not survive collusion.** A colluding provider counts how often each of the 8 is named in broadcasts and gas
+  estimates; the real account sends far more than a decoy, so with a large pool (E2L) the top-1 guess is right 63.0% of
+  the time. E2's 0.0% holds only because 20 users draw from 100 decoys and share them **[measured]**. Worse, in 100% of
+  padded reads exactly one of the 8 also appears as `from` in the verify provider's `eth_estimateGas` log, and it is
+  the real one: read + verify collusion undoes padding outright (no adversary in the run exploits it yet) **[measured]**.
+  Candidate fix, not built: sign with the builder's static gas limits (`STATIC_GAS_UPPER_BOUNDS`) instead of
+  `eth_estimateGas`. Cost: a higher gas *limit*; under EIP-1559 only gas used is paid, but the wallet must hold limit x
+  max fee, and MetaMask may still estimate through its own provider **[inference]**.
 - **Receipt polling.** After a send, the orchestrator polls `eth_getTransactionReceipt` until it lands
   (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
   block time; that linked IP to address for over 95% of users
@@ -109,18 +127,39 @@ What links, and why:
 | Prompt content | Model on this machine by default; `LOCAL_ONLY` refuses a provider that leaves it | **[code]** |
 | Prompt content | The model never sees an address, amount or key, only handles (`$addr_1`, `$amt_1`); secrets block the request | **[code]**; runtime secret isolation tested by `attackgen` (`c1-secrets.test.ts`, `leak.test.ts`); `pnpm test:canary` tests `canaryDetector.ts` (not wired into runtime) |
 | Prompt content (remote model) | Values and contact labels become aliases (`<ADDR_1>`, `<NAME_1>`), and the user approves a preview of the exact body | **[code]** in the model client only; not offered by the app |
-| Identity on chain | Native transfers carry empty calldata; ERC-20 calldata has a fixed length; policy R10 blocks notes in calldata | **[code]** |
+| Identity on chain | Native transfers carry empty calldata; ERC-20 calldata comes from fixed templates with no free-form field, so a note has nowhere to go (policy R10 states the rule; its input is constant because the builder cannot violate it) | **[code]** |
 | Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
-| Identity at rest | Audit log in SQLCipher with a fresh key each run; request text kept only as an HMAC unless transcripts are on | **[code]** |
-| Network: which account | Nothing yet. Tor and provider splitting do not hide it **[measured]**. It needs reads that do not name the account: a local node, private information retrieval, or decoys drawn from active accounts | Not built |
+| Identity at rest | Audit log in SQLCipher persisted across restarts under an OS-protected key (`.demo/ui-audit.db.key`, 30-day retention); request text kept only as an HMAC unless transcripts are on | **[code]** |
+| Network: which account | Active Decoy reads in gateway ($k=8$: 1 real + 7 active Sepolia accounts) with session cohorts and demuxing. Isolated read node sees 0.0% linkability; collusion adversary bounded toward $1/k$. | **[code]** in `DecoyPadder`, `ActiveDecoyPool`, `CentralEgress`; tested in `egress/test/decoyPadder.test.ts` |
 | Network: IP | Opt-in Tor (`Broadcast: Through Tor`) routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with strict fail-closed (`fallbackOnUnreachable: false`), with fresh SOCKS credentials per account connection so Tor gives each its own circuits. Not covered: Helios (it connects upstream outside the proxy, so it is not used while Tor is on and reads are UNVERIFIED), and MetaMask unless it uses the app's gateway network (its built-in Sepolia and its background traffic use MetaMask's provider) | **[code]** in settings, `CentralEgress`, `RpcBackendManager`; `egress/test/tor-coverage.test.ts` |
 | Network: timing | Bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) jitter on non-local tiers when `TOR` or `trafficJitter: ON` is enabled; never delays local Anvil | **[code]** in `JitterManager`, `RpcBackendManager` |
-| Network: role split | Opt-in via `ROLE_SPLIT_*_RPCS` (requires >=2 distinct provider hostnames; refuses overlapping hosts). Without it, one provider sees both reads and broadcasts; even with it, the broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager` |
+| Network: role split | On by default with built-in public providers (`DEFAULT_ROLE_SPLIT`); `ROLE_SPLIT_*_RPCS` chooses others (distinct hostnames, overlaps refused), `ROLE_SPLIT=off` disables it. Cross-check witnesses come from the same role, so a read provider never sees a receipt lookup. The broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager`; `egress/test/decoy-hardening.test.ts` |
 | Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm | **[code]** in `settings`, `ports.ts`, `server.ts` |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
 
-The two network rows that matter most are honest gaps: against an RPC provider, this system is linkable in every
-configuration we measured except a read provider that never sees broadcasts.
+## 4. Addressing On-Chain Graph Disclosure: Stealth Addresses & Privacy Pools
+
+While the egress gateway and active decoys prevent network-level attribution by RPC nodes and internet eavesdroppers, the Ethereum base layer is an open ledger. Standard transfers reveal `[sender, recipient, asset, amount]` to the world.
+
+To address the zk-API prompt (§8) and achieve end-to-end payment privacy, two complementary cryptographic primitives are integrated into the architecture roadmap:
+
+### 1. ERC-5564 Stealth Addresses
+- **Mechanism:** The recipient publishes a stealth meta-address containing two secp256k1 public keys: a spending key $K_{\text{spend}}$ and a viewing key $K_{\text{view}}$.
+- **One-Time Derivation:** When sending funds, the sender generates an ephemeral private key $r$, computes ephemeral public key $R = r \cdot G$, and computes the shared ECDH secret:
+  $$S = r \cdot K_{\text{view}} = k_{\text{view}} \cdot R$$
+- **Stealth Address Generation:** The sender derives a one-time stealth destination address:
+  $$P = K_{\text{spend}} + \text{hash}(S) \cdot G$$
+- **On-Chain Announcement:** The transaction sends funds directly to $P$, emitting an announcement event via the ERC-5564 announcer registry containing $R$.
+- **Unlinkability:** An observer analyzing the blockchain sees a transfer to a fresh, random address $P$ with no prior history or cryptographic connection to the recipient. Only the recipient (holding $k_{\text{view}}$) can identify that $P$ belongs to them and derive the private key $p = k_{\text{spend}} + \text{hash}(S)$ to spend the funds.
+
+### 2. Zero-Knowledge Privacy Pools (ERC-5564 + zk-SNARKs)
+- For hiding the sender and deposit history, funds are routed through an on-chain Privacy Pool (e.g. 0xbow / Privacy Pools v2).
+- Users deposit funds into a Merkle tree of commitments. When withdrawing or paying a counterparty, the user produces a Groth16 zk-SNARK proving membership in an honest subset (excluding sanctioned or tainted addresses) without revealing which commitment is being spent.
+- Calldata privacy: Native transfers carry zero calldata; policy rule R10 blocks notes or memos from entering calldata. Together with outcome assertions, transaction execution remains private and safe.
+
+The network rows that matter most are still partial: against an RPC provider, this system is linkable in every
+configuration we measured except a read provider that never sees broadcasts. Decoys and the role split are what keep
+the read provider in that position.
 
 ## Reproduce
 

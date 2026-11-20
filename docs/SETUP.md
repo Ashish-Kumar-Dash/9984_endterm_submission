@@ -45,13 +45,13 @@ All blockchain communication routes strictly through the **[13] Egress Gateway**
    - If the `helios` binary is not found, Tier 1 is skipped cleanly with a log notice.
 
 2. **Tier 2: Keyless Public Sepolia RPC Endpoints (UNVERIFIED)**
-   - **Mode**: `PUBLIC_RPC` | **Trust**: `UNVERIFIED`
-   - Sequential failover pool:
+   - **Mode**: `PUBLIC_RPC` | **Trust**: `CROSS_CHECKED` (a second provider answers every state read and receipt; `UNVERIFIED` with the cross-check off)
+   - Sequential failover pool (`packages/egress/src/types.ts`):
      - `https://ethereum-sepolia-rpc.publicnode.com`
-     - `https://sepolia.gateway.tenderly.co`
-     - `https://sepolia.drpc.org`
-     - `https://public.1rpc.io/sepolia`
-     - `https://ethereum-sepolia.blockpi.network/v1/rpc/public`
+     - `https://gateway.tenderly.co/public/sepolia`
+     - `https://rpc.sepolia.ethpandaops.io`
+     - `https://1rpc.io/sepolia`
+   - **Role split** (on by default, `DEFAULT_ROLE_SPLIT`): reads go to publicnode/tenderly, fee estimates to ethpandaops, broadcasts and receipt lookups to 1rpc/tatum.
    - **Guarantees**: Short timeout (4s), exponential backoff with jitter, per-endpoint circuit breaker (trips after 3 failures with 30s cooldown), and staleness detection ($N \le 5$ blocks behind best seen).
    - **Note**: Data from this tier is direct and unverified. Status displays `trust = "UNVERIFIED"`.
 
