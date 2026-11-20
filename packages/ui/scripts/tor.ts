@@ -27,8 +27,8 @@ export async function ensureTor(): Promise<void> {
   }
 
   if (!existsSync(torBin)) {
-    console.error(`[tor] Tor binary not found at ${torBin}`);
-    process.exit(1);
+    // Thrown, not process.exit: the app launcher calls this too and must keep running (Tor fails closed in the gateway).
+    throw new Error(`Tor binary not found at ${torBin}. Install Tor and start it on 127.0.0.1:${SOCKS_PORT}, or put tor.exe there.`);
   }
 
   console.log(`[tor] Launching Tor daemon on 127.0.0.1:${SOCKS_PORT}...`);
@@ -56,5 +56,8 @@ import { pathToFileURL } from 'node:url';
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
-  ensureTor().catch(console.error);
+  ensureTor().catch((e: Error) => {
+    console.error(`[tor] ${e.message}`);
+    process.exit(1);
+  });
 }

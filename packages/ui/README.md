@@ -19,38 +19,39 @@ qwen3:4b-instruct-2507 Q4_K_M was the best planner on a CPU-only laptop.
 **Sepolia (the default).** Three terminals, from the repo root:
 
 ```bash
-corepack pnpm llama                        # llama-server on 127.0.0.1:8080 with the .env key and model
+pnpm llama                        # llama-server on 127.0.0.1:8080 with the .env key and model
 ```
 
 ```bash
-corepack pnpm app:server                   # the API on Sepolia, all components real; reads .env
+pnpm app:server                   # the API on Sepolia, all components real; reads .env
 ```
 
 ```bash
-corepack pnpm app:ui
+pnpm app:ui
 ```
 
 Open the link the API server prints (`http://127.0.0.1:5173/#token=...`) in a browser with MetaMask, and press
 *Connect MetaMask*: on Sepolia MetaMask signs, the app never holds a key. The server starts the local checking gateway
 on 127.0.0.1:8545 and asks MetaMask to use it, so nothing else may hold that port (stop Anvil first). The account needs
-Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` picks the node; otherwise a public endpoint is used. The token is new on every
-launch.
+Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` names your own Sepolia node, which then serves every read and broadcast in place
+of the public endpoints (header: **Your node**); unset, the public endpoints are used, cross-checked. The token is new on
+every launch.
 
 **Anvil (local test chain).** Instead of `app:server`:
 
 ```bash
-corepack pnpm anvil                        # local chain on 8545 (finds ~/.foundry/bin/anvil or ACL_ANVIL)
+pnpm anvil                        # local chain on 8545 (finds ~/.foundry/bin/anvil or ACL_ANVIL)
 ```
 
 ```bash
-corepack pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
-corepack pnpm app:anvil                    # the API on Anvil, signing with Anvil's test account
+pnpm anvil:setup                  # once per Anvil start: test USDC/WETH at the configured addresses, funded
+pnpm app:anvil                    # the API on Anvil, signing with Anvil's test account
 ```
 
 **Switching networks from the UI.** Instead of `app:server` / `app:anvil` (and without starting Anvil yourself):
 
 ```bash
-corepack pnpm --filter @acl/ui app anvil   # or sepolia; starts and stops Anvil as needed
+pnpm --filter @acl/ui app anvil   # or sepolia; starts and stops Anvil as needed
 ```
 
 The network picker in the header then restarts the API server on the other chain with the same launch token, so the

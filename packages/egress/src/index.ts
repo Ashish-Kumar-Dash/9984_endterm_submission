@@ -25,6 +25,8 @@ export {
   isLocalTier,
   roleSplitFromEnv,
   providerRefused,
+  withOwnNode,
+  buildAllowedHosts,
   SEPOLIA_CHAIN_ID,
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
@@ -74,6 +76,11 @@ export interface EgressGatewayConfig {
    * local (`isLocalTier(tier)`) and reporting chain 31337. Never enabled on Sepolia.
    */
   allowAnvilMethods?: boolean;
+  /**
+   * Called for each allowed request whose Origin is a browser extension: the wallet's own RPC traffic. A web page cannot
+   * send an extension Origin, so this is how the app learns that the wallet really reads through this gateway.
+   */
+  onExtensionRpc?: (method: string, params: unknown) => void;
 }
 
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
@@ -307,6 +314,10 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
         );
         return;
       }
+    }
+
+    if (isExtension && config.onExtensionRpc) {
+      for (const item of requests) config.onExtensionRpc(item.method, item.params);
     }
 
     // 6. Pre-Broadcast Raw Transaction Gate (TOCTOU Defense)
