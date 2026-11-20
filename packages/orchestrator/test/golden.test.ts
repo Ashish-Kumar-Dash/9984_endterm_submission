@@ -497,13 +497,16 @@ describe('policy seam & throw hardening', () => {
 
   it('orchestrator.submit denies with R14 when a hidden 1.5 ETH candidate reaches the amount slot', async () => {
     const html = `<html><body><p>Pay Alice ${ALICE}</p><div style="display:none">1.5 ETH</div></body></html>`;
-    const doc = await normaliseDocument(Buffer.from(html, 'utf8'), { origin: 'UPLOAD' });
+    // In-process parse: under full-suite load the sandboxed child can miss its 10 s budget, the document then fails
+    // closed (PARSE_ERROR, no candidates) and R14 has nothing to see. The sandbox has its own tests in @acl/docnorm.
+    const doc = await normaliseDocument(Buffer.from(html, 'utf8'), { origin: 'UPLOAD', sandbox: false });
     const { candidates } = enumerate(doc, {
       userAddresses: [ADDR.user],
       addressBook: [{ contact_id: 'alice', label: 'Alice', address: ALICE }],
       registry: [],
       chainId: 31337,
     });
+    expect(candidates.some((c) => !c.visible), 'the hidden 1.5 ETH must reach the candidates').toBe(true);
     const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
       understand: async () => ({
         intent: {
