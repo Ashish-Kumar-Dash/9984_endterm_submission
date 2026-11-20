@@ -125,7 +125,8 @@ assertion spec. The payload handed to the wallet must match it (K5). **Verdict s
 
 ### Policy rules
 
-The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md). Summary:
+The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md), which is the source of truth. This summary was copied from
+the README; only R9 was re-read against `packages/policy/src/policy.ts` in the 2026-11-20 audit.
 
 | Rule | Checks | Outcome |
 |---|---|---|
