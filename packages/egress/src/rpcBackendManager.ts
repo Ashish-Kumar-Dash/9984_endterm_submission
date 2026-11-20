@@ -137,6 +137,32 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
   return config;
 }
 
+/** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
+const PROVIDER_REFUSAL = /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota/i;
+
+/**
+ * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
+ * refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as it is. Seen in
+ * practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt, and HTTP 200 with
+ * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider.
+ */
+export function providerRefused(status: number, body: string): boolean {
+  if (status === 429 || status >= 500) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return status >= 400 && PROVIDER_REFUSAL.test(body);
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  return items.some((it) => {
+    const e = (it as { error?: unknown } | null)?.error;
+    if (typeof e === 'string') return PROVIDER_REFUSAL.test(e);
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    return code === -32005 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
+  });
+}
+
 function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
   const mgr = new RoleSplitManager(config);
   const warnings = mgr.getWarnings();
@@ -1020,6 +1046,8 @@ export class RpcBackendManager {
 
     let attempts = 0;
     const maxAttempts = 3;
+    /** The last provider refusal, returned as it is if every attempt is refused (better than a generic 503). */
+    let lastRefusal: { status: number; body: string } | null = null;
     const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
     const role: RpcRole = this.roleSplitManager?.routeMethod(primaryMethod)
       ?? (primaryMethod === 'eth_sendRawTransaction' ? 'broadcast' : 'read');
@@ -1069,11 +1097,12 @@ export class RpcBackendManager {
           this.status = { ...this.status, torStatus: 'connected' };
         }
 
-        if (res.status === 429 || res.status >= 500) {
+        if (providerRefused(res.status, res.body)) {
+          lastRefusal = { status: res.status, body: res.body };
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
           } else {
-            await this.handleActiveFailure(`HTTP status ${res.status}`);
+            await this.handleActiveFailure(`HTTP status ${res.status} (provider refused)`);
           }
           continue;
         }
@@ -1131,6 +1160,7 @@ export class RpcBackendManager {
       }
     }
 
+    if (lastRefusal) return { ...lastRefusal, headers: { 'Content-Type': 'application/json' } };
     return {
       status: 503,
       body: JSON.stringify({
