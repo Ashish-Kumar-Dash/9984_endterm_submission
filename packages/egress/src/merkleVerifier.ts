@@ -316,7 +316,7 @@ export function verifyMptProof(
 
       const child = decoded[nibble];
       if (!(child instanceof Uint8Array)) return null;
-      if (child.length === 0) return null; // Empty slot → key not in trie
+      if (child.length === 0) return '0x' as Hex; // Empty slot → key not in trie (valid non-existence proof)
 
       currentHash = child;
     } else if (decoded.length === 2) {
