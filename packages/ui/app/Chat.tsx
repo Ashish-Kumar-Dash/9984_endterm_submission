@@ -1,7 +1,7 @@
 import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, ActOptions, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { Action, ActOptions, FeeQuote, RenderField, Session, View, QueueStepView } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -76,39 +76,93 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   return (
     <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 lg:px-6">
       <ol className="mx-auto flex w-full max-w-[760px] flex-col gap-6 py-6">
-        {turns.map((t) => t.local ? (
-          <motion.li key={t.id} {...enter}>
-            <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
-          </motion.li>
-        ) : (
-          <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
-            <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
-              {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
-                <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
-              ) : (
-                <>
-                  {/* Pasted runs are highlighted in place, as they were in the composer. */}
-                  <p className="break-words whitespace-pre-wrap">
-                    {t.segments.map((s, i) =>
-                      s.pasted ? (
-                        <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
-                      ) : (
-                        <span key={i}>{s.text}</span>
-                      ),
-                    )}
-                  </p>
-                  {t.segments.some((s) => s.pasted) && (
-                    <p className="flex items-center gap-1.5 text-[11px] text-ink-3"><ClipboardText size={13} aria-hidden /> Highlighted text was pasted and treated as untrusted</p>
+        {turns.map((t) => {
+          if (t.local) {
+            return (
+              <motion.li key={t.id} {...enter}>
+                <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
+              </motion.li>
+            );
+          }
+
+          const isContinuation = Boolean(t.queueContinuation || (t.view?.queue && t.view.queue.current > 1));
+          const queueInfo = (() => {
+            if (t.view?.queue && t.view.queue.total > 1) {
+              const q = t.view.queue;
+              return {
+                current: q.current,
+                total: q.total,
+                stepText: q.currentStep?.text || t.segments.map((s) => s.text).join(''),
+                recipient: q.currentStep?.recipient || '',
+                amount: q.currentStep?.amount || '',
+                nextRecipient: q.nextRecipient,
+                steps: q.steps,
+              };
+            }
+            if (t.queueStepInfo) {
+              const info = t.queueStepInfo;
+              return {
+                current: info.current,
+                total: info.total,
+                stepText: info.text,
+                recipient: info.recipient,
+                amount: info.amount,
+                nextRecipient: null,
+                steps: [],
+              };
+            }
+            return null;
+          })();
+
+          return (
+            <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
+              {/* Only render user speech bubble if this is NOT an automated queue continuation */}
+              {!isContinuation && (
+                <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+                  {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
+                    <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
+                  ) : (
+                    <>
+                      {/* Pasted runs are highlighted in place, as they were in the composer. */}
+                      <p className="break-words whitespace-pre-wrap">
+                        {t.segments.map((s, i) =>
+                          s.pasted ? (
+                            <mark key={i} className="rounded-[3px] bg-paste text-ink underline decoration-paste-line decoration-dotted decoration-2 underline-offset-4 [box-decoration-break:clone]"><span className="sr-only">Pasted: </span>{s.text}</mark>
+                          ) : (
+                            <span key={i}>{s.text}</span>
+                          ),
+                        )}
+                      </p>
+                      {t.segments.some((s) => s.pasted) && (
+                        <p className="flex items-center gap-1.5 text-[11px] text-ink-3"><ClipboardText size={13} aria-hidden /> Highlighted text was pasted and treated as untrusted</p>
+                      )}
+                    </>
                   )}
-                </>
+                </motion.div>
               )}
-            </motion.div>
-            <motion.div {...enter} className="flex max-w-full flex-col gap-3">
-              <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
-            </motion.div>
-          </li>
-        ))}
+
+              {/* Transaction Queue Step Banner */}
+              {queueInfo && (
+                <motion.div {...enter}>
+                  <QueueStepBanner
+                    current={queueInfo.current}
+                    total={queueInfo.total}
+                    stepText={queueInfo.stepText}
+                    recipient={queueInfo.recipient}
+                    amount={queueInfo.amount}
+                    nextRecipient={queueInfo.nextRecipient}
+                    steps={queueInfo.steps}
+                  />
+                </motion.div>
+              )}
+
+              <motion.div {...enter} className="flex max-w-full flex-col gap-3">
+                <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
+                <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
+              </motion.div>
+            </li>
+          );
+        })}
       </ol>
       <div ref={end} />
     </div>
@@ -141,62 +195,103 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
-export function QueueStepper({ queue }: { queue: NonNullable<View['queue']> }) {
+export function QueueStepBanner({
+  current,
+  total,
+  stepText,
+  recipient,
+  amount,
+  nextRecipient,
+  steps,
+}: {
+  current: number;
+  total: number;
+  stepText: string;
+  recipient: string;
+  amount: string;
+  nextRecipient?: string | null;
+  steps?: QueueStepView[];
+}) {
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-panel p-3 text-xs shadow-xs mb-3">
-      <div className="flex items-center justify-between pb-2 border-b border-line">
-        <span className="flex items-center gap-2 font-semibold text-ink">
-          <span className="inline-flex size-2 rounded-full bg-accent animate-pulse" />
-          Sequential Transaction Queue ({queue.current} of {queue.total})
-        </span>
-        <span className="text-ink-3">
-          Active: <strong className="text-ink font-mono">{queue.currentStep?.recipient ?? '...'}</strong>
+    <div className="overflow-hidden rounded-2xl border border-line bg-panel p-4 shadow-xs">
+      <div className="flex items-center justify-between border-b border-line pb-3">
+        <div className="flex items-center gap-2.5">
+          <span className="flex size-7 items-center justify-center rounded-full bg-accent text-xs font-bold text-on-accent">
+            {current}
+          </span>
+          <div>
+            <h3 className="font-semibold text-[15px] text-ink leading-tight">
+              Transaction {current} of {total}
+            </h3>
+            <span className="text-xs text-ink-3">Sequential Transaction Queue</span>
+          </div>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-3 py-1 text-xs font-medium text-accent">
+          <span className="inline-flex size-1.5 rounded-full bg-accent animate-pulse" />
+          Active Transaction
         </span>
       </div>
-      <div className="mt-2 flex flex-col gap-1.5">
-        {queue.steps?.map((step) => {
-          const isDone = step.status === 'completed';
-          const isActive = step.status === 'active';
-          return (
-            <div
-              key={step.index}
-              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
-                isActive
-                  ? 'bg-accent/10 border border-accent/30 text-ink font-medium'
-                  : isDone
-                  ? 'bg-raised/40 text-ink-3'
-                  : 'text-ink-2'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
-                    isDone
-                      ? 'bg-ok text-white'
-                      : isActive
-                      ? 'bg-accent text-white'
-                      : 'bg-line text-ink-3'
+
+      <div className="mt-3 rounded-xl border border-line/60 bg-raised/70 p-3.5 text-sm">
+        <div className="text-xs font-medium uppercase tracking-wider text-ink-3 mb-1.5">
+          Part of input to be paid:
+        </div>
+        <div className="font-mono text-sm font-semibold text-ink break-all bg-panel/80 rounded-lg p-2.5 border border-line/40">
+          {stepText}
+        </div>
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-t border-line/40 pt-2 text-ink-2">
+          <div className="flex items-center gap-4">
+            <span>Recipient: <strong className="font-mono font-semibold text-ink">{recipient || '...'}</strong></span>
+            {amount && <span>Amount: <strong className="font-mono font-semibold text-ink">{amount}</strong></span>}
+          </div>
+          {nextRecipient && (
+            <span className="text-ink-3">
+              Up next: <span className="font-mono font-medium text-ink">{nextRecipient}</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {steps && steps.length > 0 && (
+        <div className="mt-3 flex flex-col gap-1.5 border-t border-line/50 pt-3">
+          <div className="text-[11px] font-medium uppercase tracking-wider text-ink-3">
+            Queue Progress
+          </div>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+            {steps.map((s) => {
+              const isDone = s.status === 'completed';
+              const isActive = s.status === 'active';
+              return (
+                <div
+                  key={s.index}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs ${
+                    isActive
+                      ? 'border border-accent/40 bg-accent/10 font-medium text-ink'
+                      : isDone
+                      ? 'bg-raised/40 text-ink-3'
+                      : 'border border-line/40 bg-raised/20 text-ink-3'
                   }`}
                 >
-                  {isDone ? '✓' : step.index}
-                </span>
-                <span className="truncate">
-                  Step {step.index}: Pay <strong className="font-mono text-ink">{step.recipient}</strong> ({step.amount})
-                </span>
-              </div>
-              <span className="shrink-0 text-[11px] ml-2">
-                {isDone ? (
-                  <span className="text-ok font-medium">Mined ✓</span>
-                ) : isActive ? (
-                  <span className="text-accent font-semibold animate-pulse">Review & Sign</span>
-                ) : (
-                  <span className="text-ink-3">Queued</span>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+                  <span
+                    className={`flex size-4.5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      isDone
+                        ? 'bg-ok text-white'
+                        : isActive
+                        ? 'bg-accent text-white'
+                        : 'bg-line text-ink-3'
+                    }`}
+                  >
+                    {isDone ? '✓' : s.index}
+                  </span>
+                  <span className="truncate">
+                    {s.recipient} ({s.amount})
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -224,8 +319,6 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   }
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
-
-  const queueStepper = v.queue ? <QueueStepper queue={v.queue} /> : null;
 
   const content = (() => {
     switch (v.state) {
@@ -352,14 +445,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
     }
   })();
 
-  return queueStepper ? (
-    <div className="space-y-3">
-      {queueStepper}
-      {content}
-    </div>
-  ) : (
-    content
-  );
+  return content;
 }
 
 const lastReason = (turn: Turn) => {

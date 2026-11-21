@@ -44,6 +44,16 @@ export interface Turn {
   clarificationCancelled?: boolean;
   /** Came back from a reload while the server still waits for MetaMask's answer, which only the old page could give. */
   staleWallet?: boolean;
+  /** Set if this turn is an automated queue step continuation (no user chat bubble). */
+  queueContinuation?: boolean;
+  /** Static queue step details passed from previous step before view is fetched. */
+  queueStepInfo?: {
+    current: number;
+    total: number;
+    text: string;
+    recipient: string;
+    amount: string;
+  };
 }
 
 /** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
@@ -237,7 +247,10 @@ export function App() {
               try {
                 const nextRes = await client.queueNext(id);
                 if (nextRes.request_id) {
-                  const nextText = v.queue.next ?? 'Queued transaction';
+                  const nextStep = v.queue.steps?.find((s) => s.index === (v.queue.current + 1));
+                  const nextText = nextStep?.text ?? v.queue.next ?? 'Queued transaction';
+                  const nextRecipient = nextStep?.recipient ?? v.queue.nextRecipient ?? '';
+                  const nextAmount = nextStep?.amount ?? '';
                   const nextSegments = [{ text: nextText, pasted: false }];
                   setTurns((ts) => [
                     ...ts,
@@ -248,6 +261,14 @@ export function App() {
                       view: null,
                       running: true,
                       error: null,
+                      queueContinuation: true,
+                      queueStepInfo: {
+                        current: (v.queue?.current ?? 1) + 1,
+                        total: v.queue?.total ?? 1,
+                        text: nextText,
+                        recipient: nextRecipient,
+                        amount: nextAmount,
+                      },
                     },
                   ]);
                   setSelected(nextRes.request_id);
