@@ -208,6 +208,20 @@ describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
     expect(run(s, piece, 3).intake.text).not.toContain(piece);
   });
 
+  it('an address never continues a split-key tail', () => {
+    const addr = `0x${'7a'.repeat(20)}`;
+    const s = makeSanitizer();
+    run(s, `ref ${TEST_KEY.slice(0, 20)}`, 1);
+    expect(run(s, `send 1 eth to ${addr}`, 2).intake.text).toBe('send $amt_1 to $addr_1');
+  });
+
+  it('address-only turns do not keep a key piece alive', () => {
+    const s = makeSanitizer();
+    run(s, TEST_KEY.slice(0, 32), 1);
+    for (let t = 2; t <= 5; t++) run(s, `0x${'7a'.repeat(20)}`, t);
+    expect(run(s, TEST_KEY.slice(32), 6).intake.blocked).toBeUndefined();
+  });
+
   it('becomes a $hash once the user confirms the ref in the UI', () => {
     const r = run(makeSanitizer(), `what is 0x${TX_HASH}?`, 1, new Set([hex32Ref(TX_HASH)]));
     expect(r.intake.text).toBe('what is $hash_1?');
