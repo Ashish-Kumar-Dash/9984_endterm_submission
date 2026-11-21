@@ -40,7 +40,8 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
-import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { HardenedLLMClient, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { confirmGate } from './confirm-gate.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -54,6 +55,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
+import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
@@ -467,6 +469,17 @@ const config: ComponentConfig = {
 
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
+/**
+ * Counterparties this account reached before, from the vault's own history: what this app sent, never incoming
+ * transfers (address-poisoning dust would otherwise vouch for the attacker). Mined only (CONFIRMED or UNVERIFIED):
+ * a pending or failed send never made anyone known. Read on every request, so a payment counts from the next one.
+ */
+function sentBefore(from: string, actions: readonly string[]): Array<{ label: string; address: string }> {
+  return vault.history.list(network.chainId, from, 500)
+    .filter((e) => actions.includes(e.action) && (e.status === 'CONFIRMED' || e.status === 'UNVERIFIED'))
+    .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
+}
+
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
   const settings: Settings = userSettings.liveSettings({
@@ -504,6 +517,8 @@ function orchestratorFor(from: string): Orchestrator {
       tokenRegistry: tokenRegistryFromNetwork(network),
       ensRegistry: buildEnsRegistry(BOOK, network.chainId),
     },
+    // R15 against your own payment history (address poisoning), and R11 for repeat payees: read per request.
+    pastCounterparties: () => sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20']),
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
@@ -536,7 +551,10 @@ function orchestratorFor(from: string): Orchestrator {
     rpc,
     documents,
     // Agent proposals are checked against the live book (R15): the MCP gateway itself never sees it.
-    addressBook: () => BOOK,
+    // R15/R11 for agent proposals: saved contacts and the addresses this account paid before.
+    addressBook: () => [...BOOK, ...sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20'])],
+    // R5: a spender this account approved before is not a new spender.
+    pastSpenders: () => sentBefore(from, ['APPROVE']).map((p) => p.address),
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
     permissions: permissionsFor(),
   });
@@ -651,6 +669,11 @@ interface Job {
   logicalRequestId: string;
   eventOffset: number;
   segments: Segment[];
+  /**
+   * For a typed reply to a clarifying question: the index in `segments` where the user's replies begin (after the
+   * original request and the newline joining them). Kept across replies, so every reply the user typed counts.
+   */
+  answerFrom?: number;
   documents: string[];
   submission?: Submission;
   error?: string;
@@ -660,6 +683,11 @@ interface Job {
   wallet?: BrowserWallet;
   /** Block number when the user approved (MetaMask path). */
   minBlock?: bigint;
+  /**
+   * What the user approved for MetaMask, kept after the wait for MetaMask ends (timeout, "stop waiting"): MetaMask can
+   * still send it, and a late report must still count toward today's limit. `late` once one has been recorded.
+   */
+  walletApproved?: { submission: Submission; late?: true };
   /**
    * [1a] could not tell whether a 32-byte value is a transaction hash or a private key, and asked. What is needed to run
    * the message again once the user answers: the refs [1a] minted, and the message itself. Held in memory only, and
@@ -709,10 +737,14 @@ function view(job: Job) {
   // The flow's live state, not the snapshot: a confirm that threw part-way has already moved the flow on.
   const state = sign ? 'SENT_TO_WALLET' : s?.flow.state ?? null;
   const clarifiedQuestion = s?.resolved?.clarification_question ?? null;
+  const shape = s?.resolved?.request_shape;
+  const because = shape?.lowered_from ? shape.reasons.find((r): r is keyof typeof SHAPE_NOTE => r in SHAPE_NOTE) : undefined;
   return {
     state,
     blocked: s?.intake.blocked ?? null,
-    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.intent.clarification_question } : null,
+    // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
+    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
+    prepared_because: because ? SHAPE_NOTE[because] : null,
     verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
@@ -768,7 +800,10 @@ function startRequest(
   const jobId = randomUUID();
   const logicalRequestId = continueJob?.logicalRequestId ?? jobId;
   const eventOffset = continueJob ? currentLogOffset(logicalRequestId) : 0;
-  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false };
+  // The reply starts after the earlier segments and the joining newline (see /api/submit); a reply to a reply keeps the
+  // first reply's start, so the resolver sees every answer the user typed (clarification loop, scan item 1).
+  const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
+  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}) };
   jobs.set(jobId, job);
   lastJobId = jobId;
   turn += 1;
@@ -778,6 +813,7 @@ function startRequest(
     await refreshChainTime();
     const s = await o.submit({
       request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
@@ -866,7 +902,17 @@ const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(
 const ById = z.strictObject({ request_id: z.uuid() });
 const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
-const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
+/**
+ * `digest`: the approval digest on the screen the user pressed Sign on. The server approves only that digest, so a
+ * request rebuilt after it was shown ("Sign this request", a policy re-run) is never approved by a click on the old one.
+ * `taint_ack`: the "I checked the recipient" box, required here (not only in the page) when the screen asks for it.
+ */
+const Confirm = z.strictObject({
+  request_id: z.uuid(),
+  gas: z.enum(GAS_MODES).default('medium'),
+  digest: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  taint_ack: z.boolean().default(false),
+});
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const AnswerClarification = z.strictObject({
   request_id: z.uuid(),
@@ -899,6 +945,9 @@ const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
 /** ETH for the session key's gas: at most 0.1, as typed ("0.005"). */
 const Fund = z.strictObject({ eth: z.string().regex(/^(0(\.\d{1,6})?|0?\.\d{1,6})$/).refine((v) => Number(v) > 0 && Number(v) <= 0.1) });
+
+/** /api/audit/report: how many of the most recent requests to return (the whole log is `pnpm audit:log report`). */
+const AuditPage = z.strictObject({ limit: z.number().int().min(1).max(200).default(50) });
 
 function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
@@ -1016,15 +1065,11 @@ async function handler(path: string, body: string): Promise<Reply> {
   }
 
   if (path === '/api/audit/report') {
-    const rows = log.ledger();
-    return {
-      status: 200,
-      body: {
-        chain_head: log.head(),
-        count: rows.length,
-        rows,
-      },
-    };
+    // The most recent requests only, newest first: the panel shows a screenful, and `pnpm audit:log report` writes all.
+    const input = parse(AuditPage, body.trim() || '{}');
+    if (!input) return { status: 400, body: { error: 'bad_request' } };
+    const { total, rows } = log.recentLedger(input.limit);
+    return { status: 200, body: { chain_head: log.head(), count: total, rows } };
   }
 
   if (path === '/api/rpc/status') {
@@ -1166,6 +1211,61 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Fund, body);
     if (!input || !orchestrator || !sessionSigner) return bad;
     return withAdmission(() => ({ status: 200, body: { request_id: startAppRequest(orchestrator!, { kind: 'FUND_SESSION_KEY', amount_wei: parseEther(input.eth) }) } }));
+  }
+
+  // The revoke kit (exit-kit.ts): each live permission's delegation and the ready disableDelegation transaction, so the
+  // user can end it from any wallet without this app. Read-only; nothing is signed or sent.
+  if (path === '/api/permissions/revoke-kit') {
+    if (!account) return bad;
+    const session = sessionSigner?.address() ?? null;
+    const balance = session ? await client.getBalance({ address: session }).catch(() => null) : null;
+    return {
+      status: 200,
+      body: revokeKit({
+        chain_id: network.chainId,
+        network: network.name,
+        account: account as Address,
+        permissions: vault.permissions.list(network.chainId, account, nowSec()),
+        session: session ? { address: session, balance_wei: balance?.toString() ?? null } : null,
+      }),
+    };
+  }
+
+  // Returns the session key's gas ETH to the account (exit-kit.ts). [S] signs only a plain transfer to the account its
+  // key file is named for, so this route cannot send it anywhere else; the signed bytes are checked again here.
+  if (path === '/api/permissions/sweep') {
+    if (!account || !sessionSigner || !sessionKeyOwner) return bad;
+    if (busy) return conflict;
+    const owner = getAddress(sessionKeyOwner);
+    const session = sessionSigner.address();
+    const [balance, gasPrice, nonce] = await Promise.all([
+      client.getBalance({ address: session }),
+      client.getGasPrice(),
+      client.getTransactionCount({ address: session, blockTag: 'pending' }),
+    ]).catch(() => [null, null, null] as const);
+    if (balance === null || gasPrice === null || nonce === null) return { status: 503, body: { error: 'chain_unavailable' } };
+    const value = sweepValue(balance, gasPrice);
+    if (value === null) return { status: 409, body: { error: 'nothing_to_return', balance_wei: balance.toString() } };
+    const request_id = randomUUID();
+    log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: 'RETURN_SESSION_GAS', from: session, to: owner, amount: value.toString() } });
+    let raw_tx: Hex;
+    try {
+      ({ raw_tx } = await sessionSigner.signSweep({ chain_id: network.chainId, to: owner, value: value.toString(), tx: { nonce, gas_price: gasPrice.toString() } }));
+    } catch (e) {
+      const code = e instanceof Error ? e.message : 'SIGNER_ERROR';
+      log.append({ request_id, event: 'state.refused', data: { by: 'signer', code } });
+      return { status: 409, body: { error: 'signer_refused', code } };
+    }
+    if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
+    log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
+    let tx_hash: Hex;
+    try {
+      tx_hash = await client.sendRawTransaction({ serializedTransaction: raw_tx });
+    } catch {
+      return { status: 502, body: { error: 'broadcast_failed' } };
+    }
+    log.append({ request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: backendManager?.getStatus().torStatus === 'connected' ? 'tor' : 'direct', tx_hash } });
+    return { status: 200, body: { request_id, tx_hash, value_wei: value.toString(), to: owner } };
   }
 
   // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
@@ -1345,6 +1445,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const s = job.submission;
     const o = job.o;
+    if (confirm && s?.pending && s.flow.state === 'AWAITING_CONFIRM') {
+      const refused = confirmGate(s.pending, confirm);
+      if (refused) return { status: refused.status, body: { error: refused.error } };
+    }
     if (path === '/api/reject') {
       if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
       proposalSink?.reject(input.request_id);
@@ -1353,7 +1457,10 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(async () => {
-      if (wallet === 'metamask') job.wallet = new BrowserWallet();
+      if (wallet === 'metamask') {
+        job.wallet = new BrowserWallet();
+        if (s) job.walletApproved = { submission: s };
+      }
       // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
       const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
       const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
@@ -1381,8 +1488,24 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     const pending = job?.wallet?.pending;
-    if (!job || !pending || job.minBlock === undefined) return conflict;
     const { outcome } = input;
+    // MetaMask answered after the app stopped waiting (WALLET_TIMEOUT_MS, "stop waiting", a reload). The request already
+    // failed, but MetaMask did send it, so it is recorded as UNVERIFIED (K6 never ran on it) and counts toward today's
+    // limit; before this, the 409 below dropped it and the daily limit undercounted. Once per request, never a replay.
+    const approved = job?.walletApproved;
+    if (job && !pending && approved && !approved.late && job.minBlock !== undefined && outcome.status === 'SUBMITTED'
+      && job.submission?.flow.state === 'FAILED' && !reported.has(outcome.tx_hash.toLowerCase())) {
+      reported.set(outcome.tx_hash.toLowerCase(), job.minBlock);
+      approved.late = true;
+      const tx_hash = outcome.tx_hash as Hex;
+      log.append({ request_id: job.logicalRequestId, event: 'signed.late', data: { tx_hash, kind: outcome.kind } });
+      if (account) {
+        const entries = await entriesFor(approved.submission, { ...approved.submission, tx_hash }, { chain_id: network.chainId, account, receipt }).catch(() => []);
+        for (const entry of entries) vault.history.record(entry);
+      }
+      return { status: 200, body: { ok: true, late: true } };
+    }
+    if (!job || !pending || job.minBlock === undefined) return conflict;
     if (outcome.status === 'SUBMITTED') {
       const key = outcome.tx_hash.toLowerCase();
       // A hash already reported for another request is a replay: refuse it, and let the wallet step fail.
@@ -1526,7 +1649,7 @@ console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${networ
   const castPath = castBinary();
   const castCheck = spawnSync(castPath, ['--version'], { encoding: 'utf8', timeout: 3000 });
   if (castCheck.error || castCheck.status !== 0) {
-    console.warn(`[ui-server] WARNING: Foundry 'cast' not found at "${castPath}". ERC-20 transfer/approve/revoke K1 verification will fail closed until Foundry is installed or ACL_CAST_PATH is set.`);
+    console.warn(`[ui-server] WARNING: Foundry 'cast' not found at "${castPath}". K1 decodes ERC-20 calldata a second time with the in-process ethers decoder instead (an implementation independent of the viem builder, but in the same process). Install Foundry or set ACL_CAST_PATH for the out-of-process cast decoder.`);
   }
 }
 console.log(`[ui-server] settings: ${userSettings.describe()}`);

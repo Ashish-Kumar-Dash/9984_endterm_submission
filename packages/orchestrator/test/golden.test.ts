@@ -183,6 +183,40 @@ describe('golden 5: pasted short address', () => {
   });
 });
 
+describe('a message that is not a command never auto-signs (request-shape.ts)', () => {
+  // The resolver read "should I…?" from the user's words and lowered the model's EXECUTE to PREPARE. Every other session
+  // condition holds (the control above auto-signs), so only the lowering stands between this question and a signature.
+  const lowered = (): Partial<Components> => {
+    const stubs = createStubs(WORLD);
+    return {
+      understand: async (i, ctx) => {
+        const out = await stubs.understand(i, ctx);
+        return { intent: out.intent, resolved: { ...out.resolved, mode: 'PREPARE', request_shape: { imperative: false, reasons: ['QUESTION'], lowered_from: 'EXECUTE' } } };
+      },
+    };
+  };
+
+  it('stops at VERIFIED for the user to sign, logs why, and gives R9 imperative=false', async () => {
+    const { orchestrator, events } = setup(SESSION, WORLD, undefined, lowered());
+    const { evaluatePolicies } = await import('@acl/policy');
+    vi.mocked(evaluatePolicies).mockClear();
+    const s = await go(orchestrator, 'Should I send 0.05 ETH to Alice?');
+    expect(s.state).toBe('VERIFIED');
+    expect(s.state).not.toBe('AUTO_REDEEM');
+    const ev = events().find((e) => e.event === 'intent.mode_lowered');
+    expect(ev?.data).toEqual({ from: 'EXECUTE', to: 'PREPARE', reasons: ['QUESTION'] });
+    const inputs = vi.mocked(evaluatePolicies).mock.calls.flatMap(([pis]) => pis);
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(inputs.every((pi) => pi.imperative === false)).toBe(true);
+  });
+
+  it('resuming it ("Sign this request") asks for a confirmation, never signs on its own', async () => {
+    const { orchestrator } = setup(SESSION, WORLD, undefined, lowered());
+    const s = await go(orchestrator, 'Should I send 0.05 ETH to Alice?');
+    expect((await orchestrator.resume(s)).state).toBe('AWAITING_CONFIRM');
+  });
+});
+
 describe('first-run settings drive the pipeline', () => {
   const user = (permission: PermissionPreset, transcripts: 'OFF' | 'ON' = 'OFF'): UserSettings => ({
     version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts }, preSignSimulation: 'AUTO',
@@ -497,13 +531,16 @@ describe('policy seam & throw hardening', () => {
 
   it('orchestrator.submit denies with R14 when a hidden 1.5 ETH candidate reaches the amount slot', async () => {
     const html = `<html><body><p>Pay Alice ${ALICE}</p><div style="display:none">1.5 ETH</div></body></html>`;
-    const doc = await normaliseDocument(Buffer.from(html, 'utf8'), { origin: 'UPLOAD' });
+    // In-process parse: under full-suite load the sandboxed child can miss its 10 s budget, the document then fails
+    // closed (PARSE_ERROR, no candidates) and R14 has nothing to see. The sandbox has its own tests in @acl/docnorm.
+    const doc = await normaliseDocument(Buffer.from(html, 'utf8'), { origin: 'UPLOAD', sandbox: false });
     const { candidates } = enumerate(doc, {
       userAddresses: [ADDR.user],
       addressBook: [{ contact_id: 'alice', label: 'Alice', address: ALICE }],
       registry: [],
       chainId: 31337,
     });
+    expect(candidates.some((c) => !c.visible), 'the hidden 1.5 ETH must reach the candidates').toBe(true);
     const { orchestrator } = setup(SETTINGS, WORLD, undefined, {
       understand: async () => ({
         intent: {

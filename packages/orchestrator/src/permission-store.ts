@@ -3,8 +3,8 @@
  * with the scope code decoded from it. Not secret (it goes on chain at the first automatic payment), but its integrity
  * matters, so it lives in the encrypted vault beside the history.
  *
- * One live permission per account and chain. Granting another while one is live is refused: revoke first. That keeps
- * "is automatic signing within the delegation?" a question about one delegation, and the Revoke button unambiguous.
+ * One live permission per account, chain, token and recipient. Granting a second for the same token and recipient
+ * while one is live is refused: revoke first. Different tokens or recipients stack, each with its own Revoke.
  */
 import type { Db } from 'better-sqlite3-multiple-ciphers';
 import { delegationHash, type Delegation, type PermissionScope } from '@acl/builder';
