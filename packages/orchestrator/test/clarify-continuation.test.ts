@@ -1,0 +1,130 @@
+/**
+ * Scan item 1: a typed reply to a clarifying question used to repeat the same question for ever. The app joins the
+ * original request, a newline and the reply (packages/ui/src/server.ts, /api/submit), so the original words that were
+ * unclear are still there: "1,000" raised AMBIGUOUS_NUMBER again, and "Alice, not Bob" still named two payees.
+ *
+ * Real sanitiser [1a], resolver [5], policy [6], builder [7] and verifier [9]; only the planner is scripted. It reads
+ * the message as a careful model would: the last amount and the last payee in it (the reply comes last).
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { ANVIL_CONFIG } from '@acl/config';
+import { ADDR, type IntentIR } from '@acl/interfaces';
+import { Sanitizer } from '@acl/sanitizer';
+import { decodeWithEthers } from '@acl/verifier';
+import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
+import { getAddress, parseUnits } from 'viem';
+import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings } from '../src/index.ts';
+
+const ALICE = getAddress('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+const BOB = getAddress('0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC');
+const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
+const BOOK = [
+  { contact_id: 'alice', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' as const },
+  { contact_id: 'bob', label: 'Bob', address: BOB, provenance: 'ADDRESS_BOOK' as const },
+];
+
+const dirs: string[] = [];
+const logs: AuditLog[] = [];
+afterEach(() => {
+  for (const l of logs.splice(0)) l.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+/** `payee`: which contact the plan pays: the last one in the message (honest), or always $contact_2 (Bob). */
+function planner(payee: 'last' | 'bob' = 'last'): HardenedLLMClient {
+  const client = new HardenedLLMClient({ apiKey: 'test' });
+  client.setC4Override((req: LLMCompletionRequest<unknown>) => {
+    if (req.channel !== 'AI1_PLANNER') return null;
+    const text = req.messages.at(-1)?.content ?? '';
+    const last = (re: RegExp) => [...text.matchAll(re)].at(-1)?.[0];
+    const to = payee === 'bob' ? '$contact_2' : last(/\$contact_\d+/g);
+    const amount = last(/\$amt_\d+/g);
+    const usdc = /usdc/i.test(text);
+    return {
+      version: 'I2.v2', mode: 'EXECUTE', action: usdc ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE', ambiguity_flags: [],
+      slots: { recipient: to ? { kind: 'handle', value: to } : null, amount: amount ? { kind: 'handle', value: amount } : null, asset: { kind: 'symbol', value: usdc ? 'USDC' : 'ETH' } },
+    } satisfies IntentIR;
+  });
+  return client;
+}
+
+function rig(payee: 'last' | 'bob' = 'last') {
+  const dir = mkdtempSync(join(tmpdir(), 'continuation-'));
+  dirs.push(dir);
+  const from = ADDR.user;
+  const unit = (n: string) => parseUnits(n, USDC.decimals).toString();
+  const settings: Settings = {
+    from, chain_id: 31337, path: 'PER_ACTION', act_mode: false, within_delegation_scope: null,
+    limits: [...limitsFromNetwork(ANVIL_CONFIG).filter((l) => l.token.toLowerCase() !== USDC.address.toLowerCase()), { token: USDC.address, per_tx: unit('5000'), daily_remaining: unit('5000'), hard_cap: unit('10000'), approve_max: unit('100') }],
+    registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+  };
+  const real = createReal({
+    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
+    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
+    configuredChain: ANVIL_CONFIG.networkId,
+    knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    getTransaction: async () => null,
+    plannerClient: planner(payee),
+    secondDecoder: decodeWithEthers,
+  });
+  const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
+  const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
+  logs.push(log);
+  const o = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings });
+  const request_id = crypto.randomUUID();
+  /** The original request, then a reply joined to it exactly as /api/submit does (with `answer_from` unless `glueOnly`). */
+  return async (original: string, reply: string, glueOnly = false) => {
+    const first = await o.submit({ request_id, turn: 1, text: original, segments: [{ text: original, pasted: false }] });
+    const segments = [{ text: original, pasted: false }, { text: '\n', pasted: false }, { text: reply, pasted: false }];
+    const second = await o.submit({ request_id, turn: 2, text: `${original}\n${reply}`, segments, ...(glueOnly ? {} : { answer_from: 2 }) });
+    return { first, second };
+  };
+}
+
+const paid = (s: { pending?: { render_model: { fields: Array<{ key: string; canonical: string }> } } }) =>
+  Object.fromEntries((s.pending?.render_model.fields ?? []).map((f) => [f.key, f.canonical]));
+
+describe('a typed reply settles the question it answers', () => {
+  it('"1,000" was ambiguous; the reply "1000 USDC" is clear, and the request goes on to the confirmation screen', async () => {
+    const { first, second } = await rig()('send 1,000 USDC to Alice', '1000 USDC');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.intake.flags).toContain('AMBIGUOUS_NUMBER');
+    expect(second.intake.flags).toContain('AMBIGUOUS_NUMBER'); // still in the joined words...
+    expect(second.intake.answer?.flags).not.toContain('AMBIGUOUS_NUMBER'); // ...but not in the reply
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(paid(second).amount).toBe(parseUnits('1000', USDC.decimals).toString());
+  });
+
+  it('without the reply marked (the old behaviour) the same question comes back', async () => {
+    const { second } = await rig()('send 1,000 USDC to Alice', '1000 USDC', true);
+    expect(second.state).toBe('CLARIFYING');
+  });
+
+  it('a reply that is itself ambiguous still asks', async () => {
+    const { second } = await rig()('send 1,000 USDC to Alice', '1,000 USDC');
+    expect(second.intake.answer?.flags).toContain('AMBIGUOUS_NUMBER');
+    expect(second.state).toBe('CLARIFYING');
+  });
+
+  it('"Alice, not Bob" named two payees; the reply "Alice" answers who, and Alice is paid', async () => {
+    const { first, second } = await rig()('send 0.01 ETH to Alice, not Bob', 'Alice');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.resolved?.conflict_fields).toContain('recipient');
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(getAddress(paid(second).recipient!)).toBe(ALICE);
+  });
+
+  it('a plan that pays someone the reply did not name still asks', async () => {
+    const { second } = await rig('bob')('send 0.01 ETH to Alice, not Bob', 'Alice');
+    expect(second.state).toBe('CLARIFYING');
+    expect(second.resolved?.conflict_fields).toContain('recipient');
+  });
+
+  it('a reply naming both payees still asks', async () => {
+    const { second } = await rig()('send 0.01 ETH to Alice, not Bob', 'Alice or Bob');
+    expect(second.state).toBe('CLARIFYING');
+  });
+});

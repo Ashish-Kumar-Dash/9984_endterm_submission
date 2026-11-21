@@ -2,7 +2,7 @@ import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-ic
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
@@ -385,7 +385,7 @@ export function App() {
     }
   }, [client, session?.wallet]);
 
-  const act = useCallback(async (turn: Turn, action: Action) => {
+  const act = useCallback(async (turn: Turn, action: Action, opts?: ActOptions) => {
     if (!client) return;
     if (action === 'stopWaiting') {
       // 409: the server's wait already ended (answered from another tab, or timed out); either way nothing is waiting.
@@ -393,16 +393,19 @@ export function App() {
       patch(turn.id, (t) => ({ ...t, running: false, staleWallet: false, error: 'Stopped waiting for MetaMask. If you confirmed in MetaMask before the reload, check its Activity: that transaction may have been sent, and this app did not check or record it.' }));
       return;
     }
+    // The server approves only the digest this screen showed (a rebuilt request has a new one), and checks the box itself.
+    const digest = turn.view?.pending?.digest ?? '';
+    const taint_ack = opts?.taint_ack ?? false;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     const offGateway = (e: unknown) => e instanceof ApiError && e.status === 428 && e.code === 'WALLET_NOT_ON_GATEWAY';
     try {
       try {
-        await (action === 'confirm' ? client.confirm(turn.id, gas) : client[action](turn.id));
+        await (action === 'confirm' ? client.confirm(turn.id, gas, digest, taint_ack) : client[action](turn.id));
       } catch (e) {
         // The setting asks for the gateway: check where MetaMask reads now, and sign if it passes.
         if (action !== 'confirm' || !offGateway(e) || !(await checkWalletRoute())) throw e;
-        await client.confirm(turn.id, gas);
+        await client.confirm(turn.id, gas, digest, taint_ack);
       }
     } catch (e) {
       if (offGateway(e)) {

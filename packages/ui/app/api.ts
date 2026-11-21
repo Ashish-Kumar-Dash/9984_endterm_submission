@@ -93,6 +93,8 @@ export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
   intent: { mode: string; action: string; clarification_question: string | null } | null;
+  /** Set when the model proposed EXECUTE and code prepared the request instead: fixed text saying why (request-shape.ts). */
+  prepared_because: string | null;
   /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
   verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
@@ -220,6 +222,8 @@ export function takeToken(): string | null {
 
 /** What a user can do to a request from the chat. */
 export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
+/** For 'confirm': whether the user ticked the "I checked the recipient" box on the confirmation screen. */
+export interface ActOptions { taint_ack?: boolean }
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -252,7 +256,11 @@ export function api(token: string) {
     },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
-    confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
+    /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
+    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack }),
+    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
+    walletProbe: () => post<{ address: string }>('wallet-probe'),
+    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
@@ -270,9 +278,6 @@ export function api(token: string) {
     cancelClarification: (request_id: string) => post<{ ok: true }>('cancel-clarification', { request_id }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
-    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
-    walletProbe: () => post<{ address: string }>('wallet-probe'),
-    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     permissions: () => post<PermissionsView>('permissions'),
     auditVerify: () => post<AuditVerify>('audit/verify'),
     /** The most recent requests, newest first (the whole log: `pnpm audit:log report`). */
