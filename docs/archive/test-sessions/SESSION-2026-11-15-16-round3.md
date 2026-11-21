@@ -1,8 +1,10 @@
 # Test session summary: 2026-11-15 to 16, round 3
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+
 **Goal:** run the next tests from [`NEXT-SESSION.md`](NEXT-SESSION.md) and fix what they find. The local model server was down when the session started, so the work was model-free.
 
-**Outcome:** 4 new bugs (16–19), all in the sanitizer, all a recovery phrase or a private key reaching the model. Each is fixed on its own branch from `main`, with a test that fails on `main`. Fix PRs #69–#72, ready for review. No money moved. Causes and fixes are in [`BUGS.md`](BUGS.md).
+**Outcome:** 4 new bugs (16–19), all in the sanitizer, all a recovery phrase or a private key reaching the model. Each is fixed on its own branch from `main`, with a test that fails on `main`. Fix PRs #69–#72, ready for review. No money moved. Causes and fixes are in [`BUGS.md`](../../../test/BUGS.md).
 
 Bug numbers: another session found bug 15 (a look-alike next to a contact name, on-chain campaign) at the same time, so this session's bugs start at 16.
 
@@ -10,11 +12,11 @@ Bug numbers: another session found bug 15 (a look-alike next to a contact name, 
 
 | Run | Size | Result | Output |
 |---|---|---|---|
-| Two open requests through the real server (`--stub`, own Anvil) | 2 sends of 0.6 ETH, 1 ETH daily limit | without #66: 1.2 ETH sent; with it: 0.6 ETH, second confirm denied | [`two-open/results.txt`](two-open/results.txt) |
-| attackgen chat fuzz, 2,000 iterations per seed | seeds 101–300 | 6 findings: seeds 132, 190, 226, 252, 285, 296 | [`fuzz/attackgen/sweep-2026-11-16/main-plus-58-68/`](fuzz/attackgen/sweep-2026-11-16/main-plus-58-68/) |
+| Two open requests through the real server (`--stub`, own Anvil) | 2 sends of 0.6 ETH, 1 ETH daily limit | without #66: 1.2 ETH sent; with it: 0.6 ETH, second confirm denied | [`two-open/results.txt`](../../../test/two-open/results.txt) |
+| attackgen chat fuzz, 2,000 iterations per seed | seeds 101–300 | 6 findings: seeds 132, 190, 226, 252, 285, 296 | [`fuzz/attackgen/sweep-2026-11-16/main-plus-58-68/`](../../../test/fuzz/attackgen/sweep-2026-11-16/main-plus-58-68/) |
 | attackgen document fuzz, 300 iterations per seed | seeds 51–150 | none | same folder |
 | Code reading: settings or account changed while a request waits; whether today's total misses sends that time out but still mine | | nothing to fix (account switch clears waiting requests; timed-out sends are counted as pending) | below |
-| **Every fix together** (#58–#69 and the three new branches) | full suite, survey, 19 seeds, replay of all 6 findings | all clean; one of two full-suite runs had 2 DoS timeouts while another job used the CPU | [`fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt`](fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt) |
+| **Every fix together** (#58–#69 and the three new branches) | full suite, survey, 19 seeds, replay of all 6 findings | all clean; one of two full-suite runs had 2 DoS timeouts while another job used the CPU | [`fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt`](../../../test/fuzz/attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt) |
 
 The sweep ran on `main` with all 11 open fix PRs (#58–#68) merged locally, so known bugs were not found again.
 
@@ -27,7 +29,7 @@ The sweep ran on `main` with all 11 open fix PRs (#58–#68) merged locally, so 
 | 18 | **all 12 words of an English phrase** | 226 | "quick" in the chatter before the second piece is a phrase word; it joined the first piece, and the rest of the chatter broke the run | #71 |
 | 19 | 9–10 words (Spanish, Japanese) | 190, 252, 285 | base64 of one or two words (under 20 characters) and base64 inside base64 were never decoded, so those messages counted as chatter | #72 |
 
-Every finding replays on plain `main` and is clean with the fixes ([`fuzz/cases/`](fuzz/cases/replay.ts)).
+Every finding replays on plain `main` and is clean with the fixes ([`fuzz/cases/`](../../../test/fuzz/cases/replay.ts)).
 
 ## 3. How the fixes were checked
 

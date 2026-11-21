@@ -110,6 +110,50 @@ export const WORDLISTS: readonly WordList[] = [
   makeList('traditional-chinese', traditionalChinese, false),
 ];
 
+/**
+ * Every Latin-script list is built so that a word's first four letters name it, and seed backups (steel plates, cards)
+ * often keep only those: "aban abil able abou …" is the whole phrase. Per list: the four-letter key of each word
+ * longer than four letters, mapped to that word. A key that starts two words, or is a word itself, is left out.
+ */
+const PREFIX_LEN = 4;
+const PREFIXES: ReadonlyMap<WordList, ReadonlyMap<string, string>> = new Map(
+  WORDLISTS.filter((l) => l.latin).map((list) => {
+    const seen = new Map<string, string | null>();
+    for (const [k, w] of list.index) {
+      const chars = [...k];
+      if (chars.length <= PREFIX_LEN) continue;
+      const p = chars.slice(0, PREFIX_LEN).join('');
+      seen.set(p, seen.has(p) ? null : w);
+    }
+    const out = new Map<string, string>();
+    for (const [p, w] of seen) if (w !== null && !list.index.has(p)) out.set(p, w);
+    return [list, out] as const;
+  }),
+);
+/** Fewer expanded tokens than this is not a phrase written in prefixes; the view is not worth a scan. */
+const PREFIX_VIEW_MIN = 3;
+
+/**
+ * The text with every four-letter word prefix written out in full, once per Latin list that had at least
+ * PREFIX_VIEW_MIN of them. `expanded` counts the distinct words written out. The caller scans these views with
+ * detectBip39 (encoded.ts), so the checksum still decides what is a phrase.
+ */
+export function expandWordPrefixes(text: string): Array<{ text: string; expanded: number }> {
+  const out: Array<{ text: string; expanded: number }> = [];
+  for (const [list, prefixes] of PREFIXES) {
+    // Distinct words, not tokens: "&quot;" repeated through an HTML attribute is one prefix ("quote"), not a phrase.
+    const words = new Set<string>();
+    const t = text.replace(TOKEN_RE, (tok) => {
+      const word = [...tok].length === PREFIX_LEN ? prefixes.get(keyFor(tok, list.latin)) : undefined;
+      if (!word) return tok;
+      words.add(word);
+      return word;
+    });
+    if (words.size >= PREFIX_VIEW_MIN) out.push({ text: t, expanded: words.size });
+  }
+  return out;
+}
+
 /** A token on the working text. start < 0 marks a token carried over from an earlier turn. */
 interface Tok {
   text: string;
