@@ -35,6 +35,8 @@ describe('kit mutation testing: every seeded policy bug is caught', () => {
     it(name, () => {
       const r = runC4Kit(mutant, { numRuns: 3_000, seed: 7 });
       expect(r.violations.length + (r.monotonicity ? 1 : 0), `mutant survived: ${name}`).toBeGreaterThan(0);
-    });
+      // About 2 s alone; a hang guard, as for the same kit in packages/policy/test/c4.test.ts. One mutant passed 60 s in a
+      // full run on a busy laptop.
+    }, 300_000);
   }
 });

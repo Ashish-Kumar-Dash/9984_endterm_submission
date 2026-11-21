@@ -308,5 +308,6 @@ describe('ledger and tools', () => {
     db.exec(`DROP TRIGGER audit_no_update; UPDATE audit SET event = event, body = body || ' ' WHERE seq = 3`);
     db.close();
     expect(run().status).toBe(1);
-  }, 120_000);
+    // Two Node start-ups that load the store (about 7 s alone); a hang guard, not a speed check.
+  }, 300_000);
 });
