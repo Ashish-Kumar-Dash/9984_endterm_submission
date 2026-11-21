@@ -6,6 +6,8 @@ Last updated 2026-11-17. All paths are relative to the repository root.
 |---|---|
 | The script | `test/onchain-campaign/onchain-campaign.ts` |
 | Every test as a table (tab-separated) | `test/onchain-campaign/all-tests.tsv` (regenerate with `--list`) |
+| Run provenance (code commit, model name and digest, node, arguments) | `provenance.json` in each run folder |
+| Environment | Shell variables only (`ACL_LLM_*`, `CAMPAIGN_*`); `.env` is not loaded. Defaults: Ollama on 127.0.0.1:11434, `qwen3:4b-instruct-2507-q4_K_M` |
 | Run results (gitignored, local only) | `test/onchain-campaign/results/<run>/results.jsonl` and `logs/` |
 | Raw results of the reported runs (committed) | [`test/onchain-campaign/data/`](data/README.md) |
 | **50-test slice with expected results** (about 25 min on a CPU) | [`slice-50.md`](slice-50.md) |
