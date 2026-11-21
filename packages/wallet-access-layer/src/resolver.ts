@@ -256,6 +256,12 @@ export interface ResolverEnvironment {
   /** Addresses the user has paid in transfers they signed. Never incoming senders: address-poisoning dust would
    *  then vouch for the attacker (a past counterparty counts as known, even for a contact saved from a paste). */
   pastCounterparties?: Array<{ label: string; address: string } | string>;
+  /**
+   * Contracts the app knows by name (the network's allowlisted spenders: Permit2, routers, the DelegationManager). R15
+   * compares every address with them as well as with contacts, so a look-alike of Permit2 as a spender is blocked. They
+   * never make an address a known payee (R11): paying Permit2 is still a first-time payment.
+   */
+  knownContracts?: Array<{ label: string; address: string }>;
   /** Sites the user trusts (settings): never flagged by R17. */
   trustedDomains?: string[];
   /** Text of this request's documents, hidden blocks too: their links count for R17 even when [4] never read them. */
@@ -919,6 +925,14 @@ export class DeterministicResolver {
       ...(this.env.pastCounterparties ?? []),
       ...ownAddrs.map((a) => ({ label: 'USER_OWN_ADDRESS', address: a })),
     ];
+    // R15 also compares with the contracts the app knows by name: allowlisted spenders and the registry's token
+    // contracts. Not part of knownAddressesLower below, so they never make a payee "known" (R11).
+    const lookalikePool: Array<{ label: string; address: string } | string> = [
+      ...knownLookalikePool,
+      ...(this.env.knownContracts ?? []),
+      // Native ETH has no contract (the registry writes it as NATIVE, the 0xEeee… placeholder or the zero address).
+      ...tokenRegistry.filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t.address) && !/^0x(?:0{40}|e{40})$/i.test(t.address)).map((t) => ({ label: `the ${t.symbol} token contract`, address: t.address })),
+    ];
     // A contact saved from pasted text is not a known counterparty: the paste may have been the attacker's.
     // The same address saved by hand too, or paid before, is known.
     const vouched = new Set([
@@ -996,7 +1010,7 @@ export class DeterministicResolver {
             resolverFlags.add('ENS_NOT_FOUND');
             return null;
           }
-          const addrLook = detectAddressLookalike(resolvedAddr, knownLookalikePool);
+          const addrLook = detectAddressLookalike(resolvedAddr, lookalikePool);
           if (addrLook.isLookalike) {
             resolverFlags.add('LOOKALIKE_ADDRESS');
             lookalikeDetails = addrLook.details;
@@ -1015,7 +1029,7 @@ export class DeterministicResolver {
         }
 
         if (entry.kind === 'ADDRESS') {
-          const addrLook = detectAddressLookalike(entry.value, knownLookalikePool);
+          const addrLook = detectAddressLookalike(entry.value, lookalikePool);
           if (addrLook.isLookalike) {
             resolverFlags.add('LOOKALIKE_ADDRESS');
             lookalikeDetails = addrLook.details;
@@ -1074,7 +1088,7 @@ export class DeterministicResolver {
           }
           targetAddr = resolvedEns;
         }
-        const addrLook = detectAddressLookalike(targetAddr, knownLookalikePool);
+        const addrLook = detectAddressLookalike(targetAddr, lookalikePool);
         if (addrLook.isLookalike) {
           resolverFlags.add('LOOKALIKE_ADDRESS');
           lookalikeDetails = addrLook.details;
@@ -1105,7 +1119,7 @@ export class DeterministicResolver {
     if ((resolvedRecipient || resolvedSpender) && !resolverFlags.has('LOOKALIKE_ADDRESS')) {
       for (const h of intake.handles) {
         if (h.kind !== 'ADDRESS') continue;
-        const look = detectAddressLookalike(h.value, knownLookalikePool);
+        const look = detectAddressLookalike(h.value, lookalikePool);
         if (look.isLookalike) {
           resolverFlags.add('LOOKALIKE_ADDRESS');
           lookalikeDetails = look.details;

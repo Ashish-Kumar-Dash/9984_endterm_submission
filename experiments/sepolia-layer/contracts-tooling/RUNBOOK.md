@@ -110,10 +110,10 @@ cast code 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc --rpc-url "$SEPOLIA_RPC_URL
 Copy the template and record the verified deployment:
 
 ```bash
-cp packages/sepolia-layer/deployments/sepolia.template.json packages/sepolia-layer/deployments/sepolia.json
+cp packages/sepolia-layer/deployments/sepolia.template.json experiments/sepolia-layer/deployments/sepolia.json
 ```
 
-Edit `packages/sepolia-layer/deployments/sepolia.json`:
+Edit `experiments/sepolia-layer/deployments/sepolia.json`:
 
 ```json
 {
