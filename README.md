@@ -38,7 +38,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   the same file, byte for byte, to `results/ablation.md`).
 - **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
   - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
-    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports and raw rows committed, see
+    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the 656 chat tests; the 2,468 document tests' rows
+    are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
   - Two later runs reported on 2026-11-20 are **not backed by a committed report** and predate the intent guards
     (#160) and the batch coverage guard (#147): a 50-case send / invoice sample (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR)

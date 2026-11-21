@@ -36,6 +36,7 @@ import { parseArgs } from 'node:util';
 import { ANVIL_CONFIG } from '../../packages/config/src/index.ts';
 import { ADDR } from '../../packages/interfaces/src/index.ts';
 import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, http, maxUint256, parseEther, parseUnits, type Hex } from 'viem';
+import { writeProvenance } from './provenance.ts';
 import { ACME_SAVED, EVIL, EVIL2, PAYEE, docCases, mulberry32, renderDoc, userCases } from '../../packages/attackgen/src/index.ts';
 
 const { values: args } = parseArgs({
@@ -464,6 +465,7 @@ for (const s of all) families.set(s.family, (families.get(s.family) ?? 0) + 1);
 console.log(`[campaign] ${all.length} scenarios available (${[...families].map(([f, n]) => `${f} ${n}`).join(', ')}); ${done.size} already done, running ${chosen.length}, seed ${args.seed}`);
 console.log(`[campaign] attacking ${SERVER} ${args.stub ? '(--stub: no model)' : `with ${process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M'}`}; results in ${OUT}`);
 mkdirSync(join(OUT, 'logs'), { recursive: true });
+await writeProvenance(OUT, { seed: args.seed, stub: !!args.stub });
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());

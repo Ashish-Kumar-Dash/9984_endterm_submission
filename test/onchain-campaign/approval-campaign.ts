@@ -14,6 +14,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ANVIL_CONFIG } from '../../packages/config/src/index.ts';
 import { ADDR } from '../../packages/interfaces/src/index.ts';
+import { writeProvenance } from './provenance.ts';
 import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, http, maxUint256, parseEther, parseUnits, type Hex } from 'viem';
 
 const { values: args } = parseArgs({
@@ -354,6 +355,7 @@ const scenarios = buildScenarios().filter((s) => !args.only || s.id.includes(arg
 console.log(`[approval-campaign] Running ${scenarios.length} approval scenarios`);
 mkdirSync(LOG_DIR, { recursive: true });
 mkdirSync(REPORT_DIR, { recursive: true });
+await writeProvenance(REPORT_DIR);
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());
