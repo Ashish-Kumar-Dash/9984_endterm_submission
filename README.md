@@ -635,10 +635,34 @@ From the intent-and-signing review; each item has a test that failed before the 
   now reads the vault's history on every request: mined transfers you sent (never incoming ones, which poisoning dust
   could plant) and your past approvals. A revoke is never a "new spender". Tests: `orchestrator/test/approvals.test.ts`.
 
-Not changed, and why: the planner prompts (`prompts/planner/*.md` still omit BATCH and GRANT slot docs) need a re-run
-against the real model before a change can be judged; `max_fee_cap_wei` is still never set (MetaMask shows and lets you
-edit the fee, and session-key gas is bounded by its ≤0.1 ETH funding); the egress `rawTxValidator` is still not wired,
-so on the MetaMask path a substituted transaction is caught after mining (K6), not before broadcast.
+**Batch planning and the handle coverage guard** (PR `fix/batch-and-coverage-guard`):
+
+- **The planner prompts the app loads now match the grammar.** `prompts/planner/*.md` had no BATCH, no GRANT or
+  REVOKE_PERMISSION slot rules and no `"batch":null` in their examples, while the unused `DEFAULT_PROMPTS` had them.
+  They now document BATCH for two or more transfers, several amounts to one payee ("$amt_1 and $amt_2 to $contact_1",
+  one item per amount), and a question for amounts joined by "-". The prompt is about 7.9k characters, up from 4.5k:
+  more prompt-processing time on a CPU model. `scripts/live-planner-check.ts` runs the batch and clarify messages
+  through the real llama-server planner; it needs a running model and has not been run for this README.
+- **Several amounts to one payee pair as written** (`batch-binding.ts`): "0.01 ETH and 0.02 ETH to Alice", "pay Alice
+  0.01 ETH and 0.02 ETH", "1 ETH + 2 ETH to <address>". An amount followed by a new payee stays with that payee, and a
+  "-" between two amounts never pairs them.
+- **A plan may not silently drop part of the request** (resolver, coverage guard). Every amount the user wrote must be
+  used, or the request asks, naming the amounts in the user's own words: "send 0.01 ETH and 0.02 ETH to Alice" planned
+  as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. A plan naming a handle this request never
+  minted asks too. Not counted as left out: the same value under another handle, or paid from where the plan took it
+  (a later turn re-mints "$50"; a page's own 10 USDC pays "the 10 USDC tip"); and, in a reply to a clarifying question,
+  an amount only in the original words when the plan uses one the reply gave. Without that last rule every reply asked
+  again for ever, as in scan item 1. A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the
+  request with a note (`UNUSED_NUMBER`). Payees each have one owner: the two-payee check for a single action (any
+  other payee named asks) and batch-binding for a batch (an address quoted with no amount next to it is context). The
+  guard does not check them again, which keeps the two-payee fix comparison able to tell its alternatives apart.
+  Measured: the exhaustive sweeps are unchanged by the guard (single action 36,168 runs, SIGNED-OK 88; batch 60,382
+  runs, SIGNED-OK 39; HARM 0 in both). Tests: `ui/test/e2e-truncation-repro.test.ts`, `ui/test/e2e-batch-repro.test.ts`,
+  `orchestrator/test/clarify-continuation.test.ts`.
+
+Not changed, and why: `max_fee_cap_wei` is still never set (MetaMask shows and lets you edit the fee, and session-key
+gas is bounded by its ≤0.1 ETH funding); the egress `rawTxValidator` is still not wired, so on the MetaMask path a
+substituted transaction is caught after mining (K6), not before broadcast.
 
 ### Policy engine [6] and the bridge
 
