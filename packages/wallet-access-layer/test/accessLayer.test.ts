@@ -933,7 +933,7 @@ describe('Wallet Access Layer ([2] HandleTable -> [5] DeterministicResolver)', (
       expect(resolvedMatching.resolver_flags).not.toContain('CONFLICTING_VALUES');
     });
 
-    it('validates slots.limit.period against duration limits in _v2.md (§5.5b line 540 & Task T4: max 30 days)', () => {
+    it('validates slots.limit.period against duration limits in architecture_v2.1.md (§5.5b line 540 & Task T4: max 30 days)', () => {
       expect(parsePeriodToSeconds('daily')).toBe(86400);
       expect(parsePeriodToSeconds('1 day')).toBe(86400);
       expect(parsePeriodToSeconds('weekly')).toBe(604800);

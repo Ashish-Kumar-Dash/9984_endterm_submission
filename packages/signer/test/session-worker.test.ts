@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { approvalDigest, fixtures, UnsignedPayload, type RenderModel } from '@acl/interfaces';
 import { DELEGATION_FRAMEWORK, buildRedeemCall, transferExecution, unsignedDelegation } from '@acl/builder';
 import { getAddress, parseTransaction, recoverTransactionAddress, type Hex } from 'viem';
-import { RAW_PROTECTOR, checkRedemption, loadOrCreateSessionKey, sessionAddressOf, signRedemptionTx, type RedemptionRequest } from '../src/session-worker-core.ts';
+import { RAW_PROTECTOR, SWEEP_GAS, SWEEP_MAX_GAS_PRICE_WEI, checkRedemption, checkSweep, loadOrCreateSessionKey, sessionAddressOf, sessionKeyOwnerOf, signRedemptionTx, signSweepTx, type RedemptionRequest, type SweepRequest } from '../src/session-worker-core.ts';
 import { SessionSignerProcess, workerEnv } from '../src/processManager.ts';
 
 const dirs: string[] = [];
@@ -112,6 +112,60 @@ describe('the signer process', () => {
       expect(again.address()).toBeTruthy();
     } finally {
       again.close();
+    }
+  }, 180_000);
+});
+
+/**
+ * Returning the session key's gas ETH to its owner (the exit path: nothing stays stranded on the session address).
+ * The only recipient [S] signs for is the account its key file is named for; the request cannot choose another.
+ */
+describe('returning the session ETH to its owner', () => {
+  const key = `0x${'11'.repeat(32)}` as Hex;
+  const owner = { chain_id: 31337, owner: USER };
+  const sweep = (over: Partial<SweepRequest> = {}): SweepRequest => ({ chain_id: 31337, to: USER, value: '4000000000000000', tx: { nonce: 0, gas_price: '1000000000' }, ...over });
+
+  it('reads the owner from the key file name, and none from the old shared file', () => {
+    expect(sessionKeyOwnerOf(`/v/vault.db.session-key.11155111.${USER.toLowerCase()}`)).toEqual({ chain_id: 11155111, owner: USER.toLowerCase() });
+    expect(sessionKeyOwnerOf('/v/vault.db.session-key')).toBeNull();
+  });
+
+  it('signs a plain 21,000-gas transfer to the owner, of exactly the value asked', async () => {
+    expect(checkSweep(sweep(), owner)).toBeNull();
+    const raw = await signSweepTx(key, sweep(), owner);
+    const tx = parseTransaction(raw);
+    expect(getAddress(tx.to!)).toBe(USER);
+    expect(tx.value).toBe(4_000_000_000_000_000n);
+    expect(tx.gas).toBe(SWEEP_GAS);
+    expect(tx.data).toBeUndefined();
+    expect(tx.chainId).toBe(31337);
+    expect(await recoverTransactionAddress({ serializedTransaction: raw as never })).toBe(sessionAddressOf(key));
+  });
+
+  it.each([
+    ['another recipient', sweep({ to: MERCHANT }), 'NOT_TO_OWNER'],
+    ['another chain', sweep({ chain_id: 11155111 }), 'WRONG_CHAIN'],
+    ['mainnet', sweep({ chain_id: 1 }), 'WRONG_CHAIN'],
+    ['nothing to send', sweep({ value: '0' }), 'BAD_TX_FIELDS'],
+    ['a negative value', sweep({ value: '-1' }), 'BAD_TX_FIELDS'],
+    ['a gas price that burns the balance as fee', sweep({ tx: { nonce: 0, gas_price: (SWEEP_MAX_GAS_PRICE_WEI + 1n).toString() } }), 'GAS_PRICE_TOO_HIGH'],
+  ])('refuses %s', (_name, req, code) => {
+    expect(checkSweep(req, owner)).toBe(code);
+  });
+
+  it('refuses everything for a key file with no owner in its name', () => {
+    expect(checkSweep(sweep(), null)).toBe('NO_OWNER');
+  });
+
+  it('the signer process returns only to the owner its key file names', async () => {
+    const path = join(tmp(), `vault.db.session-key.31337.${USER.toLowerCase()}`);
+    const proc = await SessionSignerProcess.start({ keyPath: path, protector: 'raw' });
+    try {
+      const { raw_tx } = await proc.signSweep(sweep());
+      expect(getAddress(parseTransaction(raw_tx).to!)).toBe(USER);
+      await expect(proc.signSweep(sweep({ to: MERCHANT }))).rejects.toThrow(/NOT_TO_OWNER/);
+    } finally {
+      proc.close();
     }
   }, 180_000);
 });
