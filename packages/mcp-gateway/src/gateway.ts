@@ -20,6 +20,8 @@ export interface Contact {
 export interface TokenLimits {
   per_tx: bigint;
   hard_cap: bigint;
+  /** Optional explicit daily allocation; defaults to `hard_cap` when omitted. */
+  daily_remaining?: bigint;
 }
 
 export type GatewaySpendingLimits =
@@ -112,6 +114,8 @@ function getTokenDecimals(chainId: number, symbol: string): number {
   return findTokenMeta(chainId, symbol)?.decimals ?? 6;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 // Fixed policy violation & clarify messages to prevent limit probing and information reflection
 const RULE_BLOCK_MESSAGES: Record<string, string> = {
   R15: 'Address safety violation: recipient address rejected by policy.',
@@ -160,6 +164,7 @@ export class AclWalletGateway {
   private readonly rateLimitWindowMs: number;
   private readonly now: () => number;
   private readonly proposalTimestamps: number[] = [];
+  private readonly spendLedger = new Map<string, Array<{ ts: number; amount: bigint }>>();
 
   constructor(cfg: GatewayConfig = {}) {
     this.sink = cfg.sink;
@@ -232,6 +237,25 @@ export class AclWalletGateway {
       per_tx: 1_000_000_000_000_000_000n,
       hard_cap: 10_000_000_000_000_000_000n,
     };
+  }
+
+  /** Rolling 24-hour remaining daily budget for `(chainId, token)` after accepted proposals. */
+  private dailyRemainingFor(chainId: number, token: string, tokenLimits: TokenLimits): bigint {
+    const baseDaily = tokenLimits.daily_remaining ?? tokenLimits.hard_cap;
+    const key = `${chainId}:${token}`;
+    const cutoff = this.now() - DAY_MS;
+    const entries = (this.spendLedger.get(key) ?? []).filter((e) => e.ts > cutoff);
+    if (entries.length) this.spendLedger.set(key, entries);
+    else this.spendLedger.delete(key);
+    const spent = entries.reduce((sum, e) => sum + e.amount, 0n);
+    return baseDaily > spent ? baseDaily - spent : 0n;
+  }
+
+  private recordProposedSpend(chainId: number, token: string, amount: bigint): void {
+    const key = `${chainId}:${token}`;
+    const entries = this.spendLedger.get(key) ?? [];
+    entries.push({ ts: this.now(), amount });
+    this.spendLedger.set(key, entries);
   }
 
   private registerTools() {
@@ -503,8 +527,7 @@ export class AclWalletGateway {
           limits: {
             token: normalizedToken === 'ETH' ? 'ETH' : (tokenAddress as Address),
             per_tx: tokenLimits.per_tx.toString(),
-            // Spend ledger across transactions is not implemented in this prototype; assumed full daily allocation remains. Known limitation.
-            daily_remaining: tokenLimits.hard_cap.toString(),
+            daily_remaining: this.dailyRemainingFor(args.chain_id, normalizedToken, tokenLimits).toString(),
             hard_cap: tokenLimits.hard_cap.toString(),
             approve_max: '0',
           },
@@ -597,7 +620,7 @@ export class AclWalletGateway {
           token: normalizedToken,
           chain_id: args.chain_id,
           provenance: 'AGENT_PROPOSED',
-          created_at: Date.now(),
+          created_at: this.now(),
         };
 
         let submitted: { request_id: string; status: 'AWAITING_CONFIRM' };
@@ -626,6 +649,7 @@ export class AclWalletGateway {
             ],
           };
         }
+        this.recordProposedSpend(args.chain_id, normalizedToken, baseUnitsAmount);
 
         // Structured output: contains only enums, numbers, and clean addresses
         return {
