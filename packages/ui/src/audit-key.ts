@@ -45,18 +45,25 @@ export function auditPruneBefore(days: number, now: Date = new Date()): Date | n
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 }
 
+/**
+ * The audit log's existing key as 64 hex characters; never creates one. For the user's own tools (`pnpm audit:log`),
+ * which must not mint a key for a log that is not there.
+ */
+export function readAuditKey(keyPath: string, protector: KeyProtector = defaultProtector()): string {
+  if (!existsSync(keyPath)) throw new Error(`no audit log key at ${keyPath}: the app has not written a log there yet.`);
+  let key: Buffer;
+  try {
+    key = protector.unprotect(readFileSync(keyPath, 'utf8').trim());
+  } catch (e) {
+    throw new Error(`cannot read the audit log key at ${keyPath} (${e instanceof Error ? e.message : String(e)}). It only opens for the Windows user who created it. Delete the key file and the audit log beside it to start a new log; nothing was changed.`);
+  }
+  if (key.length !== 32) throw new Error(`the audit log key at ${keyPath} is not 32 bytes. Nothing was changed.`);
+  return key.toString('hex');
+}
+
 /** The audit log's key as 64 hex characters: read from the key file, or created there on first start. */
 export function loadOrCreateAuditKey(keyPath: string, protector: KeyProtector = defaultProtector()): string {
-  if (existsSync(keyPath)) {
-    let key: Buffer;
-    try {
-      key = protector.unprotect(readFileSync(keyPath, 'utf8').trim());
-    } catch (e) {
-      throw new Error(`cannot read the audit log key at ${keyPath} (${e instanceof Error ? e.message : String(e)}). It only opens for the Windows user who created it. Delete the key file and the audit log beside it to start a new log; nothing was changed.`);
-    }
-    if (key.length !== 32) throw new Error(`the audit log key at ${keyPath} is not 32 bytes. Nothing was changed.`);
-    return key.toString('hex');
-  }
+  if (existsSync(keyPath)) return readAuditKey(keyPath, protector);
   const key = randomBytes(32);
   mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
   writeFileSync(keyPath, `${protector.protect(key)}\n`, { mode: 0o600, flag: 'wx' });

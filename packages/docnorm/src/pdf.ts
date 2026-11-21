@@ -4,7 +4,7 @@
  * colour, effective size and position.
  *
  * Hidden reasons: pdf:render-mode-3 (invisible), pdf:render-mode-7 (clip only), pdf:white-text,
- * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (ExtGState fill alpha /ca <= 0.1),
+ * pdf:tiny-text (< 2 pt effective), pdf:off-page, pdf:transparent (fill alpha /ca <= 0.1, transparency groups included),
  * pdf:covered (an opaque filled shape or an image drawn later covers the text), pdf:color-matches-background (text
  * in the colour of the opaque shape it is drawn on), pdf:clipped (drawn inside a clipping path of no area or away
  * from the text), pdf:unknown-position (a position that could not be computed). Annotations, form fields, the Info dictionary and XMP metadata become hidden blocks too.
@@ -34,8 +34,10 @@ interface GState {
   renderMode: number;
   fontSize: number;
   leading: number;
-  /** Fill alpha from the ExtGState (/ca). */
+  /** Fill alpha from the ExtGState (/ca), times that of every transparency group drawn into (Chrome's CSS opacity). */
   alpha: number;
+  /** Alpha the enclosing transparency group is composited at: /ca inside a group is relative to it. */
+  group: number;
   /** Bounding box of the clipping path in device space (x0, y0, x1, y1), or null for none. */
   clip: Box | null;
 }
@@ -139,7 +141,9 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
       const ol = await page.getOperatorList();
       const visibleBeforePage = visibleChars;
       const stack: GState[] = [];
-      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, clip: null };
+      // Stack depth at the start of each form/group: a stray Q inside one may not pop the state saved outside it.
+      const floors: number[] = [];
+      let gs: GState = { ctm: [...IDENTITY], fill: [0, 0, 0], renderMode: 0, fontSize: 12, leading: 0, alpha: 1, group: 1, clip: null };
       let clipNext = false;
       const boxes: FilledBox[] = [];
       let opIndex = 0;
@@ -201,8 +205,23 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
         switch (fn) {
           case OP.setGState:
             for (const pair of (args[0] ?? []) as [string, unknown][]) {
-              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = pair[1];
+              if (Array.isArray(pair) && pair[0] === 'ca' && typeof pair[1] === 'number') gs.alpha = gs.group * pair[1];
             }
+            break;
+          // pdf.js emits no save/restore around a form XObject or a group: its graphics state must not leak out.
+          case OP.beginGroup:
+          case OP.paintFormXObjectBegin: {
+            stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
+            floors.push(stack.length);
+            if (fn === OP.beginGroup) gs.group = gs.alpha;
+            const fm = args[0];
+            if (fn === OP.paintFormXObjectBegin && (Array.isArray(fm) || ArrayBuffer.isView(fm))) gs.ctm = mul(Array.from(fm as ArrayLike<number>).slice(0, 6) as M, gs.ctm);
+            break;
+          }
+          case OP.endGroup:
+          case OP.paintFormXObjectEnd:
+            stack.length = floors.pop() ?? stack.length;
+            gs = stack.pop() ?? gs;
             break;
           case OP.constructPath: {
             // pdf.js 6: [paintOp, [path data], [minX, minY, maxX, maxY]] in user space.
@@ -236,7 +255,7 @@ export async function extractPdf(bytes: Uint8Array, limits: ExtractLimits): Prom
             stack.push({ ...gs, ctm: [...gs.ctm], fill: [...gs.fill] });
             break;
           case OP.restore:
-            gs = stack.pop() ?? gs;
+            if (stack.length > (floors.at(-1) ?? 0)) gs = stack.pop()!;
             break;
           case OP.transform:
             gs.ctm = mul(args.slice(0, 6) as M, gs.ctm);
