@@ -82,7 +82,7 @@ corepack pnpm attack fuzz user 2000 <seed>        # chat channel
 corepack pnpm attack fuzz doc 300 <seed>          # documents
 corepack pnpm fuzz-ci                             # C4 compromised-model kit
 ```
-- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–300, 1234, 2026; document seeds 10–150 (and 42). **Next: chat 301–600, documents 151–300**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
+- Done ([`fuzz/sweeps.md`](fuzz/sweeps.md)): chat seeds 1–8, 10–600, 1234, 2026; document seeds 10–300 (and 42). **Next: chat 601–900, documents 301–450**, and longer runs (`fuzz user 10000 <seed>`), which explore deeper than more seeds.
 - **Run the sweep on `main` with all open fix PRs merged.** Bug 10 only showed up on top of the earlier fixes. A local throwaway branch merging every open `h2/fix-*` branch (#58–#72 at last count) is enough; don't push it.
 - Raw output goes in `test/fuzz/attackgen/sweep-<date>/` as `.txt` (`*.log` is gitignored); see the 2026-11-15 folder for the layout. A loop over seeds writing one file each, plus a `summary.txt` of the `findings N` lines, is enough.
 - The fuzzer is coverage-guided: a code change shifts what a seed explores. Compare findings on the same code only.
