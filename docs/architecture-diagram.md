@@ -46,4 +46,4 @@ flowchart TD
 - **Model (`[3]`, `[4]`, `[4b]`):** Zero authority; outputs are schema-validated (`IntentIR`, candidate IDs, prose filtered by `G10`) and never choose addresses, amounts, or policy verdicts.
 - **Deterministic Code (`[1a]`–`[10]`):** Enforces visibility (`P1`), provenance (`R3`/`R14`), limits (`R4`/`R5`), dual calldata decoding (`K1`), and `approvalDigest` TOCTOU binding (`K5` in `RequestFlow` + `[S]`).
 - **Wallet (`[11]`):** Holds private keys; MetaMask signs in the browser, `AnvilTestSigner` signs test txs, and `[S]` signs session redemptions in an isolated child process.
-- **External Services (`[13]`):** All RPC traffic routes through the checking Egress Gateway and `CentralEgress` host allowlist; `K6` verifies the mined transaction on-chain against the approved payload.
+- **External Services (`[13]`):** All of this app's RPC traffic routes through the checking Egress Gateway and `CentralEgress` host allowlist, and MetaMask's only when MetaMask's network points at the gateway (on its built-in Sepolia, MetaMask uses its own provider); `K6` verifies the mined transaction on-chain against the approved payload.
