@@ -15,6 +15,8 @@ const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? St
 const short = (h: string) => (h.length > 14 ? `${h.slice(0, 8)}…${h.slice(-4)}` : h);
 
 function proposed(r: Row): string {
+  // intent.mode_lowered: code, not the model, held the request at "prepare" (request-shape.ts).
+  if (str(r.from) && str(r.to) && Array.isArray(r.reasons)) return `held at ${str(r.to)} instead of ${str(r.from)} by code: ${r.reasons.join(', ')}`;
   const action = str(r.resolved_action) ?? str(r.action) ?? 'request';
   const mode = str(r.mode);
   const source = str(r.source);
@@ -25,6 +27,8 @@ function authorised(r: Row): string {
   return digest ? `approved, digest ${short(digest)}` : 'approved';
 }
 function signed(r: Row): string {
+  // signed.late: MetaMask sent it after the app stopped waiting; K6 never checked it.
+  if (!str(r.signer) && str(r.tx_hash) && str(r.kind)) return `in your wallet after the app stopped waiting (tx ${short(str(r.tx_hash)!)}), not checked by K6`;
   const signer = str(r.signer) ?? 'signer';
   return `${signer === 'SessionKey' ? 'session key' : signer}${r.automatic === true ? ', automatic (within your permission)' : ''}`;
 }
