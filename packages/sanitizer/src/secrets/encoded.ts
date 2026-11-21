@@ -4,8 +4,9 @@
  * ("a b a n d o n   a b i l i t y ..."), and leetspeak ("4b4nd0n"). Every hit is a BLOCK: a user does not
  * write a recovery phrase in base64 by accident, and nothing in an encoded secret is worth keeping.
  *
- * The alternate views only count a checksum-valid phrase (or a decoded key), so ordinary text that happens
- * to contain list words cannot trigger them.
+ * The alternate views count a checksum-valid phrase, a partial phrase (BIP39_PARTIAL), a decoded key, or, in decoded
+ * base64 only, a text made mostly of list words (isListWordDump), so ordinary text with a few list words cannot trigger
+ * them.
  */
 import { detectBip39, isJoinedPhrase, isListWordDump, type Bip39Carry, type Bip39Result } from './bip39.ts';
 import { findHex32, findPartialHex } from './hex32.ts';
@@ -84,8 +85,7 @@ export function detectBip39WithDecoded(text: string, carry: Bip39Carry): Bip39Re
     const inner = decodedSegments(s.text, true);
     for (const i of inner) segs.push({ ...s, text: i.text });
     const from = combined.length + 1;
-    combined += `
-${blank(s.text, inner)}`;
+    combined += '\n' + blank(s.text, inner);
     placed.push({ from, to: combined.length, seg: s });
   }
   const res = detectBip39(combined, carry);
