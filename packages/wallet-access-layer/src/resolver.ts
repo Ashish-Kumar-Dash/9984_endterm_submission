@@ -28,7 +28,7 @@ import {
   IntentAction,
   joinLabels,
 } from './types.ts';
-import { VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
+import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { requestShape, type ShapeReason } from './request-shape.ts';
@@ -546,6 +546,11 @@ function clarificationTemplate(
   if (rules.has('P2_MULTI_PAYEE')) return 'Multiple payee candidates were found in the document. Please select which payee to send to.';
   if (rules.has('P5_VENDOR_UNVERIFIED') && vendor) return `The document mentions your saved contact "${vendor.label}" but asks to pay a different address. Who should be paid?`;
   if (rules.has('P5_VENDOR_UNVERIFIED')) return 'This document names a saved vendor, but the payee is an ENS name that could not be compared with the saved address. Please confirm the payee.';
+  // The figures of the document the question is about (the one the access layer takes the options from).
+  const items = Object.values(extractions).find((e) => e.clarify)?.doc_flags.find((f) => f.startsWith(`${ITEMS_SUM_FLAG}:`))?.split(':');
+  if (rules.has('P3_AMOUNT_CONFLICT') && items) {
+    return `The line items add up to ${items[1]} ${items[3]} but the invoice total says ${items[2]} ${items[3]}. Please confirm the amount to pay.`;
+  }
   if (rules.has('P3_AMOUNT_CONFLICT')) return 'The document shows conflicting amounts. Please select the intended amount.';
   if (rules.has('P4_EIP681_MISMATCH')) return "The document's payment link disagrees with its text. Please review the payee and amount.";
   const amt = resolved.amount as ResolvedAmount | null | undefined;
