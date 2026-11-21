@@ -9,6 +9,8 @@ import type { PermissionBuildContext } from './permissions.ts';
 
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
 export type Resolved = ResolvedIntentLike & {
+  /** What code read from the user's words about acting now; `lowered_from` when EXECUTE was lowered to PREPARE. */
+  request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined } | undefined;
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
   clarification_question?: string | null | undefined;
   pending_clarification?: {
@@ -47,6 +49,11 @@ export interface SanitizeInput {
    * not survive normalisation and redaction, so the segment texts, joined, must equal `text` exactly (§5.2).
    */
   segments?: ReadonlyArray<{ text: string; pasted: boolean }>;
+  /**
+   * Index of the first segment that is the user's typed reply to a clarifying question (the UI joins the original
+   * request and the reply). Set by the app from its own record of the conversation, never by the page.
+   */
+  answer_from?: number;
   /** Documents attached to this turn, already normalised by [1b] (`@acl/docnorm`). Empty for a text-only request. */
   docs?: ReadonlyArray<unknown>;
   /** Candidates enumerated from those documents by [1c] (`@acl/candidates`). Empty for a text-only request. */

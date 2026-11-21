@@ -119,6 +119,14 @@ export const RpcBackendConfigSchema = z.object({
   tor: TorConfigSchema.default({}),
   roleSplit: RoleSplitConfigSchema.optional(),
   /**
+   * When every provider of a role refuses for capacity or plan (rate limit, quota), where the request may go next.
+   * ROLE_ONLY (default): only to Tier 2 endpoints no other role uses, so a read provider never also sees a broadcast or
+   * a receipt lookup; with none left the provider's refusal is returned. CROSS_ROLE (`RPC_ROLE_FALLBACK=cross-role`):
+   * to any Tier 2 endpoint, which keeps requests answered under rate limits but lets one provider link the account's
+   * reads to its broadcasts. Either way a fallback answer is cross-checked like any other.
+   */
+  roleFallback: z.enum(['ROLE_ONLY', 'CROSS_ROLE']).default('ROLE_ONLY'),
+  /**
    * The user's own Sepolia node (`SEPOLIA_RPC_URL`). When set it is the only upstream: it replaces the Helios and Tier 2
    * pools and the role split, Tier 2 has no second provider to cross-check against, and CentralEgress allows its host
    * and no other. Not combinable with `strictHelios`.
