@@ -11,6 +11,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
+import { scopeFields } from './requestScope.ts';
 import {
   createSocksAgent,
   type SocksProxyConfig,
@@ -116,6 +117,8 @@ export class CentralEgress {
         dest: redacted,
         bytes: 0,
         purpose: 'EGRESS_DENIED',
+        blocked: 'HOST',
+        ...scopeFields(),
       });
       throw new EgressDeniedError(host);
     }
