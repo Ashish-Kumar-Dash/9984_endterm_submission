@@ -248,15 +248,23 @@ async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<{ tx
   return { detail: `batch ${callsId.slice(0, 18)} had not landed after ${BATCH_WAIT_MS / 60_000} minutes (last: ${last}). It may still be sent: check MetaMask's Activity` };
 }
 
-/** Sends exactly the payload the server bound to the approved digest. MetaMask shows its own confirmation. */
+function isMethodUnsupportedError(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown; detail?: unknown } | null;
+  if (err?.code === 4200 || err?.code === -32601) return true;
+  const text = [typeof err?.detail === 'string' ? err.detail : '', typeof err?.message === 'string' ? err.message : e instanceof Error ? e.message : ''].join(' ');
+  return /^(-32601|4200)\b/.test(text.trim()) || /unsupported|not supported|does not exist|not found/i.test(text);
+}
+
+/** Sends exactly the payload the server bound to the approved digest. MetaMask or any EIP-1193 wallet shows its own confirmation. */
 export async function sign(request_id: string, req: SignRequest, gas: GasMode): Promise<WalletOutcome> {
   const p = provider();
   if (!p) return { status: 'ERROR', code: 'WALLET_ERROR' };
-  // The Confirm button is already disabled for an unverified wallet (Chat `Confirm`). This is the same refusal where
-  // it does not depend on the UI having got it right: nothing reaches `MetaMaskAdapter` through another extension.
   const unverified = unverifiedSigningWallet();
-  if (unverified) return { status: 'ERROR', code: 'WALLET_ERROR', detail: `${unverified} is not a verified signing wallet in this build. Signing is tested only with MetaMask.` };
   const payload = req.payload as UnsignedPayload;
+  // ERC-7715 permission requests are gated to MetaMask / wallets that support wallet_requestExecutionPermissions.
+  if (payload.kind === 'PERMISSION_REQUEST' && unverified) {
+    return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: `${unverified} does not support ERC-7715 permission requests; falling back to EIP-712 typed-data delegation.` };
+  }
   try {
     // The fee cap the user approved (in the digest): a fee per gas above it refuses before MetaMask is asked.
     const feeCapWei = req.max_fee_cap_wei !== undefined ? BigInt(req.max_fee_cap_wei) : undefined;
@@ -277,6 +285,9 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
     if (outcome.status === 'GRANTED') return { status: 'GRANTED', kind: 'PERMISSION', context: outcome.context, delegation_manager: outcome.delegation_manager };
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
+    if (payload.kind === 'PERMISSION_REQUEST' && isMethodUnsupportedError(e)) {
+      return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: 'Wallet does not support ERC-7715 wallet_requestExecutionPermissions; falling back to EIP-712 typed-data delegation.' };
+    }
     if (!(e instanceof SignerError)) return { status: 'ERROR', code: 'WALLET_ERROR' };
     return e.detail ? { status: 'ERROR', code: e.code, detail: e.detail } : { status: 'ERROR', code: e.code };
   }
