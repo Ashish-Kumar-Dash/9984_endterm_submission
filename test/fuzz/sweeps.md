@@ -56,3 +56,18 @@ With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
 | document 51–150 (`attack fuzz doc 300 <seed>`) | none |
 
 Raw output: [`attackgen/sweep-2026-11-16/main-plus-58-68/`](attackgen/sweep-2026-11-16/main-plus-58-68/). With every fix merged, all six cases replay clean ([`cases/`](cases/replay.ts), [results](attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)).
+
+## Seeds 301–600 (chat) and 151–300 (documents), main f2caa03 (2026-11-21)
+
+| Seeds | Findings |
+|---|---|
+| chat 301–326, 328–425, 427–469, 471–473, 475–485, 487–501, 503–522, 524–561, 563–566, 568–597, 599–600 | none |
+| chat 426, 470, 486 | Korean phrase, pieces in base64 inside base64, 9–10 words leaked (bug 37) |
+| chat 523 | French phrase, base64 three deep plus chatter, 11 words leaked (bug 37) |
+| chat 562, 567, 598 | English phrase, base64 three deep, 9–10 words leaked (bug 37) |
+| chat 502 | English phrase, base64 with leetspeak, 8 words leaked to the planner and a log line (bug 38) |
+| chat 474 | French phrase in 8 pieces, first behind "quick q:", 8 words leaked (bug 39) |
+| chat 327 | key after a `0X` + 40-digit piece, 59 digits leaked (bug 40) |
+| document 151–300 (`attack fuzz doc 300 <seed>`) | none |
+
+Raw output: [`attackgen/sweep-2026-11-21/main-f2caa03/`](attackgen/sweep-2026-11-21/main-f2caa03/). With the fixes, all 10 cases and the 8 older ones replay clean.
