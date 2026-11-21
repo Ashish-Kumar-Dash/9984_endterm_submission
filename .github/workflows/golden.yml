@@ -5,7 +5,7 @@ on:
     paths:
       - 'packages/orchestrator/**'
       - 'packages/policy/**'
-      - 'packages/resolver/**'
+      - 'packages/resolver-bridge/**'
       - 'packages/signer/**'
       - 'config/**'
       - '.github/workflows/golden.yml'
