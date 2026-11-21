@@ -646,17 +646,19 @@ From the intent-and-signing review; each item has a test that failed before the 
 - **Several amounts to one payee pair as written** (`batch-binding.ts`): "0.01 ETH and 0.02 ETH to Alice", "pay Alice
   0.01 ETH and 0.02 ETH", "1 ETH + 2 ETH to <address>". An amount followed by a new payee stays with that payee, and a
   "-" between two amounts never pairs them.
-- **A plan may not silently drop part of the request** (resolver, coverage guard). Every amount and payee the user
-  wrote must be used, or the request asks, naming the values in the user's own words: "send 0.01 ETH and 0.02 ETH to
-  Alice" planned as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. A plan naming a handle this
-  request never minted asks too. Not counted as left out: the same value under another handle (a later turn re-mints
-  "$50"; a page's own 10 USDC that pays "the 10 USDC tip"); the user's own addresses and token contracts; in a batch, an
-  address quoted with no amount next to it (batch-binding judges batch payees); and, in a reply to a clarifying
-  question, a value only in the original words when the plan uses one of the same kind from the reply. Without that
-  last rule every reply asked again for ever, as in scan item 1. A leftover number with no unit ("for 2 pizzas") does
-  not ask: it prepares the request with a note (`UNUSED_NUMBER`). Measured: the exhaustive sweeps are unchanged by the
-  guard (single action 36,168 runs, SIGNED-OK 88; batch 60,382 runs, SIGNED-OK 39; HARM 0 in both). Tests:
-  `ui/test/e2e-truncation-repro.test.ts`, `ui/test/e2e-batch-repro.test.ts`, `orchestrator/test/clarify-continuation.test.ts`.
+- **A plan may not silently drop part of the request** (resolver, coverage guard). Every amount the user wrote must be
+  used, or the request asks, naming the amounts in the user's own words: "send 0.01 ETH and 0.02 ETH to Alice" planned
+  as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. A plan naming a handle this request never
+  minted asks too. Not counted as left out: the same value under another handle, or paid from where the plan took it
+  (a later turn re-mints "$50"; a page's own 10 USDC pays "the 10 USDC tip"); and, in a reply to a clarifying question,
+  an amount only in the original words when the plan uses one the reply gave. Without that last rule every reply asked
+  again for ever, as in scan item 1. A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the
+  request with a note (`UNUSED_NUMBER`). Payees each have one owner: the two-payee check for a single action (any
+  other payee named asks) and batch-binding for a batch (an address quoted with no amount next to it is context). The
+  guard does not check them again, which keeps the two-payee fix comparison able to tell its alternatives apart.
+  Measured: the exhaustive sweeps are unchanged by the guard (single action 36,168 runs, SIGNED-OK 88; batch 60,382
+  runs, SIGNED-OK 39; HARM 0 in both). Tests: `ui/test/e2e-truncation-repro.test.ts`, `ui/test/e2e-batch-repro.test.ts`,
+  `orchestrator/test/clarify-continuation.test.ts`.
 
 Not changed, and why: `max_fee_cap_wei` is still never set (MetaMask shows and lets you edit the fee, and session-key
 gas is bounded by its ≤0.1 ETH funding); the egress `rawTxValidator` is still not wired, so on the MetaMask path a
