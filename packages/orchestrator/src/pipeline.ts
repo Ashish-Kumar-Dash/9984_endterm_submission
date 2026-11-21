@@ -317,6 +317,7 @@ export class Orchestrator {
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
   private readonly permissions: SessionPermissions | undefined;
+  private readonly pastSpenders: (() => readonly string[]) | undefined;
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
     | undefined;
@@ -335,6 +336,11 @@ export class Orchestrator {
     ) => Promise<{ ok: boolean; reason?: string }>;
     /** Session permissions (docs/session-permissions.md). Absent: grants and revokes are refused, nothing is automatic. */
     permissions?: SessionPermissions;
+    /**
+     * Spenders the user approved before, from this app's own history (R5 `spender_seen_before`). Read on every request,
+     * so a new approval counts at once. Absent: every spender is new, and R5 asks for a confirmation of each approval.
+     */
+    pastSpenders?: () => readonly string[];
   }) {
     this.registry = opts.registry;
     this.log = opts.log;
@@ -344,6 +350,7 @@ export class Orchestrator {
     this.addressBook = opts.addressBook;
     this.verifyFxQuoteBeforeSign = opts.verifyFxQuoteBeforeSign;
     this.permissions = opts.permissions;
+    this.pastSpenders = opts.pastSpenders;
   }
 
   private logFrom(name: ComponentName, request_id: string, event: string, data: Record<string, unknown>): void {
@@ -359,6 +366,7 @@ export class Orchestrator {
     const known = new Set((s.known_spenders ?? []).map((a) => a.toLowerCase()));
     const hidden_only_values = this.hiddenOnly.get(request_id);
     const within = this.within.get(request_id) ?? null;
+    const seenSpenders = new Set((this.pastSpenders?.() ?? []).map((a) => a.toLowerCase()));
     return {
       // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
       // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
@@ -366,7 +374,7 @@ export class Orchestrator {
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
-      tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: () => false,
+      tokenHasDescriptor: () => true, spenderAllowlisted: (a) => known.has(a.toLowerCase()), spenderSeenBefore: (a) => seenSpenders.has(a.toLowerCase()),
       ...(hidden_only_values ? { hidden_only_values } : {}),
       ...(s.preferences?.length ? { user_preferences: s.preferences } : {}),
     };

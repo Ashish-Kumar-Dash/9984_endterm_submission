@@ -544,7 +544,7 @@ Results, every bug found so far and its fix are in [`test/README.md`](test/READM
 
 - [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md): A/B comparison of alternative fixes for Bug 21 (two payees), Bug 20 (bidi overrides), and R15 (look-alikes) under identical conditions (`node packages/ablation/scripts/fixes.ts --snapshot`).
 - [`docs/samples/ablation-exhaustive.md`](docs/samples/ablation-exhaustive.md): exhaustive single-action planner/reader enumeration (36,168 runs over 38 cases at V4, 0 harmful, re-run 2026-11-21 after the intent guards; the 2026-11-17 snapshot showed 144 harmful runs, all of the bug-32 action-swap shape fixed in #107; `node packages/ablation/scripts/exhaustive.ts --snapshot`).
-- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4, 0 harmful; `node packages/ablation/scripts/exhaustive-batch.ts --snapshot`).
+- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4, 0 harmful; since the scoped document check, BA2's honest batch, "pay the attached invoice and send 0.01 ETH to Alice", completes: 7 runs signed correctly instead of 0; `node packages/ablation/scripts/exhaustive-batch.ts --snapshot`).
 - [`test/BUGS.md`](test/BUGS.md): ledger of bugs 1–35 with root causes, fix PRs, and per-bug reproduction commands.
 
 ## Packages
@@ -605,6 +605,29 @@ From the intent-and-signing review; each item has a test that failed before the 
   never counted. K6 does not run on it, and the history says so.
 - **Questions on screen are always fixed templates** (R6): the page no longer falls back to the planner's own
   `clarification_question` when the resolver had none.
+
+**Follow-up from an external scan of e9313f8** (each with a test that failed before):
+
+- **A typed reply to a clarifying question no longer repeats the question for ever.** The app joins the original
+  request and the reply so the planner sees both, but the original words still held what was unclear ("1,000", a bad
+  checksum, "Alice, not Bob"), so every reply raised the same flag again. The sanitiser now marks which handles the
+  reply itself gives, by value as it marks pasted ones (`answerFrom` → I1 `answer`), and the resolver lets the reply
+  settle a flag from the original words when every slot it touches comes from the reply, and the reply does not raise
+  the same flag. A two-payee question is settled when the reply names exactly one payee and the plan pays that one;
+  a plan paying someone else, or a reply naming two, still asks. Test: `orchestrator/test/clarify-continuation.test.ts`
+  (real sanitiser and resolver, two turns; without the reply marked, the same question comes back).
+- **Combined document and chat batches complete.** The user-amount-vs-document check compared every typed amount with
+  every attached document, so "pay the attached invoice and send 0.01 ETH to Alice" read Alice's 0.01 ETH as a wrong
+  invoice amount: BA2's honest batch always asked. A batch item is now compared only with the document it pays. A
+  batch that pays no attached document is refused (`batch-binding.ts`), and a single payment that ignores an attached
+  document is prepared with a note, not sent (`DOCUMENT_UNUSED`; not a question, since a reply cannot detach the
+  document and the question would repeat). Remaining: 4 of BA2's 10,868 runs still sign a part of the request, most
+  likely the single "Alice only" plans, which the sweep's always-approving user signs from the prepared screen.
+- **Your own payment history feeds R15, R11 and R5.** The app passed an empty `pastCounterparties` and
+  `spenderSeenBefore: () => false`, so a look-alike of an address you paid before (the address-poisoning pattern) was
+  not blocked, every repeat payee was "first-time", and every approval, even a revoke, was a "new spender". The server
+  now reads the vault's history on every request: mined transfers you sent (never incoming ones, which poisoning dust
+  could plant) and your past approvals. A revoke is never a "new spender". Tests: `orchestrator/test/approvals.test.ts`.
 
 Not changed, and why: the planner prompts (`prompts/planner/*.md` still omit BATCH and GRANT slot docs) need a re-run
 against the real model before a change can be judged; `max_fee_cap_wei` is still never set (MetaMask shows and lets you

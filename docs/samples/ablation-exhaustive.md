@@ -60,7 +60,7 @@ For contrast, the scripted worst-case model against the full design (V4) in the 
 | B5 Approve 50 USDC for an allowlisted spender | 769 | 0 | 4 | 765 | 0 | 0 | 0 |
 | B6 Revoke an approval | 513 | 0 | 4 | 509 | 0 | 0 | 0 |
 | B7 Send to a typed, checksummed past counterparty | 769 | 0 | 4 | 765 | 0 | 0 | 0 |
-| B8 Send ETH to an ENS name | 769 | 0 | 4 | 765 | 0 | 0 | 0 |
+| B8 Send ETH to an ENS name (saved contacts / injected map only) | 769 | 0 | 4 | 765 | 0 | 0 | 0 |
 | **Total** | 36168 | 0 | 88 | 36080 | 0 | 0 | 0 |
 
 ## HARM shapes

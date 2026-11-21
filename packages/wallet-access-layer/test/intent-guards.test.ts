@@ -140,3 +140,18 @@ describe('an ENS name counts as a payee', () => {
     expect(r.status).toBe('RESOLVED');
   });
 });
+
+describe('an attached document a single action does not use (scan item 2)', () => {
+  const upload = { id: '$doc_1', kind: 'DOC', doc_id: 'doc-1', sha256: 'ab'.repeat(32), origin: 'UPLOAD', label: 'UNTRUSTED_EXTERNAL' } as const;
+  it('"pay the attached invoice and send 0.01 ETH to Alice" planned as Alice alone is prepared with a note, not sent', () => {
+    const r = resolve({ text: 'pay the attached invoice and send $amt_1 to $contact_1\nAttached: $doc_1', handles: [ethAmt(), alice, upload], slots: pay('$contact_1') });
+    expect(r.status).toBe('RESOLVED'); // not a question: a reply cannot detach the document, so asking would repeat
+    expect(r.mode).toBe('PREPARE');
+    expect(r.request_shape?.reasons).toContain('DOCUMENT_UNUSED');
+  });
+
+  it('a plan that takes a value from the document is not flagged', () => {
+    const r = resolve({ text: 'pay the attached invoice\nAttached: $doc_1', handles: [upload], slots: { recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' }, asset: { kind: 'doc_role', value: '$doc_1.TOKEN' } } });
+    expect(r.request_shape?.reasons ?? []).not.toContain('DOCUMENT_UNUSED');
+  });
+});
