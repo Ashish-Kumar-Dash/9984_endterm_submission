@@ -122,6 +122,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
   const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle');
   const q = turn.view?.queue;
+  const who = q?.currentStep?.recipient ? `Paying ${q.currentStep.recipient}` : '';
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
       <span className="flex flex-1 gap-1" aria-hidden>
@@ -131,12 +132,72 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
         {turn.running
           ? `${current?.label ?? 'Starting'}…`
           : q
-            ? `Queue ${q.current}/${q.total} · ${statuses.confirm === 'waiting' ? 'Needs approval' : `${turn.events.length} steps`}`
+            ? `Queue ${q.current}/${q.total}${who ? `: ${who}` : ''} · ${statuses.confirm === 'waiting' ? 'Needs approval' : `${turn.events.length} steps`}`
             : statuses.confirm === 'waiting'
               ? 'Needs your approval'
               : `${turn.events.length} steps`}
       </span>
     </button>
+  );
+}
+
+export function QueueStepper({ queue }: { queue: NonNullable<View['queue']> }) {
+  return (
+    <div className="overflow-hidden rounded-xl border border-line bg-panel p-3 text-xs shadow-xs mb-3">
+      <div className="flex items-center justify-between pb-2 border-b border-line">
+        <span className="flex items-center gap-2 font-semibold text-ink">
+          <span className="inline-flex size-2 rounded-full bg-accent animate-pulse" />
+          Sequential Transaction Queue ({queue.current} of {queue.total})
+        </span>
+        <span className="text-ink-3">
+          Active: <strong className="text-ink font-mono">{queue.currentStep?.recipient ?? '...'}</strong>
+        </span>
+      </div>
+      <div className="mt-2 flex flex-col gap-1.5">
+        {queue.steps?.map((step) => {
+          const isDone = step.status === 'completed';
+          const isActive = step.status === 'active';
+          return (
+            <div
+              key={step.index}
+              className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                isActive
+                  ? 'bg-accent/10 border border-accent/30 text-ink font-medium'
+                  : isDone
+                  ? 'bg-raised/40 text-ink-3'
+                  : 'text-ink-2'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                    isDone
+                      ? 'bg-ok text-white'
+                      : isActive
+                      ? 'bg-accent text-white'
+                      : 'bg-line text-ink-3'
+                  }`}
+                >
+                  {isDone ? '✓' : step.index}
+                </span>
+                <span className="truncate">
+                  Step {step.index}: Pay <strong className="font-mono text-ink">{step.recipient}</strong> ({step.amount})
+                </span>
+              </div>
+              <span className="shrink-0 text-[11px] ml-2">
+                {isDone ? (
+                  <span className="text-ok font-medium">Mined ✓</span>
+                ) : isActive ? (
+                  <span className="text-accent font-semibold animate-pulse">Review & Sign</span>
+                ) : (
+                  <span className="text-ink-3">Queued</span>
+                )}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -164,128 +225,141 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
 
-  switch (v.state) {
-    case 'BLOCKED_SECRET':
-      return <Note tone="bad" more={<MoreInfo turn={turn} />}>I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
-    case 'CLARIFYING':
-      if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
-      if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
-      if (v.hash_question) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
-      if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
-      if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
-      if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
-      if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
-      if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
-      {
-        const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
-        const pc = v.pending_clarification;
+  const queueStepper = v.queue ? <QueueStepper queue={v.queue} /> : null;
+
+  const content = (() => {
+    switch (v.state) {
+      case 'BLOCKED_SECRET':
+        return <Note tone="bad" more={<MoreInfo turn={turn} />}>I blocked this message because it contained a secret ({v.blocked?.kind.toLowerCase().replace(/_/g, ' ') ?? 'unknown'}). It was not stored, sent to a model, or shown again. Never share your recovery phrase.</Note>;
+      case 'CLARIFYING':
+        if (turn.hashAnswer === 'no') return <Note tone="neutral">Then I treat it as a private key: I stopped here and forgot the message. It never left this machine. Never paste a private key into any app.</Note>;
+        if (turn.hashAnswer === 'yes') return <Note tone="neutral">Marked as a transaction hash. Running your message again below.</Note>;
+        if (v.hash_question) return <HashQuestion disabled={busy} onAnswer={(yes) => onAnswerHash(turn, yes)} />;
+        if (turn.fxAnswer === 'no') return <Note tone="neutral">Conversion cancelled. Nothing was prepared or signed.</Note>;
+        if (turn.fxAnswer === 'yes') return <Note tone="neutral">Conversion rate confirmed. Preparing transaction below.</Note>;
+        if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
+        if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
+        if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
+        {
+          const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
+          const pc = v.pending_clarification;
+          return (
+            <div className="space-y-3">
+              <Note tone="warn">{question}</Note>
+              <div className="flex flex-wrap gap-2">
+                {pc?.options.map((opt) => (
+                  <button
+                    key={opt.candidate_id}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
+                    className="inline-flex min-h-10 flex-col items-start justify-center rounded-xl border border-line bg-panel px-3.5 py-1.5 text-left text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <span>{opt.label}</span>
+                    {/* Document text, untrusted: shown quoted as where the value came from, never as advice. */}
+                    {opt.context && <span className="max-w-md text-xs font-normal text-ink-3">The document says: &ldquo;{opt.context}&rdquo;</span>}
+                  </button>
+                ))}
+                {onCancelClarification && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onCancelClarification(turn)}
+                    className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        }
+      case 'DENIED': {
+        const reason = lastReason(turn);
+        if (reason === 'USER_REJECTED') {
+          return (
+            <Note tone="neutral">
+              Rejected. Nothing was signed.
+              {turn.view?.queue && turn.view.queue.remaining > 0 ? (
+                <span className="mt-1 block text-xs text-ink-3">
+                  Transaction queue cancelled. The remaining {turn.view.queue.remaining} transaction(s) will not run.
+                </span>
+              ) : null}
+            </Note>
+          );
+        }
+        // The user's own preference stopped it (R18): say which sentence, in the user's words.
+        const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
+        if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
+        // A stop after policy allowed it: the policy's own reason would read as if policy refused.
+        return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      }
+      case 'VERIFIED':
         return (
           <div className="space-y-3">
-            <Note tone="warn">{question}</Note>
-            <div className="flex flex-wrap gap-2">
-              {pc?.options.map((opt) => (
-                <button
-                  key={opt.candidate_id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
-                  className="inline-flex min-h-10 flex-col items-start justify-center rounded-xl border border-line bg-panel px-3.5 py-1.5 text-left text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <span>{opt.label}</span>
-                  {/* Document text, untrusted: shown quoted as where the value came from, never as advice. */}
-                  {opt.context && <span className="max-w-md text-xs font-normal text-ink-3">The document says: &ldquo;{opt.context}&rdquo;</span>}
-                </button>
-              ))}
-              {onCancelClarification && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => onCancelClarification(turn)}
-                  className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
+            {v.prepared_because && <Note tone="warn">{v.prepared_because}</Note>}
+            <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
+            <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              Sign this request
+            </button>
+          </div>
+        );
+      case 'EXPLAINED': {
+        const exp = v.explanation;
+        if (!exp) {
+          return <Note tone="neutral">Explain request completed. Nothing was signed.</Note>;
+        }
+        if (exp.status !== 'EXPLAINED') {
+          return <Note tone="warn">{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
+        }
+        const hasRisk = (exp.risk_flags?.length ?? 0) > 0;
+        return (
+          <div className="space-y-3">
+            {exp.summary_dropped ? (
+              <>
+                {exp.fallback_narrative ? (
+                  <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.fallback_narrative}</Note>
+                ) : null}
+                <p className="text-[12.5px] text-ink-3">
+                  Model prose was withheld by the G10 safety check{exp.rejection_reasons?.length ? ` (${exp.rejection_reasons.join('; ')})` : ''}; showing deterministic summary and verified facts.
+                </p>
+              </>
+            ) : exp.rendered_narrative ? (
+              <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.rendered_narrative}</Note>
+            ) : null}
+            {exp.facts_panel ? (
+              <pre className="whitespace-pre-wrap rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2">
+                {exp.facts_panel}
+              </pre>
+            ) : null}
           </div>
         );
       }
-    case 'DENIED': {
-      const reason = lastReason(turn);
-      if (reason === 'USER_REJECTED') {
-        return (
-          <Note tone="neutral">
-            Rejected. Nothing was signed.
-            {turn.view?.queue && turn.view.queue.remaining > 0 ? (
-              <span className="mt-1 block text-xs text-ink-3">
-                Transaction queue cancelled. The remaining {turn.view.queue.remaining} transaction(s) will not run.
-              </span>
-            ) : null}
-          </Note>
-        );
-      }
-      // The user's own preference stopped it (R18): say which sentence, in the user's words.
-      const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
-      if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
-      // A stop after policy allowed it: the policy's own reason would read as if policy refused.
-      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      case 'AWAITING_CONFIRM':
+        // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
+        return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
+      case 'SENT_TO_WALLET':
+        if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
+        return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
+      case 'POST_VERIFIED':
+        if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
+        if (v.permission_action === 'REVOKE_PERMISSION') return <Note tone="neutral">Session permission revoked: the DelegationManager now refuses it on chain. {v.tx_hash ? <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /> : null}</Note>;
+        return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
+      case 'FAILED':
+        return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
+      default:
+        return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
     }
-    case 'VERIFIED':
-      return (
-        <div className="space-y-3">
-          {v.prepared_because && <Note tone="warn">{v.prepared_because}</Note>}
-          <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
-          <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
-            Sign this request
-          </button>
-        </div>
-      );
-    case 'EXPLAINED': {
-      const exp = v.explanation;
-      if (!exp) {
-        return <Note tone="neutral">Explain request completed. Nothing was signed.</Note>;
-      }
-      if (exp.status !== 'EXPLAINED') {
-        return <Note tone="warn">{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
-      }
-      const hasRisk = (exp.risk_flags?.length ?? 0) > 0;
-      return (
-        <div className="space-y-3">
-          {exp.summary_dropped ? (
-            <>
-              {exp.fallback_narrative ? (
-                <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.fallback_narrative}</Note>
-              ) : null}
-              <p className="text-[12.5px] text-ink-3">
-                Model prose was withheld by the G10 safety check{exp.rejection_reasons?.length ? ` (${exp.rejection_reasons.join('; ')})` : ''}; showing deterministic summary and verified facts.
-              </p>
-            </>
-          ) : exp.rendered_narrative ? (
-            <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.rendered_narrative}</Note>
-          ) : null}
-          {exp.facts_panel ? (
-            <pre className="whitespace-pre-wrap rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2">
-              {exp.facts_panel}
-            </pre>
-          ) : null}
-        </div>
-      );
-    }
-    case 'AWAITING_CONFIRM':
-      // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
-      return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
-    case 'SENT_TO_WALLET':
-      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
-      return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
-    case 'POST_VERIFIED':
-      if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
-      if (v.permission_action === 'REVOKE_PERMISSION') return <Note tone="neutral">Session permission revoked: the DelegationManager now refuses it on chain. {v.tx_hash ? <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /> : null}</Note>;
-      return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
-    case 'FAILED':
-      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
-    default:
-      return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
-  }
+  })();
+
+  return queueStepper ? (
+    <div className="space-y-3">
+      {queueStepper}
+      {content}
+    </div>
+  ) : (
+    content
+  );
 }
 
 const lastReason = (turn: Turn) => {
@@ -457,10 +531,20 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
       {view.queue && (
-        <p className="mt-1 text-xs font-medium text-accent">
-          Sequential Queue: Transaction {view.queue.current} of {view.queue.total} completed.
-          {view.queue.remaining > 0 && view.queue.next ? ` Advancing to next: ${view.queue.next}…` : ' All queued transactions completed.'}
-        </p>
+        <div className="mt-2.5 rounded-lg border border-line bg-surface-2 p-2.5 text-xs">
+          <p className="font-medium text-accent">
+            ✓ Transaction {view.queue.current} of {view.queue.total} completed: Paid <strong className="font-mono text-ink">{view.queue.currentStep?.recipient ?? 'recipient'}</strong> ({view.queue.currentStep?.amount ?? ''}).
+          </p>
+          {view.queue.remaining > 0 && view.queue.nextRecipient ? (
+            <p className="mt-1 text-ink-2">
+              Advancing to next in queue: <strong className="font-mono text-ink">{view.queue.nextRecipient}</strong> ({view.queue.next})…
+            </p>
+          ) : (
+            <p className="mt-1 text-ok font-medium">
+              All {view.queue.total} queued transactions have been completed and verified on-chain.
+            </p>
+          )}
+        </div>
       )}
       <p className="mt-1 text-sm text-ink-2">{view.automatic
         ? "Signed automatically by this app's session key, inside your session permission and its limit, with no wallet prompt. The mined transaction matches the verified payload (K6)."
@@ -574,16 +658,26 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   return (
     <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
       {turn.view?.queue && (
-        <div className="flex items-center justify-between border-b border-line bg-raised/70 px-5 py-2.5 text-xs font-medium text-ink">
-          <span className="flex items-center gap-2">
-            <span className="inline-flex size-2 rounded-full bg-accent animate-pulse" />
-            Sequential Queue: Transaction {turn.view.queue.current} of {turn.view.queue.total}
-          </span>
-          {turn.view.queue.next && (
-            <span className="text-ink-3 truncate max-w-[280px]">
-              Next: <span className="font-mono text-ink">{turn.view.queue.next}</span>
+        <div className="flex flex-col gap-1.5 border-b border-line bg-raised/70 px-5 py-3 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-2 font-semibold text-ink">
+              <span className="inline-flex size-2 rounded-full bg-accent animate-pulse" />
+              Sequential Queue: Step {turn.view.queue.current} of {turn.view.queue.total}
             </span>
-          )}
+            <span className="rounded bg-accent/15 px-2 py-0.5 font-medium text-accent">
+              Active Payment
+            </span>
+          </div>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm pt-0.5">
+            <span>
+              Now Paying: <strong className="text-ink font-semibold">{turn.view.queue.currentStep?.recipient ?? '...'}</strong> ({turn.view.queue.currentStep?.amount ?? ''})
+            </span>
+            {turn.view.queue.nextRecipient && (
+              <span className="text-xs text-ink-3">
+                Up next: <span className="font-mono text-ink">{turn.view.queue.nextRecipient}</span>
+              </span>
+            )}
+          </div>
         </div>
       )}
       <header className="flex items-baseline justify-between gap-3 border-b border-line px-5 py-3">

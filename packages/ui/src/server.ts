@@ -38,7 +38,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret, redactSecrets, splitMultiTransfers } from '@acl/sanitizer';
+import { Sanitizer, containsSecret, redactSecrets, splitMultiTransfers, summarizeTransfer } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
@@ -726,6 +726,8 @@ interface Job {
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
   /** Queued sequential transactions waiting to execute one by one. */
   queue?: string[];
+  queueAll?: Array<{ index: number; text: string; recipient: string; amount: string }>;
+  queueRemaining?: Array<{ index: number; text: string; recipient: string; amount: string }>;
   queueIndex?: number;
   queueTotal?: number;
 }
@@ -814,8 +816,18 @@ function view(job: Job) {
     queue: job.queueTotal && job.queueTotal > 1 ? {
       current: job.queueIndex ?? 1,
       total: job.queueTotal,
-      remaining: job.queue?.length ?? 0,
-      next: job.queue?.[0] ?? null,
+      remaining: job.queueRemaining?.length ?? 0,
+      currentStep: job.queueAll?.[(job.queueIndex ?? 1) - 1] ?? null,
+      steps: (job.queueAll ?? []).map((step) => ({
+        ...step,
+        status: step.index < (job.queueIndex ?? 1)
+          ? ('completed' as const)
+          : step.index === (job.queueIndex ?? 1)
+          ? ('active' as const)
+          : ('pending' as const),
+      })),
+      next: job.queueRemaining?.[0]?.text ?? null,
+      nextRecipient: job.queueRemaining?.[0]?.recipient ?? null,
     } : null,
   };
 }
@@ -845,7 +857,12 @@ function startRequest(
   opts?: {
     clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry'; candidate_id: string }>;
     continueJob?: Job;
-    queue?: { items: string[]; index: number; total: number };
+    queue?: {
+      all: Array<{ index: number; text: string; recipient: string; amount: string }>;
+      remaining: Array<{ index: number; text: string; recipient: string; amount: string }>;
+      index: number;
+      total: number;
+    };
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -868,7 +885,13 @@ function startRequest(
     documents,
     running: false,
     ...(answerFrom !== undefined ? { answerFrom } : {}),
-    ...(opts?.queue ? { queue: opts.queue.items, queueIndex: opts.queue.index, queueTotal: opts.queue.total } : {}),
+    ...(opts?.queue ? {
+      queue: opts.queue.remaining.map((s) => s.text),
+      queueAll: opts.queue.all,
+      queueRemaining: opts.queue.remaining,
+      queueIndex: opts.queue.index,
+      queueTotal: opts.queue.total,
+    } : {}),
   };
   jobs.set(jobId, job);
   lastJobId = jobId;
@@ -1425,16 +1448,20 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!continueJob) {
       const splits = splitMultiTransfers(text);
       if (splits && splits.length > 1) {
-        const first = splits[0]!;
-        const remaining = splits.slice(1);
-        const firstSegments = [{ text: first, pasted: input.segments.some((s) => s.pasted) }];
+        const allSteps = splits.map((cmd, i) => {
+          const { recipient, amount } = summarizeTransfer(cmd);
+          return { index: i + 1, text: cmd, recipient, amount };
+        });
+        const first = allSteps[0]!;
+        const remaining = allSteps.slice(1);
+        const firstSegments = [{ text: first.text, pasted: input.segments.some((s) => s.pasted) }];
         return withAdmission(() => ({
           status: 200,
           body: {
             request_id: startRequest(o, firstSegments, docIds, attachments, [], false, {
-              queue: { items: remaining, index: 1, total: splits.length },
+              queue: { all: allSteps, remaining, index: 1, total: allSteps.length },
             }),
-            queue: remaining,
+            queue: remaining.map((s) => s.text),
           },
         }));
       }
@@ -1449,19 +1476,19 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(ById, body);
     if (!input) return bad;
     const job = jobs.get(input.request_id);
-    if (!job || !job.queue || job.queue.length === 0) return notFound;
+    if (!job || !job.queueRemaining || job.queueRemaining.length === 0) return notFound;
     const o = orchestrator;
     if (!o) return conflict;
-    const nextText = job.queue.shift()!;
+    const nextStep = job.queueRemaining.shift()!;
     const nextIndex = (job.queueIndex ?? 1) + 1;
     const nextTotal = job.queueTotal ?? nextIndex;
-    const segments = [{ text: nextText, pasted: false }];
+    const segments = [{ text: nextStep.text, pasted: false }];
     const attachments = attachmentsFor(vault.documents, job.documents) ?? [];
     return withAdmission(() => {
       const nextId = startRequest(o, segments, job.documents, attachments, [], false, {
-        queue: { items: job.queue!, index: nextIndex, total: nextTotal },
+        queue: { all: job.queueAll!, remaining: [...job.queueRemaining!], index: nextIndex, total: nextTotal },
       });
-      return { status: 200, body: { request_id: nextId, queue: job.queue } };
+      return { status: 200, body: { request_id: nextId, queue: job.queueRemaining?.map((s) => s.text) ?? [] } };
     });
   }
 
@@ -1583,6 +1610,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
       job.queue = [];
+      job.queueRemaining = [];
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(async () => {

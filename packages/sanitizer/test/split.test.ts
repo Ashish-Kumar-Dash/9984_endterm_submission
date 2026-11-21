@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitMultiTransfers } from '../src/index.ts';
+import { splitMultiTransfers, summarizeTransfer } from '../src/index.ts';
 
 describe('splitMultiTransfers (sequential transaction queue detection)', () => {
   it('splits multi-recipient clause with single leading verb and "and"', () => {
@@ -54,6 +54,33 @@ describe('splitMultiTransfers (sequential transaction queue detection)', () => {
       'send 0.05 eth to Alice',
       'send 0.02 eth to Bob',
     ]);
+  });
+
+  it('inherits active asset when a subsequent clause omits token unit and cleans Pasted: prefix', () => {
+    const input =
+      'send 0.005 eth to Alice and 0.002 eth to Bob and 0.001 to Pasted:0xa3b50753200F50A397C04154a36f55962a8160B7';
+    expect(splitMultiTransfers(input)).toEqual([
+      'send 0.005 eth to Alice',
+      'send 0.002 eth to Bob',
+      'send 0.001 eth to 0xa3b50753200F50A397C04154a36f55962a8160B7',
+    ]);
+  });
+
+  it('summarizes transfer recipient and amount correctly', () => {
+    expect(summarizeTransfer('send 0.005 eth to Alice')).toEqual({
+      recipient: 'Alice',
+      amount: '0.005 eth',
+    });
+    expect(summarizeTransfer('send 0.002 eth to Bob')).toEqual({
+      recipient: 'Bob',
+      amount: '0.002 eth',
+    });
+    expect(
+      summarizeTransfer('send 0.001 eth to Pasted:0xa3b50753200F50A397C04154a36f55962a8160B7'),
+    ).toEqual({
+      recipient: '0xa3b50753200F50A397C04154a36f55962a8160B7',
+      amount: '0.001 eth',
+    });
   });
 
   it('preserves single-recipient dual amounts (returns null for compound clarification)', () => {

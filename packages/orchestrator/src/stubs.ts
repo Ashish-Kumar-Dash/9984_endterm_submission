@@ -181,7 +181,7 @@ function planner(intake: SanitizedIntake, ctx?: { clarifications?: ReadonlyArray
       clarification_question: `Did you mean ${(amtHandle as any).suggested_unit}?`,
     });
   }
-  const unit = chosenAsset ?? (amtHandle ? amtHandle.unit : undefined);
+  const unit = chosenAsset ?? (amtHandle ? (amtHandle.unit ?? 'ETH') : undefined);
   return IntentIR.parse({
     _slot_verification: '',
     mode: 'EXECUTE',
@@ -374,7 +374,7 @@ function resolver(world: StubWorld) {
           ],
         };
       } else {
-        const effectiveUnit = chosenAsset ?? (amountHandle?.kind === 'AMOUNT' ? amountHandle.unit : undefined);
+        const effectiveUnit = chosenAsset ?? (amountHandle?.kind === 'AMOUNT' ? (amountHandle.unit ?? 'ETH') : undefined);
         amount = amountHandle?.kind === 'AMOUNT' && effectiveUnit === 'ETH' ? { value: parseUnits(amountHandle.decimal, 18), provenance: 'USER' as const, selected_by: null, pasted: false } : null;
       }
     }

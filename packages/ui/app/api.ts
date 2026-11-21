@@ -94,6 +94,14 @@ export interface ExplanationView {
   note?: string;
 }
 
+export interface QueueStepView {
+  index: number;
+  text: string;
+  recipient: string;
+  amount: string;
+  status: 'completed' | 'active' | 'pending';
+}
+
 export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
@@ -128,7 +136,10 @@ export interface View {
     current: number;
     total: number;
     remaining: number;
+    currentStep: { index: number; text: string; recipient: string; amount: string } | null;
+    steps: QueueStepView[];
     next: string | null;
+    nextRecipient: string | null;
   } | null;
 }
 
