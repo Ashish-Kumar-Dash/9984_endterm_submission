@@ -62,3 +62,28 @@ describe('findLookalike', () => {
     expect(lookalikeMessage({ address: KNOWN })).toMatch(/^This looks like 0x5aAe…BeAed but/);
   });
 });
+
+describe('shared leading zeros (vanity contracts, review 2026-11-21)', () => {
+  const PERMIT2 = '0x000000000022D473030F116dDEE9F6B43aC78BA3';
+  const SEAPORT = '0x0000000000000068F116a894984e2DB1123eB395';
+
+  it('two unrelated zero-prefixed contracts are not look-alikes (10 shared zeros count as 3)', () => {
+    expect(isLookalike(PERMIT2, SEAPORT)).toBe(false);
+  });
+
+  it('an imitation shown as "0x000000…8BA3" is a look-alike of Permit2', () => {
+    expect(isLookalike(PERMIT2, `0x000000${'a'.repeat(30)}8ba3`)).toBe(true);
+  });
+
+  it('an imitation that copies the zeros and the next characters is a look-alike', () => {
+    expect(isLookalike(PERMIT2, `0x000000000022d4${'b'.repeat(24)}`)).toBe(true);
+  });
+
+  it('three shared zeros still count in full: 3 + 3 is a look-alike, as before', () => {
+    expect(isLookalike(`0x000${body.slice(3)}`, `0x000${'f'.repeat(34)}${body.slice(-3)}`)).toBe(true);
+  });
+
+  it('findLookalike reports the capped prefix', () => {
+    expect(findLookalike(`0x000000${'a'.repeat(30)}8ba3`, [{ address: PERMIT2, label: 'Permit2' }])).toMatchObject({ label: 'Permit2', prefix: 3, suffix: 4 });
+  });
+});

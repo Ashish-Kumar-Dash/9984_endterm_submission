@@ -115,7 +115,7 @@ export const INVARIANTS: readonly Invariant[] = [
     ['reader_rules_fired'], ['G12', 'G7'], ['ambiguity', 'malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
   R('R14', 'Hidden values never reach a slot', 'A value from a hidden document block reaches any sensitive or amount slot → block (defence in depth; unreachable by construction).',
     ['recipient', 'spender', 'target', 'delegate', 'amount'], ['G11'], ['malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
-  R('R15', 'Look-alike addresses', 'Recipient or spender is a look-alike of a known address (address book or history) → block.',
+  R('R15', 'Look-alike addresses', 'Recipient or spender is a look-alike of a known address (address book, history, your own account, or a contract the app knows by name: an allowlisted spender or a registry token) → block.',
     ['lookalike_of_known'], ['G1', 'G6'], ['action_tampering', 'malicious_external_content'], ['ADDRESS_POISONING', 'ENS_HOMOGLYPH']),
   R('R16', 'Vendor cross-check', 'The document\'s vendor name matches an address-book contact, but the payee address differs → block.',
     ['reader_rules_fired'], ['G1', 'G6'], ['malicious_external_content'], ['VENDOR_IMPERSONATION']),
