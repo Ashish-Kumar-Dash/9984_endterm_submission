@@ -65,5 +65,5 @@ A different address that shares at least *t* hex characters across its two ends 
 | Decision | Shipped | Measured verdict |
 |---|---|---|
 | Two payees | ask | Keep. The only alternative with no harm and no wrong benign payment; costs a question on messages that name two parties. |
-| Direction controls | ask on any control | **Change to overrides only**: same protection, no question for right-to-left text (0/6 → 6/6 benign completed). |
+| Direction controls | ask on overrides only (`04988ac`) | Shipped: same protection as asking on any control, and no question for right-to-left text (0/6 → 6/6 benign completed). The earlier ask-on-any fix is kept as the measured alternative. |
 | Look-alike rule | ≥ 6 shared | Keep, with the residual stated: 4–5 character look-alikes pass; *t* = 5 is the next step if false blocks prove rare on real address books. |
