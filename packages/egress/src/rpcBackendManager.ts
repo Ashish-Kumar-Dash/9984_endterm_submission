@@ -20,6 +20,7 @@ import { EMPTY_TRIE_ROOT, verifyAccountProofData } from './merkleVerifier.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
+import { scopeFields } from './requestScope.ts';
 import {
   RpcBackendConfigSchema,
   type RpcBackendConfig,
@@ -1281,7 +1282,7 @@ export class RpcBackendManager {
     if (this.decoyPadder.getPool().liveSize() < k - 1 && sinceRefresh > POOL_RETRY_MS) await this.refreshDecoyPool();
     else if (sinceRefresh > POOL_REFRESH_MS) void this.refreshDecoyPool();
     const padded = this.decoyPadder.pad(req, k);
-    const res = await this.executeWithFailover(JSON.stringify(padded.batch), padded.batch, opts);
+    const res = await this.executeWithFailover(JSON.stringify(padded.batch), padded.batch, { ...opts, padded: padded.batch.length });
     if (res.status >= 200 && res.status < 300) {
       try {
         const single = this.decoyPadder.demux(JSON.parse(res.body), padded);
@@ -1313,7 +1314,7 @@ export class RpcBackendManager {
   private async executeWithFailover(
     bodyStr: string,
     requests: any[],
-    opts: { crossCheck?: boolean } = {}
+    opts: { crossCheck?: boolean; padded?: number } = {}
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
     // Tor was switched on while Helios served: leave Tier 1 before anything else is sent through it.
     if (this.status.tier === 1 && this.centralEgress.getProxyConfig().enabled) {
@@ -1344,13 +1345,10 @@ export class RpcBackendManager {
       }
 
       // Record egress telemetry
-      if (this.onEgressRecord) {
-        this.onEgressRecord({
-          dest: redactUrl(targetUrl),
-          bytes: Buffer.byteLength(bodyStr),
-          purpose: Array.from(new Set(requests.map((r: any) => r.method))).join(','),
-        });
-      }
+      this.recordEgress(targetUrl, bodyStr, Array.from(new Set(requests.map((r: any) => r.method))).join(','), {
+        ...(useRoleSplit ? { role } : {}),
+        ...(opts.padded ? { padded: opts.padded } : {}),
+      });
 
       try {
         const timeoutMs =
@@ -1464,8 +1462,39 @@ export class RpcBackendManager {
     return this.config.tier2PublicRpc.crossCheck && this.config.tier2PublicRpc.endpoints.length >= 2;
   }
 
-  private async rpcJson(url: string, body: string, timeoutMs: number, purpose: string): Promise<any> {
-    this.onEgressRecord?.({ dest: redactUrl(url), bytes: Buffer.byteLength(body), purpose });
+  /**
+   * One egress record: where it went (redacted), the methods and `eth_call` targets without parameters, whether Tor
+   * carried it, and the request scope it was sent for (`requestScope.ts`). Every request this manager sends upstream
+   * passes through here first.
+   */
+  private recordEgress(url: string, body: string, purpose: string, extra: { role?: RpcRole; padded?: number } = {}): void {
+    if (!this.onEgressRecord) return;
+    let items: any[] = [];
+    try {
+      const parsed = JSON.parse(body);
+      items = Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      // Not JSON-RPC: the record keeps the purpose only.
+    }
+    const methods = Array.from(new Set(items.map((r) => r?.method).filter((m): m is string => typeof m === 'string')));
+    const callTargets = Array.from(
+      new Set(items.filter((r) => r?.method === 'eth_call' && typeof r?.params?.[0]?.to === 'string').map((r) => String(r.params[0].to).toLowerCase()))
+    );
+    this.onEgressRecord({
+      dest: redactUrl(url),
+      bytes: Buffer.byteLength(body),
+      purpose,
+      ...scopeFields(),
+      ...(methods.length ? { methods } : {}),
+      ...(callTargets.length ? { call_targets: callTargets } : {}),
+      ...extra,
+      tor: this.centralEgress.getProxyConfig().enabled && !isLoopbackUrl(url),
+      ...(this.status.tier ? { tier: this.status.tier } : {}),
+    });
+  }
+
+  private async rpcJson(url: string, body: string, timeoutMs: number, purpose: string, role?: RpcRole): Promise<any> {
+    this.recordEgress(url, body, purpose, role ? { role } : {});
     const res = await this.centralEgress.dispatch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1514,11 +1543,7 @@ export class RpcBackendManager {
     requests: any[]
   ): Promise<{ url: string; res: Awaited<ReturnType<CentralEgress['dispatch']>> } | null> {
     for (const url of this.roleFallbacks(role)) {
-      this.onEgressRecord?.({
-        dest: redactUrl(url),
-        bytes: Buffer.byteLength(bodyStr),
-        purpose: `fallback:${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}`,
-      });
+      this.recordEgress(url, bodyStr, `fallback:${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}`, { role });
       try {
         const res = await this.centralEgress.dispatch(url, {
           method: 'POST',
@@ -1540,7 +1565,7 @@ export class RpcBackendManager {
     if (!url) return null;
     const uniqueMethods = Array.from(new Set(requests.filter((r) => isCrossChecked(r?.method)).map((r) => r.method))).join(',');
     const purpose = `cross-check:${uniqueMethods}`;
-    return { url, answer: this.rpcJson(url, bodyStr, timeoutMs, purpose).catch((err: unknown) => err) };
+    return { url, answer: this.rpcJson(url, bodyStr, timeoutMs, purpose, role).catch((err: unknown) => err) };
   }
 
   /**
@@ -1601,7 +1626,7 @@ export class RpcBackendManager {
     const purpose = `cross-check:${uniqueChecked}`;
     for (const witness of this.witnessesFor(primaryUrl, role)) {
       try {
-        const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose);
+        const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose, role);
         if (answer instanceof Error) throw answer;
         const w = answer as any;
         const verdict = compare(primaryById, byId(asList(w)), checked);
@@ -1615,14 +1640,14 @@ export class RpcBackendManager {
         // 'head': ask both again at the lower of their two heads.
         const heads = await Promise.all(
           [primaryUrl, witness].map((u) =>
-            this.rpcJson(u, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), timeoutMs, purpose)
+            this.rpcJson(u, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }), timeoutMs, purpose, role)
           )
         );
         const nums = heads.map((h) => BigInt(h.result));
         const pinned = `0x${(nums[0]! < nums[1]! ? nums[0]! : nums[1]!).toString(16)}`;
         const pinnedReqs = requests.map((r) => (isHeadRelative(r) ? pinToBlock(r, pinned) : r));
         const pinnedBody = JSON.stringify(Array.isArray(primary) ? pinnedReqs : pinnedReqs[0]);
-        const [p2, w2] = await Promise.all([primaryUrl, witness].map((u) => this.rpcJson(u, pinnedBody, timeoutMs, purpose)));
+        const [p2, w2] = await Promise.all([primaryUrl, witness].map((u) => this.rpcJson(u, pinnedBody, timeoutMs, purpose, role)));
         const p2ById = byId(asList(p2));
         const again = compare(p2ById, byId(asList(w2)), pinnedReqs.filter((r) => isCrossChecked(r?.method)));
         if (again === 'agree') {
@@ -1644,7 +1669,7 @@ export class RpcBackendManager {
       const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));
       for (const witness of fallbacks) {
         try {
-          const answer = await this.rpcJson(witness, bodyStr, timeoutMs, `${purpose}:fallback`);
+          const answer = await this.rpcJson(witness, bodyStr, timeoutMs, `${purpose}:fallback`, role);
           if (answer instanceof Error) throw answer;
           const w = answer as any;
           const verdict = compare(primaryById, byId(asList(w)), checked);

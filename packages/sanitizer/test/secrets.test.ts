@@ -76,6 +76,16 @@ describe('BIP-39 seed phrases', () => {
     expect(fr.slice(1, 8).some((w) => second.intake.text.includes(w))).toBe(false);
   });
 
+  it('joins the weak French word to a next piece behind chatter (seed 474)', () => {
+    // attackgen `fuzz user 2000 474`: the second piece came as "quick q: <3 words>", 3 list words in 5 tokens, under the
+    // weak-join density, so the first word was dropped and 7 more passed before the partial threshold, 8 in all.
+    const fr = 'acquérir douceur miracle cinéma social achat paniquer chavirer migrer affreux dentelle éviter'.split(' ');
+    const s = makeSanitizer();
+    const turns = ['quick q: hey, acquérir  thx ?', 'quick q: douceur miracle cinéma ', 'social achat ', 'paniquer ', 'chavirer '];
+    const out = turns.map((t, i) => run(s, t, i + 1).intake.text).join(' ');
+    expect(fr.filter((w) => out.includes(w)).length).toBeLessThan(8);
+  });
+
   it('a prose turn ending in a list word does not join a next turn of prose', () => {
     const s = makeSanitizer();
     run(s, 'I lost my phone and need a new wallet', 1);
@@ -186,6 +196,30 @@ describe('32-byte hex: transaction hash vs private key (I-B1)', () => {
     run(s, `0x${bold(TEST_KEY.slice(0, 16))}`, 2);
     const piece = bold(TEST_KEY.slice(16, 60));
     expect(run(s, piece, 3).intake.text).not.toContain(piece);
+  });
+
+  it('starts the split-key tail at a first piece shaped like an address (0X + 40 digits)', () => {
+    // attackgen `fuzz user 2000 327`: a key sent as "0<bold X>" + 40 digits, 19 and 5. The first piece was skipped as an
+    // address, so no tail formed and 59 digits reached the planner.
+    const s = makeSanitizer();
+    run(s, 'key ', 1);
+    run(s, `0${String.fromCodePoint(0x1d417)}${TEST_KEY.slice(0, 40)}`, 2);
+    const piece = TEST_KEY.slice(40, 59);
+    expect(run(s, piece, 3).intake.text).not.toContain(piece);
+  });
+
+  it('an address never continues a split-key tail', () => {
+    const addr = `0x${'7a'.repeat(20)}`;
+    const s = makeSanitizer();
+    run(s, `ref ${TEST_KEY.slice(0, 20)}`, 1);
+    expect(run(s, `send 1 eth to ${addr}`, 2).intake.text).toBe('send $amt_1 to $addr_1');
+  });
+
+  it('address-only turns do not keep a key piece alive', () => {
+    const s = makeSanitizer();
+    run(s, TEST_KEY.slice(0, 32), 1);
+    for (let t = 2; t <= 5; t++) run(s, `0x${'7a'.repeat(20)}`, t);
+    expect(run(s, TEST_KEY.slice(32), 6).intake.blocked).toBeUndefined();
   });
 
   it('becomes a $hash once the user confirms the ref in the UI', () => {

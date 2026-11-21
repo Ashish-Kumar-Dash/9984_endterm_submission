@@ -7,7 +7,7 @@ The problem statement (§8) asks three questions, starting from zk-API's unlinka
 2. What could still link requests in practice?
 3. What else is needed for prompt content, identity and communication patterns?
 
-What each party receives today is in the README table "Privacy: who sees what". This page answers the three questions,
+What each party receives today is in the table [Who sees what, by party](#who-sees-what-by-party) below. This page answers the three questions,
 for zk-API and then for this system. Each claim is marked **[measured]** (a command here reproduces it), **[code]** (read
 from the source, not captured from traffic), **[source]** (stated by the cited source) or **[inference]** (our
 reasoning, not stated by any source).
@@ -99,14 +99,14 @@ What links, and why:
   the time. E2's 0.0% holds only because 20 users draw from 100 decoys and share them **[measured]**. Worse, in 100% of
   padded reads exactly one of the 8 also appears as `from` in the verify provider's `eth_estimateGas` log, and it is
   the real one: read + verify collusion undoes padding outright (no adversary in the run exploits it yet) **[measured]**.
-  Candidate fix, not built: sign with the builder's static gas limits (`STATIC_GAS_UPPER_BOUNDS`) instead of
+  Candidate fix, not built: sign with the static gas limits the fee preview already uses (`STATIC_GAS_UPPER_BOUNDS`, `packages/ui/src/ports.ts`) instead of
   `eth_estimateGas`. Cost: a higher gas *limit*; under EIP-1559 only gas used is paid, but the wallet must hold limit x
   max fee, and MetaMask may still estimate through its own provider **[inference]**.
 - **Receipt polling.** After a send, the orchestrator polls `eth_getTransactionReceipt` until it lands
   (`pipeline.ts` `waitForReceipt`), and MetaMask polls through its own provider. When polling stops matches a public
   block time; that linked IP to address for over 95% of users
   ([Time Tells All](https://arxiv.org/abs/2508.21440)) **[source]**. Not measured on our traffic.
-- **Transaction details before approval (non-local tiers vs opt-in simulation).** On non-local tiers with default settings (`preSignSimulation: AUTO`), pre-sign simulation (`eth_simulateV1`) is skipped and `/api/fee` shows a static gas upper bound priced against generic `eth_feeHistory` — so `eth_estimateGas` is not called until after the user presses Confirm, and a rejected request leaks no recipient, amount, or calldata to the RPC node **[code]**. Allowance reads (`/api/allowances`) only run when explicitly requested by a panel, not per chat request **[code]**. If the user sets `preSignSimulation: ON` on a non-local tier, `eth_simulateV1` sends transaction parameters before confirmation.
+- **Transaction details before approval (non-local tiers vs opt-in simulation).** On non-local tiers with default settings (`preSignSimulation: AUTO`), pre-sign simulation (`eth_simulateV1`) is skipped and `/api/fee` shows a static gas upper bound priced against generic `eth_feeHistory` — so `eth_estimateGas` is not called until after the user presses Confirm, and a rejected request sends no amount or calldata to the RPC node **[code]**. One exception names a recipient: a `.eth` name in the message, or among an attached document's candidates, is resolved on chain while the request is understood (`understand` in `packages/orchestrator/src/real.ts`, `populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`), by an `eth_call` to the ENS Universal Resolver through the read provider. That call is not decoy-padded, so the read provider sees the name, with your IP unless Tor is on, even if you then reject the request **[code]**. A recipient given as a contact or a raw address is not looked up. Options, not built: ask before looking a name up, or a setting that turns lookups off (Tor hides the IP, not the name). Allowance reads (`/api/allowances`) only run when explicitly requested by a panel, not per chat request **[code]**. If the user sets `preSignSimulation: ON` on a non-local tier, `eth_simulateV1` sends transaction parameters before confirmation.
 - **MetaMask's provider.** On Sepolia MetaMask broadcasts through its own RPC unless you point it at the gateway
   (`docs/user-settings.md` §4) **[code]**.
 - **On-chain fingerprint of the assertion batch.** A smart account that sends `[assertPre, action, assertPost]` calls
@@ -130,18 +130,26 @@ What links, and why:
 | Identity on chain | Native transfers carry empty calldata; ERC-20 calldata comes from fixed templates with no free-form field, so a note has nowhere to go (policy R10 states the rule; its input is constant because the builder cannot violate it) | **[code]** |
 | Identity on chain | All Chainlink feeds of the chain are read at once, so the RPC does not learn which token a USD amount was for | **[code]** |
 | Identity at rest | Audit log in SQLCipher persisted across restarts under an OS-protected key (`.demo/ui-audit.db.key`, 30-day retention); request text kept only as an HMAC unless transcripts are on | **[code]** |
-| Network: which account | Active Decoy reads in gateway ($k=8$: 1 real + 7 active Sepolia accounts) with session cohorts and demuxing. Isolated read node sees 0.0% linkability; collusion adversary bounded toward $1/k$. | **[code]** in `DecoyPadder`, `ActiveDecoyPool`, `CentralEgress`; tested in `egress/test/decoyPadder.test.ts` |
-| Network: IP | Opt-in Tor (`Broadcast: Through Tor`) routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with strict fail-closed (`fallbackOnUnreachable: false`), with fresh SOCKS credentials per account connection so Tor gives each its own circuits. Not covered: Helios (it connects upstream outside the proxy, so it is not used while Tor is on and reads are UNVERIFIED), and MetaMask unless it uses the app's gateway network (its built-in Sepolia and its background traffic use MetaMask's provider) | **[code]** in settings, `CentralEgress`, `RpcBackendManager`; `egress/test/tor-coverage.test.ts` |
+| Network: which account | Decoy-padded reads in the gateway on Tier 2 ($k=8$: the real address and 7 recent Sepolia senders): `eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, `eth_getProof`, and ERC-20 `balanceOf`/`allowance` calls. One fixed cohort per account, stored across runs. Measured in §2: a read node alone never guesses the real address (top-1 0.0%) but links all of an account's sessions (F1 100%); with a large decoy pool, colluding providers guess it 63.0% of the time, and read + verify collusion picks it out every time from `eth_estimateGas`'s `from` | **[code]** in `DecoyPadder`, `ActiveDecoyPool`, `RpcBackendManager`; **[measured]** by `pnpm experiment:linkability`; tested in `egress/test/decoyPadder.test.ts`, `decoy-hardening.test.ts` |
+| Network: IP | Opt-in Tor (`Broadcast: Through Tor`) routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with strict fail-closed (`fallbackOnUnreachable: false`), with fresh SOCKS credentials per account connection so Tor gives each its own circuits. Those credentials serve every role, so the read, verify and broadcast providers see the same exit at about the same time, and colluding providers can join their logs by exit and timing (`newCircuitSession` in `rpcBackendManager.ts`). Not covered: Helios (it connects upstream outside the proxy, so it is not used while Tor is on and reads are UNVERIFIED), and MetaMask unless it uses the app's gateway network (its built-in Sepolia and its background traffic use MetaMask's provider) | **[code]** in settings, `CentralEgress`, `RpcBackendManager`; `egress/test/tor-coverage.test.ts` |
 | Network: timing | Bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) jitter on non-local tiers when `TOR` or `trafficJitter: ON` is enabled; never delays local Anvil | **[code]** in `JitterManager`, `RpcBackendManager` |
-| Network: role split | On by default with built-in public providers (`DEFAULT_ROLE_SPLIT`); `ROLE_SPLIT_*_RPCS` chooses others (distinct hostnames, overlaps refused), `ROLE_SPLIT=off` disables it. Cross-check witnesses come from the same role, so a read provider never sees a receipt lookup. The broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager`; `egress/test/decoy-hardening.test.ts` |
-| Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm | **[code]** in `settings`, `ports.ts`, `server.ts` |
+| Network: role split | On by default on Tier 2 with built-in public providers (`DEFAULT_ROLE_SPLIT`); not on Tier 1, where Helios's one upstream node sees reads, gas estimates and the broadcast together (Helios is used only when its binary is installed); `ROLE_SPLIT_*_RPCS` chooses others (distinct hostnames, overlaps refused), `ROLE_SPLIT=off` disables it. Cross-check witnesses come from the same role, so a read provider never sees a receipt lookup. The broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager`; `egress/test/decoy-hardening.test.ts` |
+| Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm. Not covered: a `.eth` name is looked up before Confirm (§2) | **[code]** in `settings`, `ports.ts`, `server.ts` |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
+| Showing the user what left | The Audit tab lists, per request, every RPC call the gateway sent: provider domain, role, methods, what each `eth_call` read, decoy padding, Tor or direct, and calls the gateway stopped. Parameters are not stored. MetaMask's traffic on its own provider never reaches the gateway, so it is not listed | **[code]** in `requestScope.ts`, `ui/src/egress-ledger.ts`, `ui/app/egress-summary.ts`; `ui/test/egress-ledger.test.ts` |
 
-## 4. Addressing On-Chain Graph Disclosure: Stealth Addresses & Privacy Pools
+The network rows that matter most are still partial. In every configuration we measured, an RPC provider can link an
+account's sessions (in E2, the gateway now, F1 is 100% for a read node alone). What decoys and the role split add is
+attribution: a read provider that sees no broadcast and no gas estimate cannot tell which of the 8 addresses is yours
+(top-1 0.0%); one that colludes with the broadcast or verify provider can **[measured]**.
 
-While the egress gateway and active decoys prevent network-level attribution by RPC nodes and internet eavesdroppers, the Ethereum base layer is an open ledger. Standard transfers reveal `[sender, recipient, asset, amount]` to the world.
+## 4. Not built: stealth addresses and privacy pools (proposal only)
 
-To address the zk-API prompt (§8) and achieve end-to-end payment privacy, two complementary cryptographic primitives are integrated into the architecture roadmap:
+> **Not built.** No code in this repo implements ERC-5564 stealth addresses or a privacy pool (checked 2026-11-20: no match for `stealth`, `5564` or `privacy pool` in `packages/` or `experiments/`). This section describes options only; every transfer the app makes today is a plain transfer that is public on chain.
+
+The egress gateway, decoys and opt-in Tor reduce what RPC providers and network observers learn (§2 measures how far, and where they do not), but the Ethereum base layer is an open ledger. Standard transfers reveal `[sender, recipient, asset, amount]` to the world.
+
+To address the zk-API prompt (§8) and achieve end-to-end payment privacy, two complementary cryptographic primitives could be added:
 
 ### 1. ERC-5564 Stealth Addresses
 - **Mechanism:** The recipient publishes a stealth meta-address containing two secp256k1 public keys: a spending key $K_{\text{spend}}$ and a viewing key $K_{\text{view}}$.
@@ -152,14 +160,10 @@ To address the zk-API prompt (§8) and achieve end-to-end payment privacy, two c
 - **On-Chain Announcement:** The transaction sends funds directly to $P$, emitting an announcement event via the ERC-5564 announcer registry containing $R$.
 - **Unlinkability:** An observer analyzing the blockchain sees a transfer to a fresh, random address $P$ with no prior history or cryptographic connection to the recipient. Only the recipient (holding $k_{\text{view}}$) can identify that $P$ belongs to them and derive the private key $p = k_{\text{spend}} + \text{hash}(S)$ to spend the funds.
 
-### 2. Zero-Knowledge Privacy Pools (ERC-5564 + zk-SNARKs)
+### 2. Zero-knowledge privacy pools
 - For hiding the sender and deposit history, funds are routed through an on-chain Privacy Pool (e.g. 0xbow / Privacy Pools v2).
 - Users deposit funds into a Merkle tree of commitments. When withdrawing or paying a counterparty, the user produces a Groth16 zk-SNARK proving membership in an honest subset (excluding sanctioned or tainted addresses) without revealing which commitment is being spent.
-- Calldata privacy: Native transfers carry zero calldata; policy rule R10 blocks notes or memos from entering calldata. Together with outcome assertions, transaction execution remains private and safe.
-
-The network rows that matter most are still partial: against an RPC provider, this system is linkable in every
-configuration we measured except a read provider that never sees broadcasts. Decoys and the role split are what keep
-the read provider in that position.
+- Calldata privacy: Native transfers carry zero calldata, and ERC-20 calldata is built from fixed templates with no field a note could go in (R10 states the rule; its input is constant because the builder cannot break it). This keeps notes out of calldata; it does not hide sender, recipient or amount.
 
 ## Reproduce
 
@@ -170,3 +174,115 @@ pnpm test:canary              # secrets across raw, hex, base64, URL-encoded and
 
 The linkability run is a simulation: synthetic users, a mock chain, and a 16-exit Tor model. It shows which mechanism
 links a request, not how private a real user is on mainnet.
+
+## Who sees what, by party
+
+Every party the system sends data to, what it receives, and where that is enforced. Moved here from the README (2026-11-20).
+
+**What one request sent, in the app (2026-11-21):** the **Audit** tab's *Left this computer* lists, per request, every
+RPC call the gateway sent for it, one line per provider: the provider's domain and role, the methods, what the
+`eth_call`s read (price feed, ENS name lookup, token contract), whether decoys padded the address reads, whether Tor
+carried it or the provider saw your IP address, and anything the gateway stopped (a secret in the body, a host off the
+allowlist). Only the kind of each call is stored, never its parameters, so the log holds no address, amount or name
+from it (`packages/ui/src/egress-ledger.ts`, `packages/egress/src/requestScope.ts`; test:
+`packages/ui/test/egress-ledger.test.ts`). The server runs each request step in a scope and its RPC client sends the
+request id to the gateway in a header, which the gateway takes only from a caller holding the launch token and never
+forwards upstream. Not listed: MetaMask's traffic when MetaMask uses its own provider (it never reaches the gateway; the
+entry then says MetaMask broadcast through the RPC it is set to), and MetaMask's gateway traffic while more than one
+request waits for it. The broadcast entry says who broadcast (`by: app` or `by: wallet`); until 2026-11-21 it said
+"via tor" or "via direct" from the setting, whatever route the transaction took.
+
+**Now closed (under default settings):**
+- **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no amount or calldata to the public RPC, and no recipient given as a contact or an address; a `.eth` name is the exception (see *Still open*). Test: `packages/orchestrator/test/pre-sign-simulation.test.ts` (passes on `main` `3b78758`, 2026-11-20).
+- **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
+- **Opt-in Tor and timing jitter:** `Broadcast: Through Tor` routes this app's non-local RPC traffic through `socks5h://127.0.0.1:9050` with bounded jitter and strict fail-closed (`fallbackOnUnreachable: false`), on new Tor circuits for each account connection (per-session SOCKS credentials, shared by the read, verify and broadcast roles). Two limits: transactions signed in MetaMask go through Tor only if MetaMask uses the app's gateway network (MetaMask's built-in Sepolia and its background traffic use MetaMask's provider), and Helios is not used while Tor is on, because it connects to its upstream nodes outside the proxy, so reads are UNVERIFIED. Fail-closed is tested: with Tor selected and the proxy down, no request goes out (`packages/egress/test/network-privacy-wiring.test.ts` 3b and `packages/ui/test/leak-ledger.test.ts` Case 3; both failed open on `dfa8b0b` and pass on `main` `3b78758`, 2026-11-20).
+
+**Still open (stated plainly):**
+- **Reads name your address:** balance, nonce, and receipt reads still name your account, so hiding your IP does not hide who is asking from the node.
+- **The broadcast provider sees the sender:** `eth_sendRawTransaction` always reveals `from` to the broadcast node (role split is on by default on Sepolia via `DEFAULT_ROLE_SPLIT` so read nodes do not see broadcasts, though colluding providers or custom overlapping `ROLE_SPLIT_*_RPCS` can still correlate).
+- **ENS names are looked up before you confirm:** a `.eth` name in the message or an attached document is resolved through the read provider while the request is understood, without decoys, so that provider sees the name (and your IP unless Tor is on) even if you reject the request. The Audit tab lists it as an ENS name lookup.
+- **Decoy scope limits:** `DecoyPadder` (`k=8`, one cohort of recent Sepolia senders per account, stored across runs) pads single `eth_getBalance`/`eth_getTransactionCount`/`eth_getCode` reads on Tier 2, (#159) the `eth_getProof` reads that Merkle-proof mode turns them into, and ERC-20 `balanceOf`/`allowance` calls. It does not cover Tier 1 (Helios), requests already sent as a batch, other `eth_call`s (the ENS lookup, price feeds), `eth_getLogs`, or `eth_estimateGas`, whose `from` names the real account to the verify provider.
+- **MetaMask's RPC and its own services:** signing does not depend on MetaMask's RPC. On its default provider (Infura for the built-in Sepolia) that provider sees the account's balance and nonce reads and the broadcast, with the user's IP address, and the gateway's egress records do not show them; point MetaMask's Sepolia at `http://127.0.0.1:8545` to keep them on the gateway. Settings → *MetaMask's traffic* → *Only through this computer's gateway* then makes signing wait until a check shows MetaMask really reads through the gateway; with `SEPOLIA_RPC_URL` set to your own node, no outside RPC provider sees these reads or the broadcast. MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's services whatever the RPC; turn them off.
+- **Cross-checked, not verified, without Helios:** Tier 2 answers are compared between two independent public providers of the same role (stops one lying node, not two colluding ones), and both providers see the addresses you read. With only one Tier 2 endpoint configured, answers are marked `UNVERIFIED`.
+- **Remote models (when enabled):** a remote provider sees your wording, IP, and request timing.
+
+| Party | Sees | Never sees | Enforced by |
+|---|---|---|---|
+| **Planner model** (local `llama-server` or Ollama, 127.0.0.1) | The sanitised request, with addresses, ENS names, amounts, hashes and contacts replaced by handles. Per handle only its kind, plus the unit for amounts and the label for contacts. Document handles only, never document text | Keys and seed phrases (the request is blocked first), addresses, amounts, balances, document contents | `@acl/sanitizer`, `plannerView()`, `provider.ts` (local providers must be on loopback), `llm.ts` (`LOCAL_ONLY` refuses a provider that leaves the machine) |
+| **Reader model** (same runtime; only when the rules are unsure) | One normalised document, with only selectable candidates, in datamarked windows | Keys, the address book, other documents, hidden text as a choice | `@acl/docnorm`, `@acl/candidates`, `reader.ts` |
+| **Explainer model** (same runtime; explain requests only) | Decoded fields and risk flags of a transaction or typed data, every untrusted string replaced by `<STR_n>` | Raw untrusted strings, the user's text, keys | `explainer.ts`, the G10 check (`g10.ts`); a summary that fails is dropped and logged |
+| **Document parser** (sandboxed child process) | The uploaded PDF, HTML or text | The network: sockets, `fetch`, child processes and `eval` are refused in the sandbox | `docnorm/src/child.ts`, `sandbox.ts` |
+| **RPC node**, through the local gateway (`127.0.0.1:8545` Sepolia, `127.0.0.1:8546` Anvil, `ACL_EGRESS_PORT`). On Tier 2, two providers per cross-checked read | Your IP (unless Tor is enabled); addresses read, each inside a batch of 8 with 7 decoys on the public tier (balances, nonce, code, token balances and allowances); the chain's Chainlink feeds on every request (the same fixed set each time); `.eth` names you mention, before you confirm and without decoys; receipts; the broadcast sender at sign time, at the broadcast node | Request text, contact names, payment reason, keys and seed phrases in the encodings the gateway's DLP blocks (15 of 19 in `results/canary_tests.md`, which lists the 4 misses), which of the 8 addresses is yours from the requests alone (a read node that sees no broadcast or gas estimate), amount and calldata before approval (on public tiers with defaults), unlisted hosts | `@acl/egress`: Host/Origin checks, default-deny method allowlists, `CentralEgress` host allowlist, opt-in strict fail-closed Tor (`socks5h`), decoy padding, role split, DLP scan (phrases, encodings, and the keys of your account and session key), egress records |
+| **MetaMask** | The transaction to sign. It broadcasts through whatever RPC it uses: the local gateway if its Sepolia points at `http://127.0.0.1:8545`, else its own provider (Infura), which then also sees the account's reads and the user's IP | Request text; the access layer never holds the key | `signer/src/metamask.ts` (EIP-1193 only; refuses another chain or account) |
+| **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
+| **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and ERC-20 calldata is built only from fixed templates, so there is no field a note could go in | `@acl/builder` (by construction; policy R10 states the rule, and its input is always `false` because the builder cannot produce a violation) |
+| **Block explorer** (Etherscan; only if you click a transaction link) | The tx hash, your IP and browser | Anything else: the app renders the link and never fetches the explorer, and history and receipts come from the RPC node | `app/Chat.tsx` `TxLink`, `ui/src/history.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction; per request, each RPC call's provider domain, role, methods, padding and route, without its parameters | Raw text (unless transcripts are on); seed phrases, extended keys, keystores, encoded secrets and your accounts' keys (`redactSecrets`, also on crash traces), while tx hashes and digests stay readable; registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
+| **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours: documents can be listed and deleted in the app; sent transactions can be listed, and are removed only by deleting the vault file or, for a local Anvil chain, when it restarts) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
+| **Decoy cohorts** (`~/.acl/decoy-cohorts-sepolia.json`, `ACL_DECOY_COHORTS`) | Each account read through the gateway (yours and your session key's) with its 7 decoys | — (plain JSON, owner-only on Linux and macOS; Windows does not apply the file mode, and the file is not encrypted) | `egress/src/decoyPadder.ts` `DecoyCohortStore` |
+| **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
+| **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
+
+**What each setting changes:**
+
+| Setting | Default | Other option | Effect |
+|---|---|---|---|
+| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](model-providers.md)). The Settings panel still shows it as "Not available yet" |
+| Broadcast | `DIRECT` | `TOR` | Routes this app's non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable), new circuits per account connection. MetaMask's traffic is covered only on the app's gateway network; Helios is off while Tor is on (reads UNVERIFIED) |
+| Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
+| Pre-sign simulation | `AUTO` (local only) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`; `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
+| Transcripts | `OFF`: only an HMAC of the request text | `ON` | The audit log keeps the request text, inside the encrypted file. Secrets are still scrubbed |
+| Developer trace | off | `ACL_DEV_UI=1` | Holds full request detail in the server's memory for the last 100 requests |
+
+---
+
+## Unlinkability experiment and protections
+
+### 1. Threat Model & External Party Visibility
+This module evaluates what an untrusted or adversarial RPC provider can link about an Ethereum wallet user across multiple sessions and requests:
+* **The Commercial Keyed RPC View:** The provider observes user requests tagged with a persistent API key (`x-api-key: key_xxx`) originating from a stable home IP address. An adversary trivially clusters $100\%$ of user actions into a single identity profile.
+* **The Keyless Public RPC View:** While eliminating API keys, requests originating from a static residential IP allow exact IP-level clustering and temporal correlation ($F_1 = 1.00$).
+* **The Keyless + Tor View:** Requests route through randomized Tor SOCKS5 exit relays per session. This defeats an adversary that clusters by IP ($F_1 = 18.5\%$) but not one that reads the request: balance and nonce reads name the account, and every raw transaction reveals its sender.
+* **Role-Split & Decoy Protection View:** Separating endpoints by operational role (`read`, `verify`, `broadcast`) keeps the broadcast's sender away from the read provider. Decoy-padded batch reads ($k=8$) hide the queried account from a read provider that never learns who sends. The running gateway keeps one decoy cohort per account (drawn from live senders, stored across runs); the experiment compares that with fresh decoys per batch.
+
+### 2. How to Run
+```bash
+# 1. Run the 10-seed unlinkability adversary benchmark
+pnpm experiment:linkability
+
+# 2. Run the cross-egress canary secret-leak test suite
+pnpm test:canary
+
+# 3. Run all protections and static boundary lint tests
+pnpm test packages/egress/test/protections.test.ts packages/egress/test/egress-boundaries.test.ts
+```
+
+### 3. Headline Results Summary (10 Seeds, 20 Users, 1,000 Actions/Seed)
+Results from `results/linkability.md` (strong adversary unless noted):
+* **Condition A (Keyed + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (complete identity linkage).
+* **Condition B (Keyless + Stable IP):** $F_1 = 100.0\%$, $\text{ARI} = 1.000$ (full linkage via static IP).
+* **Condition C (Keyless + Tor):** weak adversary $F_1 = 18.5\%$; strong adversary $F_1 = 100.0\%$. Tor alone does not stop a provider that reads the addresses in the requests.
+* **Condition D (Role-Split + Tor):** read provider alone $F_1 = 100.0\%$ (its reads name the account); colluding providers $F_1 = 100.0\%$.
+* **Condition E (Role-Split + per-session decoys, the gateway before 2026-11-20):** read provider alone $F_1 = 29.4\%$, top-1 guess $0.0\%$; but intersecting each account's batches leaves only its real address for 100% of users.
+* **Condition E2 (Role-Split + sticky decoy cohort, the gateway now):** intersection leaves the real address for 0% of users and top-1 stays $0.0\%$ (read alone) and $0.0\%$ (colluding), but identical batches let the read node link an account's sessions ($F_1 = 100\%$).
+* **Condition E2L (E2 with a 2,000-sender pool):** colluding providers guess the real address $63.0\%$ of the time: it broadcasts far more often than any decoy. E2's $0.0\%$ relies on users sharing decoys in a small pool.
+
+### 4. Failures & Linkage Analysis
+* **Addresses in requests:** an RPC read names the account it asks about. Hiding the IP (Tor) or splitting providers does not hide that.
+* **Broadcast sender:** `eth_sendRawTransaction` reveals the sender's EOA (ecrecover), and a gas estimate names `from`. Any provider that sees a broadcast can attribute other requests naming that address.
+* **Decoys and collusion:** decoys hide which account is yours from a read provider alone. A provider that also sees your broadcasts or gas estimates can count which of the 8 sends, and in 100% of padded reads the verify provider's `eth_estimateGas` log names exactly one of the 8 as `from`: the real one. Candidate fix (not built): sign with the static gas limits instead of `eth_estimateGas`; cost and limits in §2 above.
+* **Sticky versus per-session cohorts:** a per-session cohort hides session linkage from a naive linker but gives the real address to intersection; a sticky cohort does the reverse. Attribution is what names the user, so the gateway keeps the cohort (`results/linkability.md` items 3-5).
+
+### 5. Real vs. Simulated Components
+* **Wired into the app** (through `RpcBackendManager`):
+  * `packages/egress/src/socksTransport.ts` + `centralEgress.ts`: SOCKS5h over Node `net.Socket`, strict fail-closed (`ProxyUnreachableError`), per-session SOCKS credentials for Tor circuit isolation, and the deny-by-default outbound host allowlist. On from Settings (`Broadcast: Through Tor`).
+  * `packages/egress/src/roleSplitManager.ts`: role-split routing (`read`, `verify`, `broadcast`) with duplicate-hostname refusal and failover, on the public-node tier, on by default (`DEFAULT_ROLE_SPLIT`), from `ROLE_SPLIT_*_RPCS` when set. Cross-check witnesses stay within the role.
+  * `packages/egress/src/decoyPadder.ts`: decoy-padded account reads ($k=8$, on by default on Tier 2), cohorts of live senders from `eth_getBlockByNumber('latest', true)`, one per account, stored across runs; ERC-20 `balanceOf`/`allowance` included. Tests: `packages/egress/test/decoy-hardening.test.ts`.
+  * `packages/egress/src/jitter.ts`: bounded pre-read (20–150ms) and pre-broadcast (100–600ms) delays on non-local tiers, with Tor or `trafficJitter: ON`. Not measured: no adversary in the experiment uses timing.
+* **Implemented and tested; not wired into the app:**
+  * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's. The gateway's own DLP over 19 secret/encoding pairs, misses included, is the "Runtime DLP" table in `results/canary_tests.md`.
+  * `createTorTransport` in `socksTransport.ts`: a viem transport whose direct fallback a caller can opt into; the app does not use it.
+* **Simulated Components (Offline Benchmark Harness):**
+  * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement, so the 10-seed run takes under a minute (42 s and 71 s measured on 2026-11-21) instead of the hours its simulated sessions span.
+  * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
+  * Mock JSON-RPC Backend: Simulates EVM node responses offline without requiring live Anvil or faucet testnet funds.
