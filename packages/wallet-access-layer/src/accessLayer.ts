@@ -549,6 +549,15 @@ export async function runAccessLayer(
             };
             intent.slots.recipient = { kind: 'handle', value: handle.id };
           }
+          if (intent.mode === 'CLARIFY' && intent.action !== 'NONE') {
+            intent.ambiguity_flags = intent.ambiguity_flags?.filter(
+              (f) => f !== 'TYPO_TOKEN_UNIT' && f !== 'AMBIGUOUS_DUAL_AMOUNT' && f !== 'ENS_NOT_FOUND',
+            ) ?? [];
+            if (intent.ambiguity_flags.length === 0) {
+              intent.mode = 'EXECUTE';
+              intent.clarification_question = null;
+            }
+          }
         }
         continue;
       }

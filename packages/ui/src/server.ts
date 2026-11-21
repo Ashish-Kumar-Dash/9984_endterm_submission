@@ -228,7 +228,10 @@ const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.incl
 const contactBook = new ContactBook({
   path: contactsPath(),
   chainId: network.chainId,
-  seed: network.chainId === 31337 ? [{ contact_id: 'alice', label: 'Alice', address: ADDR.alice }, { contact_id: 'bob', label: 'Bob', address: ADDR.vendor }] : [],
+  seed: [
+    { contact_id: 'alice', label: 'Alice', address: ADDR.alice },
+    { contact_id: 'bob', label: 'Bob', address: ADDR.vendor },
+  ],
   ownAddresses: () => (account ? [account] : []),
 });
 const BOOK = contactBook.entries;

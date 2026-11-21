@@ -123,38 +123,70 @@ function intakeFor(world: StubWorld) {
   };
 }
 
-function planner(intake: SanitizedIntake): IntentIR {
+function planner(intake: SanitizedIntake, ctx?: { clarifications?: ReadonlyArray<{ slot: string; candidate_id: string }> }): IntentIR {
   const none = { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: { amount: null, period: null }, expiry: null, subject: null };
-  const matchDual = /send\s+(\$amt_\d+)(?:\s+and\s+|\s*\+\s*)(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
-  if (matchDual) {
+  const hasAmountClarif = ctx?.clarifications?.some((c) => c.slot === 'amount');
+  const hasAssetClarif = ctx?.clarifications?.some((c) => c.slot === 'asset');
+  const chosenAsset = ctx?.clarifications?.find((c) => c.slot === 'asset')?.candidate_id.replace(/^asset:/, '');
+
+  const amtHandles = intake.handles.filter((h) => h.kind === 'AMOUNT');
+  const recHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+
+  if (amtHandles.length >= 2 && recHandles.length >= 2) {
+    const items = amtHandles.slice(0, recHandles.length).map((amt, i) => ({
+      action: 'TRANSFER_NATIVE' as const,
+      recipient: { kind: 'handle' as const, value: recHandles[i]!.id },
+      amount: { kind: 'handle' as const, value: amt.id },
+      asset: { kind: 'symbol' as const, value: amt.unit ?? 'ETH' },
+      spender: null,
+    }));
+    return IntentIR.parse({
+      _slot_verification: `BATCH ${items.length} transfers`,
+      mode: 'EXECUTE',
+      action: 'BATCH',
+      slots: { ...none, batch: items },
+      ambiguity_flags: [],
+      clarification_question: null,
+    });
+  }
+
+  const amtHandle = amtHandles[0];
+  const recHandle = recHandles[0];
+
+  const matchDual = /(?:send|pay)\s+(\$amt_\d+)(?:\s+and\s+|\s*\+\s*)(\$amt_\d+)\s+(?:to\s+)?(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text) ??
+    /(?:send|pay)\s+(?:to\s+)?(\$(?:contact|addr|ens)_\d+)\s+(\$amt_\d+)(?:\s+and\s+|\s*\+\s*)(\$amt_\d+)/i.exec(intake.text);
+
+  if (matchDual && !hasAmountClarif) {
     return IntentIR.parse({
       _slot_verification: '',
       mode: 'CLARIFY',
       action: 'TRANSFER_NATIVE',
-      slots: { ...none, recipient: { kind: 'handle', value: matchDual[3] }, amount: { kind: 'handle', value: matchDual[1] } },
+      slots: { ...none, recipient: recHandle ? { kind: 'handle', value: recHandle.id } : null, amount: amtHandle ? { kind: 'handle', value: amtHandle.id } : null },
       ambiguity_flags: ['AMBIGUOUS_DUAL_AMOUNT'],
       clarification_question: 'You mentioned two amounts. How much would you like to send?',
     });
   }
-  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
+
+  const match = matchDual ?? /(?:send|pay|transfer)\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text) ??
+    /(?:send|pay|transfer)\s+(?:to\s+)?(\$(?:contact|addr|ens)_\d+)\s+(\$amt_\d+)/i.exec(intake.text);
   if (!match) return IntentIR.parse({ _slot_verification: '', mode: 'CLARIFY', action: 'NONE', slots: none, ambiguity_flags: [], clarification_question: 'What would you like to do?' });
-  const amount = intake.handles.find((h) => h.id === match[1]);
-  if (amount?.kind === 'AMOUNT' && (amount as any).suggested_unit) {
+
+  if (amtHandle && (amtHandle as any).suggested_unit && !hasAssetClarif) {
     return IntentIR.parse({
       _slot_verification: '',
       mode: 'CLARIFY',
       action: 'TRANSFER_NATIVE',
-      slots: { ...none, recipient: { kind: 'handle', value: match[2] }, amount: { kind: 'handle', value: match[1] } },
+      slots: { ...none, recipient: recHandle ? { kind: 'handle', value: recHandle.id } : null, amount: amtHandle ? { kind: 'handle', value: amtHandle.id } : null },
       ambiguity_flags: ['TYPO_TOKEN_UNIT'],
-      clarification_question: `Did you mean ${(amount as any).suggested_unit}?`,
+      clarification_question: `Did you mean ${(amtHandle as any).suggested_unit}?`,
     });
   }
-  const unit = amount?.kind === 'AMOUNT' ? amount.unit : undefined;
+  const unit = chosenAsset ?? (amtHandle ? amtHandle.unit : undefined);
   return IntentIR.parse({
     _slot_verification: '',
     mode: 'EXECUTE',
     action: 'TRANSFER_NATIVE',
-    slots: { ...none, recipient: { kind: 'handle', value: match[2] }, amount: { kind: 'handle', value: match[1] }, asset: unit ? { kind: 'symbol', value: unit } : null },
+    slots: { ...none, recipient: recHandle ? { kind: 'handle', value: recHandle.id } : null, amount: amtHandle ? { kind: 'handle', value: amtHandle.id } : null, asset: unit ? { kind: 'symbol', value: unit } : null },
     ambiguity_flags: unit ? [] : ['MISSING_ASSET'],
     clarification_question: null,
   });
@@ -173,6 +205,47 @@ function resolver(world: StubWorld) {
     let chosenDecimal: string | undefined;
     let chosenRecipientAddr: string | undefined;
 
+    const WELL_KNOWN: Record<string, string> = {
+      'vitalik.eth': '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+      'alice.eth': '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+      'bob.eth': '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+    };
+
+    if (intent.action === 'BATCH' && intent.slots.batch) {
+      const resolvedBatch: NonNullable<Resolved['slots']['batch']> = [];
+      for (const item of intent.slots.batch) {
+        const rHandle = handle(item.recipient?.value);
+        let rAddr: string | undefined;
+        let rProv: string = 'USER';
+        if (rHandle?.kind === 'CONTACT') {
+          const c = world.addressBook.find((x) => x.label === rHandle.display_label);
+          if (c) { rAddr = c.address; rProv = rHandle.label; }
+        } else if (rHandle?.kind === 'ADDRESS') {
+          rAddr = rHandle.value;
+        } else if (rHandle?.kind === 'ENS') {
+          const name = rHandle.value.toLowerCase();
+          rAddr = world.ensRegistry?.[name] ?? WELL_KNOWN[name];
+        }
+        const aHandle = handle(item.amount?.value);
+        const dec = aHandle?.kind === 'AMOUNT' ? aHandle.decimal : '0';
+        resolvedBatch.push({
+          action: item.action,
+          recipient: rAddr ? { value: rAddr, provenance: rProv as any, selected_by: null, pasted: false } : null,
+          amount: { value: parseUnits(dec, 18), provenance: 'USER', selected_by: null, pasted: false },
+          asset: { symbol: 'ETH' },
+        });
+      }
+      return {
+        request_id: intake.request_id,
+        mode: intent.mode,
+        action: 'BATCH',
+        slots: { recipient: null, spender: null, amount: null, asset: null, batch: resolvedBatch, chain: { chainId: world.chain_id } },
+        fired_reader_rules: [],
+        resolver_flags: [],
+        status: 'RESOLVED',
+      };
+    }
+
     if (ctx?.clarifications) {
       for (const clarif of ctx.clarifications) {
         if (clarif.slot === 'asset' && clarif.candidate_id.startsWith('asset:')) {
@@ -181,7 +254,7 @@ function resolver(world: StubWorld) {
           chosenDecimal = clarif.candidate_id.split(':')[2];
         } else if (clarif.slot === 'recipient' && clarif.candidate_id.startsWith('ens:')) {
           const name = clarif.candidate_id.replace('ens:', '').toLowerCase();
-          chosenRecipientAddr = world.ensRegistry?.[name];
+          chosenRecipientAddr = world.ensRegistry?.[name] ?? WELL_KNOWN[name];
           if (!chosenRecipientAddr) {
             const c = world.addressBook.find((x) => x.label.toLowerCase() === name);
             if (c) chosenRecipientAddr = c.address;
@@ -404,7 +477,7 @@ export function createStubs(world: StubWorld): Components {
     // The stub keeps [3] and [5] as the two plain functions above; `understand` only composes them, so the registry
     // sees the same shape the real access layer presents.
     understand: async (intake, ctx) => {
-      const intent = planner(intake);
+      const intent = planner(intake, ctx);
       return { intent, resolved: await resolve(intent, intake, ctx) };
     },
     assertions: (resolved, ctx) => {
