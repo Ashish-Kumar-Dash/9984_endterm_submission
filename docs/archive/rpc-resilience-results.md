@@ -1,5 +1,7 @@
 # RPC Resilience & Trust Tier Benchmark Results (§5.14, §5.15)
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
 This report documents the automated fault-injection benchmarks, failover latencies, and trust-state transitions across the 3-tier RPC backend layer in component **[13] Egress Gateway**.
 
 ---
