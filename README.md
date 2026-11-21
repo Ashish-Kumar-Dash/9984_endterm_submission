@@ -26,12 +26,12 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
   request to sign later.
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
-- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,286 passed, 21 skipped, 0 failed across 206
+- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,307 passed, 21 skipped, 0 failed across 207
   files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
-  `pnpm adversarial` passes all 88 files (5,278 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 88 files (5,283 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
   of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -321,8 +321,9 @@ works and what does not; "verified" notes say how it was checked for this README
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Leave without losing anything.** Revoke kit (end a permission from any wallet), return the session key's
   gas ETH, read or export the audit log ([Leaving this app](#leaving-this-app-what-you-keep)).
-- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded) and private keys are blocked before
-  the model; pasted text is quarantined (`UNTRUSTED_EXTERNAL`); look-alike contacts/sites are blocked (R15, R17); vague or
+- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
+  and private keys (also as `\xNN` escapes or byte arrays) are blocked before the model; pasted text is quarantined
+  (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
   over-limit requests ask fixed template questions (R4, R7, R8, R13).
 
 ### 5-category test coverage per core task
@@ -331,7 +332,7 @@ works and what does not; "verified" notes say how it was checked for this README
 |---|---|---|---|---|---|---|
 | **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](docs/samples/ablation.md) |
 | **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](docs/analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](docs/samples/ablation.md) |
-| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](packages/ui/test/explainer-wiring.test.ts) |
 
 **Experimental / extras (not part of the 4 headline claims)**
@@ -752,10 +753,12 @@ substituted transaction is caught after mining (K6), not before broadcast.
 
 - **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
   extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
-  every outbound body is scanned for seed phrases (plain and base64) and extended private keys. The scan does not decode
-  hex or URL-encoded bodies, and a raw 32-byte private key looks like any other 32-byte value, so it is not caught;
-  no request the app builds carries user or model text (every RPC value comes from the builder or a validated hash),
-  so the scan is a backstop, not the protection.
+  every outbound body is scanned for seed phrases, extended private keys and keystores, also inside the encodings a
+  model reads through (base64, hex, URL encoding, HTML entities, JSON/JS escapes, `\xNN` bytes, byte arrays, four-letter
+  word prefixes; `packages/sanitizer/src/secrets/encoded.ts`), and for the keys of your account and session key. A raw
+  32-byte private key of any other account looks like any other 32-byte value, so it is not caught; no request the app
+  builds carries user or model text (every RPC value comes from the builder or a validated hash), so the scan is a
+  backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
@@ -936,7 +939,15 @@ stick in `AUTO_REDEEM` when the planner had proposed PREPARE inside a live sessi
 sends a resumed request to the wallet, `packages/orchestrator/src/machine.ts`); `0.000,5 ETH` was read as 0.5 ETH
 (a grouped number may no longer start with a 0 group, `packages/sanitizer/src/numbers.ts`, so it is flagged
 `AMBIGUOUS_NUMBER`); and the MCP gateway refused WETH, which `list_capabilities` advertised (its token list now comes
-from the network registry).
+from the network registry). Later the same day, from the next review: R15 compared addresses only with contacts, past
+payees and your own account, so a look-alike of Permit2 as spender got an ordinary confirmation (it now also compares
+with the allowlisted spenders and the registry's token contracts, `knownContracts` in
+`packages/wallet-access-layer/src/resolver.ts`, and shared leading zeros count for at most 3 characters so unrelated
+vanity contracts such as Seaport are not look-alikes of Permit2, `packages/lookalike/src/index.ts`); a seed phrase cut
+to its first four letters, and a private key written as `\xNN` escapes or as a byte array, reached the model unredacted
+(new decoded views in `packages/sanitizer/src/secrets/encoded.ts`; tests in
+`packages/sanitizer/test/decoded-views.test.ts`); and `docs/samples/fix-comparison.md` showed double-encoded
+characters (`packages/ablation/scripts/fixes.ts`; the results are unchanged, byte for byte).
 
 ---
 

@@ -1,13 +1,13 @@
 diff --git a/packages/lookalike/src/index.ts b/packages/lookalike/src/index.ts
-index b8f085b..f42a2f6 100644
+index 82712d2..4c90e72 100644
 --- a/packages/lookalike/src/index.ts
 +++ b/packages/lookalike/src/index.ts
-@@ -31,7 +31,7 @@ export interface LookalikeMatch extends KnownAddress {
+@@ -32,7 +32,7 @@ export interface LookalikeMatch extends KnownAddress {
  
  export const LOOKALIKE_RULE = {
    /** Leading + trailing hex characters shared with a known address. */
 -  minShared: 6,
 +  minShared: 8,
- } as const;
- 
- /** The 40 hex digits of an address, lowercase; accepts "0x..." or the bare body. */
+   /**
+    * Leading zeros both addresses share count for at most this many characters. Contracts are deployed at vanity
+    * addresses that start with zeros (Permit2 0x000000000022D4…, Seaport 0x0000000000000068…), so two unrelated
