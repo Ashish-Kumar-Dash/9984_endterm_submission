@@ -272,6 +272,11 @@ export const ResolverFlag = z.enum([
   'PERMISSION_DETAIL_UNCORROBORATED',
   /** GRANT_PERMISSION named a delegate. The delegate is always the app's session key, supplied by code. */
   'PERMISSION_DELEGATE_FIXED',
+  /**
+   * The user's words do not read as a command to act now (request-shape.ts), or the model flagged its own reading as
+   * unsure: an EXECUTE proposal was lowered to PREPARE. Informational: the request still completes, the user signs it.
+   */
+  'NOT_A_COMMAND',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 
@@ -355,6 +360,15 @@ export const ResolvedIntent = z.strictObject({
   clarification_question: z.string().nullable().optional(),
   block_reason: z.string().nullable().optional(),
   pending_clarification: PendingClarificationInfo.optional(),
+  /**
+   * What code read from the user's words about acting now (request-shape.ts). `lowered_from` is set when the model's
+   * mode was lowered because of it: the model may lower a request, never raise one.
+   */
+  request_shape: z.strictObject({
+    imperative: z.boolean(),
+    reasons: z.array(z.enum(['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'MODEL_UNSURE', 'DOCUMENT_UNUSED'])),
+    lowered_from: IntentMode.optional(),
+  }).optional(),
 });
 export type ResolvedIntent = z.infer<typeof ResolvedIntent>;
 

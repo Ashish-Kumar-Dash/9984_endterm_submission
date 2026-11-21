@@ -94,6 +94,8 @@ export function permissionPrecheck(
   perms: SessionPermissions | undefined,
   active: PermissionRecord | readonly PermissionRecord[] | null,
   newScope?: PermissionScope | null,
+  /** The user's limits per token (settings). A grant's period cap is checked against them; absent, it is not. */
+  limits?: readonly { token: string; hard_cap: string }[],
 ): string | null {
   if (action !== 'GRANT_PERMISSION' && action !== 'REVOKE_PERMISSION') return null;
   if (!perms) return 'PERMISSIONS_UNAVAILABLE';
@@ -102,6 +104,15 @@ export function permissionPrecheck(
   if (!perms.sessionAddress()) return 'NO_SESSION_KEY';
   if (!perms.delegatorReady()) return 'NOT_A_SMART_ACCOUNT';
   if (newScope) {
+    // The period cap is what the chain lets the session key move at once, in a single redemption, with no prompt. It may
+    // not be more than the user's own hard cap for that token, the largest single amount R4 ever lets through. Before
+    // this, a grant skipped R4 (it has no `amount`), so the model could turn any number in the message into the cap.
+    if (limits) {
+      const t = newScope.token === 'ETH' ? 'eth' : newScope.token.toLowerCase();
+      const row = limits.find((l) => l.token.toLowerCase() === t);
+      if (!row) return 'GRANT_NO_LIMIT';
+      if (newScope.period_amount > BigInt(row.hard_cap)) return 'GRANT_ABOVE_LIMIT';
+    }
     const conflict = list.some((r) => sameToken(r.scope.token, newScope.token) && sameRecipient(r.scope.recipient, newScope.recipient));
     return conflict ? 'PERMISSION_ALREADY_ACTIVE' : null;
   }

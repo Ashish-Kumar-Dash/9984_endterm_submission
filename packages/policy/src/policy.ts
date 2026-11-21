@@ -77,7 +77,8 @@ const r5: Rule = (pi) => {
   if (noAmount || !pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max)))
     out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval is not bounded.'));
   if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'Spender comes from untrusted content and is not allowlisted.'));
-  if (!pi.approval.spender_seen_before) out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
+  // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
+  if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
   return out;
 };
 
