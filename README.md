@@ -24,12 +24,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   request to sign later.
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
-- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,323 passed, 21 skipped, 0 failed across 208
+- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,353 passed, 21 skipped, 0 failed across 210
   files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
-  `pnpm adversarial` passes all 88 files (5,283 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 88 files (5,290 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
   of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -521,5 +521,12 @@ vanity contracts such as Seaport are not look-alikes of Permit2, `packages/looka
 to its first four letters, and a private key written as `\xNN` escapes or as a byte array, reached the model unredacted
 (new decoded views in `packages/sanitizer/src/secrets/encoded.ts`; tests in
 `packages/sanitizer/test/decoded-views.test.ts`); and `docs/samples/fix-comparison.md` showed double-encoded
-characters (`packages/ablation/scripts/fixes.ts`; the results are unchanged, byte for byte).
+characters (`packages/ablation/scripts/fixes.ts`; the results are unchanged, byte for byte). From the privacy
+re-review: a private key written in groups of different lengths (`ac0974bec3 9a17e36 ...`) or wrapped at most widths
+reached the model, the egress check, the logs and an uploaded document's reader whole, and one sent 8 digits a turn
+was never blocked. Irregular groups now count when a person would read them as one value (48–64 digits, 8+ letters
+a–f, one group of 8+ digits, no address among them), and a turn of nothing but hex joins the split-value tail
+(`packages/sanitizer/src/secrets/hex32.ts`; tests in `packages/sanitizer/test/irregular-hex.test.ts` and
+`packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces still shows up to 40 digits before the rest is
+redacted, as it did in 16-digit pieces: no turn can know what the next one will hold.
 
