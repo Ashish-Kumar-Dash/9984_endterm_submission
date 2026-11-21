@@ -60,7 +60,7 @@ All blockchain communication routes strictly through the **[13] Egress Gateway**
 3. **Tier 3: Local Pure Anvil Node (LOCAL MODE)**
    - **Internal port**: `127.0.0.1:8547`
    - **Mode**: `LOCAL_MODE` | **Trust**: `LOCAL`
-   - Runs a pure local Anvil chain (`--hardfork prague`, chainId `31337`) loading canonical fixtures from `packages/harness/fixtures/anvil-prague-state.json`.
+   - Runs a pure local Anvil chain (`--hardfork prague`, chainId `31337`) starting empty; `pnpm anvil:setup` then deploys the test contracts and balances.
    - Needs no upstream network connection and no API keys, enabling 100% offline execution.
    - Status displays `"LOCAL MODE: not Sepolia"`. Chain ID 31337 prevents Sepolia transactions from ever executing silently against this chain.
 
