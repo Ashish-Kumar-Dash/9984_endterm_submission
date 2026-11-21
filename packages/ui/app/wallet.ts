@@ -258,7 +258,9 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
   if (unverified) return { status: 'ERROR', code: 'WALLET_ERROR', detail: `${unverified} is not a verified signing wallet in this build. Signing is tested only with MetaMask.` };
   const payload = req.payload as UnsignedPayload;
   try {
-    const adapter = new MetaMaskAdapter(withGas(p, gas));
+    const rawFeeCap = req.render_model?.max_fee_cap_wei;
+    const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
+    const adapter = new MetaMaskAdapter(withGas(p, gas, feeCapWei));
     // The server builds a batch only for an account MetaMask reported as already upgraded. If that changed, stop: on
     // `ready`, MetaMask would ask for the EIP-7702 upgrade inside this payment.
     if (payload.kind === 'BATCH' && (await adapter.atomicCapability(payload.from, payload.chain_id)) !== 'supported') return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };

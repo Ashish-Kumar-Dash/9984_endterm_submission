@@ -42,6 +42,8 @@ export interface Settings {
   assertion_contract?: string | null;
   atomic_supported?: boolean;
   eth_gas_budget_wei?: bigint;
+  /** Default per-gas fee cap (`maxFeePerGas` / `effectiveGasPrice`) bound into RenderModel and K6. Defaults to 500 gwei. */
+  max_fee_cap_wei?: bigint;
   expected_user_code_hash?: Hex;
   registry_tokens?: readonly string[];
   known_spenders?: readonly string[];
@@ -53,6 +55,7 @@ export interface Settings {
  * default `expected_user_code_hash`, so CODE_UNCHANGED still means something when settings do not supply one.
  */
 const EMPTY_CODE_HASH: Hex = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
+export const DEFAULT_MAX_FEE_CAP_WEI = 500n * 10n ** 9n;
 
 /**
  * A transfer proposed by an external agent through the MCP gateway (§5.15). The gateway validates the fields first (strict
@@ -250,7 +253,7 @@ export function plainAssertions(spec: AssertionSpec): string[] {
   return lines;
 }
 
-function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }): RenderModel {
+function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: Resolved, verdict: PolicyVerdict, intake: SanitizedIntake, permissionAsset?: { symbol: string; decimals?: number | undefined }, maxFeeCapWei?: bigint): RenderModel {
   // The contact's name, when the message named exactly one contact (the handle carries the name, not the address).
   const contacts = intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : []));
   const contactLabel = contacts.length === 1 ? contacts[0]! : null;
@@ -298,6 +301,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
         : ['Simulation-only: no on-chain assertion on this transaction.']),
     public_disclosure: bundle.public_disclosure,
     confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
+    ...(maxFeeCapWei !== undefined ? { max_fee_cap_wei: maxFeeCapWei.toString() } : {}),
   };
 }
 
@@ -756,7 +760,8 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
     out.verdict = finalVerdict;
-    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset);
+    const maxFeeCapWei = this.settings.max_fee_cap_wei ?? DEFAULT_MAX_FEE_CAP_WEI;
+    const renderModel = renderModelFor(request_id, bundle, resolved, finalVerdict, out.intake, out.permission_record?.asset, maxFeeCapWei);
     this.shown.set(request_id, renderModel);
     devStep('render_model', () => renderModel);
     flow.verified({ bundle, renderModel, verdict: finalVerdict });
@@ -800,7 +805,7 @@ export class Orchestrator {
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
     let outcome: SignOutcome;
     try {
-      outcome = await signer.sign({ request_id: s.request_id, payload: toSign, approval_digest: digest });
+      outcome = await signer.sign({ request_id: s.request_id, payload: toSign, approval_digest: digest, render_model });
     } catch (e) {
       devStep('error', () => ({ at: 'signer', error: e instanceof Error ? { name: e.name, message: e.message, stack: e.stack, code: (e as { code?: string }).code } : String(e) }));
       s.flow.fail(e instanceof SignerError ? e.code : 'SIGNER_ERROR');
@@ -918,7 +923,9 @@ export class Orchestrator {
     }
     this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
 
-    let post_verified = await this.registry.components.postVerify(toSign, tx_hash).catch(() => false);
+    const rawFeeCap = s.pending?.render_model.max_fee_cap_wei ?? s.auto?.render_model.max_fee_cap_wei;
+    const maxFeeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
+    let post_verified = await this.registry.components.postVerify(toSign, tx_hash, maxFeeCapWei).catch(() => false);
     // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
     if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
       post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall);
