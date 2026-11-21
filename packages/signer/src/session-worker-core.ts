@@ -10,6 +10,11 @@
  *   - under a policy snapshot of ALLOW_AUTO within the delegation.
  * The bounds on what the redemption can move are on chain (the caveats); this is the check that nothing else gets the
  * session key's signature.
+ *
+ * And one more thing, so the gas ETH the user sent the session key is never stranded (`checkSweep`): a plain ETH
+ * transfer of the session address's balance back to the account the key file is named for
+ * (<vault>.session-key.<chainId>.<account>), on that chain, with 21,000 gas and a capped gas price. The recipient comes
+ * from the key file's own name, never from the request, so even a compromised parent can only send it home.
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -91,6 +96,53 @@ export async function signRedemptionTx(key: Hex, req: RedemptionRequest): Promis
     data: call.data as Hex,
     nonce: req.tx.nonce,
     gas: BigInt(req.tx.gas),
+    gasPrice: BigInt(req.tx.gas_price),
+  });
+}
+
+/** The (chain, account) a session key file belongs to, from its name `<vault>.session-key.<chainId>.<account>`. */
+export function sessionKeyOwnerOf(keyPath: string): { chain_id: number; owner: Address } | null {
+  const m = /\.session-key\.(\d+)\.(0x[0-9a-fA-F]{40})$/.exec(keyPath);
+  if (!m) return null;
+  const chain_id = Number(m[1]);
+  return Number.isSafeInteger(chain_id) ? { chain_id, owner: m[2] as Address } : null;
+}
+
+/** Returning the session key's ETH to its owner: a plain transfer, nothing else. */
+export interface SweepRequest {
+  chain_id: number;
+  /** Must be the owner the key file is named for; [S] checks it and refuses anything else. */
+  to: Address;
+  /** Wei, decimal. The parent computes balance minus fee; a wrong value can only fail, never go elsewhere. */
+  value: string;
+  tx: { nonce: number; gas_price: string };
+}
+
+export const SWEEP_GAS = 21_000n;
+/** Above this a parent could burn the balance as fee instead of returning it. 500 gwei is far above Sepolia's usual. */
+export const SWEEP_MAX_GAS_PRICE_WEI = 500n * 10n ** 9n;
+
+/** Null when [S] may sign this return transfer; otherwise the refusal code. */
+export function checkSweep(req: SweepRequest, bound: { chain_id: number; owner: Address } | null): string | null {
+  if (!bound) return 'NO_OWNER';
+  if (!SESSION_CHAINS.includes(req?.chain_id) || req.chain_id !== bound.chain_id) return 'WRONG_CHAIN';
+  if (typeof req.to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(req.to) || !isAddressEqual(req.to, bound.owner)) return 'NOT_TO_OWNER';
+  if (typeof req.value !== 'string' || !/^\d{1,78}$/.test(req.value) || BigInt(req.value) <= 0n) return 'BAD_TX_FIELDS';
+  if (!Number.isSafeInteger(req.tx?.nonce) || req.tx.nonce < 0 || typeof req.tx.gas_price !== 'string' || !/^\d{1,30}$/.test(req.tx.gas_price)) return 'BAD_TX_FIELDS';
+  if (BigInt(req.tx.gas_price) > SWEEP_MAX_GAS_PRICE_WEI) return 'GAS_PRICE_TOO_HIGH';
+  return null;
+}
+
+/** Signs the checked return transfer. Callers run `checkSweep` first; the recipient signed is the bound owner. */
+export async function signSweepTx(key: Hex, req: SweepRequest, bound: { chain_id: number; owner: Address }): Promise<Hex> {
+  return privateKeyToAccount(key).signTransaction({
+    type: 'legacy',
+    chainId: bound.chain_id,
+    to: bound.owner,
+    value: BigInt(req.value),
+    data: '0x',
+    nonce: req.tx.nonce,
+    gas: SWEEP_GAS,
     gasPrice: BigInt(req.tx.gas_price),
   });
 }
