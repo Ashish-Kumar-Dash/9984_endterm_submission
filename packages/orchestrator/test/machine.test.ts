@@ -253,6 +253,15 @@ describe('AUTO_REDEEM (R9)', () => {
     expect(toVerified('PREPARE', 'ALLOW_AUTO', 'ALLOW_AUTO').f.state).toBe('VERIFIED');
   });
 
+  it('a resumed PREPARE request waits for the wallet even when both verdicts are ALLOW_AUTO', () => {
+    const { f } = toVerified('PREPARE', 'ALLOW_AUTO', 'ALLOW_AUTO');
+    expect(f.state).toBe('VERIFIED');
+    f.resume(PAYLOAD, SPEC);
+    f.verified(verifiedInput('ALLOW_AUTO'));
+    expect(f.state).toBe('AWAITING_CONFIRM');
+    expect(() => f.redemptionDigest()).toThrow(/not in AUTO_REDEEM/);
+  });
+
   it('a post-verification verdict that is not signable denies the request', () => {
     expect(toVerified('EXECUTE', 'ALLOW_AUTO', 'BLOCK_VIOLATION').f.state).toBe('DENIED');
     expect(toVerified('EXECUTE', 'REQUIRE_CONFIRM', 'HALT_CLARIFY').f.state).toBe('DENIED');
@@ -349,6 +358,8 @@ describe('property: no signing without the required gate', () => {
               const last = before.findLast((x) => x.type === 'state' && x.to === s);
               expect(last?.type === 'state' ? last.detail?.status : undefined).toBe('ALLOW_AUTO');
             }
+            // Never after a resume (VERIFIED → PREPARED): the user pressed Sign, so their wallet signs.
+            expect(before.some((x) => x.type === 'state' && x.from === 'VERIFIED' && x.to === 'PREPARED')).toBe(false);
           }
         }
       }),
