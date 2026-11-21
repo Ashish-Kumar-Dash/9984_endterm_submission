@@ -69,8 +69,10 @@ async function node(other: (method: string) => { status: number; body: (id: unkn
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, calls };
 }
 
+// A generous timeout: under full-suite load a loopback reply can take over a second, and a timeout fails over to the next
+// provider, which is not what these tests are about.
 async function manager(...urls: string[]) {
-  const m = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: urls, timeoutMs: 1000, crossCheck: false }, jitter: { enabled: false } });
+  const m = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: urls, timeoutMs: 15_000, crossCheck: false }, jitter: { enabled: false } });
   managers.push(m);
   await m.start();
   return m;
@@ -94,6 +96,7 @@ describe('the gateway asks the next provider when one refuses for capacity', () 
     const rejects = await node(() => ({ status: 200, body: (id) => JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'nonce too low' } }) }));
     const other = await node(() => ({ status: 200, body: (id) => JSON.stringify({ jsonrpc: '2.0', id, result: HASH }) }));
     const r = await broadcast(await manager(rejects.url, other.url));
+    expect(rejects.calls).toContain('eth_sendRawTransaction');
     expect(r.body.error.message).toBe('nonce too low');
     expect(other.calls).not.toContain('eth_sendRawTransaction');
   });
