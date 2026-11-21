@@ -417,7 +417,7 @@ characters are tested in HTML and text only.
 **Replace with / add:**
 
 ```markdown
-G10 scenarios and the reference post-check live in `packages/attackgen/src/g10.ts` (tests: `test/g10.test.ts`; hand-off:
+G10 scenarios and the reference post-check live in `packages/attackgen/src/g10.ts` (tests: `packages/attackgen/test/g10.test.ts`; hand-off:
 `docs/handoff-ai1-explainer.md`). HIGH flags proposed by AI2 (CONFIRM with AI1): UNLIMITED_APPROVAL,
 SET_APPROVAL_FOR_ALL, PERMIT, PERMIT2, EIP7702_AUTHORIZATION, DELEGATION_GRANT, UNKNOWN_VERIFYING_CONTRACT, CHAIN_MISMATCH.
 `<STR_n>` values are displayed with invisible and bidi characters removed and mixed-script words flagged, but
