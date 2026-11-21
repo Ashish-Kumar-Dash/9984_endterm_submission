@@ -1,0 +1,13 @@
+{
+  "name": "linkability-experiment",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unlinkability simulation (docs/PRIVACY.md section 2): synthetic users against an RPC provider, decoy and role-split conditions. Run from the root with `pnpm experiment:linkability`.",
+  "type": "module",
+  "engines": {
+    "node": ">=24.12 <27"
+  },
+  "dependencies": {
+    "@acl/interfaces": "workspace:*"
+  }
+}

@@ -28,6 +28,7 @@
     "packages/*/scripts",
     "experiments/sepolia-layer/src",
     "experiments/sepolia-layer/test",
+    "experiments/linkability",
     "test/adversarial",
     "vitest.config.ts"
   ]
