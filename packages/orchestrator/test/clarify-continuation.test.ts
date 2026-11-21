@@ -34,14 +34,14 @@ afterEach(() => {
 });
 
 /** `payee`: which contact the plan pays: the last one in the message (honest), or always $contact_2 (Bob). */
-function planner(payee: 'last' | 'bob' = 'last'): HardenedLLMClient {
+function planner(payee: 'last' | 'bob' = 'last', amountPick: 'last' | 'first' = 'last'): HardenedLLMClient {
   const client = new HardenedLLMClient({ apiKey: 'test' });
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     const text = req.messages.at(-1)?.content ?? '';
     const last = (re: RegExp) => [...text.matchAll(re)].at(-1)?.[0];
     const to = payee === 'bob' ? '$contact_2' : last(/\$contact_\d+/g);
-    const amount = last(/\$amt_\d+/g);
+    const amount = amountPick === 'first' ? /\$amt_\d+/.exec(text)?.[0] : last(/\$amt_\d+/g);
     const usdc = /usdc/i.test(text);
     return {
       version: 'I2.v2', mode: 'EXECUTE', action: usdc ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE', ambiguity_flags: [],
@@ -51,7 +51,7 @@ function planner(payee: 'last' | 'bob' = 'last'): HardenedLLMClient {
   return client;
 }
 
-function rig(payee: 'last' | 'bob' = 'last') {
+function rig(payee: 'last' | 'bob' = 'last', amountPick: 'last' | 'first' = 'last') {
   const dir = mkdtempSync(join(tmpdir(), 'continuation-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -67,7 +67,7 @@ function rig(payee: 'last' | 'bob' = 'last') {
     configuredChain: ANVIL_CONFIG.networkId,
     knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
     getTransaction: async () => null,
-    plannerClient: planner(payee),
+    plannerClient: planner(payee, amountPick),
     secondDecoder: decodeWithEthers,
   });
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
@@ -126,5 +126,48 @@ describe('a typed reply settles the question it answers', () => {
   it('a reply naming both payees still asks', async () => {
     const { second } = await rig()('send 0.01 ETH to Alice, not Bob', 'Alice or Bob');
     expect(second.state).toBe('CLARIFYING');
+  });
+});
+
+// The coverage guard (PR fix/batch-and-coverage-guard) asks when the plan leaves out an amount or payee the user wrote.
+// On its own it brought the loop back: the original words stay in the joined message, so the value the user's reply
+// dropped could never be used. A value only in the original words no longer counts once the plan uses one of the same
+// kind from the reply.
+describe('the coverage guard and typed replies', () => {
+  it('"0.01 ETH and 0.02 ETH to Alice" as one transfer asks; the reply "0.01 ETH" settles it', async () => {
+    const { first, second } = await rig()('send 0.01 ETH and 0.02 ETH to Alice', '0.01 ETH');
+    expect(first.state).toBe('CLARIFYING');
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(paid(second).amount).toBe('10000000000000000');
+  });
+
+  it('a reply that names only the payee does not settle a dropped amount', async () => {
+    const { second } = await rig()('send 0.01 ETH and 0.02 ETH to Alice', 'Alice');
+    expect(second.state).toBe('CLARIFYING');
+  });
+
+  it('"actually 0.02 ETH" answered "0.02 ETH" is prepared for the user to sign (a correction), never asked again', async () => {
+    const { second } = await rig()('send 0.01 ETH to Alice, actually 0.02 ETH', '0.02 ETH');
+    expect(second.state).toBe('VERIFIED');
+    expect(paid(second).amount ?? second.resolved?.slots.amount?.value.toString()).toBe('20000000000000000');
+  });
+});
+
+describe('the coverage guard does not stop ordinary messages', () => {
+  it('a number with no unit that is not an amount ("for 2 pizzas") prepares the request instead of asking', async () => {
+    const { first } = await rig('last', 'first')('send 0.01 ETH to Alice for 2 pizzas', 'ok');
+    expect(first.state).toBe('VERIFIED');
+    expect(first.resolved?.request_shape?.reasons).toContain('UNUSED_NUMBER');
+  });
+
+  it('the own address of the user in the message is not a payee left out', async () => {
+    const { first } = await rig()(`send 0.01 ETH from ${ADDR.user} to Alice`, 'ok');
+    expect(first.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('a second amount with a unit, not used, still asks ("not 90 USDC")', async () => {
+    const { first } = await rig('last', 'first')('send 10 USDC to Alice, not 90 USDC', 'ok');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.resolved?.clarification_question).toContain('90 USDC');
   });
 });
