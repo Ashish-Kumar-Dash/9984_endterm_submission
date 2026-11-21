@@ -36,8 +36,10 @@ export interface LedgerRow {
 
 const LEDGER_COLUMN: Readonly<Record<string, Exclude<keyof LedgerRow, 'request_id'>>> = {
   'intent.proposed': 'proposed',
+  'intent.mode_lowered': 'proposed',
   approved: 'authorised',
   signed: 'signed',
+  'signed.late': 'signed',
   egress: 'disclosed',
   on_chain: 'disclosed',
 };
@@ -213,6 +215,26 @@ export class AuditLog {
       row[LEDGER_COLUMN[r.event]!].push((JSON.parse(r.body) as AuditEvent).data);
     }
     return [...out.values()];
+  }
+
+  /**
+   * The ledger of the `limit` most recent requests, newest first, each with the time of its first event; and how many
+   * requests the log holds. For the app's Audit panel, which must not load a month of rows to show a screenful.
+   */
+  recentLedger(limit: number): { total: number; rows: Array<LedgerRow & { first_ts: string }> } {
+    const names = Object.keys(LEDGER_COLUMN);
+    const marks = names.map(() => '?').join(',');
+    const total = (this.db.prepare(`SELECT COUNT(DISTINCT request_id) AS n FROM audit WHERE event IN (${marks})`).get(...names) as { n: number }).n;
+    const recent = this.db
+      .prepare(`SELECT request_id, MIN(seq) AS first_seq, MIN(ts) AS first_ts FROM audit WHERE event IN (${marks}) GROUP BY request_id ORDER BY first_seq DESC LIMIT ?`)
+      .all(...names, Math.max(0, Math.floor(limit))) as Array<{ request_id: string; first_ts: string }>;
+    if (recent.length === 0) return { total, rows: [] };
+    const byId = new Map(recent.map((r) => [r.request_id, { request_id: r.request_id, first_ts: r.first_ts, proposed: [] as unknown[], authorised: [] as unknown[], signed: [] as unknown[], disclosed: [] as unknown[] }]));
+    const query = this.db.prepare(`SELECT request_id, event, body FROM audit WHERE event IN (${marks}) AND request_id IN (${recent.map(() => '?').join(',')}) ORDER BY seq`);
+    for (const r of query.iterate(...names, ...recent.map((x) => x.request_id)) as IterableIterator<{ request_id: string; event: string; body: string }>) {
+      byId.get(r.request_id)![LEDGER_COLUMN[r.event]!].push((JSON.parse(r.body) as AuditEvent).data);
+    }
+    return { total, rows: [...byId.values()] };
   }
 
   /** The text to record for an uncaught exception: same redaction as every other write. */

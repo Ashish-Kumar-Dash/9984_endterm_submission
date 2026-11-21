@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,5 +25,8 @@ export default defineConfig({
     // laptop-class machine; correctness never depends on time.
     testTimeout: 60_000,
     execArgv: ['--max-old-space-size=4096'],
+    // One worker per 2 GB of RAM, at most one per core but one. The default (a worker per core) on a 12-core, 16 GB laptop
+    // ran 11 workers plus their sandbox, Anvil and CLI children, the machine swapped, and 2 s tests hit the 60 s timeout.
+    maxWorkers: Math.max(1, Math.min(os.availableParallelism() - 1, Math.floor(os.totalmem() / 2 ** 31))),
   },
 });
