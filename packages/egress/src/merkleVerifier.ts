@@ -34,9 +34,13 @@ export interface StorageProofResult {
 
 export interface MerkleVerifierConfig {
   /** Source-of-truth for state roots, e.g. http://127.0.0.1:8546 */
-  heliosRpcUrl: string;
+  heliosRpcUrl?: string;
+  /** Direct trusted state root (e.g. from consensus beacon checkpoint or cross-checked block header) */
+  trustedStateRoot?: Hex;
   /** The untrusted node being verified */
-  executionRpcUrl: string;
+  executionRpcUrl?: string;
+  /** Optional custom RPC dispatcher (e.g. routing through CentralEgress) */
+  dispatcher?: (url: string, method: string, params: unknown[]) => Promise<unknown>;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,14 +260,18 @@ function decodeHpPath(encoded: Uint8Array): { isLeaf: boolean; nibbles: number[]
  * @param key    keccak256(address) for account trie, keccak256(slot) for storage trie.
  * @returns      The leaf value bytes as hex if valid, or null if the proof is invalid.
  */
+/** keccak256(rlp('')): the root of an empty trie. */
+export const EMPTY_TRIE_ROOT = '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421';
+
 export function verifyMptProof(
   proof: Hex[],
   root: Hex,
   key: Hex,
 ): Hex | null {
   if (proof.length === 0) {
-    // Empty proof → empty trie (account doesn't exist). Return empty bytes to signal absence.
-    return '0x';
+    // An empty proof shows absence only in an empty trie. Against any other root it proves nothing: accepting it let a
+    // node answer "no such account, balance 0" for any address.
+    return root.toLowerCase() === EMPTY_TRIE_ROOT ? ('0x' as Hex) : null;
   }
 
   const nibbles = keyToNibbles(key);
@@ -272,6 +280,8 @@ export function verifyMptProof(
 
   for (let nodeIdx = 0; nodeIdx < proof.length; nodeIdx++) {
     const nodeBytes = hexToBytes(proof[nodeIdx]!);
+    /** The key is absent: valid only when this hash-checked node is the proof's last, the only place the key could be. */
+    const absent = (): Hex | null => (nodeIdx === proof.length - 1 ? ('0x' as Hex) : null);
 
     // Each node in the proof must hash to the hash we're following.
     // Exception: for "short" nodes embedded inline (<32 bytes), the bytes themselves are the reference.
@@ -312,7 +322,7 @@ export function verifyMptProof(
 
       const child = decoded[nibble];
       if (!(child instanceof Uint8Array)) return null;
-      if (child.length === 0) return null; // Empty slot → key not in trie
+      if (child.length === 0) return absent(); // empty slot on the key's path: the key is not in the trie
 
       currentHash = child;
     } else if (decoded.length === 2) {
@@ -324,10 +334,11 @@ export function verifyMptProof(
 
       if (isLeaf) {
         // Remaining nibbles must match exactly
+        // A leaf for another key where this key's path ends shows that this key is absent.
         const remaining = nibbles.slice(nibbleIdx);
-        if (remaining.length !== pathNibbles.length) return null;
+        if (remaining.length !== pathNibbles.length) return absent();
         for (let i = 0; i < pathNibbles.length; i++) {
-          if (remaining[i] !== pathNibbles[i]) return null;
+          if (remaining[i] !== pathNibbles[i]) return absent();
         }
         // Return the leaf value
         const val = decoded[1];
@@ -335,8 +346,9 @@ export function verifyMptProof(
         return bytesToHex(val);
       } else {
         // Extension node: skip path nibbles and follow child
+        // An extension that leaves this key's path shows that this key is absent.
         for (let i = 0; i < pathNibbles.length; i++) {
-          if (nibbles[nibbleIdx + i] !== pathNibbles[i]) return null;
+          if (nibbles[nibbleIdx + i] !== pathNibbles[i]) return absent();
         }
         nibbleIdx += pathNibbles.length;
 
@@ -442,7 +454,7 @@ export async function getVerifiedStateRoot(heliosRpcUrl: string): Promise<Hex> {
 }
 
 /** eth_getProof response shape (relevant fields only). */
-interface EthProofResponse {
+export interface EthProofResponse {
   accountProof: Hex[];
   balance: string;
   nonce: string;
@@ -456,33 +468,15 @@ interface EthProofResponse {
 }
 
 /**
- * Verify an account's state (balance, nonce, codeHash, storageRoot) against the Helios-anchored state root.
- *
- * Uses `eth_getProof` from `executionRpcUrl` and verifies the proof against `heliosRpcUrl`'s state root.
- * Fail-closed: returns `verified: false` on any anomaly.
+ * Synchronously verifies an already-fetched EthProofResponse against a trusted state root.
+ * Pure mathematical verification — no network I/O.
  */
-export async function verifyAccount(
+export function verifyAccountProofData(
   address: Address,
-  config: MerkleVerifierConfig,
-  blockTag: 'latest' | Hex = 'latest',
-): Promise<AccountProofResult> {
-  let stateRoot: Hex;
-  try {
-    stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-  } catch (err: any) {
-    return { verified: false, stateRoot: '0x', reason: `Failed to get Helios state root: ${err.message}` };
-  }
-
-  let proof: EthProofResponse;
-  try {
-    proof = (await jsonRpc(config.executionRpcUrl, 'eth_getProof', [address, [], blockTag])) as EthProofResponse;
-  } catch (err: any) {
-    return { verified: false, stateRoot, reason: `eth_getProof failed: ${err.message}` };
-  }
-
-  // The key into the account trie is keccak256(address)
+  proof: { accountProof: Hex[] },
+  stateRoot: Hex,
+): AccountProofResult {
   const key = keccak256(address);
-
   const leafValue = verifyMptProof(proof.accountProof, stateRoot, key);
 
   if (leafValue === null) {
@@ -511,7 +505,49 @@ export async function verifyAccount(
 }
 
 /**
- * Verify a specific storage slot against the Helios-anchored state root.
+ * Verify an account's state (balance, nonce, codeHash, storageRoot) against a trusted state root.
+ *
+ * Uses `eth_getProof` from `executionRpcUrl` (or `dispatcher`) and verifies the proof against
+ * `trustedStateRoot` or `heliosRpcUrl`'s state root.
+ * Fail-closed: returns `verified: false` on any anomaly.
+ */
+export async function verifyAccount(
+  address: Address,
+  config: MerkleVerifierConfig,
+  blockTag: 'latest' | Hex = 'latest',
+): Promise<AccountProofResult> {
+  let stateRoot: Hex;
+  if (config.trustedStateRoot) {
+    stateRoot = config.trustedStateRoot;
+  } else if (config.heliosRpcUrl) {
+    try {
+      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
+    } catch (err: any) {
+      return { verified: false, stateRoot: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+    }
+  } else {
+    return { verified: false, stateRoot: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
+  }
+
+  if (!config.executionRpcUrl && !config.dispatcher) {
+    return { verified: false, stateRoot, reason: 'No executionRpcUrl or dispatcher provided' };
+  }
+
+  let proof: EthProofResponse;
+  try {
+    const callRpc = config.dispatcher
+      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
+      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
+    proof = (await callRpc('eth_getProof', [address, [], blockTag])) as EthProofResponse;
+  } catch (err: any) {
+    return { verified: false, stateRoot, reason: `eth_getProof failed: ${err.message}` };
+  }
+
+  return verifyAccountProofData(address, proof, stateRoot);
+}
+
+/**
+ * Verify a specific storage slot against a trusted state root.
  *
  * Returns the verified storage value, or `verified: false` on any anomaly.
  */
@@ -522,16 +558,29 @@ export async function verifyStorageSlot(
   blockTag: 'latest' | Hex = 'latest',
 ): Promise<StorageProofResult> {
   let stateRoot: Hex;
-  try {
-    stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-  } catch (err: any) {
-    return { verified: false, value: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+  if (config.trustedStateRoot) {
+    stateRoot = config.trustedStateRoot;
+  } else if (config.heliosRpcUrl) {
+    try {
+      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
+    } catch (err: any) {
+      return { verified: false, value: '0x', reason: `Failed to get Helios state root: ${err.message}` };
+    }
+  } else {
+    return { verified: false, value: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
+  }
+
+  if (!config.executionRpcUrl && !config.dispatcher) {
+    return { verified: false, value: '0x', reason: 'No executionRpcUrl or dispatcher provided' };
   }
 
   // First verify the account to get its storageRoot
   let accountProof: EthProofResponse;
   try {
-    accountProof = (await jsonRpc(config.executionRpcUrl, 'eth_getProof', [address, [slot], blockTag])) as EthProofResponse;
+    const callRpc = config.dispatcher
+      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
+      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
+    accountProof = (await callRpc('eth_getProof', [address, [slot], blockTag])) as EthProofResponse;
   } catch (err: any) {
     return { verified: false, value: '0x', reason: `eth_getProof failed: ${err.message}` };
   }

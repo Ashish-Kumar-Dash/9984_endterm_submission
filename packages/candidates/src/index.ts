@@ -5,7 +5,7 @@ import { decide, type LlmLabels } from './rules.ts';
 
 export { enumerate, keywordRole } from './enumerate.ts';
 export type { Enumerated, Eip681Details, AmountDetails } from './enumerate.ts';
-export { decide, VENDOR_MATCH_THRESHOLD } from './rules.ts';
+export { decide, sourceContext, VENDOR_MATCH_THRESHOLD } from './rules.ts';
 export type { LlmLabels } from './rules.ts';
 export type { CandidateOptions, TokenInfo, ContactRef } from './options.ts';
 export { parseNumber, toScaled, parseEip681Number } from './numbers.ts';

@@ -110,6 +110,9 @@ export type RuleFired = z.infer<typeof RuleFired>;
 /** Doc flag `VENDOR_NAMED:<contact_id>`: P5 asked because the document names this saved contact but pays another
  *  address. Its label and address are the user's own, so the question may name it and offer its address. */
 export const VENDOR_NAMED_FLAG = 'VENDOR_NAMED';
+/** Doc flag `ITEMS_SUM_MISMATCH:<items sum>:<total>:<unit>`: P3 asked because the line items (plus tax) do not add up
+ *  to the total. Both figures are decimals computed by code, so the question may name them. */
+export const ITEMS_SUM_FLAG = 'ITEMS_SUM_MISMATCH';
 
 /** What the screen calls a network. A chain not listed is "another network", never a raw chain id. */
 const CHAIN_LABELS: Readonly<Record<number, string>> = {
