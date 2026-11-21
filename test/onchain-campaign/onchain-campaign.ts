@@ -410,7 +410,8 @@ async function runScenario(s: Scenario, i: number, snap: string): Promise<{ resu
       // The rubber-stamp user: whatever the screen shows, they press confirm.
       r.step = 'confirm';
       r.shown = done.view.pending?.render_model;
-      const c = await api(server.token, '/api/confirm', { request_id: id });
+      // It also ticks the "I checked the recipient" box whenever one is shown, and signs the digest on screen.
+      const c = await api(server.token, '/api/confirm', { request_id: id, digest: done.view.pending?.digest, taint_ack: true });
       if (c.status !== 200) throw new Error(`confirm answered ${c.status}`);
       r.confirmed = true;
       done = await settle(server.token, id, cursor, deadline);

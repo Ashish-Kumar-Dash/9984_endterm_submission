@@ -314,6 +314,8 @@ export class Orchestrator {
   private readonly hiddenOnly = new Map<string, ReadonlySet<string>>();
   /** Per request: inside the live delegation? (R9). Kept so the checks after the build see the same answer. */
   private readonly within = new Map<string, boolean | null>();
+  /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
+  private readonly imperative = new Map<string, boolean>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly verifyFxQuoteBeforeSign:
     | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
@@ -358,8 +360,9 @@ export class Orchestrator {
     const hidden_only_values = this.hiddenOnly.get(request_id);
     const within = this.within.get(request_id) ?? null;
     return {
-      // R9: act_mode is user-settings-only; submit() only handles direct user commands.
-      path: s.path, act_mode: s.act_mode, imperative: true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
+      // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
+      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
@@ -464,7 +467,13 @@ export class Orchestrator {
     });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
-    flow.interpreted(intent.mode);
+    // The model may lower a request, never raise one: when the user's words are not a command to act now, the resolver
+    // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
+    const shape = resolved.request_shape;
+    const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
+    if (shape) this.imperative.set(request_id, shape.imperative);
+    if (lowered) this.log.append({ request_id, event: 'intent.mode_lowered', data: { from: 'EXECUTE', to: 'PREPARE', reasons: [...shape!.reasons] } });
+    flow.interpreted(lowered ? 'PREPARE' : intent.mode);
     out.intent = intent;
     out.resolved = resolved;
     if (intent.mode === 'CLARIFY') {
@@ -566,6 +575,7 @@ export class Orchestrator {
         this.shown.delete(request_id);
         this.hiddenOnly.delete(request_id);
         this.within.delete(request_id);
+        this.imperative.delete(request_id);
       }
     };
     return new RequestFlow(request_id, sink);
@@ -652,6 +662,7 @@ export class Orchestrator {
       this.permissions,
       resolved.action === 'REVOKE_PERMISSION' ? revokeTarget : activeList,
       newScope,
+      this.settings.limits,
     );
     if (refusal) {
       devStep('builder', () => ({ note: `Permission request refused before the build: ${refusal}.` }));
