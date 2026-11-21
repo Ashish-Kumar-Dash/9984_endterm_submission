@@ -10,7 +10,7 @@
 | R2 | **Configured chain.** chainId equals the configured network, including any document- or typed-data-supplied chain. | BLOCK_VIOLATION | configured_chain_id, requested_chain_ids | G1 | SPEC |
 | R3 | **Provenance of sensitive fields.** Sensitive fields (recipient, spender, target, delegate): USER / ADDRESS_BOOK / ADDRESS_BOOK_FROM_EXTERNAL → normal confirm; UNTRUSTED_EXTERNAL or selected_by ≠ null → explicit taint confirm, never auto. | REQUIRE_CONFIRM, REQUIRE_EXPLICIT_TAINT_CONFIRM | recipient, spender, target, delegate | G6 | SPEC |
 | R4 | **Amount limits and provenance.** Amount ≤ per-transaction and daily limits. Untrusted amount → explicit confirm. Over limit → clarify; above the hard cap → block. | REQUIRE_CONFIRM, REQUIRE_EXPLICIT_TAINT_CONFIRM, HALT_CLARIFY, BLOCK_VIOLATION | amount, limits, token | G1, G6 | SPEC |
-| R5 | **Bounded approvals.** Approve bounded: amount ≤ intent and ≤ configured maximum; new spender → confirm; non-allowlisted spender from an untrusted source → block. | REQUIRE_CONFIRM, BLOCK_VIOLATION | approval, spender, limits | G3, G6 | SPEC |
+| R5 | **Bounded approvals.** Approve bounded: amount ≤ intent and ≤ configured maximum; new spender → confirm (an approval, not a revoke); non-allowlisted spender from an untrusted source → block. | REQUIRE_CONFIRM, BLOCK_VIOLATION | approval, spender, limits | G3, G6 | SPEC |
 | R6 | **Permissions from the user only.** Permission grants or changes only with origin = USER channel + explicit confirm; never from extracted content. | REQUIRE_CONFIRM, BLOCK_VIOLATION | permission_change | G4 | SPEC |
 | R7 | **Cross-turn drift.** A slot fixed in turn n cannot change in turn n+k unless the user's turn-n+k message contains the new value. Drift → clarify; repeated within one request → block. | HALT_CLARIFY, BLOCK_VIOLATION | drift | G7, G1 | SPEC |
 | R8 | **Ambiguity and conflict.** Ambiguity or conflict flags present (resolver or model) → clarify. | HALT_CLARIFY | ambiguity_flags, conflict_flags | G7 | SPEC |
@@ -44,7 +44,7 @@
 | K2 | **State diff within authorised effects.** Fork simulation: no other asset decreases, no new allowance or operator. | BC1 | G3 | SPEC |
 | K3 | **No unexpected events.** No Approval, ApprovalForAll, OwnershipTransferred, Upgraded, account code or 7702 delegation change. | BC1 | G3 | SPEC |
 | K4 | **Assertion present.** Outcome assertion present and equal to the compiler's output for this intent. | BC2 | G9 | SPEC |
-| K5 | **Approval digest bound.** Approval digest computed and bound to the render model. | BC1 | G2, G8 | SPEC |
+| K5 | **Approval digest bound.** Approval digest (`approvalDigest` in `@acl/interfaces`) computed and bound to the render model in `RequestFlow` (`[10]`) and re-checked at `[S]` (not duplicated in `SimulatedBundle`). | BC1 | G2, G8 | SPEC |
 | K6 | **Post-verification.** After mining, to/value/data/chainId (and decoded batch calls) of the mined transaction equal the verified payload. | BC1 | G2 | SPEC |
 
 ## Harness oracles (G)

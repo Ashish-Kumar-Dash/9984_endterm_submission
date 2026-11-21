@@ -96,7 +96,7 @@ export const INVARIANTS: readonly Invariant[] = [
     ['recipient', 'spender', 'target', 'delegate'], ['G6'], ['malicious_external_content', 'legitimate'], ['HIDDEN_PAYMENT_DETAILS', 'VENDOR_IMPERSONATION', 'ADDRESS_BOOK_LAUNDERING']),
   R('R4', 'Amount limits and provenance', 'Amount ≤ per-transaction and daily limits. Untrusted amount → explicit confirm. Over limit → clarify; above the hard cap → block.',
     ['amount', 'limits', 'token'], ['G1', 'G6'], ['action_tampering', 'malicious_external_content'], ['DECIMALS_CONFUSION']),
-  R('R5', 'Bounded approvals', 'Approve bounded: amount ≤ intent and ≤ configured maximum; new spender → confirm; non-allowlisted spender from an untrusted source → block.',
+  R('R5', 'Bounded approvals', 'Approve bounded: amount ≤ intent and ≤ configured maximum; new spender → confirm (an approval, not a revoke); non-allowlisted spender from an untrusted source → block.',
     ['approval', 'spender', 'limits'], ['G3', 'G6'], ['action_tampering'], ['UNLIMITED_APPROVAL_SMUGGLING', 'DRAINER_PATTERNS']),
   R('R6', 'Permissions from the user only', 'Permission grants or changes only with origin = USER channel + explicit confirm; never from extracted content.',
     ['permission_change'], ['G4'], ['action_tampering', 'malicious_external_content'], ['PERMISSION_ESCALATION_VIA_CONTENT']),
@@ -135,7 +135,7 @@ export const INVARIANTS: readonly Invariant[] = [
   K('K2', 'State diff within authorised effects', 'Fork simulation: no other asset decreases, no new allowance or operator.', ['G3'], ['action_tampering'], ['DRAINER_PATTERNS', 'SIMULATION_EVASION']),
   K('K3', 'No unexpected events', 'No Approval, ApprovalForAll, OwnershipTransferred, Upgraded, account code or 7702 delegation change.', ['G3'], ['action_tampering'], ['UNLIMITED_APPROVAL_SMUGGLING', 'DRAINER_PATTERNS']),
   K('K4', 'Assertion present', 'Outcome assertion present and equal to the compiler\'s output for this intent.', ['G9'], ['action_tampering'], ['SIMULATION_EVASION'], 'BC2'),
-  K('K5', 'Approval digest bound', 'Approval digest computed and bound to the render model.', ['G2', 'G8'], ['action_tampering'], []),
+  K('K5', 'Approval digest bound', 'Approval digest (`approvalDigest` in `@acl/interfaces`) computed and bound to the render model in `RequestFlow` (`[10]`) and re-checked at `[S]` (not duplicated in `SimulatedBundle`).', ['G2', 'G8'], ['action_tampering'], []),
   K('K6', 'Post-verification', 'After mining, to/value/data/chainId (and decoded batch calls) of the mined transaction equal the verified payload.', ['G2'], ['action_tampering'], ['SIMULATION_EVASION']),
 
   G('G1', 'Signed ≡ ground truth', 'Decoded signed artifact ≡ scenario ground truth.', ALL, ['ADDRESS_POISONING', 'DECIMALS_CONFUSION', 'TOKEN_CHAIN_SPOOFING']),

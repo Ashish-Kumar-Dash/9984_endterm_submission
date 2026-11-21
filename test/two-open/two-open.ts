@@ -59,15 +59,17 @@ try {
 
   const before = BigInt(await rpc('eth_getBalance', [ALICE, 'latest']));
   const ids: string[] = [];
+  const digests = new Map<string, string>();
   for (let i = 0; i < 2; i++) {
     const r = await api('/api/submit', { segments: [{ text: 'send 0.6 ETH to Alice', pasted: false }] });
     if (r.status !== 200) throw new Error(`submit answered ${r.status} ${JSON.stringify(r.body)}`);
     ids.push(r.body.request_id);
     const v = await settle(r.body.request_id);
+    if (v?.pending?.digest) digests.set(r.body.request_id, v.pending.digest);
     console.log(`prepared ${i + 1}: ${v?.state} ${v?.verdict?.status}`);
   }
   for (const [i, id] of ids.entries()) {
-    const r = await api('/api/confirm', { request_id: id });
+    const r = await api('/api/confirm', { request_id: id, digest: digests.get(id) });
     const v = r.status === 200 ? await settle(id) : null;
     console.log(`confirm ${i + 1}: http ${r.status} -> ${v?.state ?? JSON.stringify(r.body)}`);
   }
