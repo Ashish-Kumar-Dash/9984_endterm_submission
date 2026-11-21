@@ -848,7 +848,7 @@ export class Orchestrator {
       }
     }
     if (!tx_hash) return { ...s, state: s.flow.state };
-    return this.settle(s, toSign, tx_hash);
+    return this.settle(s, toSign, tx_hash, signer.kind);
   }
 
   /**
@@ -884,7 +884,7 @@ export class Orchestrator {
       return { ...s, state: s.flow.state };
     }
     this.log.append({ request_id: s.request_id, event: 'signed', data: { signer: signer.kind, payload: s.auto.payload, automatic: true, ...(outcome.raw_tx ? { raw_tx: outcome.raw_tx } : {}) } });
-    return this.settle(s, s.auto.payload, outcome.tx_hash);
+    return this.settle(s, s.auto.payload, outcome.tx_hash, signer.kind);
   }
 
   /** Keeps a grant K6 accepted. False (so the request fails) if the vault refuses it. */
@@ -904,8 +904,10 @@ export class Orchestrator {
   }
 
   /** Broadcast to on chain: the receipt, then K6 on the mined transaction (and, for a revoke, the chain's own answer). */
-  private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex): Promise<Submission> {
-    this.log.append({ request_id: s.request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: this.settings.privacy?.broadcast === 'TOR' ? 'tor' : 'direct', tx_hash } });
+  private async settle(s: Submission, toSign: UnsignedPayload, tx_hash: Hex, signerKind: SignerAdapter['kind']): Promise<Submission> {
+    // Who broadcast it, not by what route: MetaMask uses whatever RPC it is set to, and the app's own broadcasts are in
+    // the gateway's egress events for this request with the provider and whether Tor carried them (ui egress-ledger.ts).
+    this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash } });
 
     const receipt = await this.waitForReceipt(tx_hash);
     devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
