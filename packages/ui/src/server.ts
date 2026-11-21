@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -40,7 +40,7 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
-import { HardenedLLMClient, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -64,9 +64,17 @@ import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
+import { contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+
+/**
+ * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
+ * the step causes is filed under the request in the audit log ("Left this computer", egress-ledger.ts).
+ */
+const inRequest = <T,>(request_id: string, kind: string, run: () => Promise<T>): Promise<T> =>
+  runInEgressScope({ request_id, caller: 'app' }, () => record(request_id, kind, run));
 
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
-const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => record(request_id, 'agent_proposal', run);
+const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => inRequest(request_id, 'agent_proposal', run);
 
 // ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
 loadRepoEnv();
@@ -115,13 +123,16 @@ const GATEWAY_TOKEN = newLaunchToken();
 const GATEWAY_INTERNAL_SECRET = newInternalSecret();
 
 /**
- * Every request [13] lets out, for the Privacy Table (§5.13). Kept in memory and logged once each; a dropped record is
- * an unaudited egress, which is why the gateway refuses to start without a sink.
+ * Every request [13] lets out, for the Privacy Table (§5.13). Logged once each; a dropped record is an unaudited egress,
+ * which is why the gateway refuses to start without a sink. A record made for a request also goes to the audit log
+ * (`egressToAudit`, set once the log exists), which is what the Audit panel's "Left this computer" shows.
  */
-const egressRecords: EgressRecord[] = [];
+let egressCount = 0;
+let egressToAudit: ((rec: EgressRecord) => void) | null = null;
 const recordEgress = (rec: EgressRecord): void => {
-  egressRecords.push(rec);
-  console.log(`[ui-server] [13] egress #${egressRecords.length} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})`);
+  egressCount += 1;
+  console.log(`[ui-server] [13] egress #${egressCount} -> ${rec.dest} (${rec.bytes} B, ${rec.purpose})${rec.request_id ? ` for ${rec.request_id.slice(0, 8)}` : ''}`);
+  egressToAudit?.(rec);
 };
 
 /**
@@ -410,7 +421,14 @@ const client = createPublicClient({
   chain: network.chainId === 11155111 ? sepolia : network.chainId === 1 ? mainnet : undefined,
   transport: viemHttp(network.rpcUrl, {
     timeout: 30_000,
-    ...(backendManager ? { fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } } } : {}),
+    ...(backendManager
+      ? {
+          fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } },
+          // The request this call is made for, so the gateway files its egress under it (requestScope.ts). Only the
+          // gateway sees this header; it forwards the JSON-RPC body alone.
+          fetchFn: scopedFetch,
+        }
+      : {}),
   }),
 });
 const rpc = client as unknown as Eip1193;
@@ -704,6 +722,24 @@ type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let lastJobId: string | null = null;
+
+/** Contracts whose reads the Audit panel names: the registry's tokens, the chain's price feeds, the ENS resolver. */
+const egressLabels = contractLabels({
+  tokens: Object.values(network.registryTokens).map((t) => t.address),
+  feeds: (CHAINLINK_FEEDS[network.chainId] ?? []).map((f) => f.address),
+  ensResolver: network.chainId === 11155111 ? SEPOLIA_UNIVERSAL_RESOLVER : network.chainId === 1 ? MAINNET_UNIVERSAL_RESOLVER : null,
+});
+/** Requests waiting for MetaMask: its calls through the gateway in that time are filed under the one waiting, if one. */
+const waitingForWallet = () => [...jobs.values()].filter((j) => j.wallet?.pending).map((j) => j.logicalRequestId);
+egressToAudit = (rec) => {
+  const request_id = requestFor(rec, waitingForWallet);
+  if (!request_id) return;
+  try {
+    log.append({ request_id, event: 'egress', data: egressAuditData(rec, egressLabels) });
+  } catch (e) {
+    console.error('[ui-server] egress record not written to the audit log:', e instanceof Error ? e.message : String(e));
+  }
+};
 let busy = false;
 let turn = 0;
 
@@ -711,7 +747,7 @@ let turn = 0;
 function runInBackground(job: Job, request_id: string, kind: string, step: () => Promise<Submission>): void {
   busy = true;
   job.running = true;
-  void record(request_id, kind, step)
+  void inRequest(request_id, kind, step)
     .then((s) => { job.submission = s; })
     .catch((e: unknown) => {
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
@@ -1167,12 +1203,13 @@ async function handler(path: string, body: string): Promise<Reply> {
     try {
       // On non-local tiers (Phase 4a), never send from/to/value/data to eth_estimateGas before Confirm:
       // show a static upper bound priced against generic eth_feeHistory, and run real eth_estimateGas only at sign time.
-      const [units, fees] = await Promise.all([
+      // Filed under the request, so the fee reads show in its "Left this computer" (egress-ledger.ts).
+      const [units, fees] = await runInEgressScope({ request_id: job?.logicalRequestId ?? input.request_id, caller: 'app' }, () => Promise.all([
         isLocal
           ? Promise.all(payload.calls.map((c) => client.estimateGas({ account: payload.from as Hex, to: c.to as Hex, value: BigInt(c.value), data: c.data as Hex }))).then((g) => g.reduce((a, b) => a + b, 0n))
           : Promise.resolve(staticGasUpperBound(payload, job?.submission?.resolved?.action)),
         feesFor((a) => rpc.request(a), input.gas),
-      ]);
+      ]));
       const likelyPrice = wallet === 'anvil-test' ? fees.maxFeePerGas : fees.baseFeePerGas + fees.maxPriorityFeePerGas;
       return {
         status: 200,
@@ -1256,36 +1293,42 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/permissions/sweep') {
     if (!account || !sessionSigner || !sessionKeyOwner) return bad;
     if (busy) return conflict;
-    const owner = getAddress(sessionKeyOwner);
-    const session = sessionSigner.address();
-    const [balance, gasPrice, nonce] = await Promise.all([
-      client.getBalance({ address: session }),
-      client.getGasPrice(),
-      client.getTransactionCount({ address: session, blockTag: 'pending' }),
-    ]).catch(() => [null, null, null] as const);
-    if (balance === null || gasPrice === null || nonce === null) return { status: 503, body: { error: 'chain_unavailable' } };
-    const value = sweepValue(balance, gasPrice);
-    if (value === null) return { status: 409, body: { error: 'nothing_to_return', balance_wei: balance.toString() } };
+    // One request id from the first read, so the balance and nonce reads show in this sweep's audit entry too.
     const request_id = randomUUID();
-    log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: 'RETURN_SESSION_GAS', from: session, to: owner, amount: value.toString() } });
-    let raw_tx: Hex;
-    try {
-      ({ raw_tx } = await sessionSigner.signSweep({ chain_id: network.chainId, to: owner, value: value.toString(), tx: { nonce, gas_price: gasPrice.toString() } }));
-    } catch (e) {
-      const code = e instanceof Error ? e.message : 'SIGNER_ERROR';
-      log.append({ request_id, event: 'state.refused', data: { by: 'signer', code } });
-      return { status: 409, body: { error: 'signer_refused', code } };
-    }
-    if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
-    log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
-    let tx_hash: Hex;
-    try {
-      tx_hash = await client.sendRawTransaction({ serializedTransaction: raw_tx });
-    } catch {
-      return { status: 502, body: { error: 'broadcast_failed' } };
-    }
-    log.append({ request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: backendManager?.getStatus().torStatus === 'connected' ? 'tor' : 'direct', tx_hash } });
-    return { status: 200, body: { request_id, tx_hash, value_wei: value.toString(), to: owner } };
+    const sessionSignerNow = sessionSigner;
+    const ownerNow = sessionKeyOwner;
+    return runInEgressScope({ request_id, caller: 'app' }, async (): Promise<Reply> => {
+      const owner = getAddress(ownerNow);
+      const session = sessionSignerNow.address();
+      const [balance, gasPrice, nonce] = await Promise.all([
+        client.getBalance({ address: session }),
+        client.getGasPrice(),
+        client.getTransactionCount({ address: session, blockTag: 'pending' }),
+      ]).catch(() => [null, null, null] as const);
+      if (balance === null || gasPrice === null || nonce === null) return { status: 503, body: { error: 'chain_unavailable' } };
+      const value = sweepValue(balance, gasPrice);
+      if (value === null) return { status: 409, body: { error: 'nothing_to_return', balance_wei: balance.toString() } };
+      log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: 'RETURN_SESSION_GAS', from: session, to: owner, amount: value.toString() } });
+      let raw_tx: Hex;
+      try {
+        ({ raw_tx } = await sessionSignerNow.signSweep({ chain_id: network.chainId, to: owner, value: value.toString(), tx: { nonce, gas_price: gasPrice.toString() } }));
+      } catch (e) {
+        const code = e instanceof Error ? e.message : 'SIGNER_ERROR';
+        log.append({ request_id, event: 'state.refused', data: { by: 'signer', code } });
+        return { status: 409, body: { error: 'signer_refused', code } };
+      }
+      if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
+      log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
+      let tx_hash: Hex;
+      try {
+        tx_hash = await client.sendRawTransaction({ serializedTransaction: raw_tx });
+      } catch {
+        return { status: 502, body: { error: 'broadcast_failed' } };
+      }
+      // Which provider got it, and whether Tor carried it, is in the gateway's own egress events for this request.
+      log.append({ request_id, event: 'egress', data: { purpose: 'broadcast', by: 'app', tx_hash } });
+      return { status: 200, body: { request_id, tx_hash, value_wei: value.toString(), to: owner } };
+    });
   }
 
   // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
