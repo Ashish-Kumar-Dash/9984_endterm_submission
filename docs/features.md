@@ -133,7 +133,9 @@ The 3,110-attack injection campaign is committed and summarised in
   events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
   chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
-  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
+  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back. In the app, the **Audit** tab shows
+  the recent requests in four columns; *Left this computer* lists each RPC call the gateway sent for the request, one
+  line per provider, without parameters (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
