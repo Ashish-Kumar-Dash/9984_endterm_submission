@@ -9,6 +9,8 @@ import type { PermissionBuildContext } from './permissions.ts';
 
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
 export type Resolved = ResolvedIntentLike & {
+  /** What code read from the user's words about acting now; `lowered_from` when EXECUTE was lowered to PREPARE. */
+  request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined } | undefined;
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
   clarification_question?: string | null | undefined;
   pending_clarification?: {

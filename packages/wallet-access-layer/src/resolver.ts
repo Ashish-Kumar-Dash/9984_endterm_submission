@@ -31,6 +31,7 @@ import {
 import { VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
+import { requestShape, type ShapeReason } from './request-shape.ts';
 import {
   checkQuoteSlippage,
   convertTokenToEthBaseUnits,
@@ -99,6 +100,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
 };
 
 /**
@@ -140,6 +142,21 @@ export function actionInWords(action: IntentIR['action'], text: string): boolean
   if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text) || (!approve && !revoke);
   return true;
 }
+
+/**
+ * Did the user's own words name this token? An amount typed without a unit ("send 5 to Bob") leaves the token to the
+ * planner, which picked it (or the native default for TRANSFER_NATIVE) and labelled it USER. 5 ETH and 5 USDC differ
+ * by three orders of magnitude, so code asks unless the user's text names the token. `text` is the intake text: values
+ * sit behind handles, so an ENS name ending in ".eth" or a contact label never counts.
+ */
+export function tokenNamedInText(symbol: string, text: string): boolean {
+  const words = symbol.toUpperCase() === 'ETH' ? ['eth', 'ether', 'ethereum'] : [symbol.toLowerCase()];
+  // Registry symbols are letters and digits; anything else is never "named" (and never reaches a RegExp).
+  return words.some((w) => /^[a-z0-9]+$/.test(w) && new RegExp(`(?<![\\p{L}\\p{N}_$])${w}(?![\\p{L}\\p{N}_])`, 'iu').test(text));
+}
+
+/** A planner flag that says its own reading is unsure. It may only make a request safer (lower its mode). */
+const MODEL_DOUBT = /^(?:AMBIGUOUS|CONFLICT|MISSING|UNCLEAR)/;
 
 export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'AMBIGUOUS_NUMBER',
@@ -649,6 +666,16 @@ export class DeterministicResolver {
       resolverFlags.add('ACTION_NOT_IN_REQUEST');
     }
 
+    // The model's mode is a proposal it may only lower. A question, negation, what-if, later time, draft or correction
+    // in the user's own words (request-shape.ts), or the planner's own doubt, turns EXECUTE into PREPARE: built and
+    // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
+    const shape = requestShape(intake.text, intent.action);
+    const shapeReasons: ShapeReason[] = [...shape.reasons];
+    if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
+    const imperative = shapeReasons.length === 0;
+    const mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
+    if (mode !== intent.mode) resolverFlags.add('NOT_A_COMMAND');
+
     if (intake.flags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
@@ -1063,7 +1090,12 @@ export class DeterministicResolver {
       for (const h of intake.handles) {
         let named: string | undefined;
         if (h.kind === 'ADDRESS') named = h.value;
-        else if (h.kind === 'CONTACT') {
+        // An ENS name is a payee too ("send it to alice.eth and 0xabc…"). Unresolved, it still names someone other than
+        // the address chosen, so it asks rather than being skipped.
+        else if (h.kind === 'ENS') {
+          const name = h.value.toLowerCase();
+          named = this.ensCache.get(name) ?? this.env.ensRegistry?.[name] ?? `ens:${name}`;
+        } else if (h.kind === 'CONTACT') {
           const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
           if (m.length === 1) named = m[0]!.address;
         }
@@ -1360,6 +1392,23 @@ export class DeterministicResolver {
     };
 
     resolvedAmount = resolveAmountForSlot(intent.slots.amount, resolvedAsset);
+
+    // A unitless amount's token is the planner's guess: ask unless the user's words name the token (tokenNamedInText).
+    // A document's token (doc_role) is checked by the reader; a USD amount is converted and confirmed (FX_CONVERSION_CONFIRM).
+    const singleValueAction = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20' || intent.action === 'APPROVE';
+    if (singleValueAction && resolvedAsset && resolvedAmount && intent.slots.asset?.kind !== 'doc_role') {
+      const amtSlot = intent.slots.amount;
+      const unitless = amtSlot?.kind === 'literal' || (amtSlot?.kind === 'handle' && entryOf(amtSlot.value)?.unit === undefined);
+      if (unitless && !tokenNamedInText(resolvedAsset.symbol, intake.text)) {
+        resolverFlags.add('MISSING_REQUIRED_SLOT');
+        resolvedAsset = null;
+      }
+    }
+    // A transfer of zero moves nothing the user could mean (it is how address-poisoning transfers look): ask for the amount.
+    if ((intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') && resolvedAmount?.value === 0n) {
+      resolverFlags.add('MISSING_REQUIRED_SLOT');
+      resolvedAmount = null;
+    }
 
     // Resolve batch items when present
     const resolvedBatch: ResolvedBatchItem[] = [];
@@ -1785,7 +1834,7 @@ export class DeterministicResolver {
       request_id: intake.request_id,
       turn: intake.turn,
       ...(this.env.profileId ? { profile_id: this.env.profileId } : {}),
-      mode: intent.mode,
+      mode,
       action: intent.action,
       slots,
       fired_reader_rules: Array.from(firedReaderRules),
@@ -1799,6 +1848,7 @@ export class DeterministicResolver {
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,
+      request_shape: { imperative, reasons: shapeReasons, ...(mode !== intent.mode ? { lowered_from: intent.mode } : {}) },
     };
 
     return ResolvedIntent.parse(resolvedIntent);

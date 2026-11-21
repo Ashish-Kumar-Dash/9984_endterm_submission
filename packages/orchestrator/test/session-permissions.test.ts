@@ -149,6 +149,26 @@ describe('granting a permission (typed data, as on Anvil)', () => {
     expect(vault.permissions.activeAll(31337, user.address, NOW)).toHaveLength(2);
   });
 
+  // A grant has no `amount`, so R4 never saw its cap: any number in the message could become what the session key may
+  // move at once, with no prompt. The cap may not exceed the user's hard cap for that token (here 1000 USDC, 1 ETH).
+  it('a period cap above the hard cap for the token is refused before anything is built', async () => {
+    const { run } = rig();
+    const over = await run(grant({ limit: { amount: 1_000_000_001n, period_seconds: DAY, provenance: 'USER' } } as never));
+    expect(over.state).toBe('DENIED');
+    expect(reasonOf(over)).toBe('GRANT_ABOVE_LIMIT');
+    expect(over.pending).toBeUndefined();
+    const atCap = await run(grant({ limit: { amount: 1_000_000_000n, period_seconds: DAY, provenance: 'USER' } } as never));
+    expect(atCap.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('a grant for a token the user set no limit for is refused', async () => {
+    const { run } = rig();
+    const WETH = getAddress(ANVIL_CONFIG.registryTokens.WETH!.address);
+    const s = await run(grant({ asset: { symbol: 'WETH', contractAddress: WETH, decimals: 18 } as never, limit: { amount: 1n, period_seconds: DAY, provenance: 'USER' } } as never));
+    expect(s.state).toBe('DENIED');
+    expect(reasonOf(s)).toBe('GRANT_NO_LIMIT');
+  });
+
   it('a limit read from a document is blocked (R6)', async () => {
     const { run } = rig();
     const s = await run(grant({ limit: { amount: 20_000_000n, period_seconds: DAY, provenance: 'UNTRUSTED_EXTERNAL' } } as never));
