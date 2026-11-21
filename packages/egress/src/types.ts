@@ -67,6 +67,8 @@ export type Tier2PublicRpcConfig = z.infer<typeof Tier2PublicRpcConfigSchema>;
 export const Tier3LocalAnvilConfigSchema = z.object({
   internalPort: z.number().int().positive().default(8547),
   chainId: z.number().int().positive().default(31337),
+  // Optional: not committed (create with packages/harness/src/bootstrapAnvilState.ts). When missing, the local tier
+  // starts an empty chain and reports "Snapshot file missing" in its status.
   snapshotPath: z.string().default('packages/harness/fixtures/anvil-prague-state.json'),
 });
 export type Tier3LocalAnvilConfig = z.infer<typeof Tier3LocalAnvilConfigSchema>;
