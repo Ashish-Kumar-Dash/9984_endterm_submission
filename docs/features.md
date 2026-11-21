@@ -32,7 +32,8 @@ works and what does not; "verified" notes say how it was checked.
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
-  and private keys (also as `\xNN` escapes or byte arrays) are blocked before the model; pasted text is quarantined
+  and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
+  digits a turn, of which at most 40 reach the model before the rest is redacted) are blocked before the model; pasted text is quarantined
   (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
   over-limit requests ask fixed template questions (R4, R7, R8, R13).
 

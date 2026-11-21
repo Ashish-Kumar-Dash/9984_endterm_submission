@@ -29,7 +29,7 @@ Captured on `2026-11-19` using `packages/ui/src/server.ts` (`ACL_DEV_UI=1`, `qwe
 Every confirmed flow recorded the full sequence in SQLCipher (`ui-audit.db`, request text stored as HMAC unless transcripts are enabled):
 `request.received` → (`doc.normalised` for invoices) → `sanitised` → `intent.proposed` → `state.transition` → `resolved` → `policy.verdict` → `built` → `state.transition` → `verified` → `state.transition` → `approved` → `sent_to_wallet` → `signed` → `egress` → `on_chain` → `post_verified`.
 
-## 4. Comparison with `README.md` Privacy Table
-All rows in `README.md` ("Privacy: who sees what") match the observed captures:
+## 4. Comparison with the privacy table
+All rows in the table "Who sees what, by party" (in the README when captured, now in [`docs/PRIVACY.md`](../PRIVACY.md#who-sees-what-by-party)) match the observed captures:
 - Planner receives only handle metadata (`kind`, `unit`, `display_label`, `origin`), never raw addresses, amounts, keys, or document text.
 - On non-local tiers under `preSignSimulation: AUTO`, pre-approval fee estimation uses `staticGasUpperBound` + generic `eth_feeHistory` and skips `eth_simulateV1`, so transaction details (`from`, `to`, `value`, `data`) are not sent to the RPC node until after Confirm. Exception: a `.eth` name is looked up before Confirm (see the note in §2).

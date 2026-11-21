@@ -7,7 +7,7 @@ The problem statement (§8) asks three questions, starting from zk-API's unlinka
 2. What could still link requests in practice?
 3. What else is needed for prompt content, identity and communication patterns?
 
-What each party receives today is in the README table "Privacy: who sees what". This page answers the three questions,
+What each party receives today is in the table [Who sees what, by party](#who-sees-what-by-party) below. This page answers the three questions,
 for zk-API and then for this system. Each claim is marked **[measured]** (a command here reproduces it), **[code]** (read
 from the source, not captured from traffic), **[source]** (stated by the cited source) or **[inference]** (our
 reasoning, not stated by any source).
@@ -99,7 +99,7 @@ What links, and why:
   the time. E2's 0.0% holds only because 20 users draw from 100 decoys and share them **[measured]**. Worse, in 100% of
   padded reads exactly one of the 8 also appears as `from` in the verify provider's `eth_estimateGas` log, and it is
   the real one: read + verify collusion undoes padding outright (no adversary in the run exploits it yet) **[measured]**.
-  Candidate fix, not built: sign with the builder's static gas limits (`STATIC_GAS_UPPER_BOUNDS`) instead of
+  Candidate fix, not built: sign with the static gas limits the fee preview already uses (`STATIC_GAS_UPPER_BOUNDS`, `packages/ui/src/ports.ts`) instead of
   `eth_estimateGas`. Cost: a higher gas *limit*; under EIP-1559 only gas used is paid, but the wallet must hold limit x
   max fee, and MetaMask may still estimate through its own provider **[inference]**.
 - **Receipt polling.** After a send, the orchestrator polls `eth_getTransactionReceipt` until it lands
@@ -218,7 +218,8 @@ request waits for it. The broadcast entry says who broadcast (`by: app` or `by: 
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and ERC-20 calldata is built only from fixed templates, so there is no field a note could go in | `@acl/builder` (by construction; policy R10 states the rule, and its input is always `false` because the builder cannot produce a violation) |
 | **Block explorer** (Etherscan; only if you click a transaction link) | The tx hash, your IP and browser | Anything else: the app renders the link and never fetches the explorer, and history and receipts come from the RPC node | `app/Chat.tsx` `TxLink`, `ui/src/history.ts` |
 | **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction; per request, each RPC call's provider domain, role, methods, padding and route, without its parameters | Raw text (unless transcripts are on); seed phrases, extended keys, keystores, encoded secrets and your accounts' keys (`redactSecrets`, also on crash traces), while tx hashes and digests stay readable; registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
-| **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
+| **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours: documents can be listed and deleted in the app; sent transactions can be listed, and are removed only by deleting the vault file or, for a local Anvil chain, when it restarts) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
+| **Decoy cohorts** (`~/.acl/decoy-cohorts-sepolia.json`, `ACL_DECOY_COHORTS`) | Each account read through the gateway (yours and your session key's) with its 7 decoys | — (plain JSON, owner-only on Linux and macOS; Windows does not apply the file mode, and the file is not encrypted) | `egress/src/decoyPadder.ts` `DecoyCohortStore` |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
 
@@ -269,7 +270,7 @@ Results from `results/linkability.md` (strong adversary unless noted):
 ### 4. Failures & Linkage Analysis
 * **Addresses in requests:** an RPC read names the account it asks about. Hiding the IP (Tor) or splitting providers does not hide that.
 * **Broadcast sender:** `eth_sendRawTransaction` reveals the sender's EOA (ecrecover), and a gas estimate names `from`. Any provider that sees a broadcast can attribute other requests naming that address.
-* **Decoys and collusion:** decoys hide which account is yours from a read provider alone. A provider that also sees your broadcasts or gas estimates can count which of the 8 sends, and in 100% of padded reads the verify provider's `eth_estimateGas` log names exactly one of the 8 as `from`: the real one. Candidate fix (not built): sign with the builder's static gas limits instead of `eth_estimateGas`; cost and limits in [`docs/PRIVACY.md`](PRIVACY.md).
+* **Decoys and collusion:** decoys hide which account is yours from a read provider alone. A provider that also sees your broadcasts or gas estimates can count which of the 8 sends, and in 100% of padded reads the verify provider's `eth_estimateGas` log names exactly one of the 8 as `from`: the real one. Candidate fix (not built): sign with the static gas limits instead of `eth_estimateGas`; cost and limits in §2 above.
 * **Sticky versus per-session cohorts:** a per-session cohort hides session linkage from a naive linker but gives the real address to intersection; a sticky cohort does the reverse. Attribution is what names the user, so the gateway keeps the cohort (`results/linkability.md` items 3-5).
 
 ### 5. Real vs. Simulated Components
@@ -282,6 +283,6 @@ Results from `results/linkability.md` (strong adversary unless noted):
   * `packages/egress/src/canaryDetector.ts`: 5-way encoding leak scanner (Raw, Hex, Base64, URL-encoded, Split-chunk) with positive control verification; the 13/13 canary results are this scanner's, not the gateway's. The gateway's own DLP over 19 secret/encoding pairs, misses included, is the "Runtime DLP" table in `results/canary_tests.md`.
   * `createTorTransport` in `socksTransport.ts`: a viem transport whose direct fallback a caller can opt into; the app does not use it.
 * **Simulated Components (Offline Benchmark Harness):**
-  * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement to run 50,000 RPC requests in 15 seconds.
+  * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement, so the 10-seed run takes under a minute (42 s and 71 s measured on 2026-11-21) instead of the hours its simulated sessions span.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
   * Mock JSON-RPC Backend: Simulates EVM node responses offline without requiring live Anvil or faucet testnet funds.

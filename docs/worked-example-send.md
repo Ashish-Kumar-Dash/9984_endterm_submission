@@ -127,6 +127,7 @@ Authority legend:
   - `egress #15`: `eth_getTransactionReceipt` (142 B)
 - **Audit events:**
   - `seq 14` `egress`: `{ "dest": "rpc", "purpose": "broadcast", "tx_hash": "0xb64d0ccbd0e77ce7fccf3cdd658a5987f581e40acb0533d45cec4c2e8f66b66d", "via": "direct" }`
+    (as captured. Since d8ffa48 (2026-11-21) this event reads `{ "purpose": "broadcast", "by": "app", "tx_hash": ... }`: `via` came from the setting, not the route taken. Each egress call above is now also an `egress` audit event of this request, with its provider, methods and route and no parameters, shown in the Audit tab; see [`PRIVACY.md`](PRIVACY.md#who-sees-what-by-party).)
   - `seq 15` `on_chain`: `{ "block": "0x7", "public_fields": ["from", "to", "value", "gas", "time"], "tx_hash": "0xb64d0ccbd0e77ce7fccf3cdd658a5987f581e40acb0533d45cec4c2e8f66b66d" }`
 
 ### 10. K6 Post-Mining Verification (`SENT_TO_WALLET` → `POST_VERIFIED`)
