@@ -16,6 +16,7 @@ import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
 import { asPending, isCrossChecked, isHashLookup, isHeadRelative, minedOnOneSide, pinToBlock, samePendingTransaction, sameAnswer } from './crossCheck.ts';
 import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
+import { EMPTY_TRIE_ROOT, verifyAccountProofData } from './merkleVerifier.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
@@ -25,6 +26,7 @@ import {
   type RpcInputConfig,
   type RpcBackendStatus,
   type TierNumber,
+  type EgressLayer,
   type EgressRecord,
 } from './types.ts';
 
@@ -41,6 +43,27 @@ export const ANVIL_HEX_CHAIN_ID = '0x7a69';
  * to its untrusted upstream execution RPC fallback node, which would leak the unsigned transaction payload
  * (`from`, `to`, `value`, `data`) before the user approves.
  */
+/**
+ * Account proofs: how long an agreed `latest` header is reused, how many agreed roots are kept, and how long a provider
+ * that answered eth_getProof with an error is left alone.
+ */
+const LATEST_ROOT_REUSE_MS = 4_000;
+const AGREED_ROOTS_KEPT = 64;
+const PROOF_RETRY_MS = 10 * 60_000;
+/** keccak256 of empty code, and the zero hash some clients report for an absent account. */
+const EMPTY_CODE_HASH = '0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470';
+const ZERO_HASH = `0x${'0'.repeat(64)}`;
+
+/** A JSON-RPC error answer for `req`: nothing is answered rather than an unchecked value. */
+function failClosed(req: any, reason: string): { status: number; body: string; headers: Record<string, string> } {
+  console.warn(`[RpcBackendManager] ${req?.method ?? 'request'} refused: ${reason}`);
+  return {
+    status: 503,
+    body: JSON.stringify({ jsonrpc: '2.0', id: req?.id ?? null, error: { code: -32000, message: reason } }),
+    headers: { 'Content-Type': 'application/json' },
+  };
+}
+
 export function isLocalTier(tier: TierNumber | null | undefined): boolean {
   return tier === 3;
 }
@@ -311,6 +334,12 @@ export class RpcBackendManager {
   /** When the decoy pool last asked for a block (ms), and the request in flight, so reads share one refresh. */
   private lastPoolRefresh = 0;
   private poolRefresh: Promise<void> | null = null;
+  /** State roots of block headers two providers agreed on, by block number (account proofs). */
+  private agreedRoots = new Map<bigint, Hex>();
+  /** Read providers that answered eth_getProof with an error, until when (ms): their reads take the usual path. */
+  private proofUnsupportedUntil = new Map<string, number>();
+  /** The last agreed `latest` header, reused for LATEST_ROOT_REUSE_MS. */
+  private agreedLatest: { number: bigint; root: Hex; at: number } | null = null;
 
   constructor(userConfig: RpcInputConfig = {}, options: RpcBackendManagerOptions = {}) {
     this.config = withOwnNode(RpcBackendConfigSchema.parse(userConfig));
@@ -440,7 +469,7 @@ export class RpcBackendManager {
   }
 
   getStatus(): RpcBackendStatus {
-    return { ...this.status };
+    return { ...this.status, accountProofs: this.accountProofsActive() };
   }
 
   getActiveTier(): import('./types.ts').TierNumber | null {
@@ -543,6 +572,39 @@ export class RpcBackendManager {
     }
   }
 
+  /**
+   * Account proofs on or off (`tier2PublicRpc.accountProofs`). Set from the header's layer menu and not saved: a restart
+   * goes back to the configured default (off).
+   */
+  setAccountProofs(enabled: boolean): void {
+    this.config.tier2PublicRpc.accountProofs = enabled;
+  }
+
+  /**
+   * The layer picked in the header: Helios (Tier 1), or public providers cross-checked (Tier 2), with or without account
+   * proofs. Refused with the user's own node, the only upstream by design, and on a local chain. Tier 3 is not offered:
+   * a local Anvil is another chain, not another way to read Sepolia.
+   */
+  async selectLayer(layer: EgressLayer): Promise<{ ok: boolean; reason?: string }> {
+    if (this.config.ownNode) return { ok: false, reason: 'Your own node (SEPOLIA_RPC_URL) is the only upstream: there is no other layer to choose.' };
+    if (isLocalTier(this.status.tier)) return { ok: false, reason: 'A local chain has one node: there is no other layer to choose.' };
+    if (layer === 'tier1') {
+      if (this.status.tier === 1) return { ok: true };
+      if (this.centralEgress.getProxyConfig().enabled) return { ok: false, reason: HELIOS_BYPASSES_TOR };
+      const ok = await this.tryActivateTier(1, 'Chosen in the header: Tier 1 (Helios)');
+      return ok ? { ok } : { ok, reason: 'Helios did not start (no binary on PATH or in ~/.helios/bin, or its consensus endpoints did not answer). The current layer is kept.' };
+    }
+    if (layer === 'tier2-proofs' && !this.crossCheckEnabled()) {
+      return { ok: false, reason: 'Account proofs need a second provider to agree on the block, and only one public provider is configured.' };
+    }
+    if (this.status.tier !== 2) {
+      const ok = await this.tryActivateTier(2, 'Chosen in the header: Tier 2 (cross-checked public providers)');
+      if (!ok) return { ok, reason: 'No public provider passed its health check. The current layer is kept.' };
+    }
+    this.setAccountProofs(layer === 'tier2-proofs');
+    return { ok: true };
+  }
+
   // =========================================================================
   // Tier 1: Helios (verified)
   // =========================================================================
@@ -636,7 +698,7 @@ export class RpcBackendManager {
       });
       if (res.status < 200 || res.status >= 300) return false;
       const data = JSON.parse(res.body) as any;
-      if (data.error) return false;
+      if (data.error || !data.result || !Array.isArray(data.result.accountProof)) return false;
       return true;
     } catch {
       return false;
@@ -958,6 +1020,145 @@ export class RpcBackendManager {
   }
 
   // =========================================================================
+  // Account proofs (opt-in, Tier 2)
+  // =========================================================================
+
+  /** On, on Tier 2, with public providers and a second one to agree on the block (your own node has nobody to agree with). */
+  private accountProofsActive(): boolean {
+    return this.config.tier2PublicRpc.accountProofs && this.status.tier === 2 && !this.config.ownNode && this.crossCheckEnabled();
+  }
+
+  /**
+   * The state root of one block that the read provider and a second provider agree on, with its number. For `latest`,
+   * the lower of their two heads (reused for a few seconds). Asked as `eth_getBlockByNumber`, which names no account, so
+   * the second provider does not learn whose balance is read. `disagree`: the two report different roots or hashes for
+   * the same block, so one of them lies, and the read fails closed as a cross-check does.
+   */
+  private async agreedRoot(
+    readUrl: string,
+    tag: string,
+    role: RpcRole | undefined
+  ): Promise<{ ok: true; number: bigint; root: Hex } | { ok: false; disagree: boolean }> {
+    const pinned = tag === 'latest' ? null : BigInt(tag);
+    if (pinned !== null) {
+      const root = this.agreedRoots.get(pinned);
+      if (root) return { ok: true, number: pinned, root };
+    } else if (this.agreedLatest && Date.now() - this.agreedLatest.at < LATEST_ROOT_REUSE_MS) {
+      return { ok: true, number: this.agreedLatest.number, root: this.agreedLatest.root };
+    }
+
+    const timeoutMs = this.config.tier2PublicRpc.timeoutMs;
+    const header = async (url: string, block: 'latest' | bigint) => {
+      const param = block === 'latest' ? 'latest' : `0x${block.toString(16)}`;
+      const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: [param, false] });
+      const b = (await this.rpcJson(url, body, timeoutMs, 'account-proof:header'))?.result;
+      if (!b || typeof b.number !== 'string' || typeof b.stateRoot !== 'string' || typeof b.hash !== 'string') return null;
+      return { number: BigInt(b.number), root: b.stateRoot.toLowerCase() as Hex, hash: b.hash.toLowerCase() };
+    };
+
+    for (const witness of this.witnessesFor(readUrl, role)) {
+      try {
+        let [a, b] = await Promise.all([header(readUrl, pinned ?? 'latest'), header(witness, pinned ?? 'latest')]);
+        if (a && b && a.number !== b.number) {
+          const low = a.number < b.number ? a.number : b.number;
+          [a, b] = await Promise.all([a.number === low ? a : header(readUrl, low), b.number === low ? b : header(witness, low)]);
+        }
+        if (!a) return { ok: false, disagree: false };
+        if (!b || a.number !== b.number) continue;
+        if (a.root !== b.root || a.hash !== b.hash) return { ok: false, disagree: true };
+        if (this.agreedRoots.size >= AGREED_ROOTS_KEPT) this.agreedRoots.delete(this.agreedRoots.keys().next().value!);
+        this.agreedRoots.set(a.number, a.root);
+        if (pinned === null) this.agreedLatest = { number: a.number, root: a.root, at: Date.now() };
+        return { ok: true, number: a.number, root: a.root };
+      } catch (err) {
+        if (err instanceof ProxyUnreachableError) throw err;
+      }
+    }
+    return { ok: false, disagree: false };
+  }
+
+  /**
+   * A balance or nonce read (or an account-only `eth_getProof`) answered from a proof: the proof is asked of the read
+   * provider at the block whose state root two providers agreed on (`agreedRoot`), padded with decoys like any read,
+   * and checked in this process. It is not also cross-checked: that would send the account to the second provider,
+   * which the agreed root makes unnecessary.
+   *
+   * Null when the read does not qualify (`pending`, a named tag, storage keys), no root was agreed, or the provider has
+   * no `eth_getProof`: the read then takes the usual cross-checked path. A proof that does not match the agreed root, or
+   * an answer that differs from its own proof, fails closed.
+   */
+  private async provenAccountRead(req: any): Promise<{ status: number; body: string; headers: Record<string, string> } | null> {
+    if (!this.accountProofsActive()) return null;
+    const method = req?.method;
+    if (method !== 'eth_getBalance' && method !== 'eth_getTransactionCount' && method !== 'eth_getProof') return null;
+    const params: unknown[] = Array.isArray(req.params) ? req.params : [];
+    const address = params[0];
+    if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
+    // Storage proofs are not checked here.
+    if (method === 'eth_getProof' && !(Array.isArray(params[1]) && params[1].length === 0)) return null;
+    const tag = (method === 'eth_getProof' ? params[2] : params[1]) ?? 'latest';
+    // `pending` (a wallet's next nonce) and named tags have no agreed header to check against.
+    if (typeof tag !== 'string' || (tag !== 'latest' && !/^0x[0-9a-fA-F]{1,16}$/.test(tag))) return null;
+
+    const role = this.roleSplitManager ? this.roleSplitManager.routeMethod('eth_getProof') : undefined;
+    const readUrl = this.roleSplitManager && role ? this.roleSplitManager.getActiveEndpoint(role) : this.activeInternalUrl;
+    if (!readUrl || (this.proofUnsupportedUntil.get(readUrl) ?? 0) > Date.now()) return null;
+
+    let agreed: Awaited<ReturnType<RpcBackendManager['agreedRoot']>>;
+    try {
+      agreed = await this.agreedRoot(readUrl, tag, role);
+    } catch (err) {
+      // Tor is on and its proxy is unreachable: fail closed as executeWithFailover does, never a direct connection.
+      if (!(err instanceof ProxyUnreachableError)) throw err;
+      this.status = { ...this.status, torStatus: 'unreachable' };
+      return failClosed(req, err.message);
+    }
+    if (!agreed.ok) return agreed.disagree ? failClosed(req, 'RPC providers disagree about chain state') : null;
+
+    const proofReq = { jsonrpc: '2.0', id: req.id ?? 1, method: 'eth_getProof', params: [address, [], `0x${agreed.number.toString(16)}`] };
+    const res = this.config.decoy.enabled
+      ? await this.paddedRead(proofReq, { crossCheck: false })
+      : await this.executeWithFailover(JSON.stringify(proofReq), [proofReq], { crossCheck: false });
+    let answer: any;
+    try {
+      answer = JSON.parse(res.body);
+    } catch {
+      return null;
+    }
+    const proof = answer?.result;
+    if (res.status < 200 || res.status >= 300 || answer?.error || !proof || !Array.isArray(proof.accountProof)) {
+      if (answer?.error) this.proofUnsupportedUntil.set(readUrl, Date.now() + PROOF_RETRY_MS);
+      return null;
+    }
+
+    const check = verifyAccountProofData(address as Hex, proof, agreed.root);
+    if (!check.verified) return failClosed(req, `MPT_VERIFICATION_FAILED: ${check.reason ?? 'the proof does not match the agreed state root'}`);
+    // The answer's own fields must be what its proof shows: a node could send a valid proof with another balance beside it.
+    const bigEq = (reported: unknown, proven: bigint | undefined) => {
+      try {
+        return typeof reported === 'string' && BigInt(reported) === (proven ?? 0n);
+      } catch {
+        return false;
+      }
+    };
+    // An absent account has no code or storage: clients report the empty hashes, some a zero hash.
+    const hashEq = (reported: unknown, proven: string | undefined, absent: string) =>
+      typeof reported === 'string' &&
+      (proven !== undefined ? reported.toLowerCase() === proven.toLowerCase() : [absent, ZERO_HASH].includes(reported.toLowerCase()));
+    const consistent =
+      bigEq(proof.balance, check.balance) &&
+      bigEq(proof.nonce, check.nonce) &&
+      (method !== 'eth_getProof' || (hashEq(proof.codeHash, check.codeHash, EMPTY_CODE_HASH) && hashEq(proof.storageHash, check.storageHash, EMPTY_TRIE_ROOT)));
+    if (!consistent) return failClosed(req, 'MPT_VERIFICATION_FAILED: the answer differs from what its proof shows');
+
+    const result =
+      method === 'eth_getBalance' ? `0x${(check.balance ?? 0n).toString(16)}` :
+      method === 'eth_getTransactionCount' ? `0x${(check.nonce ?? 0n).toString(16)}` :
+      proof;
+    return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id ?? null, result }), headers: { 'Content-Type': 'application/json' } };
+  }
+
+  // =========================================================================
   // Request Dispatching, Failover & DLP
   // =========================================================================
   /**
@@ -1039,8 +1240,16 @@ export class RpcBackendManager {
       }
     }
 
-    // 4. Active Decoy Reads (§PHASE 2B.5):
-    // For single-address reads (eth_getBalance, eth_getTransactionCount, eth_getCode) on non-local Tier 2,
+    // 4. Account proofs (opt-in, Tier 2): a balance or nonce read answered from a proof checked against a state root two
+    // providers agree on. Null when the read does not qualify or no trusted root or proof is available: it then takes
+    // the usual padded, cross-checked path below.
+    if (!Array.isArray(rpcPayload)) {
+      const proven = await this.provenAccountRead(rpcPayload);
+      if (proven) return proven;
+    }
+
+    // 5. Active Decoy Reads (§PHASE 2B.5):
+    // For single-address reads (eth_getBalance, eth_getTransactionCount, eth_getCode, eth_getProof) on non-local Tier 2,
     // pad to a batch of k (default 8) active Sepolia accounts, execute, and demux only the real response.
     const isSinglePadCandidate =
       !Array.isArray(rpcPayload) &&
@@ -1050,33 +1259,38 @@ export class RpcBackendManager {
       this.decoyPadder.isCandidate(rpcPayload);
 
     if (isSinglePadCandidate) {
-      // Decoys must be live senders, not the seed list a read node can download: the first padded read waits for one
-      // block (once a minute at most if that fails); later reads refresh in the background every few minutes.
-      const k = this.config.decoy.k;
-      const sinceRefresh = Date.now() - this.lastPoolRefresh;
-      if (this.decoyPadder.getPool().liveSize() < k - 1 && sinceRefresh > POOL_RETRY_MS) await this.refreshDecoyPool();
-      else if (sinceRefresh > POOL_REFRESH_MS) void this.refreshDecoyPool();
-      const padded = this.decoyPadder.pad(rpcPayload, k);
-      const batchBody = JSON.stringify(padded.batch);
-      const res = await this.executeWithFailover(batchBody, padded.batch);
-      if (res.status >= 200 && res.status < 300) {
-        try {
-          const parsed = JSON.parse(res.body);
-          const single = this.decoyPadder.demux(parsed, padded);
-          return {
-            status: res.status,
-            body: JSON.stringify(single),
-            headers: res.headers,
-          };
-        } catch {
-          return res;
-        }
-      }
+      const res = await this.paddedRead(rpcPayload);
       return res;
     }
 
-    // 5. Execute request with sequential failover
+    // 6. Execute request with sequential failover
     return this.executeWithFailover(bodyStr, requests);
+  }
+
+  /**
+   * One single-address read padded with k-1 decoys (§PHASE 2B.5), with only the real answer returned. Decoys must be
+   * live senders, not the seed list a read node can download: the first padded read waits for one block (once a minute
+   * at most if that fails); later reads refresh in the background every few minutes.
+   */
+  private async paddedRead(
+    req: any,
+    opts: { crossCheck?: boolean } = {}
+  ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
+    const k = this.config.decoy.k;
+    const sinceRefresh = Date.now() - this.lastPoolRefresh;
+    if (this.decoyPadder.getPool().liveSize() < k - 1 && sinceRefresh > POOL_RETRY_MS) await this.refreshDecoyPool();
+    else if (sinceRefresh > POOL_REFRESH_MS) void this.refreshDecoyPool();
+    const padded = this.decoyPadder.pad(req, k);
+    const res = await this.executeWithFailover(JSON.stringify(padded.batch), padded.batch, opts);
+    if (res.status >= 200 && res.status < 300) {
+      try {
+        const single = this.decoyPadder.demux(JSON.parse(res.body), padded);
+        return { status: res.status, body: JSON.stringify(single), headers: res.headers };
+      } catch {
+        return res;
+      }
+    }
+    return res;
   }
 
   /**
@@ -1098,7 +1312,8 @@ export class RpcBackendManager {
 
   private async executeWithFailover(
     bodyStr: string,
-    requests: any[]
+    requests: any[],
+    opts: { crossCheck?: boolean } = {}
   ): Promise<{ status: number; body: string; headers: Record<string, string> }> {
     // Tor was switched on while Helios served: leave Tier 1 before anything else is sent through it.
     if (this.status.tier === 1 && this.centralEgress.getProxyConfig().enabled) {
@@ -1140,8 +1355,9 @@ export class RpcBackendManager {
       try {
         const timeoutMs =
           this.status.tier === 2 ? this.config.tier2PublicRpc.timeoutMs : 5000;
+        // `crossCheck: false` only for an account-proof read, which is checked against an agreed state root instead.
         const crossChecking =
-          this.status.tier === 2 && this.crossCheckEnabled() && requests.some((r: any) => isCrossChecked(r?.method));
+          opts.crossCheck !== false && this.status.tier === 2 && this.crossCheckEnabled() && requests.some((r: any) => isCrossChecked(r?.method));
         // The first witness is asked at the same time as the primary, so a cross-checked read costs one round trip.
         const witnessRole = useRoleSplit ? role : undefined;
         const early = crossChecking ? this.askWitness(bodyStr, requests, targetUrl, timeoutMs, witnessRole) : null;

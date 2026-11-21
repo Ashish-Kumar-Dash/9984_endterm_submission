@@ -15,6 +15,7 @@ const BLOCK_TAG_INDEX: Readonly<Record<string, number>> = {
   eth_getTransactionCount: 1,
   eth_getCode: 1,
   eth_call: 1,
+  eth_getProof: 2,
 };
 
 /** Lookups by hash: a provider that has not indexed the transaction yet answers null, which is not a disagreement. */

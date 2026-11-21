@@ -187,7 +187,12 @@ const ADDRESS_WORD = /^0{24}([0-9a-fA-F]{40})$/;
 function paddableRead(req: any): { address: string; withAddress: (a: string) => any } | null {
   if (!req || typeof req !== 'object' || Array.isArray(req) || !Array.isArray(req.params)) return null;
   const params: unknown[] = req.params;
-  if (req.method === 'eth_getBalance' || req.method === 'eth_getTransactionCount' || req.method === 'eth_getCode') {
+  if (
+    req.method === 'eth_getBalance' ||
+    req.method === 'eth_getTransactionCount' ||
+    req.method === 'eth_getCode' ||
+    req.method === 'eth_getProof'
+  ) {
     const addr = params[0];
     if (typeof addr !== 'string' || !ADDRESS.test(addr.trim())) return null;
     return { address: addr.trim().toLowerCase(), withAddress: (a) => ({ ...req, params: [a, ...params.slice(1)] }) };
