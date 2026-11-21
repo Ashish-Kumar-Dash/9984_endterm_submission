@@ -24,12 +24,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   request to sign later.
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
-- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,286 passed, 21 skipped, 0 failed across 206
+- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,307 passed, 21 skipped, 0 failed across 207
   files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
-  `pnpm adversarial` passes all 88 files (5,278 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 88 files (5,283 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
   of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -497,7 +497,6 @@ written as `\uXXXX` escapes.
    the confirmation to explicit, and the page asks for a second press, but `/api/confirm` (`confirmGate`,
    `packages/ui/src/confirm-gate.ts`) does not require that second press; it enforces the digest and the
    "came from pasted text" box only.
-7. **Unwired/offline-only features:** Decoy-address traffic emission in the running app is **Not implemented** (`experiments/linkability/` only); `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 7. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
@@ -513,5 +512,13 @@ stick in `AUTO_REDEEM` when the planner had proposed PREPARE inside a live sessi
 sends a resumed request to the wallet, `packages/orchestrator/src/machine.ts`); `0.000,5 ETH` was read as 0.5 ETH
 (a grouped number may no longer start with a 0 group, `packages/sanitizer/src/numbers.ts`, so it is flagged
 `AMBIGUOUS_NUMBER`); and the MCP gateway refused WETH, which `list_capabilities` advertised (its token list now comes
-from the network registry).
+from the network registry). Later the same day, from the next review: R15 compared addresses only with contacts, past
+payees and your own account, so a look-alike of Permit2 as spender got an ordinary confirmation (it now also compares
+with the allowlisted spenders and the registry's token contracts, `knownContracts` in
+`packages/wallet-access-layer/src/resolver.ts`, and shared leading zeros count for at most 3 characters so unrelated
+vanity contracts such as Seaport are not look-alikes of Permit2, `packages/lookalike/src/index.ts`); a seed phrase cut
+to its first four letters, and a private key written as `\xNN` escapes or as a byte array, reached the model unredacted
+(new decoded views in `packages/sanitizer/src/secrets/encoded.ts`; tests in
+`packages/sanitizer/test/decoded-views.test.ts`); and `docs/samples/fix-comparison.md` showed double-encoded
+characters (`packages/ablation/scripts/fixes.ts`; the results are unchanged, byte for byte).
 

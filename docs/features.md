@@ -31,8 +31,9 @@ works and what does not; "verified" notes say how it was checked.
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
-- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded) and private keys are blocked before
-  the model; pasted text is quarantined (`UNTRUSTED_EXTERNAL`); look-alike contacts/sites are blocked (R15, R17); vague or
+- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
+  and private keys (also as `\xNN` escapes or byte arrays) are blocked before the model; pasted text is quarantined
+  (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
   over-limit requests ask fixed template questions (R4, R7, R8, R13).
 
 ### 5-category test coverage per core task
@@ -48,7 +49,7 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|---|---|---|---|
 | **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](../test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
 | **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](../test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
-| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](../packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](../packages/ui/test/explainer-wiring.test.ts) |
 
 ### Experimental / extras (not part of the 4 headline claims)
@@ -161,10 +162,12 @@ The 3,110-attack injection campaign is committed and summarised in
 
 - **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
   extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
-  every outbound body is scanned for seed phrases (plain and base64) and extended private keys. The scan does not decode
-  hex or URL-encoded bodies, and a raw 32-byte private key looks like any other 32-byte value, so it is not caught;
-  no request the app builds carries user or model text (every RPC value comes from the builder or a validated hash),
-  so the scan is a backstop, not the protection.
+  every outbound body is scanned for seed phrases, extended private keys and keystores, also inside the encodings a
+  model reads through (base64, hex, URL encoding, HTML entities, JSON/JS escapes, `\xNN` bytes, byte arrays, four-letter
+  word prefixes; `packages/sanitizer/src/secrets/encoded.ts`), and for the keys of your account and session key. A raw
+  32-byte private key of any other account looks like any other 32-byte value, so it is not caught; no request the app
+  builds carries user or model text (every RPC value comes from the builder or a validated hash), so the scan is a
+  backstop, not the protection.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
