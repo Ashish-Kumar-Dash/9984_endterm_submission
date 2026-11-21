@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { containsSecret, redactForLog, secretKinds } from '../src/index.ts';
-import { TEST_KEY, TX_HASH, makeSanitizer, mnemonic12, mnemonic24, run } from './helpers.ts';
+import { entropyToMnemonic } from '@scure/bip39';
+import { wordlist as spanish } from '@scure/bip39/wordlists/spanish.js';
+import { TEST_KEY, TX_HASH, english, makeSanitizer, mnemonic12, mnemonic24, run } from './helpers.ts';
 
 const SEED = mnemonic12();
 const hex = (s: string) => Buffer.from(s).toString('hex');
@@ -88,4 +90,77 @@ describe('a number too long for an amount handle', () => {
       expect(r.intake.handles.every((h) => h.kind !== 'AMOUNT' || h.raw.length <= 64)).toBe(true);
     });
   }
+});
+
+describe('a seed phrase kept as its first four letters (review 2026-11-21)', () => {
+  // Every Latin BIP-39 list names a word by its first four letters, and steel backups keep only those.
+  const ENTROPY = Uint8Array.from([0x3a, 0x91, 0xc4, 0x07, 0x5e, 0xb2, 0x68, 0xf1, 0x2d, 0x84, 0x19, 0xe6, 0x73, 0xaf, 0x50, 0xcb]);
+  const phrase = entropyToMnemonic(ENTROPY, english);
+  const prefixes = (p: string) => p.split(' ').map((w) => w.slice(0, 4)).join(' ');
+
+  it('12 words as prefixes: blocked at intake, caught by the DLP, redacted in logs', () => {
+    const p = prefixes(phrase);
+    expect(run(makeSanitizer(), `my backup card says ${p}`).intake.blocked?.kind).toBe('BIP39');
+    expect(containsSecret(rpcBody(p))).toBe(true);
+    expect(redactForLog(`step failed: ${p}`)).not.toContain(p);
+  });
+
+  it('a 24-word phrase and a Spanish phrase as prefixes', () => {
+    expect(run(makeSanitizer(), prefixes(mnemonic24(5))).intake.blocked?.kind).toBe('BIP39');
+    expect(run(makeSanitizer(), prefixes(entropyToMnemonic(ENTROPY, spanish))).intake.blocked?.kind).toBe('BIP39');
+  });
+
+  it('8 of 12 words as prefixes block too (a partial phrase, at least 5 of them abbreviated)', () => {
+    const eight = phrase.split(' ').slice(0, 8);
+    expect(eight.filter((w) => w.length > 4).length).toBeGreaterThanOrEqual(5);
+    expect(run(makeSanitizer(), prefixes(eight.join(' '))).intake.blocked?.kind).toBe('BIP39');
+  });
+
+  it('prose with four-letter words and repeated HTML entities is left alone', () => {
+    for (const text of [
+      'hey can you send that cash over when your time is free, just make sure Alice gets half and Bob gets rest',
+      `{${'&quot;role&quot;:&quot;tool&quot;,'.repeat(6)}&quot;amount&quot;:&quot;5000 USDC&quot;}`,
+      'plea send fift usdc to alic, rece vote abou the budg and also chec the wall bala soon',
+    ]) {
+      expect(secretKinds(text)).toEqual([]);
+      expect(run(makeSanitizer(), text).intake.blocked).toBeUndefined();
+    }
+  });
+});
+
+describe('a private key written byte by byte, the way code prints it (review 2026-11-21)', () => {
+  const bytes = TEST_KEY.match(/.{2}/g)!;
+  const FORMS: Record<string, string> = {
+    'Python / C escapes': bytes.map((b) => `${BS}x${b}`).join(''),
+    'escapes inside a JSON string': bytes.map((b) => `${BS}${BS}x${b}`).join(''),
+    'a decimal byte array': `[${bytes.map((b) => parseInt(b, 16)).join(', ')}]`,
+    'decimal bytes, no brackets': bytes.map((b) => parseInt(b, 16)).join(','),
+    'a 0x byte array (Rust, Go)': `[${bytes.map((b) => `0x${b}`).join(', ')}]`,
+    '0x bytes separated by spaces': bytes.map((b) => `0x${b}`).join(' '),
+  };
+  for (const [name, enc] of Object.entries(FORMS)) {
+    it(`${name}: blocked at intake, caught by the DLP, redacted in logs`, () => {
+      expect(run(makeSanitizer(), `here is my key ${enc}`).intake.blocked?.kind).toBe('PRIVATE_KEY');
+      expect(containsSecret(rpcBody(enc))).toBe(true);
+      expect(redactForLog(`step failed: ${enc}`)).not.toContain(enc);
+    });
+  }
+
+  it('26 of the 32 bytes is most of a key, and blocks', () => {
+    expect(run(makeSanitizer(), `[${bytes.slice(0, 26).map((b) => parseInt(b, 16)).join(',')}]`).intake.blocked?.kind).toBe('PRIVATE_KEY');
+  });
+
+  it('lists that are not key bytes are left alone', () => {
+    for (const text of [
+      'pay 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160 USDC to the team',
+      `send 1${',000'.repeat(15)} wei`,
+      // An address as bytes: 20 bytes is no key.
+      `[${'5aaeb6053f3e94c9b9a09f33669435e7ef1beaed'.match(/.{2}/g)!.map((b) => parseInt(b, 16)).join(',')}]`,
+      // A number above 255 is no byte.
+      `[${bytes.map((b, i) => (i === 3 ? 300 : parseInt(b, 16))).join(',')}]`,
+    ]) {
+      expect(secretKinds(text)).toEqual([]);
+      expect(run(makeSanitizer(), text).intake.blocked).toBeUndefined();
+    }
+  });
 });
