@@ -359,11 +359,8 @@ const scenarios = buildScenarios().filter((s) => !args.only || s.id.includes(arg
 console.log(`[approval-campaign] Running ${scenarios.length} approval scenarios`);
 mkdirSync(LOG_DIR, { recursive: true });
 mkdirSync(REPORT_DIR, { recursive: true });
-<<<<<<< HEAD
 await writeProvenance(REPORT_DIR);
-=======
 writeFileSync(JSONL, '');
->>>>>>> ef175a9 (test(campaign): rerun sampled cases with secret and multi-turn chat, model-proxy LEAK oracle, --profile/--sample/--out)
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());
