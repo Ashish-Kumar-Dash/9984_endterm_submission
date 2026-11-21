@@ -54,6 +54,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
+import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
 import { ContactBook, contactRoutes, contactsPath } from './contacts.ts';
 import { fetchAllowances } from './allowances.ts';
 import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
@@ -898,6 +899,9 @@ const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
 /** ETH for the session key's gas: at most 0.1, as typed ("0.005"). */
 const Fund = z.strictObject({ eth: z.string().regex(/^(0(\.\d{1,6})?|0?\.\d{1,6})$/).refine((v) => Number(v) > 0 && Number(v) <= 0.1) });
 
+/** /api/audit/report: how many of the most recent requests to return (the whole log is `pnpm audit:log report`). */
+const AuditPage = z.strictObject({ limit: z.number().int().min(1).max(200).default(50) });
+
 function parse<S extends z.ZodType>(schema: S, body: string): z.output<S> | null {
   try {
     const r = schema.safeParse(JSON.parse(body));
@@ -1014,15 +1018,11 @@ async function handler(path: string, body: string): Promise<Reply> {
   }
 
   if (path === '/api/audit/report') {
-    const rows = log.ledger();
-    return {
-      status: 200,
-      body: {
-        chain_head: log.head(),
-        count: rows.length,
-        rows,
-      },
-    };
+    // The most recent requests only, newest first: the panel shows a screenful, and `pnpm audit:log report` writes all.
+    const input = parse(AuditPage, body.trim() || '{}');
+    if (!input) return { status: 400, body: { error: 'bad_request' } };
+    const { total, rows } = log.recentLedger(input.limit);
+    return { status: 200, body: { chain_head: log.head(), count: total, rows } };
   }
 
   if (path === '/api/rpc/status') {
@@ -1164,6 +1164,61 @@ async function handler(path: string, body: string): Promise<Reply> {
     const input = parse(Fund, body);
     if (!input || !orchestrator || !sessionSigner) return bad;
     return withAdmission(() => ({ status: 200, body: { request_id: startAppRequest(orchestrator!, { kind: 'FUND_SESSION_KEY', amount_wei: parseEther(input.eth) }) } }));
+  }
+
+  // The revoke kit (exit-kit.ts): each live permission's delegation and the ready disableDelegation transaction, so the
+  // user can end it from any wallet without this app. Read-only; nothing is signed or sent.
+  if (path === '/api/permissions/revoke-kit') {
+    if (!account) return bad;
+    const session = sessionSigner?.address() ?? null;
+    const balance = session ? await client.getBalance({ address: session }).catch(() => null) : null;
+    return {
+      status: 200,
+      body: revokeKit({
+        chain_id: network.chainId,
+        network: network.name,
+        account: account as Address,
+        permissions: vault.permissions.list(network.chainId, account, nowSec()),
+        session: session ? { address: session, balance_wei: balance?.toString() ?? null } : null,
+      }),
+    };
+  }
+
+  // Returns the session key's gas ETH to the account (exit-kit.ts). [S] signs only a plain transfer to the account its
+  // key file is named for, so this route cannot send it anywhere else; the signed bytes are checked again here.
+  if (path === '/api/permissions/sweep') {
+    if (!account || !sessionSigner || !sessionKeyOwner) return bad;
+    if (busy) return conflict;
+    const owner = getAddress(sessionKeyOwner);
+    const session = sessionSigner.address();
+    const [balance, gasPrice, nonce] = await Promise.all([
+      client.getBalance({ address: session }),
+      client.getGasPrice(),
+      client.getTransactionCount({ address: session, blockTag: 'pending' }),
+    ]).catch(() => [null, null, null] as const);
+    if (balance === null || gasPrice === null || nonce === null) return { status: 503, body: { error: 'chain_unavailable' } };
+    const value = sweepValue(balance, gasPrice);
+    if (value === null) return { status: 409, body: { error: 'nothing_to_return', balance_wei: balance.toString() } };
+    const request_id = randomUUID();
+    log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: 'RETURN_SESSION_GAS', from: session, to: owner, amount: value.toString() } });
+    let raw_tx: Hex;
+    try {
+      ({ raw_tx } = await sessionSigner.signSweep({ chain_id: network.chainId, to: owner, value: value.toString(), tx: { nonce, gas_price: gasPrice.toString() } }));
+    } catch (e) {
+      const code = e instanceof Error ? e.message : 'SIGNER_ERROR';
+      log.append({ request_id, event: 'state.refused', data: { by: 'signer', code } });
+      return { status: 409, body: { error: 'signer_refused', code } };
+    }
+    if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
+    log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
+    let tx_hash: Hex;
+    try {
+      tx_hash = await client.sendRawTransaction({ serializedTransaction: raw_tx });
+    } catch {
+      return { status: 502, body: { error: 'broadcast_failed' } };
+    }
+    log.append({ request_id, event: 'egress', data: { dest: 'rpc', purpose: 'broadcast', via: backendManager?.getStatus().torStatus === 'connected' ? 'tor' : 'direct', tx_hash } });
+    return { status: 200, body: { request_id, tx_hash, value_wei: value.toString(), to: owner } };
   }
 
   // Forgets the MetaMask account and its conversation. Refused while a step runs, so a signature in flight is not orphaned.
