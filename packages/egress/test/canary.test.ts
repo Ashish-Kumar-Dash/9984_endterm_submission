@@ -21,12 +21,12 @@
  * Sections 1-3 run CanaryDetector, which knows the planted values and is NOT what the running gateway uses. Section 4
  * runs the gateway's own check (`containsSecret` with the connected account as a known address, as server.ts wires
  * it) over every encoding, and records the misses as well: the report must describe the runtime, not only the scanner.
- * Writes output to results/canary_tests.json and results/canary_tests.md.
+ * The report is results/canary_tests.json and results/canary_tests.md, committed. A run compares them with its own
+ * report and fails if they differ; `vitest run packages/egress/test/canary.test.ts -u` rewrites them.
  */
 
-import { afterAll, describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { privateKeyToAddress } from 'viem/accounts';
-import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -241,11 +241,15 @@ describe('Cross-Egress Canary Secret Leak Suite', () => {
     }
   });
 
-  afterAll(() => writeCanaryReport(testResults, runtimeRows));
+  // Last, after every case above has added its row. A plain run never writes into the repository.
+  it('5. the committed report in results/ matches this run (-u rewrites it)', async () => {
+    const { json, md } = canaryReport(testResults, runtimeRows);
+    await expect(json).toMatchFileSnapshot(join(RESULTS_DIR, 'canary_tests.json'));
+    await expect(md).toMatchFileSnapshot(join(RESULTS_DIR, 'canary_tests.md'));
+  });
 });
 
-function writeCanaryReport(testCases: CanaryTestReport['testCases'], runtimeDlp: RuntimeDlpRow[]) {
-  mkdirSync(RESULTS_DIR, { recursive: true });
+function canaryReport(testCases: CanaryTestReport['testCases'], runtimeDlp: RuntimeDlpRow[]): { json: string; md: string } {
 
   const total = testCases.length;
   const passed = testCases.filter((t) => t.passed).length;
@@ -264,7 +268,6 @@ function writeCanaryReport(testCases: CanaryTestReport['testCases'], runtimeDlp:
     },
   };
 
-  writeFileSync(join(RESULTS_DIR, 'canary_tests.json'), JSON.stringify(report, null, 2), 'utf-8');
 
   let md = `# Cross-Egress Canary Secret Leak Report\n\n`;
   md += `**Total Canaries Planted:** ${report.totalCanariesPlanted}  \n`;
@@ -289,6 +292,6 @@ function writeCanaryReport(testCases: CanaryTestReport['testCases'], runtimeDlp:
   md += `**Blocked:** ${runtimeDlp.filter((r) => r.blocked).length} of ${runtimeDlp.length}. **As designed:** ${runtimeDlp.filter((r) => r.blocked === r.expected).length} of ${runtimeDlp.length}.\n\n`;
   md += `| Secret | Encoding | Blocked | Expected | Note |\n| :--- | :--- | :--- | :--- | :--- |\n`;
   for (const r of runtimeDlp) md += `| ${r.secret} | ${r.encoding} | ${r.blocked ? 'yes' : '**no**'} | ${r.expected ? 'yes' : 'no'} | ${r.note ?? ''} |\n`;
-  writeFileSync(join(RESULTS_DIR, 'canary_tests.md'), md, 'utf-8');
+  return { json: JSON.stringify(report, null, 2), md };
 }
 

@@ -1,6 +1,9 @@
 node_modules/
 coverage/
-results/
+# Run output, except the committed reports the README links to.
+results/*
+!results/canary_tests.*
+!results/linkability.*
 replay-bundles/
 *.log
 npm-debug.log*
