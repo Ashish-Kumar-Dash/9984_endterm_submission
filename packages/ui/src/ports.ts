@@ -97,6 +97,15 @@ function isPrivateHost(host: string): boolean {
   return /\.(local|lan|internal|home\.arpa)$/.test(host);
 }
 
+/**
+ * `RPC_ROLE_FALLBACK=cross-role` lets a request whose role's providers all refuse (rate limit, quota) go to a provider
+ * of another role. Off by default: it keeps the app answering under rate limits, but one provider can then see both an
+ * account's reads and its broadcasts. Any other value, or none, keeps fallbacks inside the role.
+ */
+export function roleFallbackFromEnv(env: NodeJS.ProcessEnv = process.env): 'ROLE_ONLY' | 'CROSS_ROLE' {
+  return env.RPC_ROLE_FALLBACK?.trim().toLowerCase() === 'cross-role' ? 'CROSS_ROLE' : 'ROLE_ONLY';
+}
+
 export type OwnNodeChoice = { url: string } | { ignored: string };
 
 /**
@@ -205,6 +214,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
   const roleSplit = !opts.isAnvil && !disableRoleSplit && !ownNode ? (roleSplitFromEnv(process.env) ?? DEFAULT_ROLE_SPLIT) : null;
 
   const strictHelios = process.env.STRICT_HELIOS === '1' || process.env.STRICT_HELIOS === 'true';
+  const roleFallback = roleFallbackFromEnv(process.env);
   if (ownNode && strictHelios) {
     throw new Error('STRICT_HELIOS needs the Helios light client, and SEPOLIA_RPC_URL (your own node) replaces it; unset one of them.');
   }
@@ -226,7 +236,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         exposedPort: opts.egressPort,
         uiOrigin: opts.uiOrigin,
         metamaskOrigin,
-        ...(roleSplit ? { roleSplit } : {}),
+        ...(roleSplit ? { roleSplit, roleFallback } : {}),
         ...opts.backendConfig,
         // Last, so no default list can bring a public provider back next to the user's node.
         ...(ownNode ? { ownNode: { url: ownNode } } : {}),
