@@ -747,6 +747,13 @@ substituted transaction is caught after mining (K6), not before broadcast.
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
+- **Account proofs** (opt-in, the header's layer menu: "Tier 2 + account proofs"; not saved across restarts): balance
+  and nonce reads at `latest` or a block number come from an `eth_getProof` checked in-process against the state root
+  of a block header two providers agree on. The proof request goes to the read provider only (padded with decoys), so
+  the second provider sees a block number, not the account. Same trust as cross-checking, not a consensus proof: trust
+  stays CROSS_CHECKED. A proof that does not match the agreed root, or an answer that differs from its proof, fails
+  closed; `pending` reads and providers without `eth_getProof` take the usual cross-checked path. Not offered with your
+  own node (`SEPOLIA_RPC_URL`) or with a single public provider.
 - **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
   ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
 

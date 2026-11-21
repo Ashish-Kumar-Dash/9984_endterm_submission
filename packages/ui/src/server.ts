@@ -500,6 +500,7 @@ function orchestratorFor(from: string): Orchestrator {
     chain_id: network.chainId,
     addressBook: BOOK,
     pastCounterparties: [],
+    ensRegistry: buildEnsRegistry(BOOK, network.chainId),
     getTransaction: async (hash) => {
       const t = await getTransaction(hash);
       return t && { to: t.to, value: t.value.toString(), input: t.input };
@@ -943,6 +944,8 @@ const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
 const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
+/** The header's layer menu (RpcBackendManager.selectLayer). Tier 3 is not here: a local Anvil is another chain. */
+const LayerSwitch = z.strictObject({ layer: z.enum(['tier1', 'tier2', 'tier2-proofs']) });
 /** ETH for the session key's gas: at most 0.1, as typed ("0.005"). */
 const Fund = z.strictObject({ eth: z.string().regex(/^(0(\.\d{1,6})?|0?\.\d{1,6})$/).refine((v) => Number(v) > 0 && Number(v) <= 0.1) });
 
@@ -1032,6 +1035,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet_route: userSettings.walletRoute(),
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
+        account_proofs: st?.accountProofs ?? false,
         wallet,
         from: account,
         components: config,
@@ -1086,6 +1090,20 @@ async function handler(path: string, body: string): Promise<Reply> {
         torStatus: 'off',
         roleSplitActive: false,
       },
+    };
+  }
+
+  // Not saved: a restart goes back to the configured layer (Tier 2 without account proofs unless set otherwise).
+  if (path === '/api/egress/layer') {
+    const input = parse(LayerSwitch, body);
+    if (!input) return bad;
+    if (!backendManager) return { status: 409, body: { error: 'no_gateway' } };
+    if (busy) return conflict;
+    const res = await backendManager.selectLayer(input.layer);
+    const st = backendManager.getStatus();
+    return {
+      status: 200,
+      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false },
     };
   }
 

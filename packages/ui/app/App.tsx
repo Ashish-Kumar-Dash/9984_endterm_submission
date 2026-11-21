@@ -2,7 +2,7 @@ import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-ic
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type EgressLayer, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
@@ -116,6 +116,8 @@ export function App() {
   const [gatewayOffer, setGatewayOffer] = useState(false);
   /** Settings say "only through this computer's gateway" and the last check found MetaMask on its own provider. */
   const [routeBlocked, setRouteBlocked] = useState(false);
+  /** Whether MetaMask was verified to be routing traffic through this computer's local gateway (127.0.0.1:8545). */
+  const [walletOnGateway, setWalletOnGateway] = useState<boolean | null>(null);
   const [walletChoices, setWalletChoices] = useState<WalletChoice[] | null>(null);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
@@ -368,22 +370,30 @@ export function App() {
   /**
    * Does MetaMask read through this computer's gateway? The server picks a random address, MetaMask is asked its
    * balance, and the server says whether that read reached the gateway from the extension (src/wallet-route.ts).
-   * Asked only when the "only through this computer's gateway" setting made the server refuse to sign (428).
+   * Asked once when MetaMask connects, when the user clicks the wallet chip, and when the "only through this
+   * computer's gateway" setting made the server refuse to sign (428). Not on a timer: each check is a read MetaMask
+   * sends to its own provider when it is not on the gateway.
    */
   const checkWalletRoute = useCallback(async (): Promise<boolean> => {
     const p = provider();
-    if (!client || !p || session?.wallet !== 'metamask') return true;
+    if (!client || !p || session?.wallet !== 'metamask') {
+      setWalletOnGateway(null);
+      return true;
+    }
     try {
       const { address } = await client.walletProbe();
       await p.request({ method: 'eth_getBalance', params: [address, 'latest'] }).catch(() => null);
       const { on_gateway } = await client.walletRoute();
-      setRouteBlocked(!on_gateway);
+      setWalletOnGateway(on_gateway);
+      setRouteBlocked(Boolean(session.wallet_route === 'GATEWAY_ONLY' && !on_gateway));
       if (on_gateway) setGatewayOffer(false);
       return on_gateway;
     } catch {
+      setWalletOnGateway(false);
+      if (session.wallet_route === 'GATEWAY_ONLY') setRouteBlocked(true);
       return false;
     }
-  }, [client, session?.wallet]);
+  }, [client, session?.wallet, session?.wallet_route]);
 
   const act = useCallback(async (turn: Turn, action: Action, opts?: ActOptions) => {
     if (!client) return;
@@ -473,6 +483,7 @@ export function App() {
     }
     await walletDisconnect();
     setSession((s) => (s ? { ...s, from: null } : s));
+    setWalletOnGateway(null);
     setTurns([]);
     setSelected(null);
     setNotice(null);
@@ -519,6 +530,17 @@ export function App() {
     };
   }, [isMetaMask, from, chainId, switchAccount]);
 
+  // Once per connected account: where MetaMask reads, for the wallet chip. Clicking the chip checks again.
+  const routeCheck = useRef(checkWalletRoute);
+  routeCheck.current = checkWalletRoute;
+  useEffect(() => {
+    if (!isMetaMask || !from) {
+      setWalletOnGateway(null);
+      return;
+    }
+    void routeCheck.current();
+  }, [isMetaMask, from]);
+
   // The server restarts on the other network (scripts/app.ts) with the same token; reload once it answers there.
   const [switching, setSwitching] = useState(false);
   const switchNetwork = useCallback(async (to: 'anvil' | 'sepolia') => {
@@ -545,6 +567,26 @@ export function App() {
     setNotice(`Could not start on ${to === 'anvil' ? 'Anvil' : 'Sepolia'}. See the server's terminal.`);
     client.session().then(setSession).catch(() => setFatal('offline'));
   }, [client, turns.length]);
+
+  const [layerSwitching, setLayerSwitching] = useState(false);
+  /** The header's layer menu: the gateway reads through another layer from now on, for this run (not saved). */
+  const switchLayer = useCallback(async (layer: EgressLayer) => {
+    if (!client) return;
+    setLayerSwitching(true);
+    try {
+      const r = await client.switchLayer(layer);
+      setSession((s) => (s ? { ...s, rpc_tier: r.tier, rpc_trust: r.trust, rpc_mode: r.mode, account_proofs: r.account_proofs } : s));
+      setNotice(r.ok ? null : (r.reason ?? 'The layer was not changed.'));
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'The layer cannot change while a request is running. Try again when it finishes.' : 'The layer was not changed.');
+    } finally {
+      setLayerSwitching(false);
+    }
+  }, [client]);
+  const currentLayer: EgressLayer = session?.rpc_tier === 1 ? 'tier1' : session?.account_proofs ? 'tier2-proofs' : 'tier2';
+  /** The menu is for public Sepolia reads: your own node is the only upstream by design, and a local chain has one node. */
+  const layerMenu = (session?.rpc_tier === 1 || session?.rpc_tier === 2) && session?.rpc_trust !== 'USER_NODE';
+
   // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
   const finished = turns.filter((t) => !t.running).length;
   const [wallet, setWallet] = useState<WalletStatus | null>(null);
@@ -661,10 +703,52 @@ export function App() {
             ) : (
               <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
             )}
-            {session.rpc_tier && (
+            {session.rpc_tier && layerMenu && (
+              <select
+                aria-label="How this app reads Sepolia"
+                value={currentLayer}
+                disabled={layerSwitching || busy}
+                onChange={(e) => void switchLayer(e.target.value as EgressLayer)}
+                className={`${CHIP} hidden cursor-pointer bg-panel pr-1 font-mono lg:inline-flex disabled:cursor-wait ${currentLayer === 'tier2' ? 'text-ink-2 hover:border-ink-3' : 'border-accent/40 text-accent hover:border-accent'}`}
+                title={
+                  (currentLayer === 'tier1'
+                    ? 'Tier 1: Helios, a light client on this computer, checks every read against the chain\'s consensus. The only verified layer.'
+                    : currentLayer === 'tier2-proofs'
+                      ? 'Tier 2 with account proofs: balance and nonce reads come with a Merkle proof, checked here against a block two independent providers agree on, so the second provider sees a block number, not your address. Same trust as cross-checking (two providers must tell the same lie), not a consensus proof. Other reads are cross-checked.'
+                      : 'Tier 2: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.') +
+                  (walletOnGateway === false ? ' This is for this app\'s own reads and checks: MetaMask reads and broadcasts through its own provider until you point it at the gateway.' : '') +
+                  ' Not saved: a restart goes back to the configured layer.'
+                }
+              >
+                <option value="tier1">Tier 1 (Helios)</option>
+                <option value="tier2">Tier 2 (cross-checked)</option>
+                <option value="tier2-proofs">Tier 2 + account proofs</option>
+              </select>
+            )}
+            {session.rpc_tier && !layerMenu && (
               <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
+            )}
+            {session.wallet === 'metamask' && session.from && walletOnGateway !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (walletOnGateway) {
+                    void checkWalletRoute().then((ok) => setNotice(ok ? "MetaMask reads through this computer's gateway." : 'MetaMask now reads through its own provider, not this computer\'s gateway.'));
+                  } else {
+                    if (session.rpc_url) void navigator.clipboard.writeText(session.rpc_url).catch(() => undefined);
+                    setGatewayOffer(true);
+                  }
+                }}
+                className={`${CHIP} hidden cursor-pointer items-center gap-1.5 font-mono sm:inline-flex ${walletOnGateway ? 'border-ok/40 text-ok hover:border-ok' : 'border-warn/40 text-warn hover:border-warn'}`}
+                title={walletOnGateway
+                  ? "A test read from MetaMask reached this computer's gateway, so MetaMask reads and broadcasts through it. Click to check again."
+                  : "A test read from MetaMask did not reach this computer's gateway: MetaMask reads and broadcasts through the RPC it is set to (Infura for its built-in Sepolia), which sees your IP address and balance reads. Click to copy the gateway URL and see how to set it up."}
+              >
+                <span className={`size-1.5 rounded-full ${walletOnGateway ? 'bg-ok' : 'bg-warn'}`} />
+                {walletOnGateway ? 'MetaMask: gateway' : 'MetaMask: own RPC'}
+              </button>
             )}
             {session.model && (
               <span
