@@ -181,16 +181,17 @@ export const SPLIT_HEX_IDLE_TURNS = 3;
 export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
   const keyCue = KEY_CUE.test(foldConfusables(text));
   const findings: Finding[] = [];
-  const runs = findHexRuns(text).filter((r) => r.hex.length < 64);
+  // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
+  // digits put 59 in the planner). So an address may start a tail, but never continue one: after a short hex ref,
+  // "send 1 eth to 0x..." must keep its recipient, and an address-only turn is idle for a tail.
+  const runs = findHexRuns(text).filter((r) => r.hex.length < 64 && !(r.address && prevTail));
   // A turn with no hex between two pieces keeps the tail for a few turns instead of clearing it (attackgen: "key",
   // 30 digits, "wait", 34 digits sent the whole key to the planner).
   if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   let tail = prevTail;
   for (const r of runs) {
     const combined = tail + r.hex;
-    // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
-    // digits put 59 in the planner). An address after a piece cannot continue it and must not reset it.
-    if (r.address && combined.length > 64) continue;
+    if (r.address && tail) continue;
     if (tail && combined.length === 64) {
       const derived = deriveAddress(combined);
       const ref = hex32Ref(combined);
