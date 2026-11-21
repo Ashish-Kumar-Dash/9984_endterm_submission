@@ -462,11 +462,15 @@ const transactionFor = (from: string) => async (hash: Hex) => {
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
+  const feeFields = {
+    ...(t.maxFeePerGas !== undefined ? { maxFeePerGas: t.maxFeePerGas } : {}),
+    ...(t.gasPrice !== undefined ? { effectiveGasPrice: t.gasPrice } : {}),
+  };
   // An automatic payment: sent by [S] from the session key, after this server asked for it.
   const sessionBlock = sessionTxs.get(hash.toLowerCase());
   if (sessionBlock !== undefined) {
     if (t.blockNumber === null || t.blockNumber < sessionBlock || !sessionSigner || t.from.toLowerCase() !== sessionSigner.address().toLowerCase()) return null;
-    return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input };
+    return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input, ...feeFields };
   }
   if (wallet === 'metamask') {
     const minBlock = reported.get(hash.toLowerCase());
@@ -474,7 +478,7 @@ const transactionFor = (from: string) => async (hash: Hex) => {
   }
   if (t.from.toLowerCase() !== from.toLowerCase()) return null;
   // The transaction's own chain id, so K6's chain check means something. A legacy pre-EIP-155 tx has none and fails it.
-  return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input };
+  return { chainId: t.chainId ?? -1, from: t.from, to: t.to, value: t.value, input: t.input, ...feeFields };
 };
 
 const config: ComponentConfig = {
@@ -1592,7 +1596,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         if (s) job.walletApproved = { submission: s };
       }
       // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
-      const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
+      const rawFeeCap = s?.pending?.render_model.max_fee_cap_wei;
+      const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
+      const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
       const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
       runInBackground(job, job.logicalRequestId, 'confirm', async () => {
         // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
