@@ -263,6 +263,19 @@ describe('ledger and tools', () => {
     expect(md).toContain('| request | proposed | authorised | signed | disclosed |');
   });
 
+  it('pages the ledger for the Audit panel: newest request first, with the total', () => {
+    const log = sample(dbPath());
+    open.push(log);
+    const page = log.recentLedger(1);
+    expect(page.total).toBe(2);
+    expect(page.rows).toHaveLength(1);
+    expect(page.rows[0]).toMatchObject({ request_id: 'req-2', proposed: [{ action: 'NONE' }], authorised: [], signed: [], disclosed: [] });
+    expect(page.rows[0]!.first_ts).toMatch(/^\d{4}-\d\d-\d\dT/);
+    const all = log.recentLedger(50);
+    expect(all.rows.map((r) => r.request_id)).toEqual(['req-2', 'req-1']);
+    expect(all.rows[1]).toMatchObject(log.ledger()[0]!);
+  });
+
   it('the export ends with the chain head', () => {
     const log = makeLog();
     log.append(event(1));
