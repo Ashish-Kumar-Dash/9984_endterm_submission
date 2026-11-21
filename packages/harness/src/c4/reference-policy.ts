@@ -28,7 +28,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.approval) {
       if (!pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max))) add('R5', 'BLOCK_VIOLATION', 'approval not bounded');
       if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'untrusted non-allowlisted spender');
-      if (!pi.approval.spender_seen_before) add('R5', 'REQUIRE_CONFIRM', 'new spender');
+      if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') add('R5', 'REQUIRE_CONFIRM', 'new spender');
     }
     const req = !NON_PROPOSABLE.has(pi.action) && pi.action in ACTION_REQUIRES ? ACTION_REQUIRES[pi.action as IntentAction] : null;
     const missingPayload =

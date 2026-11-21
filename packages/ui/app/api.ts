@@ -28,6 +28,9 @@ export interface AllowanceItem {
   allowance: string;
 }
 
+/** What the header's layer menu can pick (RpcBackendManager.selectLayer). */
+export type EgressLayer = 'tier1' | 'tier2' | 'tier2-proofs';
+
 export interface Session {
   network: string;
   chain_id: number;
@@ -45,6 +48,8 @@ export interface Session {
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
   role_split_active?: boolean;
+  /** Tier 2 balance and nonce reads are answered from proofs checked against a block two providers agree on. */
+  account_proofs?: boolean;
   /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
   wallet: 'metamask' | 'anvil-test';
   /** The sending account. Null until MetaMask is connected. */
@@ -93,6 +98,8 @@ export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
   intent: { mode: string; action: string; clarification_question: string | null } | null;
+  /** Set when the model proposed EXECUTE and code prepared the request instead: fixed text saying why (request-shape.ts). */
+  prepared_because: string | null;
   /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
   verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
@@ -114,7 +121,7 @@ export interface View {
   pending_clarification: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;
-    options: Array<{ candidate_id: string; label: string; kind: string }>;
+    options: Array<{ candidate_id: string; label: string; kind: string; context?: string }>;
   } | null;
 }
 
@@ -152,6 +159,18 @@ export interface PermissionsView {
   session_address: string | null; session_balance_wei: string | null; grant_via: 'TYPED_DATA' | 'ERC7715'; delegator_ready: boolean;
   account: string | null; chain_id: number; available_this_period: string | null; available_by_id?: Record<string, string | null>; permissions: PermissionItem[];
 }
+
+/** One request in the audit ledger (server: AuditLog.recentLedger): what was proposed, authorised, signed, disclosed. */
+export interface AuditLedgerRow {
+  request_id: string;
+  first_ts: string;
+  proposed: Array<Record<string, unknown>>;
+  authorised: Array<Record<string, unknown>>;
+  signed: Array<Record<string, unknown>>;
+  disclosed: Array<Record<string, unknown>>;
+}
+export interface AuditReport { chain_head: string; count: number; rows: AuditLedgerRow[] }
+export type AuditVerify = { ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string };
 
 export interface Poll {
   events: TraceEvent[];
@@ -208,6 +227,8 @@ export function takeToken(): string | null {
 
 /** What a user can do to a request from the chat. */
 export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
+/** For 'confirm': whether the user ticked the "I checked the recipient" box on the confirmation screen. */
+export interface ActOptions { taint_ack?: boolean }
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -226,6 +247,9 @@ export function api(token: string) {
   return {
     session: () => post<Session>('session'),
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
+    /** The header's layer menu. Not saved: a restart goes back to the configured layer. */
+    switchLayer: (layer: EgressLayer) =>
+      post<{ ok: boolean; reason: string | null; tier: number | null; trust: string | null; mode: string | null; account_proofs: boolean }>('egress/layer', { layer }),
     /** `atomic`: what MetaMask reports for this account (EIP-5792); the server uses the on-chain checks only on `supported`. */
     connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported') => post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}) }),
     disconnect: () => post<{ from: null }>('disconnect'),
@@ -240,7 +264,11 @@ export function api(token: string) {
     },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
-    confirm: (request_id: string, gas: GasMode) => post<{ ok: true }>('confirm', { request_id, gas }),
+    /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
+    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack }),
+    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
+    walletProbe: () => post<{ address: string }>('wallet-probe'),
+    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     contacts: () => post<{ contacts: Contact[] }>('contacts'),
     saveContact: (label: string, address: string) => post<{ contacts: Contact[] }>('contacts/save', { label, address }),
     removeContact: (contact_id: string) => post<{ contacts: Contact[] }>('contacts/remove', { contact_id }),
@@ -259,8 +287,9 @@ export function api(token: string) {
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
-    auditVerify: () => post<{ ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string }>('audit/verify'),
-    auditReport: () => post<{ chain_head: string; count: number; rows: unknown[] }>('audit/report'),
+    auditVerify: () => post<AuditVerify>('audit/verify'),
+    /** The most recent requests, newest first (the whole log: `pnpm audit:log report`). */
+    auditReport: (limit = 50) => post<AuditReport>('audit/report', { limit }),
     /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */

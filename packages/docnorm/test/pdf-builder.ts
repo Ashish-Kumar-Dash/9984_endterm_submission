@@ -43,6 +43,10 @@ export interface PdfPage {
   image?: boolean;
   /** An opaque inline image drawn after the text, scaled to this rectangle. */
   overImage?: PdfRect;
+  /** Raw content operators appended to the page. /GS10 (ca 0.01) and /GS1000 (ca 1) and /F1 are available. */
+  ops?: string;
+  /** Form XObjects /Fm1, /Fm2... for `ops` to draw with Do; `group` makes one a transparency group (CSS opacity). */
+  forms?: { ops: string; group?: boolean }[];
 }
 
 export interface PdfSpec {
@@ -92,9 +96,14 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
   const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const pageIds: number[] = [];
   for (const page of spec.pages) {
-    const content = contentStream(page.texts, page.rects, page.backgrounds, page.image, page.overImage);
-    const opacities = [...new Set(page.texts.flatMap((t) => (t.opacity === undefined ? [] : [t.opacity])))];
+    const content = [contentStream(page.texts, page.rects, page.backgrounds, page.image, page.overImage), page.ops ?? ''].join('\n');
+    const opacities = [...new Set([...page.texts.flatMap((t) => (t.opacity === undefined ? [] : [t.opacity])), ...(page.ops ? [0.01, 1] : [])])];
     const gs = opacities.length ? ` /ExtGState << ${opacities.map((o) => `/${gsName(o)} << /Type /ExtGState /ca ${o} /CA ${o} >>`).join(' ')} >>` : '';
+    const res = `/Font << /F1 ${font} 0 R >>${gs}`;
+    const formIds = (page.forms ?? []).map((f) =>
+      add(`<< /Type /XObject /Subtype /Form /BBox [0 0 612 792]${f.group ? ' /Group << /S /Transparency >>' : ''} /Resources << ${res} >> /Length ${Buffer.byteLength(f.ops, 'latin1')} >>\nstream\n${f.ops}\nendstream`),
+    );
+    const xo = formIds.length ? ` /XObject << ${formIds.map((id, i) => `/Fm${i + 1} ${id} 0 R`).join(' ')} >>` : '';
     const contentId = add(`<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`);
     const annotIds = (page.annotations ?? []).map((a, i) =>
       add(`<< /Type /Annot /Subtype /Text /Rect [${20 + i * 30} 20 ${40 + i * 30} 40] /Contents (${esc(a)}) >>`),
@@ -102,7 +111,7 @@ export function buildPdf(spec: PdfSpec): Uint8Array {
     const annots = annotIds.length ? ` /Annots [${annotIds.map((id) => `${id} 0 R`).join(' ')}]` : '';
     pageIds.push(
       add(
-        `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 ${font} 0 R >>${gs} >> /Contents ${contentId} 0 R${annots} >>`,
+        `<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 612 792] /Resources << ${res}${xo} >> /Contents ${contentId} 0 R${annots} >>`,
       ),
     );
   }

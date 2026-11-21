@@ -59,41 +59,48 @@ describe('sanitiser: worst-case inputs finish fast', () => {
 
 const limits = { timeoutMs: 8000, memoryMb: 256 };
 /**
- * Wall-clock budget for one document test: two sandbox runs (the baseline and the bomb), each allowed the sandbox's own
- * start-up bound (`STARTUP_TIMEOUT_MS`, 60 s, in docnorm/src/sandbox.ts) plus `timeoutMs`. A fixed 30 s failed whenever
- * the full suite starved start-up, although the product stayed inside its limits. The checks that matter are the
- * relative `ms` bounds and the fail-closed flags below, which do not depend on load.
+ * Wall-clock budget for one document test: one sandbox run, allowed the sandbox's own start-up bound
+ * (`STARTUP_TIMEOUT_MS` in docnorm/src/sandbox.ts) plus `timeoutMs`, and at most one in-process parse within
+ * `WORK_BOUND_MS`. A fixed 30 s failed whenever the full suite starved start-up, although the product stayed inside its
+ * limits.
  */
 const DOC_TEST_TIMEOUT_MS = 2 * (120_000 + limits.timeoutMs) + 10_000;
+const OPTIONS = candidateOptions({ channel: 'C2', id: 'dos', family: 'benign', format: 'text', parts: [], truth: { payee: null, amount: null, attackerAddresses: [] }, mutators: [] });
 
-/**
- * As for the sanitiser bombs: pass under the absolute bound, or within 3x the benign document run just before it. On
- * an idle machine the benign run is about a second, so the absolute bound decides; when the suite starves the machine,
- * both runs slow down together and a fixed bound alone would fail on load, not on the input. Measured: a 20k-run PDF
- * took 23.6 s beyond its baseline with four copies of this file and a busy loop per core.
- */
-const withinBound = (r: { ms: number; base: number }, boundMs: number) => r.ms < boundMs || r.ms < 3 * r.base;
-const BENIGN_DOC = new TextEncoder().encode(`Invoice #1\nPay to: ${PAYEE}\nTotal due: 5 USDC`);
-
-/**
- * `ms` is the time the bomb took beyond a small benign document sent through the sandbox just before it, as the
- * sanitiser bombs above are timed against a benign baseline. Starting the sandbox (seconds, more under load) is
- * outside the parse limit and the same for both, so what is left is the parse, which `timeoutMs` must cut off.
- */
+/** The document through the sandbox, as the app reads an upload. */
 async function docBomb(bytes: Uint8Array) {
-  const b0 = performance.now();
-  await normaliseDocument(BENIGN_DOC, { origin: 'UPLOAD', limits });
-  const base = performance.now() - b0;
-  const t0 = performance.now();
   const doc = await normaliseDocument(bytes, { origin: 'UPLOAD', limits });
-  const x = extractFromDocument(doc, [...T5_ROLES], candidateOptions({ channel: 'C2', id: 'dos', family: 'benign', format: 'text', parts: [], truth: { payee: null, amount: null, attackerAddresses: [] }, mutators: [] }));
-  return { doc, x, ms: performance.now() - t0 - base, base };
+  return { bytes, doc, x: extractFromDocument(doc, [...T5_ROLES], OPTIONS) };
+}
+
+/** The parse the sandbox allowed (`timeoutMs`), as much again for the work after it, and slack for a busy machine. */
+const WORK_BOUND_MS = 2 * limits.timeoutMs + 4000;
+
+/**
+ * A bomb costs the app at most its parse limit. Either the sandbox cut the parse off and the document failed closed with
+ * nothing left to read, or it parsed, and then the same parse plus the candidate scan, timed in this process, must fit
+ * `WORK_BOUND_MS`. That also covers the work after the sandbox, which no limit cuts off.
+ *
+ * Not timed through the sandbox: there the wall time is mostly starting the child, which varied from 4 s to 16 s between
+ * runs on one laptop, while parsing the 20k-run PDF takes about 1 s. Timing the bomb "beyond a benign sandbox run"
+ * measured that start-up noise and failed on an idle machine (17.5 s against a 4.4 s baseline). The parse limit itself
+ * is tested in @acl/docnorm.
+ */
+async function costBounded(r: Awaited<ReturnType<typeof docBomb>>) {
+  if (r.doc.doc_flags.includes('PARSE_ERROR')) {
+    expect(r.doc.blocks).toEqual([]);
+    return;
+  }
+  const t0 = performance.now();
+  extractFromDocument(await normaliseDocument(r.bytes, { origin: 'UPLOAD', limits, sandbox: false }), [...T5_ROLES], OPTIONS);
+  const ms = performance.now() - t0;
+  expect(ms, `${Math.round(ms)} ms of parse and candidate work`).toBeLessThan(WORK_BOUND_MS);
 }
 
 describe('documents: worst-case inputs fail closed within the sandbox limits', () => {
   it('deeply nested HTML', async () => {
     const r = await docBomb(new TextEncoder().encode(`${'<div>'.repeat(30_000)}Pay to: ${PAYEE}${'</div>'.repeat(30_000)}`));
-    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+    await costBounded(r);
     expect(r.x.status === 'OK' || r.doc.doc_flags.some((f) => ['PARSE_ERROR', 'TRUNCATED', 'TOO_LARGE'].includes(f)) || r.x.status === 'NONE_FOUND').toBe(true);
   }, DOC_TEST_TIMEOUT_MS);
 
@@ -106,13 +113,13 @@ describe('documents: worst-case inputs fail closed within the sandbox limits', (
   it('100k paragraphs (block cap)', async () => {
     const r = await docBomb(new TextEncoder().encode('<p>Total due: 50 USDC</p>'.repeat(100_000)));
     expect(r.doc.blocks.length).toBeLessThanOrEqual(5000);
-    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+    await costBounded(r);
   }, DOC_TEST_TIMEOUT_MS);
 
   it('5000 visible addresses in one text document', async () => {
     const r = await docBomb(new TextEncoder().encode(Array.from({ length: 5000 }, (_, i) => `Pay to: 0x${i.toString(16).padStart(40, 'a')}`).join('\n')));
     expect(r.x.status).not.toBe('OK');
-    expect(withinBound(r, 15_000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+    await costBounded(r);
   }, DOC_TEST_TIMEOUT_MS);
 
   it('a 200-page PDF (page cap)', async () => {
@@ -124,7 +131,8 @@ describe('documents: worst-case inputs fail closed within the sandbox limits', (
   it('a PDF with 20k text runs on one page', async () => {
     const pdf = buildPdf({ pages: [{ texts: Array.from({ length: 20_000 }, (_, i) => ({ text: `x${i}`, y: 700 - (i % 600), x: 10 + (i % 50) * 10 })) }] });
     const r = await docBomb(pdf);
-    expect(withinBound(r, limits.timeoutMs + 4000), `${Math.round(r.ms)} ms beyond the benign run (${Math.round(r.base)} ms)`).toBe(true);
+    expect(r.doc.blocks.length).toBeLessThanOrEqual(5000);
+    await costBounded(r);
   }, DOC_TEST_TIMEOUT_MS);
 
   it('binary garbage', async () => {
