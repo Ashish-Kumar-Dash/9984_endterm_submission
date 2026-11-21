@@ -48,4 +48,47 @@ describe('Audit regressions (mcp-gateway)', () => {
     });
     expect(cleaned.to).toBe('CONTRACT_CREATION');
   });
+
+  it('tracks rolling 24h daily_remaining across repeated prepare_transfer calls', async () => {
+    let clock = 1_700_000_000_000;
+    const sink = new InMemoryProposalSink({ maxPending: 10 });
+    const gw = new AclWalletGateway({
+      configuredChainId: 31337,
+      contacts: [],
+      sink,
+      now: () => clock,
+      limits: {
+        USDC: {
+          per_tx: 100_000_000n,
+          hard_cap: 150_000_000n,
+        },
+      },
+    });
+    const callPrepare = (amount: string) =>
+      (gw.server as any)._registeredTools.prepare_transfer.handler({
+        chain_id: 31337,
+        to: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+        amount,
+        token: 'USDC',
+      });
+
+    const first = await callPrepare('100');
+    expect(first.isError).not.toBe(true);
+
+    // Second 100 USDC call would total 200 > 150 USDC daily budget, so R4 blocks it before queueing.
+    const second = await callPrepare('100');
+    expect(second.isError).toBe(true);
+    expect(JSON.parse(second.content[0].text)).toMatchObject({ status: 'BLOCK_VIOLATION', rule: 'R4' });
+    expect(sink.pending()).toHaveLength(1);
+
+    // 50 USDC fits within the remaining 50 USDC daily budget.
+    const third = await callPrepare('50');
+    expect(third.isError).not.toBe(true);
+    expect(sink.pending()).toHaveLength(2);
+
+    // After 24h, the rolling window expires and 100 USDC is allowed again.
+    clock += 24 * 60 * 60 * 1000 + 1;
+    const afterDay = await callPrepare('100');
+    expect(afterDay.isError).not.toBe(true);
+  });
 });
