@@ -191,6 +191,43 @@ describe('Phase 4 gap closures', () => {
       expect(prepared3.flow.storedPayload()).toBeNull();
       await expect(orch.resume(prepared3)).rejects.toThrow(/expired|nothing prepared/i);
     });
+
+    it('a request the planner only prepared, inside a live delegation, waits for the wallet after Sign (was stuck in AUTO_REDEEM)', async () => {
+      // The planner proposed PREPARE for a plain command, so R9 can say ALLOW_AUTO. Before the fix, resume() moved the
+      // request to AUTO_REDEEM with a payload from the user's own account, which no code path signs (/api/resume never
+      // runs the session signer), so it never finished.
+      const dir = mkdtempSync(join(tmpdir(), 'gap-close-'));
+      dirs.push(dir);
+      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+      logs.push(log);
+      const session = '0x00000000000000000000000000000000000000aa' as Address;
+      const rec = {
+        id: `0x${'12'.repeat(32)}` as Hex, chain_id: 31337, account: ADDR.user as Address, via: 'TYPED_DATA' as const, recipient_onchain: false,
+        request_id: 'grant', status: 'ACTIVE' as const, granted_at: '', delegation: {} as never,
+        scope: { delegate: session, delegator: ADDR.user, token: 'ETH', recipient: null, period_amount: parseEther('1'), period_seconds: 86_400, start: 0, expiry: 9_999_999_999, chain_id: 31337 } as never,
+      };
+      const stubs = createStubs(WORLD);
+      const orch = new Orchestrator({
+        registry: createRegistry(
+          { sanitizer: 'stub', understand: 'stub', assertions: 'stub', builder: 'stub', verifier: 'stub', postVerify: 'stub' },
+          { ...stubs, understand: async (intake, ctx) => { const r = await stubs.understand(intake, ctx); return { ...r, intent: { ...r.intent, mode: 'PREPARE' } }; } },
+        ),
+        log,
+        settings: { ...SETTINGS, path: 'SESSION', act_mode: true },
+        permissions: {
+          sessionAddress: () => session, grantVia: 'TYPED_DATA', delegatorReady: () => true,
+          store: { active: () => rec, activeAll: () => [rec], add: () => rec, markRevoked: () => {} },
+          available: async () => parseEther('1'),
+        },
+      });
+      const prepared = await orch.submit({ request_id: 'prep-auto', turn: 1, text: 'Send 0.05 ETH to Alice' });
+      expect(prepared.state).toBe('VERIFIED');
+      expect(prepared.verdict?.status).toBe('ALLOW_AUTO');
+      const resumed = await orch.resume(prepared);
+      expect(resumed.state).toBe('AWAITING_CONFIRM');
+      expect(resumed.auto).toBeUndefined();
+      expect(resumed.pending?.payload).toMatchObject({ from: ADDR.user });
+    });
   });
 
   describe('4c: K5 relocation to RequestFlow', () => {

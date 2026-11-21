@@ -108,7 +108,7 @@ ACL_GATEWAY_CHAIN_ID = "31337"
 
 Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8"*):
 
-1. **`list_capabilities`**: The agent discovers supported chains (`31337`, `11155111`), supported tokens (`ETH`, `USDC`, `WETH`), and sees it has no signing or approval authority.
+1. **`list_capabilities`**: The agent discovers supported chains (`31337`, `11155111`), supported tokens (`ETH` and the network registry's `USDC`, `WETH`, `USDT`, `DAI`, `LINK`, `UNI`; `prepare_transfer` accepts exactly the advertised set), and sees it has no signing or approval authority.
 2. **`prepare_transfer`**:
    - Validates `0x` recipient format (ENS names are rejected with `ENS_UNSUPPORTED`), token/chain support, exact decimal precision, secrets (`@acl/sanitizer`), look-alikes (`@acl/lookalike`), and policy limits (`@acl/policy`).
    - Sends the proposal over loopback HTTP (`x-acl-gateway-token`) to `server.ts`, which queues it via `Orchestrator.submitProposal()` and returns `{ request_id, status: "AWAITING_CONFIRM" }`.
