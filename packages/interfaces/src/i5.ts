@@ -101,6 +101,7 @@ export const SimulatedBundle = z
     assertion_spec: AssertionSpec.nullable(),
     public_disclosure: z.array(z.string().min(1)),
     cast_decode_match: z.boolean(),
+    k1_decoder: z.enum(['cast', 'ethers_fallback']).optional(),
     atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
     risk_flags: z.array(z.enum(RISK_FLAGS)),
     /** Every string inside `decoded` that came from untrusted data (token name/symbol, EIP-712 strings, ENS text,
