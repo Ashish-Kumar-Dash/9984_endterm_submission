@@ -4,11 +4,10 @@ export type TierNumber = 1 | 2 | 3;
 /** USER_NODE: the one node the user configured (`ownNode`) serves every request in place of the public pools. */
 export type ModeType = 'HELIOS' | 'PUBLIC_RPC' | 'USER_NODE' | 'LOCAL_MODE' | 'NONE';
 /**
- * MPT_VERIFIED: Tier 2 state reads cryptographically verified against block state root via Merkle Patricia Trie proofs.
  * CROSS_CHECKED: Tier 2 answers agreed between two independent providers (crossCheck.ts); not a proof.
  * USER_NODE: answers come from the user's own node and are trusted as that node is (not cross-checked, not a proof).
  */
-export type TrustType = 'VERIFIED' | 'MPT_VERIFIED' | 'CROSS_CHECKED' | 'UNVERIFIED' | 'USER_NODE' | 'LOCAL' | 'NONE';
+export type TrustType = 'VERIFIED' | 'CROSS_CHECKED' | 'UNVERIFIED' | 'USER_NODE' | 'LOCAL' | 'NONE';
 
 export const CircuitBreakerConfigSchema = z.object({
   failureThreshold: z.number().int().positive().default(3),
@@ -51,8 +50,13 @@ export const Tier2PublicRpcConfigSchema = z.object({
   maxStaleBlocks: z.number().int().nonnegative().default(5),
   /** Ask a second provider every state read and receipt, fail closed on disagreement (crossCheck.ts). */
   crossCheck: z.boolean().default(true),
-  /** Cryptographically verify state reads (eth_getBalance, eth_getTransactionCount, eth_getProof) using MPT proofs against block stateRoot. */
-  mptVerification: z.boolean().default(true),
+  /**
+   * Account proofs (opt-in): balance and nonce reads at `latest` or a block number are answered from an `eth_getProof`
+   * checked against the state root of a block header that two providers agree on. The proof request goes to one
+   * provider only, so the second provider sees a block number, not the account. Same trust as cross-checking (two
+   * independent operators must tell the same lie), not a consensus proof: only Helios (Tier 1) is VERIFIED.
+   */
+  accountProofs: z.boolean().default(false),
   // `.default({})`, not `.prefault({})`: this package is on zod v3 (`^3.23.8`), where `.default()` already parses the
   // default through the inner schema - which is what we want, and what v4 renamed to `.prefault()`. `.prefault` does
   // not exist in v3, and using it degrades the inferred config type to `unknown`. Revisit only on a zod v4 upgrade.
@@ -153,7 +157,8 @@ export interface RpcBackendStatus {
   warning?: string;
   torStatus?: 'off' | 'connected' | 'unreachable';
   roleSplitActive?: boolean;
-  mptVerificationActive?: boolean;
+  /** Tier 2 balance and nonce reads are answered from proofs (`tier2PublicRpc.accountProofs`). */
+  accountProofs?: boolean;
 }
 
 export interface EgressRecord {
@@ -161,3 +166,6 @@ export interface EgressRecord {
   bytes: number;
   purpose: string;
 }
+
+/** What the header's layer menu can pick (`RpcBackendManager.selectLayer`). */
+export type EgressLayer = 'tier1' | 'tier2' | 'tier2-proofs';
