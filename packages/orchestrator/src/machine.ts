@@ -12,7 +12,8 @@
  *     hash to the approved digest (TOCTOU guard, §5.11). A mismatch invalidates the approval.
  *   - Mode EXPLAIN stops at EXPLAINED. Mode PREPARE stops at VERIFIED with a TTL; resume re-verifies from PREPARED.
  *   - AUTO_REDEEM only when the policy verdict is ALLOW_AUTO (R9), both before the build and after verification.
- *     The model's `mode` alone can never reach it.
+ *     The model's `mode` alone can never reach it, and a resumed PREPARE request never does: the user pressed Sign, so
+ *     it waits for their wallet (pipeline.ts `resume` builds it for the wallet, not as a session-key redemption).
  *
  * Shared types and the digest come from @acl/interfaces (D-006, D-010). Inputs are parsed with their zod schemas, so
  * the flow keeps its own copies and a schema-invalid verdict (e.g. ALLOW_AUTO without R9) never moves a request.
@@ -121,6 +122,8 @@ export class RequestFlow {
   private digest: `0x${string}` | null = null;
   private boundDigest: `0x${string}` | null = null;
   private expiresAt: number | null = null;
+  /** Set by `resume`: this request was prepared and the user asked to sign it, so it goes to their wallet. */
+  private resumed = false;
 
   constructor(requestId: string, audit: AuditSink, opts: FlowOptions = {}) {
     this.requestId = requestId;
@@ -204,7 +207,10 @@ export class RequestFlow {
       this.expiresAt = this.now() + this.ttlMs;
       return;
     }
-    if (status === 'ALLOW_AUTO' && this.mode === 'EXECUTE') this.go('AUTO_REDEEM', { digest: this.digest });
+    // A resumed request was rebuilt for the wallet (not as a redemption), and nothing runs AUTO_REDEEM after a resume:
+    // it would sit there with a payload the session key cannot sign. ALLOW_AUTO is possible when the planner proposed
+    // PREPARE for a plain command inside a live delegation; the user still confirms it.
+    if (status === 'ALLOW_AUTO' && this.mode === 'EXECUTE' && !this.resumed) this.go('AUTO_REDEEM', { digest: this.digest });
     else this.go('AWAITING_CONFIRM', { digest: this.digest, status });
   }
 
@@ -218,6 +224,7 @@ export class RequestFlow {
   resume(payload: UnsignedPayload, assertionSpec: AssertionSpec | null): void {
     if (!this.storedPayload()) return this.refuse('nothing to resume (not prepared, or the TTL expired)', 'PREPARED');
     this.mode = 'EXECUTE';
+    this.resumed = true;
     this.expiresAt = null;
     this.store(payload, assertionSpec);
   }

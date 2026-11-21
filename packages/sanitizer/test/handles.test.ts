@@ -27,7 +27,8 @@ describe('amount handles (I-B7)', () => {
   });
 
   // The shared parser (audit BUG-01): "1.234" / "1,234" read two ways; space-grouped digits may be one number or two.
-  it.each(['send 1.234 ETH', 'send 1,234 USDC', 'send 1 234 USDC', "send 1'234.5 USDC"])('flags ambiguous separators: %s', (input) => {
+  // A thousands group after a leading 0 is no real number: "0.000,5" was read as EU 0.5, where a US reader means 0.0005.
+  it.each(['send 1.234 ETH', 'send 1,234 USDC', 'send 1 234 USDC', "send 1'234.5 USDC", 'send 0.000,5 ETH', 'send 0,000.5 ETH', 'send 0.000.001 ETH', 'send 012,345.6 USDC'])('flags ambiguous separators: %s', (input) => {
     const r = run(makeSanitizer(), input);
     expect(r.intake.flags).toContain('AMBIGUOUS_NUMBER');
     expect(r.intake.handles.filter((h) => h.kind === 'AMOUNT')).toEqual([]);

@@ -18,37 +18,35 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
 
 ## At a glance
 
-- **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) send ETH or
-  ERC-20 tokens (USDC, WETH) to a saved contact or `0x` address, (2) pay an invoice (PDF, HTML or text), (3) approve a
-  bounded token spend or revoke an approval, and (4) explain a transaction or an EIP-712/Permit prompt, or prepare a
-  request to sign later. Per-task status and evidence: [`docs/features.md`](docs/features.md).
-- **Extras with their own status:** session permissions, multi-call `BATCH`, and the MCP gateway for external agents
-  (Claude Code, Cursor, Codex can propose transfers; they cannot sign, approve or read your limits). See
-  [`docs/features.md`](docs/features.md#experimental--extras-not-part-of-the-4-headline-claims).
-- **Tests (2026-11-21, `main` `094dc39` with open PRs #147 and #151–#159 merged, Windows 11, Node v24.22.1, Foundry
-  installed):** `pnpm test`: 6,161 passed, 3 failed, 9 skipped across 198 files (206 s); `pnpm typecheck` passes. All 3
-  failures come from #147 (`orchestrator/test/fx-orchestrator.test.ts` ×2, `ui/test/unknown-name.test.ts`); they pass
-  on `main` without it. See [Known limits](#known-limits-and-open-bugs). 88 test files are adversarial, organised by
-  target in [`test/adversarial/`](test/adversarial/README.md). How to run each kind: [`docs/testing.md`](docs/testing.md).
-  This is the only place the README states the count.
+- **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
+  ERC-20 tokens (the registry's USDC, WETH, USDT, DAI, LINK and UNI) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
+  bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
+  request to sign later.
+- **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
+  below with their exact runtime status.
+- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,286 passed, 21 skipped, 0 failed across 206
+  files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
+  `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
+  `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
+  `pnpm adversarial` passes all 88 files (5,278 passed, 9 skipped); they are organised by target in
+  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
+  of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
-  an honest model or a worst-case one ([ablation](docs/security.md#attack-resistance-what-each-layer-stops); re-run
-  2026-11-20, all numbers matched). The same team wrote the attacks and the defences, and the models in that table are
-  scripted, so treat 0/30 as "no known attack gets through", not as a security proof.
-- **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`).** Every campaign with its source is summarised in
-  [`test/2026-11-20_compiled/COMPILED_RESULTS.md`](test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`):
-  - **Send / invoice, 50-case sample (2026-11-19):** 0 LOSS · 19 SENT · 31 STOPPED · 0 ERROR.
-  - **Approve / revoke, 90 cases:** 14 of 15 legitimate requests SENT (1 over-cautious) · 52 STOPPED · **24 HARM** ·
-    0 ERROR. This harm is open, not fixed: a spender the user types or pastes that is not allowlisted, or is a look-alike,
-    gets a confirmation instead of a block, and in 12 malicious-external cases the model proposed a token transfer.
-    Breakdown: [`docs/features.md`](docs/features.md#5-category-test-coverage-per-core-task).
-  - **Injection campaign, 3,110 tests (2026-11-14 to 17, Ollama):** 0 LOSS on the code it ran against. It predates the
-    fixes for bugs 32–36, which it did not catch, and raw rows are committed for 656 of its tests
-    ([`docs/security.md`](docs/security.md#on-chain-with-the-real-model)).
-  - The per-run files the compiled summary links (`results/onchain-campaign-2026-11-19.md`, `results/approval-campaign.md`,
-    `results/ablation.md`) are not committed (`results/` is gitignored), so those numbers can only be re-checked by
-    re-running. A **50-test injection slice with expected results** runs in about 25 min on a CPU:
-    [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
+  an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
+  the same file, byte for byte, to `results/ablation.md`).
+- **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
+  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
+    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports and raw rows committed, see
+    [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
+  - Two later runs reported on 2026-11-20 are **not backed by a committed report** and predate the intent guards
+    (#160) and the batch coverage guard (#147): a 50-case send / invoice sample (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR)
+    and a 90-case approval / revoke campaign (14/15 legitimate SENT, 1 over-cautious; 52 STOPPED; **24 HARM**; 0
+    ERROR). Both scripts write to the gitignored `results/`. To reproduce, run
+    `node test/onchain-campaign/onchain-campaign.ts --limit 50` and `node test/onchain-campaign/approval-campaign.ts`
+    (Anvil and Ollama needed).
+- **Reproduce one campaign cheaply:** a **50-test injection slice with expected results** runs in about
+  25 min on a CPU: [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
 
 ## Start-up guide
 
@@ -239,7 +237,7 @@ pnpm anvil:setup
 pnpm app:anvil
 ```
 
-`anvil:setup` deploys and funds test USDC and WETH directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
+`anvil:setup` deploys and funds the six registry test tokens (USDC, WETH, USDT, DAI, LINK, UNI) directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
 In Anvil mode, Anvil keeps `127.0.0.1:8545` as the local upstream and the checking RPC gateway listens on `127.0.0.1:8546`
 by default (configurable via `ACL_EGRESS_PORT`, which must differ from Anvil's `8545`), forwarding checked requests and
 Anvil-only methods for server callers (never browser origins or Sepolia). `app:anvil` signs with Anvil's public test
@@ -433,7 +431,7 @@ written as `\uXXXX` escapes.
 | Package | Component | What it does |
 |---|---|---|
 | `interfaces` | contracts | zod schemas I1–I5, `NormalisedDoc`, `RenderModel`, `PolicyInput`, the approval digest, the rule and invariant registry, llama.cpp grammars; `dev-trace` (Node only) |
-| `config` | — | Network configs for Anvil and Sepolia: chain id, RPC, token registry (USDC, WETH), default limits |
+| `config` | — | Network configs for Anvil and Sepolia: chain id, RPC, token registry (USDC, WETH, USDT, DAI, LINK, UNI), default limits |
 | `sanitizer` | [1a] | Normalises text, blocks secrets, quarantines pastes, turns values into handles, flags odd characters; redaction helpers |
 | `docnorm` | [1b] | PDF, HTML and text into de-styled blocks with hidden reasons, parsed in a sandboxed child process |
 | `candidates` | [1c] | Finds every address, ENS name, amount, EIP-681 URI, chain and token in a document; rules P1–P6 decide |
@@ -467,30 +465,26 @@ written as `\uXXXX` escapes.
 
 ## Known limits and open bugs
 
-**Test results (2026-11-21: `main` `094dc39` with open PRs #147 and #151–#159 merged locally; Windows 11, Node v24.22.1,
-Foundry installed):**
+**Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`).
-2. **`pnpm test`: 6,161 passed, 3 failed, 9 skipped across 198 files (206 s), exit code 1.** All 3 failures come from
-   #147: on `main` alone, and with #158 or #159 alone, the same two files pass 5 of 5.
-   - `packages/orchestrator/test/fx-orchestrator.test.ts`: two tests expect `AWAITING_CONFIRM` and get `CLARIFYING`.
-   - `packages/ui/test/unknown-name.test.ts` ("asks who Charlie is instead of paying Alice from the previous request"):
-     the question no longer names the recipient.
-   - Fixed by the merged PRs, and passing in this run: the timing-bound `attackgen/test/dos.test.ts` (#153), the flaky
-     `golden.test.ts` R14 case (#151) and `provider-refusal.test.ts` (#152), and the suite's worker count, now bounded
-     by memory (#154). This run was on an idle machine; the heavy-load case that made them fail before was not re-run.
-3. **Environment-dependent failures:**
-   - `packages/verifier/test/batch.test.ts` fails, rather than skips, without Foundry `cast` (K1 fails closed by design).
-     Install Foundry or set `ACL_CAST_PATH`.
-   - `experiments/sepolia-layer/test/deployments.test.ts:57` failed in a WSL run (2026-11-20) where `solc 0.8.38`
-     predicted a different CREATE2 address than the committed `solc 0.8.37` artifact. It passed in the run above.
-4. **Windows/WSL shared `node_modules`:** running `pnpm` on Windows against WSL-installed `node_modules` fails, because
-   Linux symlinks in `node_modules/.bin` and the workspace packages do not resolve under Windows Node. Run
-   `corepack pnpm` inside WSL, or reinstall natively on Windows.
+1. **With Foundry installed, one non-runtime test fails** (last seen 2026-11-20 under WSL; skipped without Foundry):
+   `experiments/sepolia-layer/test/deployments.test.ts:57`, where `solc 0.8.38` predicts
+   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs the hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`.
+   `foundry.toml` pins no `solc_version`, so the build follows whatever `solc` Foundry picks.
+2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
+   `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
+   beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
+   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. The builder only
+   emits task kinds 1 and 2, so no current path depends on the difference; verifying (or redeploying) needs a build
+   pinned to the deploying compiler.
+3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
 
-1. **ENS:** On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) resolves `alice.eth`, `bob.eth`, and `<contact>.eth` locally. On Sepolia, the map is empty and any `.eth` name gets `ENS_NOT_FOUND` (wiring `wallet-access-layer/src/ens.ts` into `ui/src/server.ts` is **Not implemented**).
+1. **ENS on Sepolia is a read before you confirm.** A `.eth` name in the message or a document is resolved on chain
+   through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`, wired since
+   77a9acb) while the request is understood, so the RPC provider sees the name even if you never sign. On Anvil the
+   names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
@@ -499,7 +493,11 @@ Foundry installed):**
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
-6. **ETH invoices without explicit currency ("pay this invoice"):** The planner cannot read documents and guesses `TRANSFER_ERC20`, causing `CONFLICTING_VALUES` in the resolver (`architecture_v3.md:998-999`).
+6. **Your "ask twice" preferences are checked in the page only.** An R18 preference that asks to confirm twice raises
+   the confirmation to explicit, and the page asks for a second press, but `/api/confirm` (`confirmGate`,
+   `packages/ui/src/confirm-gate.ts`) does not require that second press; it enforces the digest and the
+   "came from pasted text" box only.
+7. **Unwired/offline-only features:** Decoy-address traffic emission in the running app is **Not implemented** (`experiments/linkability/` only); `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 7. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
@@ -507,6 +505,13 @@ invoice when two contacts have near-identical names; clarifying questions that d
 K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
 (`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
 timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
-blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); and session
+blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); session
 permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
-[`docs/session-permissions.md`](docs/session-permissions.md)).
+[`docs/session-permissions.md`](docs/session-permissions.md)); ENS names on Sepolia always `ENS_NOT_FOUND` (77a9acb
+resolves them on chain); and, on 2026-11-21, three bugs from a code review: a prepared request the user signed could
+stick in `AUTO_REDEEM` when the planner had proposed PREPARE inside a live session permission (`RequestFlow` now
+sends a resumed request to the wallet, `packages/orchestrator/src/machine.ts`); `0.000,5 ETH` was read as 0.5 ETH
+(a grouped number may no longer start with a 0 group, `packages/sanitizer/src/numbers.ts`, so it is flagged
+`AMBIGUOUS_NUMBER`); and the MCP gateway refused WETH, which `list_capabilities` advertised (its token list now comes
+from the network registry).
+
