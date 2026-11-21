@@ -25,8 +25,10 @@ import {
   type RuleFired,
   isSelectable,
   ROLE_KINDS,
+  type ContactRef,
 } from './types.ts';
-import { sourceContext } from '@acl/candidates';
+import { sourceContext, jaroWinkler } from '@acl/candidates';
+import { getAddress } from 'viem';
 import { NOT_OK_RULES, chainLabel } from '@acl/interfaces';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
@@ -379,7 +381,10 @@ export async function runAccessLayer(
     if (d) docsInPlay.add(d.doc_id);
   }
   const isNonDocSlot = (slot: string, role?: ClarificationRole) =>
-    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
+    slot === 'limit' ||
+    slot === 'period' ||
+    slot === 'expiry' ||
+    ((slot === 'asset' || slot === 'amount' || slot === 'recipient') && docs.length === 0);
   const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
     if (newAnswers.some((n) => n.slot === a.slot)) return false;
     if (isNonDocSlot(a.slot, a.role)) return true;
@@ -409,7 +414,17 @@ export async function runAccessLayer(
         if (val !== undefined) {
           const grantRole =
             answeredRoles.get(clarif.slot) ??
-            (clarif.slot === 'limit' ? 'LIMIT' : clarif.slot === 'period' ? 'PERIOD' : clarif.slot === 'expiry' ? 'EXPIRY' : 'TOKEN');
+            (clarif.slot === 'limit'
+              ? 'LIMIT'
+              : clarif.slot === 'period'
+              ? 'PERIOD'
+              : clarif.slot === 'expiry'
+              ? 'EXPIRY'
+              : clarif.slot === 'amount'
+              ? 'AMOUNT_DUE'
+              : clarif.slot === 'recipient'
+              ? 'PAYEE'
+              : 'TOKEN');
           if (isNewAnswer(clarif.slot)) {
             table.recordClarificationEvent(clarif.slot, 'USER_SELECTED_CANDIDATE', clarif.candidate_id);
             table.recordAnsweredClarification({
@@ -421,8 +436,67 @@ export async function runAccessLayer(
             });
           }
           table.clearPendingClarification(clarif.slot);
-          if (clarif.slot === 'asset' || clarif.slot === 'limit' || clarif.slot === 'period' || clarif.slot === 'expiry') {
+          if (
+            clarif.slot === 'asset' ||
+            clarif.slot === 'limit' ||
+            clarif.slot === 'period' ||
+            clarif.slot === 'expiry' ||
+            clarif.slot === 'amount'
+          ) {
             clarifiedGrantSlots[clarif.slot] = val;
+          }
+          if (clarif.slot === 'asset') {
+            intent.slots.asset = { kind: 'symbol', value: val.toUpperCase() };
+            if (intent.action === 'NONE' || !intent.action || intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') {
+              intent.action = val.toUpperCase() === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+            }
+            resolverIntake = {
+              ...resolverIntake,
+              handles: resolverIntake.handles.map((h) => {
+                if (h.kind === 'AMOUNT' && (h.typo_unit || h.suggested_unit)) {
+                  const existing = table.getEntry(h.id);
+                  if (existing) {
+                    table.setEntry({
+                      ...existing,
+                      unit: val.toUpperCase(),
+                    });
+                  }
+                  return { ...h, unit: val.toUpperCase(), suggested_unit: undefined, typo_unit: undefined };
+                }
+                return h;
+              }),
+              flags: resolverIntake.flags.filter((f) => f !== 'TYPO_TOKEN_UNIT'),
+            };
+          }
+          if (clarif.slot === 'amount') {
+            const unit = clarifiedGrantSlots.asset ?? 'ETH';
+            const handle: Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> = {
+              id: clarif.candidate_id as any,
+              kind: 'AMOUNT',
+              raw: val,
+              decimal: val,
+              unit,
+              label: 'USER',
+            };
+            table.setEntry({
+              handle: handle.id,
+              kind: 'AMOUNT',
+              value: val,
+              decimal: val,
+              unit,
+              provenance: 'USER',
+              selected_by: null,
+              pasted: false,
+              confidentiality: 'PUBLIC',
+              corroboration: ['USER_SELECTED'],
+              turn_fixed_at: turn,
+            });
+            resolverIntake = {
+              ...resolverIntake,
+              handles: [...resolverIntake.handles, handle],
+              flags: resolverIntake.flags.filter((f) => f !== 'AMBIGUOUS_DUAL_AMOUNT'),
+            };
+            intent.slots.amount = { kind: 'handle', value: handle.id };
           }
           if (clarif.slot === 'chain') {
             // The user chose to pay on the active network. The confirmation screen still names the document's (P6).
@@ -447,6 +521,32 @@ export async function runAccessLayer(
               delete ext.clarify;
               ext.status = ext.rules_fired.some((r) => NOT_OK_RULES.includes(r)) ? 'NONE_FOUND' : 'OK';
             }
+          } else if (clarif.slot === 'recipient' && val && val.startsWith('0x')) {
+            const checksummed = getAddress(val);
+            const handle: Extract<SanitizedIntake['handles'][number], { kind: 'ADDRESS' }> = {
+              id: clarif.candidate_id as any,
+              kind: 'ADDRESS',
+              value: checksummed,
+              eip55: 'CHECKSUMMED',
+              pasted: false,
+              label: 'USER',
+            };
+            table.setEntry({
+              handle: handle.id,
+              kind: 'ADDRESS',
+              value: checksummed,
+              provenance: 'USER',
+              selected_by: null,
+              pasted: false,
+              confidentiality: 'PUBLIC',
+              corroboration: ['USER_SELECTED'],
+              turn_fixed_at: turn,
+            });
+            resolverIntake = {
+              ...resolverIntake,
+              handles: resolverIntake.handles.filter((h) => h.kind !== 'ENS').concat(handle),
+            };
+            intent.slots.recipient = { kind: 'handle', value: handle.id };
           }
         }
         continue;
@@ -639,8 +739,8 @@ export async function runAccessLayer(
     attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),
   };
   const resolver = new DeterministicResolver(resolverEnv);
-  const hasClarifiedGrant = Object.keys(clarifiedGrantSlots).length > 0;
-  if (hasClarifiedGrant && intent.mode === 'CLARIFY' && intent.action === 'GRANT_PERMISSION') {
+  const hasClarifiedSlots = Object.keys(clarifiedGrantSlots).length > 0;
+  if (hasClarifiedSlots && intent.mode === 'CLARIFY' && intent.action === 'GRANT_PERMISSION') {
     intent.mode = 'PREPARE';
   }
   let resolved = resolver.resolve(
@@ -649,7 +749,7 @@ export async function runAccessLayer(
     table,
     extractions,
     [...continuedRequests],
-    hasClarifiedGrant ? clarifiedGrantSlots : undefined,
+    hasClarifiedSlots ? clarifiedGrantSlots : undefined,
   );
   devStep('resolver', () => ({ input_extractions: Object.fromEntries(Object.entries(extractions).filter(([k]) => k.startsWith('$'))), resolved: structuredClone(resolved) }));
   if (resolved.status === 'HALT_CLARIFY' && resolved.slots.amount?.fx_quote && resolved.slots.amount.source_amount) {
@@ -747,6 +847,28 @@ export async function runAccessLayer(
         resolved = {
           ...resolved,
           pending_clarification: grantPending.pending,
+        };
+      }
+    } else {
+      const autoCorrectPending = buildAutoCorrectPendingClarification(
+        resolved,
+        currentIntake,
+        addressBook,
+        options?.resolverEnv?.ensRegistry,
+      );
+      if (autoCorrectPending) {
+        table.setPendingClarification(
+          autoCorrectPending.pending.slot,
+          autoCorrectPending.pending.role,
+          autoCorrectPending.pending.options.map((o) => o.candidate_id),
+          turn,
+          currentIntake.request_id,
+          autoCorrectPending.optionValues,
+        );
+        resolved = {
+          ...resolved,
+          pending_clarification: autoCorrectPending.pending,
+          clarification_question: autoCorrectPending.question ?? resolved.clarification_question,
         };
       }
     }
@@ -851,6 +973,166 @@ function buildGrantPendingClarification(
       },
       optionValues: { 'expiry:7d': '7 days', 'expiry:30d': '30 days', 'expiry:90d': '90 days' },
     };
+  }
+
+  return undefined;
+}
+
+function buildAutoCorrectPendingClarification(
+  resolved: ResolvedIntent,
+  intake: SanitizedIntake,
+  addressBook: readonly ContactRef[],
+  ensRegistry?: Record<string, string>,
+): { pending: PendingClarificationInfo; optionValues: Record<string, string>; question?: string } | undefined {
+  if (resolved.status !== 'HALT_CLARIFY') return undefined;
+
+  // 1. Token Typo Autocorrect (slot: 'asset')
+  const typoAmt = intake.handles.find(
+    (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> =>
+      h.kind === 'AMOUNT' && Boolean(h.suggested_unit),
+  );
+  if (
+    typoAmt &&
+    typoAmt.suggested_unit &&
+    (!resolved.slots.asset ||
+      resolved.slots.asset.symbol !== typoAmt.suggested_unit ||
+      resolved.resolver_flags.includes('NON_REGISTRY_TOKEN'))
+  ) {
+    const suggested = typoAmt.suggested_unit;
+    const tokenNames: Record<string, string> = {
+      ETH: 'Ethereum',
+      USDC: 'USD Coin',
+      USDT: 'Tether USD',
+      DAI: 'Dai Stablecoin',
+      WBTC: 'Wrapped BTC',
+      WETH: 'Wrapped Ether',
+      LINK: 'Chainlink',
+      UNI: 'Uniswap',
+    };
+    const suffix = tokenNames[suggested] ? ` (${tokenNames[suggested]})` : '';
+    const candId = `asset:${suggested}`;
+    return {
+      pending: {
+        slot: 'asset',
+        role: 'TOKEN',
+        options: [
+          {
+            candidate_id: candId,
+            label: `${typoAmt.decimal} ${suggested}${suffix}`,
+            kind: 'ASSET',
+          },
+        ],
+      },
+      optionValues: { [candId]: suggested },
+      question: `Did you mean ${suggested}?`,
+    };
+  }
+
+  // 2. Multi-Amount Conflict Disambiguation (slot: 'amount')
+  const amountHandles = intake.handles.filter(
+    (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> => h.kind === 'AMOUNT',
+  );
+  if (
+    amountHandles.length === 2 &&
+    !resolved.slots.batch &&
+    (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT') ||
+      resolved.conflict_fields?.includes('amount') ||
+      resolved.resolver_flags.includes('CONFLICTING_VALUES'))
+  ) {
+    const a1 = amountHandles[0]!;
+    const a2 = amountHandles[1]!;
+    const unit = a1.unit ?? a2.unit ?? 'ETH';
+    const num1 = parseFloat(a1.decimal);
+    const num2 = parseFloat(a2.decimal);
+    const sumVal = (!isNaN(num1) && !isNaN(num2) ? num1 + num2 : 0).toFixed(6).replace(/\.?0+$/, '');
+    const candSum = `amount:sum:${sumVal}`;
+    const candFirst = `amount:first:${a1.decimal}`;
+    const candSecond = `amount:second:${a2.decimal}`;
+    return {
+      pending: {
+        slot: 'amount',
+        role: 'AMOUNT_DUE',
+        options: [
+          {
+            candidate_id: candSum,
+            label: `${sumVal} ${unit} (Sum of both amounts)`,
+            kind: 'AMOUNT',
+          },
+          {
+            candidate_id: candFirst,
+            label: `${a1.decimal} ${unit} (First amount)`,
+            kind: 'AMOUNT',
+          },
+          {
+            candidate_id: candSecond,
+            label: `${a2.decimal} ${unit} (Second amount)`,
+            kind: 'AMOUNT',
+          },
+        ],
+      },
+      optionValues: {
+        [candSum]: sumVal,
+        [candFirst]: a1.decimal,
+        [candSecond]: a2.decimal,
+      },
+      question: 'You mentioned two amounts. How much would you like to send?',
+    };
+  }
+
+  // 3. ENS Name Typo & Near-Match Recommendation (slot: 'recipient')
+  if (resolved.resolver_flags.includes('ENS_NOT_FOUND')) {
+    const ensHandle = intake.handles.find(
+      (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'ENS' }> => h.kind === 'ENS',
+    );
+    if (ensHandle) {
+      const ensName = ensHandle.value.toLowerCase();
+      const pool: Array<{ ens: string; address: string }> = [];
+      if (ensRegistry) {
+        for (const [k, v] of Object.entries(ensRegistry)) {
+          if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
+        }
+      }
+      for (const c of addressBook) {
+        if (c.label && c.label.toLowerCase().endsWith('.eth') && c.address) {
+          pool.push({ ens: c.label.toLowerCase(), address: c.address });
+        }
+      }
+      let bestMatch: { ens: string; address: string; score: number } | null = null;
+      for (const item of pool) {
+        if (item.ens === ensName) continue;
+        const score = jaroWinkler(ensName, item.ens);
+        if (score >= 0.75 && (!bestMatch || score > bestMatch.score)) {
+          bestMatch = { ...item, score };
+        }
+      }
+      if (bestMatch) {
+        const candId = `ens:${bestMatch.ens}`;
+        const shortAddr = bestMatch.address.slice(0, 6) + '...' + bestMatch.address.slice(-4);
+        return {
+          pending: {
+            slot: 'recipient',
+            role: 'PAYEE',
+            options: [
+              {
+                candidate_id: candId,
+                label: `${bestMatch.ens} (${shortAddr})`,
+                kind: 'ENS',
+              },
+              {
+                candidate_id: 'manual:cancel',
+                label: 'Enter a different recipient',
+                kind: 'ACTION',
+              },
+            ],
+          },
+          optionValues: {
+            [candId]: bestMatch.address,
+            'manual:cancel': 'cancel',
+          },
+          question: `Could not find "${ensName}". Did you mean ${bestMatch.ens}?`,
+        };
+      }
+    }
   }
 
   return undefined;

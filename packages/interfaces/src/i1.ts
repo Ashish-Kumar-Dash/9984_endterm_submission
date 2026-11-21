@@ -59,6 +59,8 @@ export const AmountHandle = z.strictObject({
   raw: z.string().min(1).max(64),
   decimal: DecimalString,
   unit: z.string().min(1).max(12).optional(),
+  typo_unit: z.string().min(1).max(12).optional(),
+  suggested_unit: z.string().min(1).max(12).optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -129,6 +131,12 @@ export const IntakeFlag = z.enum([
   /** An address in the message is a look-alike of a saved or own address (shared rule, @acl/lookalike). An early
    *  warning only: the resolver's R15 blocks and names the match (v2.1 M9). */
   'LOOKALIKE_OF_KNOWN',
+  /** Typo in a known token symbol (e.g. "eht" for "ETH", "udsc" for "USDC"). Halts for user clarification pill. */
+  'TYPO_TOKEN_UNIT',
+  /** A malformed ENS domain extension (e.g. .eh, .eht, .ethh) repaired to .eth. */
+  'ENS_TLD_REPAIRED',
+  /** Multiple amounts provided for a single action, prompting for compound sum or single amount clarification. */
+  'AMBIGUOUS_DUAL_AMOUNT',
 ]);
 export type IntakeFlag = z.infer<typeof IntakeFlag>;
 

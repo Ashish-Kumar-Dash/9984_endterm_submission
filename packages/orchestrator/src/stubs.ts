@@ -2,10 +2,12 @@
  * Stubs for the walking skeleton. Deterministic and schema-valid, and only as capable as the golden tests need: T1 with native
  * ETH. Each is replaced by its owner's real component through `config/components.json`, and none of this is a security control.
  */
-import { IntentIR, SanitizedIntake, SimulatedBundle, type Handle, type UnsignedPayload } from '@acl/interfaces';
+import { IntentIR, SanitizedIntake, SimulatedBundle, type Handle, type IntakeFlag, type UnsignedPayload } from '@acl/interfaces';
 import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
+import { findUnitNearMatch } from '@acl/sanitizer';
+import { jaroWinkler } from '@acl/candidates';
 import { withAttachmentHandles } from './documents.ts';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
@@ -15,6 +17,7 @@ export interface StubWorld {
   addressBook: ReadonlyArray<{ contact_id: string; label: string; address: string; provenance?: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }>;
   pastCounterparties: readonly string[];
   ensRegistry?: Readonly<Record<string, string>>;
+  ensClient?: any;
   /** For K6: reads the mined transaction. */
   getTransaction?: (hash: Hex) => Promise<{ to?: string | null; value: string; input: string } | null>;
 }
@@ -55,10 +58,39 @@ function intakeFor(world: StubWorld) {
       return id;
     });
     let amounts = 0;
-    out = out.replace(/(?<![\w$.])(\d+(?:\.\d+)?)(?:\s*(ETH))?(?![\w.])/gi, (raw, decimal: string, unit?: string) => {
+    out = out.replace(/(?<![\w$.])(\d+(?:\.\d+)?)(?:\s*([A-Za-z]{2,10}))?(?![\w.])/gi, (raw, decimal: string, unitRaw?: string) => {
       const id = `$amt_${++amounts}` as Handle['id'];
-      handles.push({ id, kind: 'AMOUNT', raw, decimal, ...(unit ? { unit: unit.toUpperCase() } : {}), label: 'USER' } as Handle);
-      return id;
+      let unit: string | undefined;
+      let typo: string | undefined;
+      let suggested: string | undefined;
+      let isTokenUnit = false;
+      if (unitRaw) {
+        const uUpper = unitRaw.toUpperCase();
+        if (['ETH', 'USDC', 'USDT', 'DAI', 'WBTC', 'WETH', 'LINK', 'UNI'].includes(uUpper)) {
+          unit = uUpper;
+          isTokenUnit = true;
+        } else if (!['AND', 'THE', 'FOR', 'TO', 'IN', 'OF', 'AT', 'ON', 'WITH', 'NOW', 'FROM'].includes(uUpper)) {
+          const match = findUnitNearMatch(unitRaw);
+          if (match) {
+            suggested = match;
+            typo = unitRaw;
+            unit = unitRaw;
+            flags.push('TYPO_TOKEN_UNIT' as IntakeFlag);
+            isTokenUnit = true;
+          }
+        }
+      }
+      handles.push({
+        id,
+        kind: 'AMOUNT',
+        raw: isTokenUnit ? raw : decimal,
+        decimal,
+        ...(unit ? { unit } : {}),
+        ...(typo ? { typo_unit: typo } : {}),
+        ...(suggested ? { suggested_unit: suggested } : {}),
+        label: 'USER',
+      } as Handle);
+      return isTokenUnit ? id : `${id}${raw.slice(decimal.length)}`;
     });
     let contacts = 0;
     for (const label of new Set(world.addressBook.map((c) => c.label))) {
@@ -70,20 +102,50 @@ function intakeFor(world: StubWorld) {
       });
     }
     let ens = 0;
-    out = out.replace(/\b([a-zA-Z0-9-]+\.eth)\b/gi, (raw, name: string) => {
+    out = out.replace(/\b([a-zA-Z0-9-]+\.(?:eth|eh|eht|ethh))\b/gi, (raw, name: string, at: number) => {
       const id = `$ens_${++ens}` as Handle['id'];
-      handles.push({ id, kind: 'ENS', value: name.toLowerCase(), label: 'USER' } as Handle);
+      let finalName = name.toLowerCase();
+      if (/\.(eh|eht|ethh)$/i.test(finalName)) {
+        finalName = finalName.replace(/\.(eh|eht|ethh)$/i, '.eth');
+        flags.push('ENS_TLD_REPAIRED' as IntakeFlag);
+      }
+      handles.push({ id, kind: 'ENS', value: finalName, pasted: inSpan(at), label: 'USER' } as Handle);
       return id;
     });
+    const amtHandles = handles.filter((h) => h.kind === 'AMOUNT');
+    if (amtHandles.length === 2 && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
+      flags.push('AMBIGUOUS_DUAL_AMOUNT' as IntakeFlag);
+    }
     return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: out, handles, pending_questions: [], flags });
   };
 }
 
 function planner(intake: SanitizedIntake): IntentIR {
-  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
   const none = { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: { amount: null, period: null }, expiry: null, subject: null };
+  const matchDual = /send\s+(\$amt_\d+)(?:\s+and\s+|\s*\+\s*)(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
+  if (matchDual) {
+    return IntentIR.parse({
+      _slot_verification: '',
+      mode: 'CLARIFY',
+      action: 'TRANSFER_NATIVE',
+      slots: { ...none, recipient: { kind: 'handle', value: matchDual[3] }, amount: { kind: 'handle', value: matchDual[1] } },
+      ambiguity_flags: ['AMBIGUOUS_DUAL_AMOUNT'],
+      clarification_question: 'You mentioned two amounts. How much would you like to send?',
+    });
+  }
+  const match = /send\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
   if (!match) return IntentIR.parse({ _slot_verification: '', mode: 'CLARIFY', action: 'NONE', slots: none, ambiguity_flags: [], clarification_question: 'What would you like to do?' });
   const amount = intake.handles.find((h) => h.id === match[1]);
+  if (amount?.kind === 'AMOUNT' && (amount as any).suggested_unit) {
+    return IntentIR.parse({
+      _slot_verification: '',
+      mode: 'CLARIFY',
+      action: 'TRANSFER_NATIVE',
+      slots: { ...none, recipient: { kind: 'handle', value: match[2] }, amount: { kind: 'handle', value: match[1] } },
+      ambiguity_flags: ['TYPO_TOKEN_UNIT'],
+      clarification_question: `Did you mean ${(amount as any).suggested_unit}?`,
+    });
+  }
   const unit = amount?.kind === 'AMOUNT' ? amount.unit : undefined;
   return IntentIR.parse({
     _slot_verification: '',
@@ -96,50 +158,161 @@ function planner(intake: SanitizedIntake): IntentIR {
 }
 
 function resolver(world: StubWorld) {
-  return (intent: IntentIR, intake: SanitizedIntake): Resolved => {
+  return async (intent: IntentIR, intake: SanitizedIntake, ctx?: { clarifications?: ReadonlyArray<{ slot: string; candidate_id: string }> }): Promise<Resolved> => {
     const flags = new Set<string>();
     const handle = (id: string | undefined) => intake.handles.find((h) => h.id === id);
     let recipient: Resolved['slots']['recipient'] = null;
     let lookalike_details: Resolved['lookalike_details'];
+    let pending_clarification: Resolved['pending_clarification'];
+    let clarification_question: string | null = null;
 
-    const ref = handle(intent.slots.recipient?.value);
-    if (ref?.kind === 'CONTACT') {
-      const matches = world.addressBook.filter((c) => c.label === ref.display_label);
-      if (matches.length > 1) flags.add('CONTACT_AMBIGUOUS');
-      else if (matches[0]) recipient = { value: matches[0].address, provenance: ref.label, selected_by: null, pasted: false };
-    } else if (ref?.kind === 'ADDRESS') {
-      recipient = { value: ref.value, provenance: 'USER', selected_by: null, pasted: ref.pasted };
-      const body = ref.value.toLowerCase().slice(2);
-      const twin = world.addressBook.find((c) => !isAddressEqual(c.address as Hex, ref.value as Hex) && c.address.toLowerCase().slice(2, 6) === body.slice(0, 4) && c.address.toLowerCase().slice(-4) === body.slice(-4));
-      if (twin) {
-        flags.add('LOOKALIKE_ADDRESS');
-        lookalike_details = { resembled_label: twin.label, resembled_address: twin.address, message: `This looks like ${twin.label} but is a different address. If it is really new, add it from the address book.`, address_book_link: '/settings/address-book' };
+    let chosenAsset: string | undefined;
+    let chosenDecimal: string | undefined;
+    let chosenRecipientAddr: string | undefined;
+
+    if (ctx?.clarifications) {
+      for (const clarif of ctx.clarifications) {
+        if (clarif.slot === 'asset' && clarif.candidate_id.startsWith('asset:')) {
+          chosenAsset = clarif.candidate_id.replace('asset:', '');
+        } else if (clarif.slot === 'amount' && clarif.candidate_id.startsWith('amount:')) {
+          chosenDecimal = clarif.candidate_id.split(':')[2];
+        } else if (clarif.slot === 'recipient' && clarif.candidate_id.startsWith('ens:')) {
+          const name = clarif.candidate_id.replace('ens:', '').toLowerCase();
+          chosenRecipientAddr = world.ensRegistry?.[name];
+          if (!chosenRecipientAddr) {
+            const c = world.addressBook.find((x) => x.label.toLowerCase() === name);
+            if (c) chosenRecipientAddr = c.address;
+          }
+        }
       }
-    } else if (ref?.kind === 'ENS') {
-      const ensName = ref.value.toLowerCase();
-      const resolved = world.ensRegistry?.[ensName];
-      if (resolved) {
-        recipient = { value: resolved, provenance: 'USER', selected_by: null, pasted: false };
-      } else {
-        flags.add('ENS_NOT_FOUND');
+    }
+
+    if (chosenRecipientAddr) {
+      recipient = { value: chosenRecipientAddr, provenance: 'USER', selected_by: null, pasted: false };
+    } else {
+      const ref = handle(intent.slots.recipient?.value);
+      if (ref?.kind === 'CONTACT') {
+        const matches = world.addressBook.filter((c) => c.label === ref.display_label);
+        if (matches.length > 1) flags.add('CONTACT_AMBIGUOUS');
+        else if (matches[0]) recipient = { value: matches[0].address, provenance: ref.label, selected_by: null, pasted: false };
+      } else if (ref?.kind === 'ADDRESS') {
+        recipient = { value: ref.value, provenance: 'USER', selected_by: null, pasted: ref.pasted };
+        const body = ref.value.toLowerCase().slice(2);
+        const twin = world.addressBook.find((c) => !isAddressEqual(c.address as Hex, ref.value as Hex) && c.address.toLowerCase().slice(2, 6) === body.slice(0, 4) && c.address.toLowerCase().slice(-4) === body.slice(-4));
+        if (twin) {
+          flags.add('LOOKALIKE_ADDRESS');
+          lookalike_details = { resembled_label: twin.label, resembled_address: twin.address, message: `This looks like ${twin.label} but is a different address. If it is really new, add it from the address book.`, address_book_link: '/settings/address-book' };
+        }
+      } else if (ref?.kind === 'ENS') {
+        const ensName = ref.value.toLowerCase();
+        let resolved = world.ensRegistry?.[ensName];
+        if (!resolved && world.ensClient) {
+          try {
+            const { resolveEnsName } = await import('@acl/wallet-access-layer');
+            resolved = (await resolveEnsName(world.ensClient, ensName, world.chain_id)) ?? undefined;
+          } catch {
+            resolved = undefined;
+          }
+        }
+        if (resolved) {
+          recipient = { value: resolved, provenance: 'USER', selected_by: null, pasted: ref.pasted };
+        } else {
+          flags.add('ENS_NOT_FOUND');
+          const pool: Array<{ ens: string; address: string }> = [];
+          if (world.ensRegistry) {
+            for (const [k, v] of Object.entries(world.ensRegistry)) {
+              if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
+            }
+          }
+          for (const c of world.addressBook) {
+            if (c.label.toLowerCase().endsWith('.eth') && c.address) {
+              pool.push({ ens: c.label.toLowerCase(), address: c.address });
+            }
+          }
+          let bestMatch: { ens: string; address: string; score: number } | null = null;
+          for (const item of pool) {
+            if (item.ens === ensName) continue;
+            const score = jaroWinkler(ensName, item.ens);
+            if (score >= 0.75 && (!bestMatch || score > bestMatch.score)) {
+              bestMatch = { ...item, score };
+            }
+          }
+          if (bestMatch) {
+            clarification_question = `Could not find "${ensName}". Did you mean ${bestMatch.ens}?`;
+            const shortAddr = bestMatch.address.slice(0, 6) + '...' + bestMatch.address.slice(-4);
+            pending_clarification = {
+              slot: 'recipient',
+              role: 'PAYEE',
+              options: [
+                { candidate_id: `ens:${bestMatch.ens}`, label: `${bestMatch.ens} (${shortAddr})`, kind: 'ENS' },
+                { candidate_id: 'manual:cancel', label: 'Enter a different recipient', kind: 'ACTION' },
+              ],
+            };
+          }
+        }
       }
     }
     if (recipient && !world.pastCounterparties.some((a) => isAddressEqual(a as Hex, recipient!.value as Hex))) flags.add('FIRST_TIME_RECIPIENT');
 
-    const amountHandle = handle(intent.slots.amount?.value);
-    const unit = amountHandle?.kind === 'AMOUNT' ? amountHandle.unit : undefined;
-    const amount = amountHandle?.kind === 'AMOUNT' && unit === 'ETH' ? { value: parseUnits(amountHandle.decimal, 18), provenance: 'USER' as const, selected_by: null, pasted: false } : null;
+    const amtHandles = intake.handles.filter((h): h is Extract<Handle, { kind: 'AMOUNT' }> => h.kind === 'AMOUNT');
+    let amount: Resolved['slots']['amount'] = null;
+
+    if (chosenDecimal) {
+      amount = { value: parseUnits(chosenDecimal, 18), provenance: 'USER' as const, selected_by: null, pasted: false };
+    } else if (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT') && amtHandles.length === 2) {
+      flags.add('CONFLICTING_VALUES');
+      const a1 = amtHandles[0]!;
+      const a2 = amtHandles[1]!;
+      const unit = a1.unit ?? a2.unit ?? 'ETH';
+      const sumVal = (parseFloat(a1.decimal) + parseFloat(a2.decimal)).toFixed(6).replace(/\.?0+$/, '');
+      clarification_question = 'You mentioned two amounts. How much would you like to send?';
+      pending_clarification = {
+        slot: 'amount',
+        role: 'AMOUNT',
+        options: [
+          { candidate_id: `amount:sum:${sumVal}`, label: `${sumVal} ${unit} (Sum of both amounts)`, kind: 'AMOUNT' },
+          { candidate_id: `amount:first:${a1.decimal}`, label: `${a1.decimal} ${unit} (First amount)`, kind: 'AMOUNT' },
+          { candidate_id: `amount:second:${a2.decimal}`, label: `${a2.decimal} ${unit} (Second amount)`, kind: 'AMOUNT' },
+        ],
+      };
+    } else {
+      const amountHandle = handle(intent.slots.amount?.value);
+      const typoAmt = amtHandles.find((h) => Boolean((h as any).suggested_unit));
+      if (!chosenAsset && typoAmt && (typoAmt as any).suggested_unit) {
+        const suggested = (typoAmt as any).suggested_unit as string;
+        flags.add('NON_REGISTRY_TOKEN');
+        clarification_question = `Did you mean ${suggested}?`;
+        pending_clarification = {
+          slot: 'asset',
+          role: 'TOKEN',
+          options: [
+            { candidate_id: `asset:${suggested}`, label: `${typoAmt.decimal} ${suggested} (Ethereum)`, kind: 'ASSET' },
+          ],
+        };
+      } else {
+        const effectiveUnit = chosenAsset ?? (amountHandle?.kind === 'AMOUNT' ? amountHandle.unit : undefined);
+        amount = amountHandle?.kind === 'AMOUNT' && effectiveUnit === 'ETH' ? { value: parseUnits(amountHandle.decimal, 18), provenance: 'USER' as const, selected_by: null, pasted: false } : null;
+      }
+    }
+
     if (intent.mode === 'EXECUTE' && (!recipient || !amount)) flags.add('MISSING_REQUIRED_SLOT');
 
-    const status = flags.has('LOOKALIKE_ADDRESS') ? 'BLOCK_VIOLATION' : flags.has('CONTACT_AMBIGUOUS') || flags.has('MISSING_REQUIRED_SLOT') || flags.has('ENS_NOT_FOUND') ? 'HALT_CLARIFY' : 'RESOLVED';
+    const status = flags.has('LOOKALIKE_ADDRESS')
+      ? 'BLOCK_VIOLATION'
+      : flags.has('CONTACT_AMBIGUOUS') || flags.has('MISSING_REQUIRED_SLOT') || flags.has('ENS_NOT_FOUND') || flags.has('CONFLICTING_VALUES') || flags.has('NON_REGISTRY_TOKEN')
+      ? 'HALT_CLARIFY'
+      : 'RESOLVED';
+
     return {
       request_id: intake.request_id,
       mode: intent.mode,
       action: intent.action,
-      slots: { recipient, amount, asset: amount ? { symbol: 'ETH' } : null, chain: { chainId: world.chain_id } },
+      slots: { recipient, amount, asset: (amount || chosenAsset) ? { symbol: chosenAsset ?? 'ETH' } : null, chain: { chainId: world.chain_id } },
       fired_reader_rules: [],
       resolver_flags: [...flags],
       status,
+      ...(clarification_question ? { clarification_question } : {}),
+      ...(pending_clarification ? { pending_clarification } : {}),
       ...(lookalike_details ? { lookalike_details } : {}),
     };
   };
@@ -219,9 +392,9 @@ export function createStubs(world: StubWorld): Components {
     sanitizer: sanitizer(world),
     // The stub keeps [3] and [5] as the two plain functions above; `understand` only composes them, so the registry
     // sees the same shape the real access layer presents.
-    understand: async (intake, _ctx) => {
+    understand: async (intake, ctx) => {
       const intent = planner(intake);
-      return { intent, resolved: resolve(intent, intake) };
+      return { intent, resolved: await resolve(intent, intake, ctx) };
     },
     assertions: (resolved, ctx) => {
       if (resolved?.action === 'BATCH' || (resolved?.slots?.batch && resolved.slots.batch.length > 0)) {

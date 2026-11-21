@@ -350,6 +350,7 @@ export const ResolvedIntent = z.strictObject({
   conflict_fields: z.array(ConflictField).optional(),
   lookalike_details: LookalikeDetails.optional(),
   domain_lookalike_details: DomainLookalikeDetails.optional(),
+  recommended_ens: z.strictObject({ ens: z.string(), address: z.string() }).optional(),
   /** The recipient or spender is the address of this contact, saved from pasted text (address-book poisoning). */
   pasted_contact_label: z.string().optional(),
   /** The document mentions this saved contact, but the recipient or spender is not its address (P5, warning only). */

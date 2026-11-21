@@ -6,7 +6,7 @@ export { BIP39_THRESHOLDS } from './secrets/bip39.ts';
 export { PASTE_THRESHOLDS } from './paste.ts';
 export type { PasteSignal } from './paste.ts';
 export type { ContactEntry } from './handles.ts';
-export { parseDecimal, pastedValues } from './handles.ts';
+export { parseDecimal, pastedValues, damerauLevenshtein, findUnitNearMatch } from './handles.ts';
 export { parseNumber, parseDecimalWith } from './numbers.ts';
 export type { Locale, ParsedNumber } from './numbers.ts';
 export { jsonEnd } from './paste.ts';

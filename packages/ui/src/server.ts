@@ -501,6 +501,7 @@ function orchestratorFor(from: string): Orchestrator {
     addressBook: BOOK,
     pastCounterparties: [],
     ensRegistry: buildEnsRegistry(BOOK, network.chainId),
+    ensClient: client,
     getTransaction: async (hash) => {
       const t = await getTransaction(hash);
       return t && { to: t.to, value: t.value.toString(), input: t.input };

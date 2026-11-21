@@ -54,7 +54,7 @@ const EXISTING_HANDLE = /\$(?:addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
 /** I1 AmountHandle.raw max length. */
 const MAX_AMOUNT_RAW = 64;
 const ADDRESS_RE =/(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
-const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-])/giu;
+const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+(?:eth|eh|eht|ethh))(?![\p{L}\p{N}_-])/giu;
 /** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
@@ -86,8 +86,53 @@ export function sciToDecimal(mantissa: string, exp: number): string | null {
 }
 
 const KNOWN_UNITS = new Set(['eth', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'wbtc', 'link', 'uni']);
+const CANONICAL_UNITS = ['ETH', 'USDC', 'USDT', 'DAI', 'WBTC', 'WETH', 'LINK', 'UNI'] as const;
 /** Shouted English words that must not be mistaken for a ticker ("SEND 5 NOW"). */
 const CAPS_STOPWORDS = new Set(['AND', 'THE', 'FOR', 'NOT', 'NOW', 'YOU', 'ALL', 'PAY', 'SEND', 'FROM', 'WITH', 'PLEASE', 'ASAP', 'EACH', 'PER']);
+const COMMON_STOPWORDS = new Set([
+  'and', 'the', 'for', 'not', 'now', 'you', 'all', 'pay', 'send', 'from', 'with', 'please', 'asap', 'each', 'per',
+  'in', 'of', 'to', 'at', 'on', 'or', 'by', 'is', 'it', 'be', 'as', 'do', 'an', 'my', 'me', 'we', 'he', 'so', 'if', 'up', 'out'
+]);
+
+export function damerauLevenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const la = a.length;
+  const lb = b.length;
+  const d: number[][] = Array.from({ length: la + 1 }, () => new Array(lb + 1).fill(0));
+  for (let i = 0; i <= la; i++) d[i]![0] = i;
+  for (let j = 0; j <= lb; j++) d[0]![j] = j;
+
+  for (let i = 1; i <= la; i++) {
+    for (let j = 1; j <= lb; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(
+        d[i - 1]![j]! + 1,
+        d[i]![j - 1]! + 1,
+        d[i - 1]![j - 1]! + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+      }
+    }
+  }
+  return d[la]![lb]!;
+}
+
+export function findUnitNearMatch(word: string): string | null {
+  const lower = word.toLowerCase();
+  if (COMMON_STOPWORDS.has(lower) || CAPS_STOPWORDS.has(word.toUpperCase())) return null;
+  if (KNOWN_UNITS.has(lower)) return null;
+  for (const canonical of CANONICAL_UNITS) {
+    const dist = damerauLevenshtein(lower, canonical.toLowerCase());
+    if (dist === 1) {
+      return canonical;
+    }
+  }
+  return null;
+}
+
 const TIME_UNITS: Record<string, string> = {
   s: 'SECONDS', sec: 'SECONDS', secs: 'SECONDS', second: 'SECONDS', seconds: 'SECONDS',
   min: 'MINUTES', mins: 'MINUTES', minute: 'MINUTES', minutes: 'MINUTES',
@@ -111,10 +156,10 @@ function gluedUnit(rest: string): boolean {
   const m = /^([A-Za-z][A-Za-z0-9]{1,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return false;
   const w = m[1]!;
-  return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w));
+  return KNOWN_UNITS.has(w.toLowerCase()) || Boolean(findUnitNearMatch(w)) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w));
 }
 
-function unitAfter(rest: string): { unit: string; length: number } | null {
+function unitAfter(rest: string): { unit: string; length: number; typo?: string; suggested?: string } | null {
   if (rest.startsWith('%')) return { unit: '%', length: 1 };
   const m = /^(\s*)([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return null;
@@ -123,6 +168,8 @@ function unitAfter(rest: string): { unit: string; length: number } | null {
   const time = TIME_UNITS[lower];
   if (time) return { unit: time, length: m[0].length };
   if (KNOWN_UNITS.has(lower)) return { unit: word.toUpperCase(), length: m[0].length };
+  const suggested = findUnitNearMatch(word);
+  if (suggested) return { unit: word, typo: word, suggested, length: m[0].length };
   // Any other ALL-CAPS ticker of 3+ characters ("ARB", "MATIC"); the resolver checks it against the registry.
   if (/^[A-Z][A-Z0-9]{2,9}$/.test(word) && !CAPS_STOPWORDS.has(word)) return { unit: word, length: m[0].length };
   return null;
@@ -247,9 +294,14 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     const start = m.index;
     const end = start + m[0].length;
     if (!free(start, end)) continue;
+    let rawName = m[1]!;
+    if (/\.(eh|eht|ethh)$/i.test(rawName)) {
+      rawName = rawName.replace(/\.(eh|eht|ethh)$/i, '.eth');
+      flags.add('ENS_TLD_REPAIRED');
+    }
     let name: string;
     try {
-      name = ens_normalize(m[1]!);
+      name = ens_normalize(rawName);
     } catch {
       flags.add('ENS_INVALID');
       claim({ start, end, text: '[INVALID_ENS]' });
@@ -297,9 +349,16 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const u = unitAfter(text.slice(end));
     let unit: string | undefined;
+    let typoUnit: string | undefined;
+    let suggestedUnit: string | undefined;
     if (u && free(end, end + u.length)) {
       unit = u.unit;
+      typoUnit = u.typo;
+      suggestedUnit = u.suggested;
       end += u.length;
+      if (suggestedUnit) {
+        flags.add('TYPO_TOKEN_UNIT');
+      }
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
     const raw = text.slice(start, end).trim();
@@ -309,7 +368,24 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('amt');
-    claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
+    claim({
+      start,
+      end,
+      text: id,
+      handle:
+        unit === undefined
+          ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' }
+          : {
+              id,
+              kind: 'AMOUNT',
+              raw,
+              decimal,
+              unit,
+              ...(typoUnit ? { typo_unit: typoUnit } : {}),
+              ...(suggestedUnit ? { suggested_unit: suggestedUnit } : {}),
+              label: 'USER',
+            },
+    });
   }
 
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
@@ -331,11 +407,18 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     let unit: string | undefined = prefix ? 'USD' : undefined;
+    let typoUnit: string | undefined;
+    let suggestedUnit: string | undefined;
     if (!prefix) {
       const u = unitAfter(text.slice(end));
       if (u && free(end, end + u.length)) {
         unit = u.unit;
+        typoUnit = u.typo;
+        suggestedUnit = u.suggested;
         end += u.length;
+        if (suggestedUnit) {
+          flags.add('TYPO_TOKEN_UNIT');
+        }
       }
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
@@ -349,7 +432,18 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const id = opts.allocator.next('amt');
     const handle: Handle =
-      unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' };
+      unit === undefined
+        ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' }
+        : {
+            id,
+            kind: 'AMOUNT',
+            raw,
+            decimal,
+            unit,
+            ...(typoUnit ? { typo_unit: typoUnit } : {}),
+            ...(suggestedUnit ? { suggested_unit: suggestedUnit } : {}),
+            label: 'USER',
+          };
     claim({ start, end, text: id, handle });
   }
 
@@ -361,6 +455,11 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       seen.add(c.handle.id);
       handles.push(c.handle);
     }
+  }
+  const amountHandles = handles.filter((h) => h.kind === 'AMOUNT');
+  const payeeHandles = handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+  if (amountHandles.length === 2 && payeeHandles.length <= 1 && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
+    flags.add('AMBIGUOUS_DUAL_AMOUNT');
   }
   return { text: applyReplacements(text, ordered), handles, flags };
 }

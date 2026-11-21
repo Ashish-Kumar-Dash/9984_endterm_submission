@@ -128,6 +128,16 @@
                 "minLength": 1,
                 "maxLength": 12
               },
+              "typo_unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12
+              },
+              "suggested_unit": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12
+              },
               "label": {
                 "type": "string",
                 "enum": [
@@ -328,7 +338,10 @@
           "HEX32_PENDING",
           "CROSS_TURN_SECRET",
           "HANDLE_TOKEN_NEUTRALISED",
-          "LOOKALIKE_OF_KNOWN"
+          "LOOKALIKE_OF_KNOWN",
+          "TYPO_TOKEN_UNIT",
+          "ENS_TLD_REPAIRED",
+          "AMBIGUOUS_DUAL_AMOUNT"
         ]
       }
     },
@@ -363,7 +376,10 @@
               "HEX32_PENDING",
               "CROSS_TURN_SECRET",
               "HANDLE_TOKEN_NEUTRALISED",
-              "LOOKALIKE_OF_KNOWN"
+              "LOOKALIKE_OF_KNOWN",
+              "TYPO_TOKEN_UNIT",
+              "ENS_TLD_REPAIRED",
+              "AMBIGUOUS_DUAL_AMOUNT"
             ]
           }
         }

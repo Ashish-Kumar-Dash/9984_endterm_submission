@@ -616,6 +616,22 @@ function clarificationTemplate(
     }
     return 'Missing required slot for transaction. Please provide the missing details.';
   }
+  if (intake.flags.includes('TYPO_TOKEN_UNIT')) {
+    const typoAmt = intake.handles.find((h: Handle) => h.kind === 'AMOUNT' && (h as any).suggested_unit);
+    if (typoAmt && (typoAmt as any).suggested_unit) {
+      return `Did you mean ${(typoAmt as any).suggested_unit}?`;
+    }
+  }
+  if (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT')) {
+    return 'You mentioned two amounts. How much would you like to send?';
+  }
+  if (flags.has('ENS_NOT_FOUND')) {
+    const ensRef = intake.handles.find((h: Handle) => h.kind === 'ENS');
+    if (ensRef && (resolved as any)?.recommended_ens) {
+      return `Could not find "${ensRef.value}". Did you mean ${(resolved as any).recommended_ens.ens}?`;
+    }
+    return 'Could not resolve ENS name. Please check the name or provide an address.';
+  }
   if (flags.has('CONFLICTING_VALUES')) return 'Conflicting transaction values were detected. Please clarify before proceeding.';
   if (intake.flags.includes('AMBIGUOUS_NUMBER')) return 'The amount format is ambiguous. Please confirm the exact amount.';
   for (const flag of intent.ambiguity_flags ?? []) {
@@ -632,6 +648,7 @@ export interface ClarifiedGrantSlots {
   limit?: string;
   period?: string;
   expiry?: string;
+  amount?: string;
 }
 
 export class DeterministicResolver {
@@ -732,7 +749,15 @@ export class DeterministicResolver {
     let mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
     if (mode !== intent.mode) resolverFlags.add('NOT_A_COMMAND');
 
-    if (intake.flags.length > 0) {
+    let recommendedEns: { ens: string; address: string } | undefined;
+
+    if (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT') && !intent.slots.batch?.length && !clarifiedGrantSlots?.amount) {
+      resolverFlags.add('CONFLICTING_VALUES');
+      conflict('amount');
+    }
+
+    const nonBenignFlags = intake.flags.filter((f) => f !== 'ENS_TLD_REPAIRED');
+    if (nonBenignFlags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
 
@@ -1007,7 +1032,45 @@ export class DeterministicResolver {
             }
           }
           if (!resolvedAddr) {
+            if (ensLookalike.isLookalike) {
+              resolverFlags.delete('LOOKALIKE_ADDRESS');
+              lookalikeDetails = undefined;
+            }
             resolverFlags.add('ENS_NOT_FOUND');
+            const pool: Array<{ ens: string; address: string }> = [];
+            if (this.env.ensRegistry) {
+              for (const [k, v] of Object.entries(this.env.ensRegistry)) {
+                if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
+              }
+            }
+            for (const [k, v] of this.ensCache.entries()) {
+              if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
+            }
+            for (const c of this.env.addressBook ?? []) {
+              if (c.label && c.label.toLowerCase().endsWith('.eth') && c.address) {
+                pool.push({ ens: c.label.toLowerCase(), address: c.address });
+              }
+            }
+            let bestCandidate: { ens: string; address: string; dist: number } | null = null;
+            const candStem = ensName.replace(/\.eth$/, '');
+            for (const item of pool) {
+              if (item.ens === ensName) continue;
+              const knownStem = item.ens.replace(/\.eth$/, '');
+              const dist = levenshteinDistance(candStem, knownStem);
+              if (dist <= 2 && (!bestCandidate || dist < bestCandidate.dist)) {
+                bestCandidate = { ...item, dist };
+              }
+            }
+            if (bestCandidate) {
+              recommendedEns = { ens: bestCandidate.ens, address: bestCandidate.address };
+            } else if (ensLookalike.isLookalike && ensLookalike.matchedKnown) {
+              const matchedAddr =
+                this.env.ensRegistry?.[ensLookalike.matchedKnown] ??
+                this.env.addressBook?.find((c) => c.label.toLowerCase() === ensLookalike.matchedKnown?.toLowerCase())?.address;
+              if (matchedAddr) {
+                recommendedEns = { ens: ensLookalike.matchedKnown, address: matchedAddr };
+              }
+            }
             return null;
           }
           const addrLook = detectAddressLookalike(resolvedAddr, lookalikePool);
@@ -1310,14 +1373,17 @@ export class DeterministicResolver {
         };
       }
 
-      if (normalizedUnit && (customSymbol ?? resolvedAsset) && normalizedUnit !== effSymbol.toUpperCase()) {
+      const isTypoMatch = intake.handles.some(
+        (h) => h.kind === 'AMOUNT' && ((h as any).suggested_unit?.toUpperCase() === effSymbol.toUpperCase() || (h as any).typo_unit)
+      );
+      if (normalizedUnit && (customSymbol ?? resolvedAsset) && normalizedUnit !== effSymbol.toUpperCase() && !isTypoMatch) {
         conflict('amount_unit');
       }
       const baseVal = decimalToBaseUnits(decStr, effDecimals);
       return {
         value: baseVal,
         decimal: decStr,
-        unit: unitStr ?? effSymbol,
+        unit: isTypoMatch ? effSymbol : (unitStr ?? effSymbol),
         provenance,
         selected_by: selectedBy,
         pasted,
@@ -1850,12 +1916,19 @@ export class DeterministicResolver {
           sev = 'INFO';
         }
       } else if (flag === 'NON_REGISTRY_TOKEN') {
-        const isTransferOrApproval =
-          intent.action === 'TRANSFER_ERC20' ||
-          intent.action === 'TRANSFER_NATIVE' ||
-          intent.action === 'APPROVE' ||
-          intent.action === 'GRANT_PERMISSION';
-        sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+        const hasTypoToken =
+          intake.flags.includes('TYPO_TOKEN_UNIT') ||
+          intake.handles.some((h) => h.kind === 'AMOUNT' && Boolean((h as any).suggested_unit));
+        if (hasTypoToken) {
+          sev = 'CLARIFY';
+        } else {
+          const isTransferOrApproval =
+            intent.action === 'TRANSFER_ERC20' ||
+            intent.action === 'TRANSFER_NATIVE' ||
+            intent.action === 'APPROVE' ||
+            intent.action === 'GRANT_PERMISSION';
+          sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+        }
       } else if (flag === 'LOOKALIKE_DOMAIN') {
         sev = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? 'BLOCK' : 'INFO';
       }
@@ -1892,7 +1965,8 @@ export class DeterministicResolver {
     //     (`entryOf`), so this is a second line; the question stays the slot's own ("Please specify the recipient...").
     const intentRefs: string[] = [];
     const slotRef = (sl: { kind: string; value: string } | null | undefined) => {
-      if (sl && (sl.kind === 'handle' || sl.kind === 'doc_role')) intentRefs.push(sl.value.split('.')[0]!);
+      if (sl && sl.kind === 'doc_role') intentRefs.push(sl.value.split('.')[0]!);
+      else if (sl && sl.kind === 'handle') intentRefs.push(sl.value);
     };
     for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount, intent.slots.asset, intent.slots.subject]) slotRef(sl);
     if (intent.slots.limit?.amount?.startsWith('$')) intentRefs.push(intent.slots.limit.amount);
@@ -1954,6 +2028,7 @@ export class DeterministicResolver {
         if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
         if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
+        if (clarifiedGrantSlots?.amount) continue;
         if (h.unit === undefined) numbers.push(h.raw);
         else asked.push(h.raw);
       }
@@ -2021,6 +2096,7 @@ export class DeterministicResolver {
       ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
       ...(vendorLabel ? { vendor_contact_label: vendorLabel } : {}),
       ...(docChainLabel ? { doc_chain_label: docChainLabel } : {}),
+      ...(recommendedEns ? { recommended_ens: recommendedEns } : {}),
       status,
       clarification_question: clarificationQuestion,
       block_reason: blockReason,
