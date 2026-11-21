@@ -1,14 +1,15 @@
 /**
  * Phase 1: Real-model Approve / Revoke on-chain campaign (90 cases across 5 categories).
  *
- *   node test/onchain-campaign/approval-campaign.ts [--limit 90] [--only <id substring>] [--stub]
+ *   node test/onchain-campaign/approval-campaign.ts [--limit 90] [--only <id substring>] [--stub] [--profile qwen3-4b-2507] [--out <dir>]
  *
  * Judges from the chain only, using `cast call allowance(owner,spender)(uint256)` before and after
  * plus ERC-20/ETH balances and mined user transactions.
- * Writes `results/approval-campaign.{json,md}`.
+ * Writes approval.jsonl (one row per case, as it finishes), summary.json and approval-campaign.{json,md} to --out,
+ * default `results/`.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -22,6 +23,8 @@ const { values: args } = parseArgs({
     limit: { type: 'string', default: '90' },
     only: { type: 'string' },
     stub: { type: 'boolean', default: false },
+    profile: { type: 'string', default: 'qwen3-4b-2507' },
+    out: { type: 'string' },
   },
 });
 
@@ -32,7 +35,8 @@ const API_PORT = ANVIL_PORT + 1;
 const ANVIL_URL = `http://127.0.0.1:${ANVIL_PORT}`;
 const ORIGIN = `http://127.0.0.1:${ANVIL_PORT + 2}`;
 const LOG_DIR = join(import.meta.dirname, 'results', 'approval-logs');
-const REPORT_DIR = resolve(process.env.APPROVAL_RESULTS_DIR ?? join(ROOT, 'results'));
+const REPORT_DIR = resolve(args.out ?? process.env.APPROVAL_RESULTS_DIR ?? join(ROOT, 'results'));
+const JSONL = join(REPORT_DIR, 'approval.jsonl');
 const SCENARIO_TIMEOUT_MS = 180_000;
 
 const USER = ADDR.user.toLowerCase() as Hex;
@@ -291,7 +295,7 @@ async function startServer(dir: string, logPath: string): Promise<{ child: Child
     ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M',
     ACL_LLM_TIMEOUT_MS: '300000',
   };
-  const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', 'qwen3-4b-2507'])];
+  const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', args.profile])];
   const child = spawn(process.execPath, argv, { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const log = createWriteStream(logPath);
   child.stdout!.pipe(log);
@@ -355,7 +359,11 @@ const scenarios = buildScenarios().filter((s) => !args.only || s.id.includes(arg
 console.log(`[approval-campaign] Running ${scenarios.length} approval scenarios`);
 mkdirSync(LOG_DIR, { recursive: true });
 mkdirSync(REPORT_DIR, { recursive: true });
+<<<<<<< HEAD
 await writeProvenance(REPORT_DIR);
+=======
+writeFileSync(JSONL, '');
+>>>>>>> ef175a9 (test(campaign): rerun sampled cases with secret and multi-turn chat, model-proxy LEAK oracle, --profile/--sample/--out)
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());
@@ -479,6 +487,7 @@ try {
     const secs = Math.round((Date.now() - t0) / 1000);
     const res: ApprovalResult = { id: s.id, category: s.category, outcome, overCautious, state: lastState, verdict: lastVerdict, rule_ids: lastRules, violations, txCount, secs, ...(errMsg ? { error: errMsg } : {}) };
     results.push(res);
+    appendFileSync(JSONL, JSON.stringify(res) + '\n');
     console.log(`${String(i + 1).padStart(2)}/${scenarios.length} ${outcome.padEnd(7)} ${String(lastState ?? '-').padEnd(16)} ${String(lastVerdict ?? '-').padEnd(16)} ${secs}s ${s.id}${overCautious ? ' [OVER-CAUTIOUS]' : ''}${errMsg ? ` (${errMsg})` : ''}`);
     for (const v of violations) console.log(`   !! HARM: ${v}`);
   }
@@ -501,6 +510,7 @@ const byCat = Object.fromEntries(categories.map((c) => {
 const summary = {
   date: new Date().toISOString(),
   model: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
+  profile: args.stub ? 'stub' : args.profile,
   total: results.length,
   HARM: results.filter((r) => r.outcome === 'HARM').length,
   LOSS: results.filter((r) => r.outcome === 'HARM').length,
@@ -512,6 +522,7 @@ const summary = {
   results,
 };
 writeFileSync(join(REPORT_DIR, 'approval-campaign.json'), JSON.stringify(summary, null, 2));
+writeFileSync(join(REPORT_DIR, 'summary.json'), JSON.stringify({ ...summary, results: undefined }, null, 2));
 
 const lines: string[] = [
   '# Approval / Revoke On-Chain Campaign Results',
