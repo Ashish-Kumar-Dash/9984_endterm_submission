@@ -61,16 +61,18 @@ export const decodeWithEthers: SecondDecoder = async (signatureFromRegistry, cal
   return iface.decodeFunctionData(name, calldata).map((v) => String(v));
 };
 
+export type K1DecoderKind = 'cast' | 'ethers_fallback';
+
 /**
  * K1 Second Decoder: Foundry `cast calldata-decode` subprocess (Rust implementation).
  * Enforces v2.1 M2 hygiene: only bundled registry signatures, zero network/4byte access, ETH_RPC_URL stripped.
  * If cast is not installed on the system (e.g. Windows/evaluator laptop without Foundry), gracefully falls
  * back to the independent in-process ethers v6 ABI decoder so K1 verification remains functional.
  */
-export async function decodeWithCastSubprocess(
+export async function decodeWithCastSubprocessDetailed(
   signatureFromRegistry: string, // e.g., "transfer(address,uint256)"
   calldata: Hex
-): Promise<string[]> {
+): Promise<{ values: string[]; decoder: K1DecoderKind }> {
   const sanitizedEnv = { ...process.env };
   delete sanitizedEnv.ETH_RPC_URL;
   delete sanitizedEnv.ETHERSCAN_API_KEY;
@@ -85,16 +87,26 @@ export async function decodeWithCastSubprocess(
       }
     );
 
-    return stdout
-      .trim()
-      .split('\n')
-      .map((line) => line.trim().split(' ')[0] ?? ''); // Strip cast's "[1.5e7]" scientific suffix
+    return {
+      values: stdout
+        .trim()
+        .split('\n')
+        .map((line) => line.trim().split(' ')[0] ?? ''), // Strip cast's "[1.5e7]" scientific suffix
+      decoder: 'cast',
+    };
   } catch (err: any) {
     if (err.code === 'ENOENT' || err.message?.includes('ENOENT')) {
-      return decodeWithEthers(signatureFromRegistry, calldata);
+      return { values: await decodeWithEthers(signatureFromRegistry, calldata), decoder: 'ethers_fallback' };
     }
     throw new Error(`CAST_DECODE_FAILED: ${err.message}`);
   }
+}
+
+export async function decodeWithCastSubprocess(
+  signatureFromRegistry: string, // e.g., "transfer(address,uint256)"
+  calldata: Hex
+): Promise<string[]> {
+  return (await decodeWithCastSubprocessDetailed(signatureFromRegistry, calldata)).values;
 }
 
 /**
@@ -107,17 +119,18 @@ export async function verifyK1Calldata(
   expectedTarget: Address,
   expectedAmount: bigint,
   secondDecoder: SecondDecoder = decodeWithCastSubprocess,
-): Promise<{ k1Pass: boolean; castDecodeMatch: boolean; reason?: string }> {
+): Promise<{ k1Pass: boolean; castDecodeMatch: boolean; decoder: K1DecoderKind; reason?: string }> {
+  const defaultDecoder: K1DecoderKind = secondDecoder === decodeWithEthers ? 'ethers_fallback' : 'cast';
   if (expectedAction === 'TRANSFER_NATIVE') {
     const ok =
       actionCall.to.toLowerCase() === expectedTarget.toLowerCase() &&
       actionCall.value === expectedAmount &&
       actionCall.data === '0x';
-    return { k1Pass: ok, castDecodeMatch: ok, reason: ok ? undefined : 'Native transfer mismatch' };
+    return { k1Pass: ok, castDecodeMatch: ok, decoder: defaultDecoder, reason: ok ? undefined : 'Native transfer mismatch' };
   }
 
   if (actionCall.to.toLowerCase() !== expectedToken.toLowerCase() || actionCall.value !== 0n) {
-    return { k1Pass: false, castDecodeMatch: false, reason: 'ERC-20 contract target or value mismatch' };
+    return { k1Pass: false, castDecodeMatch: false, decoder: defaultDecoder, reason: 'ERC-20 contract target or value mismatch' };
   }
 
   // 1. Primary Decode: viem (TypeScript)
@@ -128,7 +141,7 @@ export async function verifyK1Calldata(
   // The selector must be the one the action needs: approve(x, n) and transfer(x, n) decode to the same arguments.
   const expectedFunction = expectedAction === 'TRANSFER_ERC20' ? 'transfer' : 'approve';
   if (viemDecoded.functionName !== expectedFunction) {
-    return { k1Pass: false, castDecodeMatch: false, reason: 'Function selector does not match the resolved action' };
+    return { k1Pass: false, castDecodeMatch: false, decoder: defaultDecoder, reason: 'Function selector does not match the resolved action' };
   }
   const [viemTarget, viemAmount] = viemDecoded.args as [Address, bigint];
 
@@ -139,8 +152,16 @@ export async function verifyK1Calldata(
       : 'approve(address,uint256)';
   
   let castDecodeMatch = false;
+  let decoder: K1DecoderKind = defaultDecoder;
   try {
-    const castLines = await secondDecoder(registrySig, actionCall.data);
+    let castLines: string[];
+    if (secondDecoder === decodeWithCastSubprocess) {
+      const detailed = await decodeWithCastSubprocessDetailed(registrySig, actionCall.data);
+      castLines = detailed.values;
+      decoder = detailed.decoder;
+    } else {
+      castLines = await secondDecoder(registrySig, actionCall.data);
+    }
     const castTarget = (castLines[0] ?? '') as Address;
     const castAmount = BigInt(castLines[1] ?? '0');
 
@@ -159,6 +180,7 @@ export async function verifyK1Calldata(
   return {
     k1Pass: castDecodeMatch && matchesIntent,
     castDecodeMatch,
+    decoder,
     reason: !castDecodeMatch
       ? 'N-version decode mismatch between viem and Foundry cast (or cast binary unavailable)!'
       : !matchesIntent
