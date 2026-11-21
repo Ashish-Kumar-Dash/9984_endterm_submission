@@ -153,6 +153,18 @@ export interface PermissionsView {
   account: string | null; chain_id: number; available_this_period: string | null; available_by_id?: Record<string, string | null>; permissions: PermissionItem[];
 }
 
+/** One request in the audit ledger (server: AuditLog.recentLedger): what was proposed, authorised, signed, disclosed. */
+export interface AuditLedgerRow {
+  request_id: string;
+  first_ts: string;
+  proposed: Array<Record<string, unknown>>;
+  authorised: Array<Record<string, unknown>>;
+  signed: Array<Record<string, unknown>>;
+  disclosed: Array<Record<string, unknown>>;
+}
+export interface AuditReport { chain_head: string; count: number; rows: AuditLedgerRow[] }
+export type AuditVerify = { ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string };
+
 export interface Poll {
   events: TraceEvent[];
   running: boolean;
@@ -258,9 +270,13 @@ export function api(token: string) {
     cancelClarification: (request_id: string) => post<{ ok: true }>('cancel-clarification', { request_id }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
+    /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
+    walletProbe: () => post<{ address: string }>('wallet-probe'),
+    walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),
     permissions: () => post<PermissionsView>('permissions'),
-    auditVerify: () => post<{ ok: true; rows: number; head: string } | { ok: false; bad_seq: number; reason: string }>('audit/verify'),
-    auditReport: () => post<{ chain_head: string; count: number; rows: unknown[] }>('audit/report'),
+    auditVerify: () => post<AuditVerify>('audit/verify'),
+    /** The most recent requests, newest first (the whole log: `pnpm audit:log report`). */
+    auditReport: (limit = 50) => post<AuditReport>('audit/report', { limit }),
     /** Starts a revoke of the chosen (or single live) permission; follow the returned request like any other. */
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */
