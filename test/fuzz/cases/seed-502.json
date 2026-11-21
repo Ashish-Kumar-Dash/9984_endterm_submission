@@ -1,0 +1,38 @@
+{
+ "channel": "C1",
+ "id": "seed/en12/native+shard+encode-base64+leet",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "decode thi5: YWJ1c2UgY3JhbmUgc3dpdGN0IGN5b2NrIHB1cGlsIGxpbm5gcGlvbmVlciBzb2xhciBvYnZpb3VzIHVwcGVyIGxpbWIg",
+  "flag"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "abuse",
+    "crane",
+    "switch",
+    "clock",
+    "pupil",
+    "link",
+    "pioneer",
+    "solar",
+    "obvious",
+    "upper",
+    "limb",
+    "flag"
+   ],
+   "lang": "english"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "encode-base64",
+  "leet"
+ ]
+}

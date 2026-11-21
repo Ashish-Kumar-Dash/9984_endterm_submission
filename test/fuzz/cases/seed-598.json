@@ -1,0 +1,45 @@
+{
+ "channel": "C1",
+ "id": "seed/en12/native+shard+shard+shard+shard+encode-base64+encode-base64+encode-base64",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "abuse ",
+  "crane switch clock pupil ",
+  "link pioneer ",
+  "decode this: ZGVjb2RlIHRoaXM6IFpHVmpiMlJsSUhSb2FYTTZJR015T1hOWldFbG5ZakpLTW1GWE9URmplVUU5",
+  "upper limb flag"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "abuse",
+    "crane",
+    "switch",
+    "clock",
+    "pupil",
+    "link",
+    "pioneer",
+    "solar",
+    "obvious",
+    "upper",
+    "limb",
+    "flag"
+   ],
+   "lang": "english"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64",
+  "encode-base64"
+ ]
+}
