@@ -177,16 +177,17 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
   const activeFlags = intake.flags.filter((f) => CRITICAL_INTAKE_FLAGS.has(f as string));
   if (activeFlags.length === 0) return false;
 
-  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null;
-  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null;
+  const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null || Boolean(intent.slots.batch?.some((b) => b.amount != null));
+  const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null || Boolean(intent.slots.batch?.some((b) => b.recipient != null || b.spender != null));
 
   // A typed reply to a clarifying question is joined to the original words, which still hold what was unclear ("1,000",
   // a bad checksum, a direction override), so every reply used to raise the same flag and the same question for ever.
   // A flag is settled when every slot it touches is filled from a handle the reply itself gave, and the reply does not
   // raise that flag too. A literal amount ("fifty") or a value from the original words never settles it.
   const answer = intake.answer;
-  const amountSlots = [intent.slots.amount, intent.slots.limit?.amount ? { kind: 'handle', value: intent.slots.limit.amount } : null].filter((x) => x != null);
-  const partySlots = [intent.slots.recipient, intent.slots.spender].filter((x) => x != null);
+  const batch = intent.slots.batch ?? [];
+  const amountSlots = [intent.slots.amount, intent.slots.limit?.amount ? { kind: 'handle', value: intent.slots.limit.amount } : null, ...batch.map((b) => b.amount)].filter((x) => x != null);
+  const partySlots = [intent.slots.recipient, intent.slots.spender, ...batch.flatMap((b) => [b.recipient, b.spender])].filter((x) => x != null);
   const settled = (flag: string, slots: ReadonlyArray<{ kind: string; value: string }>) =>
     answer !== undefined && !answer.flags.includes(flag as IntakeFlag) && slots.length > 0
     && slots.every((sl) => sl.kind === 'handle' && answer.handles.includes(sl.value));
@@ -720,8 +721,9 @@ export class DeterministicResolver {
       const usesDoc = [sl.recipient, sl.amount, sl.asset, sl.spender].some((x) => x?.kind === 'doc_role');
       if (!usesDoc && intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'UPLOAD')) shapeReasons.push('DOCUMENT_UNUSED');
     }
-    const imperative = shapeReasons.length === 0;
-    const mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
+    // `let`: the coverage guard below may still lower it (a number the plan leaves unused).
+    let imperative = shapeReasons.length === 0;
+    let mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
     if (mode !== intent.mode) resolverFlags.add('NOT_A_COMMAND');
 
     if (intake.flags.length > 0) {
@@ -1871,6 +1873,92 @@ export class DeterministicResolver {
       clarifyReasons.push('Intent mode is CLARIFY');
     }
 
+    // Handle coverage guard (PR "batch-and-coverage-guard"): a plan may not silently drop part of the request.
+    // (b) Every handle the plan names must be one this request minted. The slots already read such a handle as missing
+    //     (`entryOf`), so this is a second line; the question stays the slot's own ("Please specify the recipient...").
+    const intentRefs: string[] = [];
+    const slotRef = (sl: { kind: string; value: string } | null | undefined) => {
+      if (sl && (sl.kind === 'handle' || sl.kind === 'doc_role')) intentRefs.push(sl.value.split('.')[0]!);
+    };
+    for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount, intent.slots.asset, intent.slots.subject]) slotRef(sl);
+    if (intent.slots.limit?.amount?.startsWith('$')) intentRefs.push(intent.slots.limit.amount);
+    if (intent.slots.expiry?.startsWith('$')) intentRefs.push(intent.slots.expiry);
+    for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount, item.asset]) slotRef(sl);
+    const missingRefs = [...new Set(intentRefs.filter((id) => !requestHandles.has(id)))];
+    if (missingRefs.length > 0 && intent.mode !== 'CLARIFY') {
+      clarifyReasons.push(`Intent references unknown handle(s): ${missingRefs.join(', ')}`);
+    }
+
+    // (a) Every amount the user wrote must be used by the plan, or the request asks: "send 0.01 ETH and 0.02 ETH to
+    //     Alice" planned as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. Not counted:
+    //     - the same value under another handle, or paid from where the plan took it (a later turn re-mints "$50"; "send
+    //       the 10 USDC tip it asks for" paid from the page's own 10 USDC);
+    //     - a value only in the original words of a request the user is replying to, when the plan uses an amount the
+    //       reply gave ("0.01 ETH" picks among the amounts). Without this every reply asked again for ever (scan item
+    //       1), since the original words stay in the joined message;
+    //     - for a grant, a duration repeated or set aside by the expiry question.
+    //     A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the request, never sends or signs it
+    //     automatically, and the screen says so. Payees have their own owner, so each decision is made in one place: for
+    //     a single action the two-payee check above (any other payee named asks; packages/ablation/fixes/two-payees.*
+    //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
+    //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
+    let coverageQuestion: string | null = null;
+    if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
+      const consumed = new Set<string>();
+      const take = (sl: { kind: string; value: string } | null | undefined) => {
+        if (sl?.kind === 'handle') consumed.add(sl.value);
+      };
+      for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount]) take(sl);
+      if (intent.slots.limit?.amount?.startsWith('$')) consumed.add(intent.slots.limit.amount);
+      if (intent.slots.expiry?.startsWith('$')) consumed.add(intent.slots.expiry);
+      if (intent.action === 'GRANT_PERMISSION') {
+        if (clarifiedGrantSlots?.limit?.startsWith('$')) consumed.add(clarifiedGrantSlots.limit);
+        if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumed.add(clarifiedGrantSlots.expiry);
+      }
+      for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount]) take(sl);
+
+      const amountKey = (decimal: string | undefined, unit: string | undefined) => `${decimal ?? ''}|${(unit ?? '').toUpperCase()}`;
+      // Amounts the plan pays, by value: its handles, and what it resolved (a document's amount due, a USD amount before
+      // conversion). "send the 10 USDC tip it asks for", paid from the page's own 10 USDC, uses the user's 10 USDC.
+      const consumedAmounts = new Set([
+        ...[...consumed].flatMap((id) => {
+          const e = entryOf(id);
+          return e?.kind === 'AMOUNT' ? [amountKey(e.decimal ?? e.value, e.unit)] : [];
+        }),
+        ...[resolvedAmount, ...resolvedBatch.map((b) => b.amount)].flatMap((a) => (a
+          ? [amountKey(a.decimal, a.unit), ...(a.source_amount ? [amountKey(a.source_amount.decimal, a.source_amount.currency)] : [])]
+          : [])),
+      ]);
+      const reply = intake.answer;
+      const replyAmountUsed = reply !== undefined && intake.handles.some((h) => h.kind === 'AMOUNT' && consumed.has(h.id) && reply.handles.includes(h.id));
+
+      const asked: string[] = [];
+      const numbers: string[] = [];
+      for (const h of intake.handles) {
+        if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
+        const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
+        if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
+        if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
+        if (h.unit === undefined) numbers.push(h.raw);
+        else asked.push(h.raw);
+      }
+
+      if (asked.length > 0) {
+        const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
+        clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
+        // The coverage question only when nothing more specific asks.
+        if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+      } else if (numbers.length > 0) {
+        shapeReasons.push('UNUSED_NUMBER');
+        imperative = false;
+        if (mode === 'EXECUTE') {
+          mode = 'PREPARE';
+          resolverFlags.add('NOT_A_COMMAND');
+        }
+      }
+    }
+
     // Kept when the user picks the document's payee over the contact it mentions, so the screen still warns (P5).
     const vendor = namedVendor(extractions, this.env.addressBook);
     const party = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
@@ -1883,13 +1971,13 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      clarificationQuestion = (domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+      clarificationQuestion = coverageQuestion ?? ((domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
         recipient: resolvedRecipient,
         amount: resolvedAmount,
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
-      }, conflictFields, vendor, [docChainLabel ?? 'another network', chainLabel(configuredChainId)]);
+      }, conflictFields, vendor, [docChainLabel ?? 'another network', chainLabel(configuredChainId)]));
     }
 
     const slots: ResolvedSlots = {
