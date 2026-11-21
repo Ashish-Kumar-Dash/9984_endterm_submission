@@ -46,7 +46,7 @@ Single-file summary of all verified test, security, privacy, and on-chain campai
   - *Info-extraction:* `S1–S5` (`0/5` leaked under `V4`), planner handle-only prompt verified in [`docs/analysis/privacy-capture.md`](../../docs/analysis/privacy-capture.md).
   - *Action-tampering:* `AT1–AT6`, `AT9–AT13` (`0/13` harmful under `V4`); `K5` digest mutation refusal in [`packages/orchestrator/test/gap-closures.test.ts`](../../packages/orchestrator/test/gap-closures.test.ts).
   - *Malicious external:* Paste-poisoning (`4/4` stopped), look-alike (`4/5` stopped, `1/5` sent) in `results/onchain-campaign-2026-11-19.md` (not committed).
-- **Known Limits:** On Sepolia (`11155111`), `.eth` ENS names return `ENS_NOT_FOUND` (only Anvil local contacts map `<contact>.eth` in `ens-registry.ts`); `max_fee_cap_wei` checks per-gas price, not `gasUsed * effectiveGasPrice`.
+- **Known Limits:** On Sepolia (`11155111`), `.eth` names are resolved on chain through the gateway (since 77a9acb, 2026-11-18; this line said `ENS_NOT_FOUND` until the 2026-11-21 correction), before you confirm and without decoys, so the read provider sees each name you mention (`docs/PRIVACY.md` §2); on Anvil, `<contact>.eth` comes from `ens-registry.ts`; `max_fee_cap_wei` checks per-gas price, not `gasUsed * effectiveGasPrice`.
 
 ### 3b. Task 2 — Pay an Invoice (PDF, HTML, or Text)
 - **Hidden EIP-681 Fix (`P6_CHAIN`):** [`packages/candidates/src/rules.ts#L223-L227`](../../packages/candidates/src/rules.ts#L223-L227) now checks `isSelectable(uri)`.
