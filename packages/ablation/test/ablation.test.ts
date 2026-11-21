@@ -4,7 +4,8 @@ import { CASES, count, LAYERS, REMOVE_ONE, renderJson, runMatrix, STEPS, type Ro
 let rows: Row[] = [];
 beforeAll(async () => {
   rows = await runMatrix();
-}, 120_000);
+  // About 20 s alone; a hang guard, not a speed check.
+}, 600_000);
 
 const harmful = (set: string, model: 'honest' | 'worst') => count(rows, set, model).harmful;
 
@@ -80,5 +81,5 @@ describe('ablation: the fixed attack set through the real layers', () => {
 
   it('is deterministic: a second run gives byte-identical JSON', async () => {
     expect(renderJson(await runMatrix())).toBe(renderJson(rows));
-  }, 120_000);
+  }, 600_000);
 });

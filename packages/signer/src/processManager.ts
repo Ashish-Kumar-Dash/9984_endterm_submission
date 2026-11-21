@@ -6,7 +6,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import type { Address, Hex } from 'viem';
-import type { RedemptionRequest } from './session-worker-core.ts';
+import type { RedemptionRequest, SweepRequest } from './session-worker-core.ts';
 import type { SignerProcessClient } from './session-key.ts';
 
 const WORKER = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'signerWorker.ts');
@@ -69,12 +69,21 @@ export class SessionSignerProcess implements SignerProcessClient {
   }
 
   /** Asks [S] to sign one redemption. Rejects with [S]'s refusal code. */
-  async signRedemption(request: RedemptionRequest): Promise<{ raw_tx: Hex }> {
+  signRedemption(request: RedemptionRequest): Promise<{ raw_tx: Hex }> {
+    return this.ask('SIGN', request);
+  }
+
+  /** Asks [S] to sign the return of the session ETH to the key's owner. Rejects with [S]'s refusal code. */
+  signSweep(request: SweepRequest): Promise<{ raw_tx: Hex }> {
+    return this.ask('SWEEP', request);
+  }
+
+  private async ask(type: 'SIGN' | 'SWEEP', request: RedemptionRequest | SweepRequest): Promise<{ raw_tx: Hex }> {
     const id = this.next++;
     const reply = await new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error('SIGNER_TIMEOUT')); }, SIGN_TIMEOUT_MS);
       this.waiting.set(id, { resolve: (m) => { clearTimeout(timer); resolve(m); }, reject: (e) => { clearTimeout(timer); reject(e); } });
-      this.child.send({ id, type: 'SIGN', request });
+      this.child.send({ id, type, request });
     });
     if (reply.status === 'SIGNED' && typeof reply.raw_tx === 'string') return { raw_tx: reply.raw_tx as Hex };
     throw new Error(String(reply.code ?? 'SIGNER_ERROR'));

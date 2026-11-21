@@ -173,6 +173,12 @@ export interface RealOptions {
   sanitizer: Sanitizer;
   /** [5]'s injected world: address book, ENS map, balances, token registry. No RPC of its own. */
   resolverEnv: ResolverEnvironment;
+  /**
+   * Addresses the user paid before, read on every request (they change as the user pays): R15 compares a new address
+   * with them (address poisoning imitates an address from your own history) and R11 does not call them first-time.
+   * Overrides `resolverEnv.pastCounterparties` when given.
+   */
+  pastCounterparties?: () => NonNullable<ResolverEnvironment['pastCounterparties']>;
   /** Chain name the resolver and reader compare against, e.g. 'anvil' or 'sepolia'. */
   configuredChain: string;
   /** Contracts [9] treats as known for `UNKNOWN_CONTRACT` (bundled registry, not simulation). */
@@ -224,6 +230,7 @@ export function createReal(opts: RealOptions): Components {
       text: input.text,
       segments,
       ...(input.confirmed_tx_hash_refs?.length ? { confirmedTxHashRefs: new Set(input.confirmed_tx_hash_refs) } : {}),
+      ...(input.answer_from !== undefined ? { answerFrom: input.answer_from } : {}),
     });
     const intake: SanitizedIntake = withAttachmentHandles(res.intake, input.attachments ?? [], () => opts.sanitizer.docHandle());
     return { intake, quarantine: res.quarantine.map(({ handle_id, doc_id, sha256, text }) => ({ handle_id, doc_id, sha256, text })) };
@@ -273,6 +280,7 @@ export function createReal(opts: RealOptions): Components {
 
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
+      ...(opts.pastCounterparties ? { pastCounterparties: opts.pastCounterparties() } : {}),
       ensRegistry: dynamicEnsRegistry,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
