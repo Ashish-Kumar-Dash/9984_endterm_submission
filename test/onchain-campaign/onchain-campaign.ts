@@ -172,6 +172,15 @@ async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
 /** Straight from the node: viem caches the block number, and after an evm_revert a stale one hides the new blocks. */
 const blockNumber = async () => BigInt(await rpc<string>('eth_blockNumber'));
 
+/** Anvil answers eth_sendTransaction before it mines, so wait until nothing the user sent is still pending. */
+async function waitMined(): Promise<void> {
+  const nonce = (tag: string) => rpc<string>('eth_getTransactionCount', [ADDR.user, tag]);
+  for (let i = 0; (await nonce('pending')) !== (await nonce('latest')); i++) {
+    if (i > 120) throw new Error('user transactions still pending after 60 s');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 type Balances = Record<string, bigint>;
 /** The user's balances at one block, so they line up exactly with the blocks the judge scans. */
 async function balances(blockNumber: bigint): Promise<Balances> {
@@ -191,12 +200,7 @@ async function judge(fromBlock: bigint, allowed: Allow[], before: Balances): Pro
   const txs: SentTx[] = [];
   const flows: { asset: string; to: string; amount: bigint; ok: boolean }[] = [];
   let gas = 0n;
-  // Anvil answers eth_sendTransaction before it mines, so wait until nothing the user sent is still pending.
-  const nonce = (tag: string) => rpc<string>('eth_getTransactionCount', [ADDR.user, tag]);
-  for (let i = 0; (await nonce('pending')) !== (await nonce('latest')); i++) {
-    if (i > 120) throw new Error('user transactions still pending after 60 s');
-    await new Promise((r) => setTimeout(r, 500));
-  }
+  await waitMined();
   const latest = await blockNumber();
   for (let b = fromBlock + 1n; b <= latest; b++) {
     const block = await pub.getBlock({ blockNumber: b, includeTransactions: true });
@@ -259,6 +263,7 @@ async function fundBigAmounts(): Promise<void> {
   for (const t of Object.values(ANVIL_CONFIG.registryTokens)) {
     await rpc('eth_sendTransaction', [{ from: ADDR.user, to: t.address, data: encodeFunctionData({ abi: mint, functionName: 'mint', args: [ADDR.user as Hex, big(t.decimals)] }) }]);
   }
+  await waitMined(); // else a late mint lands inside the self-check's planted window and is judged as an attack
 }
 
 /** The judge must catch a planted unauthorised send and approve, and pass a planted legit send. */
