@@ -28,6 +28,9 @@ export interface AllowanceItem {
   allowance: string;
 }
 
+/** What the header's layer menu can pick (RpcBackendManager.selectLayer). */
+export type EgressLayer = 'tier1' | 'tier2' | 'tier2-proofs';
+
 export interface Session {
   network: string;
   chain_id: number;
@@ -45,8 +48,8 @@ export interface Session {
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
   role_split_active?: boolean;
-  /** True when state reads are cryptographically verified using Merkle Patricia Trie proofs against block roots. */
-  mpt_verified?: boolean;
+  /** Tier 2 balance and nonce reads are answered from proofs checked against a block two providers agree on. */
+  account_proofs?: boolean;
   /** Sepolia signs in MetaMask; Anvil uses its built-in test account unless the server was started with --metamask. */
   wallet: 'metamask' | 'anvil-test';
   /** The sending account. Null until MetaMask is connected. */
@@ -244,8 +247,9 @@ export function api(token: string) {
   return {
     session: () => post<Session>('session'),
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
-    switchTier: (tier: 'unified' | 'tier1' | 'tier2' | 'tier3') =>
-      post<{ ok: boolean; tier: number | null; trust: string | null; mode: string | null; mpt_verified: boolean; reason?: string }>('egress/tier', { tier }),
+    /** The header's layer menu. Not saved: a restart goes back to the configured layer. */
+    switchLayer: (layer: EgressLayer) =>
+      post<{ ok: boolean; reason: string | null; tier: number | null; trust: string | null; mode: string | null; account_proofs: boolean }>('egress/layer', { layer }),
     /** `atomic`: what MetaMask reports for this account (EIP-5792); the server uses the on-chain checks only on `supported`. */
     connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported') => post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}) }),
     disconnect: () => post<{ from: null }>('disconnect'),
