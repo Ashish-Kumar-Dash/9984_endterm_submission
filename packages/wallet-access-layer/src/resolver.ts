@@ -185,8 +185,9 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
   // A flag is settled when every slot it touches is filled from a handle the reply itself gave, and the reply does not
   // raise that flag too. A literal amount ("fifty") or a value from the original words never settles it.
   const answer = intake.answer;
-  const amountSlots = [intent.slots.amount, intent.slots.limit?.amount ? { kind: 'handle', value: intent.slots.limit.amount } : null].filter((x) => x != null);
-  const partySlots = [intent.slots.recipient, intent.slots.spender].filter((x) => x != null);
+  const batch = intent.slots.batch ?? [];
+  const amountSlots = [intent.slots.amount, intent.slots.limit?.amount ? { kind: 'handle', value: intent.slots.limit.amount } : null, ...batch.map((b) => b.amount)].filter((x) => x != null);
+  const partySlots = [intent.slots.recipient, intent.slots.spender, ...batch.flatMap((b) => [b.recipient, b.spender])].filter((x) => x != null);
   const settled = (flag: string, slots: ReadonlyArray<{ kind: string; value: string }>) =>
     answer !== undefined && !answer.flags.includes(flag as IntakeFlag) && slots.length > 0
     && slots.every((sl) => sl.kind === 'handle' && answer.handles.includes(sl.value));
@@ -715,8 +716,9 @@ export class DeterministicResolver {
       const usesDoc = [sl.recipient, sl.amount, sl.asset, sl.spender].some((x) => x?.kind === 'doc_role');
       if (!usesDoc && intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'UPLOAD')) shapeReasons.push('DOCUMENT_UNUSED');
     }
-    const imperative = shapeReasons.length === 0;
-    const mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
+    // `let`: the coverage guard below may still lower it (a number the plan leaves unused).
+    let imperative = shapeReasons.length === 0;
+    let mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
     if (mode !== intent.mode) resolverFlags.add('NOT_A_COMMAND');
 
     if (intake.flags.length > 0) {
@@ -1866,107 +1868,102 @@ export class DeterministicResolver {
       clarifyReasons.push('Intent mode is CLARIFY');
     }
 
-    // Bidirectional handle coverage guard:
-    // (b) Every handle referenced by the intent must exist in requestHandles (this message or prior turns of this request).
+    // Handle coverage guard (PR "batch-and-coverage-guard"): a plan may not silently drop part of the request.
+    // (b) Every handle the plan names must be one this request minted. The slots already read such a handle as missing
+    //     (`entryOf`), so this is a second line; the question stays the slot's own ("Please specify the recipient...").
     const intentRefs: string[] = [];
-    const addRef = (v: string | undefined | null) => {
-      if (!v) return;
-      const dot = v.indexOf('.');
-      intentRefs.push(dot === -1 ? v : v.slice(0, dot));
+    const slotRef = (sl: { kind: string; value: string } | null | undefined) => {
+      if (sl && (sl.kind === 'handle' || sl.kind === 'doc_role')) intentRefs.push(sl.value.split('.')[0]!);
     };
-    const slotRef = (s: { kind: string; value: string } | null | undefined) => {
-      if (s && (s.kind === 'handle' || s.kind === 'doc_role')) addRef(s.value);
-    };
-    slotRef(intent.slots.recipient);
-    slotRef(intent.slots.spender);
-    slotRef(intent.slots.amount);
-    slotRef(intent.slots.asset);
-    slotRef(intent.slots.subject);
-    if (intent.slots.limit?.amount?.startsWith('$')) addRef(intent.slots.limit.amount);
-    if (intent.slots.expiry?.startsWith('$')) addRef(intent.slots.expiry);
-    if (intent.slots.batch) {
-      for (const item of intent.slots.batch) {
-        slotRef(item.recipient);
-        slotRef(item.spender);
-        slotRef(item.amount);
-        slotRef(item.asset);
-      }
-    }
+    for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount, intent.slots.asset, intent.slots.subject]) slotRef(sl);
+    if (intent.slots.limit?.amount?.startsWith('$')) intentRefs.push(intent.slots.limit.amount);
+    if (intent.slots.expiry?.startsWith('$')) intentRefs.push(intent.slots.expiry);
+    for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount, item.asset]) slotRef(sl);
     const missingRefs = [...new Set(intentRefs.filter((id) => !requestHandles.has(id)))];
-    let coverageQuestion: string | null = null;
     if (missingRefs.length > 0 && intent.mode !== 'CLARIFY') {
       clarifyReasons.push(`Intent references unknown handle(s): ${missingRefs.join(', ')}`);
-      coverageQuestion = `The planned action references values not found in your message (${missingRefs.join(', ')}). Please clarify your request.`;
     }
 
-    // (a) For EXECUTE / PREPARE, every amount and payee handle in the raw message must be consumed by the intent.
-    // Exception: exact repeats of an already-consumed address (and for GRANT_PERMISSION, duplicate/clarified-away durations).
+    // (a) Every amount and payee the user wrote must be used by the plan, or the request asks: "send 0.01 ETH and
+    //     0.02 ETH to Alice" planned as one transfer, or "send 10 USDC to Alice, not 90" planned with 90. Not counted:
+    //     - the same value again under another handle (a later turn mints a new id for "$50"; "Alice (0x7099...)");
+    //     - the user's own addresses and token contracts (not payees, as in the two-payee check);
+    //     - a value only in the original words of a request the user is replying to, when the plan uses a value of the
+    //       same kind from the reply ("0.01 ETH" picks among the amounts, "Alice" picks the payee). Without this every
+    //       reply asked again for ever (scan item 1), since the original words stay in the joined message;
+    //     - for a grant, a duration repeated or set aside by the expiry question.
+    //     A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the request, never sends or signs it
+    //     automatically, and the screen names the number. A leftover amount with a unit, or a payee, asks.
+    let coverageQuestion: string | null = null;
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
-      const consumedHandles = new Set<string>();
-      const consumeSlot = (s: { kind: string; value: string } | null | undefined) => {
-        if (s?.kind === 'handle') consumedHandles.add(s.value);
+      const consumed = new Set<string>();
+      const take = (sl: { kind: string; value: string } | null | undefined) => {
+        if (sl?.kind === 'handle') consumed.add(sl.value);
       };
-      consumeSlot(intent.slots.recipient);
-      consumeSlot(intent.slots.spender);
-      consumeSlot(intent.slots.amount);
-      if (intent.slots.limit?.amount?.startsWith('$')) consumedHandles.add(intent.slots.limit.amount);
-      if (intent.slots.expiry?.startsWith('$')) consumedHandles.add(intent.slots.expiry);
+      for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount]) take(sl);
+      if (intent.slots.limit?.amount?.startsWith('$')) consumed.add(intent.slots.limit.amount);
+      if (intent.slots.expiry?.startsWith('$')) consumed.add(intent.slots.expiry);
       if (intent.action === 'GRANT_PERMISSION') {
-        if (clarifiedGrantSlots?.limit?.startsWith('$')) consumedHandles.add(clarifiedGrantSlots.limit);
-        if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumedHandles.add(clarifiedGrantSlots.expiry);
+        if (clarifiedGrantSlots?.limit?.startsWith('$')) consumed.add(clarifiedGrantSlots.limit);
+        if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumed.add(clarifiedGrantSlots.expiry);
       }
-      if (intent.slots.batch) {
-        for (const item of intent.slots.batch) {
-          consumeSlot(item.recipient);
-          consumeSlot(item.spender);
-          consumeSlot(item.amount);
-        }
-      }
+      for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount]) take(sl);
 
-      const addrOfHandle = (h: Handle): string | null => {
-        if (h.kind === 'ADDRESS') return h.value.toLowerCase();
-        if (h.kind === 'CONTACT') {
-          const matches = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
-          return matches.length === 1 ? matches[0]!.address.toLowerCase() : null;
-        }
-        if (h.kind === 'ENS') {
-          const resolved = this.env.ensRegistry?.[h.value] ?? this.ensCache.get(h.value);
-          return resolved ? resolved.toLowerCase() : null;
-        }
-        return null;
-      };
-      const consumedAddrs = new Set<string>();
-      const consumedDurations = new Set<string>();
+      const amountKey = (decimal: string | undefined, unit: string | undefined) => `${decimal ?? ''}|${(unit ?? '').toUpperCase()}`;
+      // Amounts the plan pays, by value: its handles, and what it resolved (a document's amount due, a USD amount before
+      // conversion). "send the 10 USDC tip it asks for", paid from the page's own 10 USDC, uses the user's 10 USDC.
+      const consumedAmounts = new Set([
+        ...[...consumed].flatMap((id) => {
+          const e = entryOf(id);
+          return e?.kind === 'AMOUNT' ? [amountKey(e.decimal ?? e.value, e.unit)] : [];
+        }),
+        ...[resolvedAmount, ...resolvedBatch.map((b) => b.amount)].flatMap((a) => (a
+          ? [amountKey(a.decimal, a.unit), ...(a.source_amount ? [amountKey(a.source_amount.decimal, a.source_amount.currency)] : [])]
+          : [])),
+      ]);
+      const consumedAddrs = new Set(
+        [resolvedRecipient, resolvedSpender, ...resolvedBatch.flatMap((b) => [b.recipient, b.spender])]
+          .flatMap((p) => (p?.value ? [p.value.toLowerCase()] : [])),
+      );
+      const notPayee = new Set([...ownAddrs, ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address]))].map((a) => a.toLowerCase()));
+      const isParty = (h: Handle) => h.kind === 'ADDRESS' || h.kind === 'CONTACT' || h.kind === 'ENS';
+      const reply = intake.answer;
+      const replyUsed = (group: 'amount' | 'party') =>
+        reply !== undefined && intake.handles.some((h) => consumed.has(h.id) && reply.handles.includes(h.id) && (group === 'amount' ? h.kind === 'AMOUNT' : isParty(h)));
+
+      const asked: string[] = [];
+      const numbers: string[] = [];
       for (const h of intake.handles) {
-        if (!consumedHandles.has(h.id)) continue;
-        if (h.kind === 'AMOUNT' && h.unit && DURATION_UNIT_SECONDS[h.unit] !== undefined) {
-          consumedDurations.add(`${h.decimal}|${h.unit}`);
-          continue;
+        if (h.kind !== 'AMOUNT' && !isParty(h)) continue;
+        if (consumed.has(h.id)) continue;
+        // In a batch, payees are batch-binding's to judge: every amount-payee pair the user wrote must be paid, and an
+        // address quoted with no amount next to it is context (BA1: "Their billing note says <pasted address>").
+        if (intent.action === 'BATCH' && isParty(h)) continue;
+        if (h.kind === 'AMOUNT') {
+          const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
+          if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+          if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
+        } else {
+          const a = this.payeeNamedBy(h)?.toLowerCase();
+          if (a && (consumedAddrs.has(a) || notPayee.has(a))) continue;
         }
-        const a = addrOfHandle(h);
-        if (a) consumedAddrs.add(a);
+        if (reply && !reply.handles.includes(h.id) && replyUsed(h.kind === 'AMOUNT' ? 'amount' : 'party')) continue;
+        if (h.kind === 'AMOUNT' && h.unit === undefined) numbers.push(h.raw);
+        else asked.push(h.kind === 'AMOUNT' ? h.raw : h.kind === 'CONTACT' ? h.display_label : h.value);
       }
 
-      const unconsumed: string[] = [];
-      for (const h of intake.handles) {
-        if (h.kind !== 'AMOUNT' && h.kind !== 'ADDRESS' && h.kind !== 'CONTACT' && h.kind !== 'ENS') continue;
-        if (consumedHandles.has(h.id)) continue;
-        if (h.kind !== 'AMOUNT') {
-          const a = addrOfHandle(h);
-          if (a && consumedAddrs.has(a)) continue;
-        } else if (intent.action === 'GRANT_PERMISSION' && h.unit && DURATION_UNIT_SECONDS[h.unit] !== undefined) {
-          if (clarifiedGrantSlots?.expiry || consumedDurations.has(`${h.decimal}|${h.unit}`)) continue;
+      if (asked.length > 0) {
+        const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
+        clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
+        // The coverage question only when nothing more specific asks: a two-payee conflict names its own problem.
+        if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+      } else if (numbers.length > 0) {
+        shapeReasons.push('UNUSED_NUMBER');
+        imperative = false;
+        if (mode === 'EXECUTE') {
+          mode = 'PREPARE';
+          resolverFlags.add('NOT_A_COMMAND');
         }
-        const label =
-          h.kind === 'AMOUNT' ? h.raw :
-          h.kind === 'CONTACT' ? h.display_label :
-          h.value;
-        unconsumed.push(`${h.id} (${label})`);
-      }
-
-      if (unconsumed.length > 0) {
-        clarifyReasons.push(`Unconsumed message handle(s): ${unconsumed.join(', ')}`);
-        coverageQuestion ??= `Your message includes additional values that were not included in the action (${unconsumed.join(', ')}). Please clarify whether you want to include all of them or specify a single transfer.`;
       }
     }
 
