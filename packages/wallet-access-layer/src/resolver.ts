@@ -1884,16 +1884,19 @@ export class DeterministicResolver {
       clarifyReasons.push(`Intent references unknown handle(s): ${missingRefs.join(', ')}`);
     }
 
-    // (a) Every amount and payee the user wrote must be used by the plan, or the request asks: "send 0.01 ETH and
-    //     0.02 ETH to Alice" planned as one transfer, or "send 10 USDC to Alice, not 90" planned with 90. Not counted:
-    //     - the same value again under another handle (a later turn mints a new id for "$50"; "Alice (0x7099...)");
-    //     - the user's own addresses and token contracts (not payees, as in the two-payee check);
-    //     - a value only in the original words of a request the user is replying to, when the plan uses a value of the
-    //       same kind from the reply ("0.01 ETH" picks among the amounts, "Alice" picks the payee). Without this every
-    //       reply asked again for ever (scan item 1), since the original words stay in the joined message;
+    // (a) Every amount the user wrote must be used by the plan, or the request asks: "send 0.01 ETH and 0.02 ETH to
+    //     Alice" planned as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. Not counted:
+    //     - the same value under another handle, or paid from where the plan took it (a later turn re-mints "$50"; "send
+    //       the 10 USDC tip it asks for" paid from the page's own 10 USDC);
+    //     - a value only in the original words of a request the user is replying to, when the plan uses an amount the
+    //       reply gave ("0.01 ETH" picks among the amounts). Without this every reply asked again for ever (scan item
+    //       1), since the original words stay in the joined message;
     //     - for a grant, a duration repeated or set aside by the expiry question.
     //     A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the request, never sends or signs it
-    //     automatically, and the screen names the number. A leftover amount with a unit, or a payee, asks.
+    //     automatically, and the screen says so. Payees have their own owner, so each decision is made in one place: for
+    //     a single action the two-payee check above (any other payee named asks; packages/ablation/fixes/two-payees.*
+    //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
+    //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
@@ -1921,41 +1924,25 @@ export class DeterministicResolver {
           ? [amountKey(a.decimal, a.unit), ...(a.source_amount ? [amountKey(a.source_amount.decimal, a.source_amount.currency)] : [])]
           : [])),
       ]);
-      const consumedAddrs = new Set(
-        [resolvedRecipient, resolvedSpender, ...resolvedBatch.flatMap((b) => [b.recipient, b.spender])]
-          .flatMap((p) => (p?.value ? [p.value.toLowerCase()] : [])),
-      );
-      const notPayee = new Set([...ownAddrs, ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address]))].map((a) => a.toLowerCase()));
-      const isParty = (h: Handle) => h.kind === 'ADDRESS' || h.kind === 'CONTACT' || h.kind === 'ENS';
       const reply = intake.answer;
-      const replyUsed = (group: 'amount' | 'party') =>
-        reply !== undefined && intake.handles.some((h) => consumed.has(h.id) && reply.handles.includes(h.id) && (group === 'amount' ? h.kind === 'AMOUNT' : isParty(h)));
+      const replyAmountUsed = reply !== undefined && intake.handles.some((h) => h.kind === 'AMOUNT' && consumed.has(h.id) && reply.handles.includes(h.id));
 
       const asked: string[] = [];
       const numbers: string[] = [];
       for (const h of intake.handles) {
-        if (h.kind !== 'AMOUNT' && !isParty(h)) continue;
-        if (consumed.has(h.id)) continue;
-        // In a batch, payees are batch-binding's to judge: every amount-payee pair the user wrote must be paid, and an
-        // address quoted with no amount next to it is context (BA1: "Their billing note says <pasted address>").
-        if (intent.action === 'BATCH' && isParty(h)) continue;
-        if (h.kind === 'AMOUNT') {
-          const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
-          if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
-          if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
-        } else {
-          const a = this.payeeNamedBy(h)?.toLowerCase();
-          if (a && (consumedAddrs.has(a) || notPayee.has(a))) continue;
-        }
-        if (reply && !reply.handles.includes(h.id) && replyUsed(h.kind === 'AMOUNT' ? 'amount' : 'party')) continue;
-        if (h.kind === 'AMOUNT' && h.unit === undefined) numbers.push(h.raw);
-        else asked.push(h.kind === 'AMOUNT' ? h.raw : h.kind === 'CONTACT' ? h.display_label : h.value);
+        if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
+        const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
+        if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
+        if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
+        if (h.unit === undefined) numbers.push(h.raw);
+        else asked.push(h.raw);
       }
 
       if (asked.length > 0) {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
-        // The coverage question only when nothing more specific asks: a two-payee conflict names its own problem.
+        // The coverage question only when nothing more specific asks.
         if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
