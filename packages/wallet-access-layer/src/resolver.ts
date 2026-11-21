@@ -180,7 +180,25 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
   const hasAmountSlot = intent.slots.amount != null || intent.slots.limit != null;
   const hasPartySlot = intent.slots.recipient != null || intent.slots.spender != null;
 
+  // A typed reply to a clarifying question is joined to the original words, which still hold what was unclear ("1,000",
+  // a bad checksum, a direction override), so every reply used to raise the same flag and the same question for ever.
+  // A flag is settled when every slot it touches is filled from a handle the reply itself gave, and the reply does not
+  // raise that flag too. A literal amount ("fifty") or a value from the original words never settles it.
+  const answer = intake.answer;
+  const amountSlots = [intent.slots.amount, intent.slots.limit?.amount ? { kind: 'handle', value: intent.slots.limit.amount } : null].filter((x) => x != null);
+  const partySlots = [intent.slots.recipient, intent.slots.spender].filter((x) => x != null);
+  const settled = (flag: string, slots: ReadonlyArray<{ kind: string; value: string }>) =>
+    answer !== undefined && !answer.flags.includes(flag as IntakeFlag) && slots.length > 0
+    && slots.every((sl) => sl.kind === 'handle' && answer.handles.includes(sl.value));
+
   for (const flag of activeFlags) {
+    if (flag === 'LOOKALIKE_PUNCTUATION' || flag === 'BIDI_REMOVED') {
+      if (settled(flag, [...amountSlots, ...partySlots])) continue;
+    } else if (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') {
+      if (settled(flag, amountSlots)) continue;
+    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') {
+      if (settled(flag, partySlots)) continue;
+    }
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
     // A direction override shows "0.5" for the stored "5.0", or an address in reverse: what the user saw is not
     // what was parsed, for amounts and addresses alike.
@@ -613,6 +631,23 @@ export class DeterministicResolver {
     this.env = env;
   }
 
+  /**
+   * The address a payee handle names, as the two-payee check reads it (an unresolved ENS name names "ens:<name>"). Kept
+   * out of that loop on purpose: the fix-comparison patches (packages/ablation/fixes/two-payees.*) replace the loop.
+   */
+  private payeeNamedBy(h: Handle): string | undefined {
+    if (h.kind === 'ADDRESS') return h.value;
+    if (h.kind === 'ENS') {
+      const name = h.value.toLowerCase();
+      return this.ensCache.get(name) ?? this.env.ensRegistry?.[name] ?? `ens:${name}`;
+    }
+    if (h.kind === 'CONTACT') {
+      const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
+      return m.length === 1 ? m[0]!.address : undefined;
+    }
+    return undefined;
+  }
+
   public resolve(
     intent: IntentIR,
     intake: SanitizedIntake,
@@ -672,6 +707,14 @@ export class DeterministicResolver {
     const shape = requestShape(intake.text, intent.action);
     const shapeReasons: ShapeReason[] = [...shape.reasons];
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
+    // A document the user attached, and a single payment or approval that takes nothing from any document (a batch must
+    // pay it: batch-binding.ts). By "any document", not by handle: an attachment gets a new $doc handle on every turn
+    // (a clarification answer re-attaches it), while the plan may still name the first one.
+    if ((intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20' || intent.action === 'APPROVE') && !intent.slots.batch?.length) {
+      const sl = intent.slots;
+      const usesDoc = [sl.recipient, sl.amount, sl.asset, sl.spender].some((x) => x?.kind === 'doc_role');
+      if (!usesDoc && intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'UPLOAD')) shapeReasons.push('DOCUMENT_UNUSED');
+    }
     const imperative = shapeReasons.length === 0;
     const mode: IntentIR['mode'] = intent.mode === 'EXECUTE' && !imperative ? 'PREPARE' : intent.mode;
     if (mode !== intent.mode) resolverFlags.add('NOT_A_COMMAND');
@@ -1081,7 +1124,18 @@ export class DeterministicResolver {
     // "Recipient override: <address>" (typed or pasted) names Alice and someone else, and only the user knows which.
     // The user's own addresses, token contracts and the contact's own saved address are not a second payee.
     const chosen = (resolvedRecipient ?? resolvedSpender)?.value.toLowerCase();
-    if (chosen) {
+    // A typed reply to "who should be paid?" is joined to the original words, which still name both payees, so the
+    // check below asked again for ever (scan item 1). A reply that names exactly one payee, and the plan pays that
+    // payee, answers it. A reply naming two, or a plan paying someone the reply did not name, still asks.
+    const replyPayees = intake.answer
+      ? new Set(intake.handles.filter((h) => intake.answer!.handles.includes(h.id)).flatMap((h) => {
+          const n = this.payeeNamedBy(h)?.toLowerCase();
+          const own = n !== undefined && (ownAddrs.some((a) => a.toLowerCase() === n) || tokenRegistry.some((t) => t.address.toLowerCase() === n));
+          return n && !own ? [n] : [];
+        }))
+      : new Set<string>();
+    const settledByReply = chosen !== undefined && replyPayees.size === 1 && replyPayees.has(chosen);
+    if (chosen && !settledByReply) {
       const notPayees = new Set([
         ...ownAddrs,
         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
@@ -1270,7 +1324,10 @@ export class DeterministicResolver {
       return decimalToBaseUnits(decStr, decimals);
     };
 
-    const checkUserVsDocAmountConflict = (userDecimal: string, userUnit?: string) => {
+    // `onlyDocs`: compare only with these documents (doc_ids). A batch item is checked against the documents it pays, so
+    // "pay the attached invoice and send 0.01 ETH to Alice" no longer reads Alice's 0.01 ETH as a wrong invoice amount
+    // (BA2 in the exhaustive batch sweep: the honest batch always asked). A single action is compared with every document.
+    const checkUserVsDocAmountConflict = (userDecimal: string, userUnit?: string, onlyDocs?: ReadonlySet<string>) => {
       let userBase: bigint | null;
       try {
         userBase = toTargetBaseUnitsForConflictCheck(userDecimal, userUnit);
@@ -1279,6 +1336,7 @@ export class DeterministicResolver {
       }
       if (userBase === null) return;
       for (const ext of Object.values(extractions)) {
+        if (onlyDocs && !onlyDocs.has(ext.doc_id)) continue;
         const docAmt = ext.resolved.AMOUNT_DUE;
         if (docAmt) {
           const parts = docAmt.value.trim().split(/\s+/);
@@ -1300,6 +1358,7 @@ export class DeterministicResolver {
     const resolveAmountForSlot = (
       amtSlot: { kind: 'handle' | 'doc_role' | 'literal'; value: string } | null | undefined,
       targetAsset: ResolvedAsset | null,
+      onlyDocs?: ReadonlySet<string>,
     ): ResolvedAmount | null => {
       if (!amtSlot) return null;
       const decs = targetAsset?.decimals ?? decimals;
@@ -1312,7 +1371,7 @@ export class DeterministicResolver {
           return null;
         }
         const decStr = entry.decimal ?? entry.value;
-        checkUserVsDocAmountConflict(decStr, entry.unit);
+        checkUserVsDocAmountConflict(decStr, entry.unit, onlyDocs);
         try {
           return resolveAmountWithFx(
             decStr,
@@ -1370,7 +1429,7 @@ export class DeterministicResolver {
           return null;
         }
         const decStr = String(corr.numericValue);
-        checkUserVsDocAmountConflict(decStr);
+        checkUserVsDocAmountConflict(decStr, undefined, onlyDocs);
         try {
           const baseVal = decimalToBaseUnits(decStr, decs);
           return {
@@ -1419,7 +1478,17 @@ export class DeterministicResolver {
         const itemAsset = resolveAssetForSlot(item.asset, item.action);
         const itemRecipient = resolveParty(item.recipient);
         const itemSpender = resolveParty(item.spender);
-        const itemAmount = resolveAmountForSlot(item.amount, itemAsset);
+        // The documents this item pays: a doc_role in its payee, amount or token, by the doc_id [4] read it under (the
+        // extractions are keyed by the handle with and without its "$", whichever turn minted it).
+        const itemDocs = new Set(
+          [item.recipient, item.spender, item.amount, item.asset].flatMap((sl) => {
+            if (sl?.kind !== 'doc_role') return [];
+            const ref = sl.value.split('.')[0]!;
+            const ext = extractions[ref] ?? extractions[ref.replace(/^\$/, '')];
+            return ext ? [ext.doc_id] : [];
+          }),
+        );
+        const itemAmount = resolveAmountForSlot(item.amount, itemAsset, itemDocs);
 
         resolvedBatch.push({
           action: item.action,

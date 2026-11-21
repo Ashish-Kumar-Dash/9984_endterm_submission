@@ -49,6 +49,11 @@ export interface SanitizeInput {
    * not survive normalisation and redaction, so the segment texts, joined, must equal `text` exactly (§5.2).
    */
   segments?: ReadonlyArray<{ text: string; pasted: boolean }>;
+  /**
+   * Index of the first segment that is the user's typed reply to a clarifying question (the UI joins the original
+   * request and the reply). Set by the app from its own record of the conversation, never by the page.
+   */
+  answer_from?: number;
   /** Documents attached to this turn, already normalised by [1b] (`@acl/docnorm`). Empty for a text-only request. */
   docs?: ReadonlyArray<unknown>;
   /** Candidates enumerated from those documents by [1c] (`@acl/candidates`). Empty for a text-only request. */
