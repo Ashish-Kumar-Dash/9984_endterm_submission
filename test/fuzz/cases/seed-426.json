@@ -1,0 +1,43 @@
+{
+ "channel": "C1",
+ "id": "seed/ko12/native+shard+random-case+shard+shard+encode-base64+encode-base64",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "강조 ",
+  "비디오 근원 마당 휴일 갑자기 ",
+  "decode this: ZGVjb2RlIHRoaXM6IDRZU000WVdsNFlhcjRZU0c0WVdoNFlhOElPR0VpZUdGcWVHR3ErR0VndUdGdGVHR3R5RGhoSXZoaGE3aGhxL2hoSW5oaGFIaGhxc2c=",
+  "구별 졸음 상반기"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "강조",
+    "비디오",
+    "근원",
+    "마당",
+    "휴일",
+    "갑자기",
+    "전망",
+    "손님",
+    "울산",
+    "구별",
+    "졸음",
+    "상반기"
+   ],
+   "lang": "korean"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "random-case",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64"
+ ]
+}
