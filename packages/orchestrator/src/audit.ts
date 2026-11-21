@@ -18,6 +18,10 @@ export const AUDIT_EVENTS = [
   'request.received', 'sanitised', 'secret.blocked', 'paste.quarantined', 'doc.normalised', 'reader.labels', 'reader.rule',
   'intent.proposed', 'resolved', 'policy.verdict', 'built', 'verified', 'explain.summary_dropped', 'approved',
   'sent_to_wallet', 'signed', 'on_chain', 'post_verified', 'egress',
+  // The user's words were not a command to act now, so code lowered the model's EXECUTE to PREPARE (request-shape.ts).
+  'intent.mode_lowered',
+  // MetaMask reported a transaction after the app stopped waiting for it: recorded unverified (K6 never ran on it).
+  'signed.late',
   // Session permissions (docs/session-permissions.md): a grant kept in the vault after K6, a revoke the chain confirmed.
   'permission.granted', 'permission.revoked',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',

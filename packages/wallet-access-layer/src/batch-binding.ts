@@ -121,5 +121,11 @@ export function batchBindingProblem(text: string, handles: readonly Handle[], it
   // Bob" pays nobody wrongly but is not what was asked (the exhaustive batch sweep's PARTIAL runs).
   const unpaid = [...left.values()].reduce((sum, n) => sum + n, 0);
   if (unpaid > 0) return `the batch leaves out ${unpaid} of the payments in the message`;
+  // The same for a document the user attached: "pay the attached invoice and send 0.01 ETH to Alice" as a batch that
+  // pays only Alice drops the invoice without a word (the sweep's PARTIAL runs for BA2). A pasted block is context, not
+  // a payment the user attached, so only uploads count. By "any document": an attachment gets a new $doc handle on every
+  // turn, while the plan may still name the first one.
+  const attached = handles.find((h) => h.kind === 'DOC' && h.origin === 'UPLOAD');
+  if (attached && docsPaid.size === 0) return `the batch leaves out the attached document ${attached.id}`;
   return null;
 }

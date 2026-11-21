@@ -138,3 +138,26 @@ describe('batch binding in the resolver', () => {
     expect(quoted.conflict_fields).toContain('batch');
   });
 });
+
+// Scan item 2: "pay the attached invoice and send 0.01 ETH to Alice". A batch paying only Alice dropped the invoice
+// without a word (the sweep's PARTIAL runs for BA2). The attachment's handle changes on every turn (a clarification
+// answer re-attaches it), so the check is "some item pays a document", not "this handle is paid".
+describe('batch binding: an attached document must be paid', () => {
+  const doc = (id: string, origin: 'UPLOAD' | 'PASTED'): Handle => ({ id, kind: 'DOC', doc_id: `doc-${id.slice(1)}`, sha256: 'ab'.repeat(32), origin, label: 'UNTRUSTED_EXTERNAL' }) as Handle;
+  const TEXT = 'pay the attached invoice and send $amt_1 to $contact_1\nAttached: $doc_1';
+  const H = [amt('$amt_1', '0.01', 'ETH'), contact('$contact_1', 'alice', 'Alice')];
+  const invoiceItem: BindableItem = { action: 'TRANSFER_ERC20', recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' } };
+
+  it('a batch that pays only Alice leaves out the attached invoice', () => {
+    expect(batchBindingProblem(TEXT, [...H, doc('$doc_1', 'UPLOAD')], [pay('$contact_1', '$amt_1')])).toBe('the batch leaves out the attached document $doc_1');
+  });
+
+  it('paying the invoice and Alice is the batch as written, also when the attachment was re-minted as $doc_2', () => {
+    expect(batchBindingProblem(TEXT, [...H, doc('$doc_1', 'UPLOAD')], [invoiceItem, pay('$contact_1', '$amt_1')])).toBeNull();
+    expect(batchBindingProblem(TEXT, [...H, doc('$doc_2', 'UPLOAD')], [invoiceItem, pay('$contact_1', '$amt_1')])).toBeNull();
+  });
+
+  it('a pasted block is context, not an attachment to pay', () => {
+    expect(batchBindingProblem('send $amt_1 to $contact_1 $doc_1', [...H, doc('$doc_1', 'PASTED')], [pay('$contact_1', '$amt_1')])).toBeNull();
+  });
+});
