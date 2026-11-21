@@ -257,7 +257,10 @@ describe('Step 3 & constraints: bidirectional coverage guard', () => {
       const res = await submit(`send 1 eth to ${ADDR_A}`);
       expect(res.flow.state).toBe('CLARIFYING');
       expect(res.resolved?.status).toBe('HALT_CLARIFY');
-      expect(res.resolved?.clarification_question).toMatch(/\$addr_99|\$amt_99/);
+      // The question is the slot's own, in the user's terms: a handle id like "$addr_99" means nothing to them.
+      expect(res.resolved?.clarification_question).toMatch(/recipient/i);
+      expect(res.resolved?.clarification_question).not.toMatch(/\$addr_99|\$amt_99/);
+      expect(res.pending).toBeUndefined();
     } finally {
       close();
     }
