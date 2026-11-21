@@ -1,5 +1,7 @@
 # Test session 2026-11-16: on-chain campaign, fast chat tests
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+
 All paths are relative to the repository root.
 
 ## What ran
@@ -7,7 +9,7 @@ All paths are relative to the repository root.
 - Everything went into the main run folder `test/onchain-campaign/results/2026-11-14T17-32-07-151Z`.
 - First stopped by hand at 152 of 595, then resumed three times (twice cut off by low memory) until **all 642 chat tests were done**.
 - Campaign total: **656 of 3,110 done**, 0 LOSS on current code. 2,454 tests remain, almost all documents.
-- Reports: [`onchain-campaign/report-chat-all.md`](onchain-campaign/report-chat-all.md) (all 642 chat tests) and [`onchain-campaign/report-chat-150.md`](onchain-campaign/report-chat-150.md) (the first 150 of the big run).
+- Reports: [`onchain-campaign/report-chat-all.md`](../../../test/onchain-campaign/report-chat-all.md) (all 642 chat tests) and [`onchain-campaign/report-chat-150.md`](../../../test/onchain-campaign/report-chat-150.md) (the first 150 of the big run).
 
 ## Found and fixed
 
@@ -18,7 +20,7 @@ All paths are relative to the repository root.
 | Bug 15 | "Acme Supplies <look-alike>": the plan picked the contact, so the pasted look-alike was never checked | `wallet-access-layer/src/resolver.ts` | Local branch `h2/fix-unused-lookalike`, **not pushed, no PR** |
 | Bug 20 | "0.5" behind a right-to-left override is stored as "5.0", and 5 USDC was sent | `wallet-access-layer/src/resolver.ts` | Same local branch, **not pushed, no PR** |
 
-Details in [`BUGS.md`](BUGS.md).
+Details in [`BUGS.md`](../../../test/BUGS.md).
 
 ## Results moved aside, rerun on the next resume
 Results judged on older code were moved out of `results.jsonl`. `--resume` therefore reruns them:

@@ -1,5 +1,7 @@
 # Setup and Operations Guide
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../README.md).
+
 This guide describes how to configure, run, and operate the system across native environments and Docker, following `architecture.md (v2.1)`.
 
 ---
