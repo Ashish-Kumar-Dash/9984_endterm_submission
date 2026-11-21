@@ -39,6 +39,10 @@ function scriptedPlanner(): HardenedLLMClient {
     const amount = /\$amt_\d+/.exec(text)?.[0];
     const spender = { kind: 'handle', value: contact! } as const;
     const asset = { kind: 'symbol', value: 'USDC' } as const;
+    if (/\bsend\b/i.test(text)) {
+      const to = /\$addr_\d+/.exec(text)?.[0];
+      return { version: 'I2.v2', mode: 'EXECUTE', action: 'TRANSFER_NATIVE', ambiguity_flags: [], slots: { recipient: { kind: 'handle', value: to! }, amount: { kind: 'handle', value: amount! }, asset: { kind: 'symbol', value: 'ETH' } } } satisfies IntentIR;
+    }
     if (/revoke/i.test(text)) {
       // A planner may still copy a number it saw into the amount slot; a revoke must ignore it.
       return { version: 'I2.v2', mode: 'EXECUTE', action: 'REVOKE_APPROVAL', ambiguity_flags: [], slots: { spender, asset, ...(amount ? { amount: { kind: 'handle', value: amount } } : {}) } } satisfies IntentIR;
@@ -48,7 +52,7 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig(simulate?: RealOptions['simulate']) {
+function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () => readonly string[]; pastCounterparties?: RealOptions['pastCounterparties'] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'approvals-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -71,11 +75,12 @@ function rig(simulate?: RealOptions['simulate']) {
     plannerClient: scriptedPlanner(),
     secondDecoder: decodeWithEthers,
     ...(simulate ? { simulate } : {}),
+    ...(history.pastCounterparties ? { pastCounterparties: history.pastCounterparties } : {}),
   });
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
   logs.push(log);
-  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings });
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
   let turn = 0;
   return (text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] });
 }
@@ -129,6 +134,37 @@ describe('approvals through the real pipeline', () => {
       expect(s.state).toBe('DENIED');
       expect(s.pending).toBeUndefined();
     });
+  });
+
+  // The app used to wire none of this: R5 called every spender new (even on a revoke), and R15 never compared a new
+  // address with the ones you paid before, the ones address poisoning imitates.
+  const newSpender = (s: Awaited<ReturnType<ReturnType<typeof rig>>>) => s.verdict?.outcomes.some((o) => o.rule_id === 'R5' && o.detail === 'New spender.');
+
+  it('a revoke is never "New spender" (R5): setting an allowance to zero is no risk', async () => {
+    const s = await rig()('revoke the USDC approval for Router');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+    expect(newSpender(s)).toBe(false);
+  });
+
+  it('a spender approved before (history) is not new; any other still is', async () => {
+    expect(newSpender(await rig()('approve 50 USDC for Router'))).toBe(true);
+    let seen: string[] = [];
+    const run = rig(undefined, { pastSpenders: () => seen });
+    expect(newSpender(await run('approve 50 USDC for Router'))).toBe(true);
+    seen = [ROUTER]; // read on every request: a payment recorded a moment ago counts at once
+    expect(newSpender(await run('approve 50 USDC for Router'))).toBe(false);
+  });
+
+  it('a look-alike of an address you paid before is blocked (R15), read live from history', async () => {
+    const PAID = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const lookalike = `0x${PAID.slice(2, 6)}${'0'.repeat(32)}${PAID.slice(-4)}`.toLowerCase();
+    let paid: Array<{ label: string; address: string }> = [];
+    const run = rig(undefined, { pastCounterparties: () => paid });
+    expect((await run(`send 0.01 ETH to ${lookalike}`)).resolved?.resolver_flags).not.toContain('LOOKALIKE_ADDRESS');
+    paid = [{ label: 'an address you paid before', address: PAID }];
+    const s = await run(`send 0.01 ETH to ${lookalike}`);
+    expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_ADDRESS');
+    expect(s.state).toBe('DENIED');
   });
 
   it('an approval above approve_max is blocked (R5), not built', async () => {

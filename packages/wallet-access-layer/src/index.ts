@@ -12,6 +12,7 @@ export * from './fx.ts';
 export * from './ens.ts';
 export * from './resolver.ts';
 export * from './batch-binding.ts';
+export * from './request-shape.ts';
 export * from './accessLayer.ts';
 
 // Component [4b] Quarantined Explainer:

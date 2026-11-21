@@ -161,6 +161,13 @@ export const SanitizedIntake = z
     blocked: z.strictObject({ kind: BlockKind, count: z.number().int().positive() }).optional(),
     pending_questions: z.array(PendingQuestion),
     flags: z.array(IntakeFlag),
+    /**
+     * Set when this message continues a clarifying question: the UI joins the original request and the user's typed
+     * reply, so the planner sees both. `handles`: ids of this intake's handles whose value the reply itself gives (by
+     * value, as `pasted` is marked); `flags`: the value flags the reply alone raised. The resolver lets the reply settle
+     * what the original words left unclear, instead of asking the same question again.
+     */
+    answer: z.strictObject({ handles: z.array(z.string()), flags: z.array(IntakeFlag) }).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {
