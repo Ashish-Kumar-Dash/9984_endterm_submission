@@ -67,6 +67,12 @@ export interface SanitizeInput {
   segments?: readonly InputSegment[];
   /** Refs (from earlier pending_questions) that the user confirmed in the UI to be transaction hashes. */
   confirmedTxHashRefs?: ReadonlySet<string>;
+  /**
+   * Index of the first segment that is the user's typed reply to a clarifying question. The UI joins the original
+   * request, a newline and the reply (and any later replies) so the planner sees the whole request; the intake then
+   * carries `answer`: which handles the reply itself gives and which value flags the reply alone raises.
+   */
+  answerFrom?: number;
 }
 
 /** A pasted block, to be handed to the document normaliser [1b]. Never sent to the planner. */
@@ -99,6 +105,18 @@ const HANDLE_SHAPED = /\$(?=(?:addr|ens|amt|hash|contact|doc)_\d)/gi;
 const PLACEHOLDER_SHAPED = /\[(PENDING_HEX32_\d+)\]/gi;
 
 const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
+
+/** A handle by what it stands for, not its id: the same value minted by another allocator has the same key. */
+function valueKey(h: Handle): string {
+  switch (h.kind) {
+    case 'AMOUNT': return `amt:${h.decimal}|${(h.unit ?? '').toUpperCase()}`;
+    case 'ADDRESS': return `addr:${h.value.toLowerCase()}`;
+    case 'ENS': return `ens:${h.value.toLowerCase()}`;
+    case 'CONTACT': return `contact:${h.contact_id}`;
+    case 'TX_HASH': return `hash:${h.value.toLowerCase()}`;
+    case 'DOC': return `doc:${h.doc_id}`;
+  }
+}
 
 /**
  * One Sanitizer per conversation. It keeps two pieces of session state: the handle allocator (stable ids
@@ -315,6 +333,10 @@ export class Sanitizer {
     // made the key a $hash for RPC lookups). The value stays redacted to its placeholder inside the quarantined doc.
     const livePending = pending.filter((p) => text.includes(p.placeholder));
     if (livePending.length === 0) flags.delete('HEX32_PENDING');
+    const replyFrom = input.answerFrom;
+    const answer = input.segments && replyFrom !== undefined && replyFrom > 0 && replyFrom < input.segments.length
+      ? this.#answerFacts(input.segments.slice(replyFrom).map((s) => s.text).join(''), handles)
+      : undefined;
     const intake = SanitizedIntake.parse({
       version: I1_VERSION,
       request_id: input.request_id,
@@ -323,7 +345,29 @@ export class Sanitizer {
       handles,
       pending_questions: livePending,
       flags: [...flags],
+      ...(answer ? { answer } : {}),
     });
     return { intake, quarantine, audit };
+  }
+
+  /**
+   * What the reply alone says: the same normalisation, value flags and handle extraction as the whole message, run on
+   * the reply with a throwaway allocator (the conversation's handle ids and the secret carry are not touched; the
+   * whole message was already scanned for secrets). Its handles are matched to the message's by value.
+   */
+  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[] } {
+    const norm = normaliseWorkingCopy(reply.slice(0, MAX_INPUT_CHARS));
+    const own = norm.text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, (_m, inner: string) => inner);
+    const flags = new Set<IntakeFlag>(valueFlags(own));
+    if (norm.removed.overrides) flags.add('BIDI_REMOVED');
+    const ext = extractHandles(own, {
+      allocator: new HandleAllocator(),
+      addressBook: this.#ctx.addressBook ?? [],
+      txHashes: new Set(),
+      ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
+    });
+    for (const f of ext.flags) flags.add(f);
+    const given = new Set(ext.handles.map(valueKey));
+    return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags] };
   }
 }
