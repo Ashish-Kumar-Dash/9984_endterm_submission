@@ -83,7 +83,10 @@ only.
 Either way: one session key per (chain, user account), generated inside `[S]`, never exported, never logged; `[S]` is
 forked with an allowlisted environment (`workerEnv` in `processManager.ts`). A revoked or expired delegation does not
 delete the key. There is no "Forget session key" button yet: the key file (`<vault>.session-key.<chain>.<account>`)
-stays until it is deleted by hand, together with any ETH left on the session address, which nothing sweeps back yet.
+stays until it is deleted by hand. The ETH on the session address is not stranded: Settings > *Return its ETH to my
+account* has [S] sign a plain transfer of the balance, less the fee, to the account the key file is named for
+(`checkSweep` in `session-worker-core.ts`: recipient from the file name, never from the request; 21,000 gas; gas price
+at most 500 gwei). It is the only thing besides a redemption that [S] signs.
 
 **The signed delegation itself** (not secret, but its integrity matters) goes in the vault: a new `permissions` table
 with the delegation struct and signature (or the ERC-7715 context), its hash, the scope as code decoded it, status
@@ -135,8 +138,15 @@ says so; as with batching, the upgrade is the user's choice in MetaMask's own se
 
 Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
 (`buildRevocationCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
-`disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen also works; the app sees it at the
-next check (Decision 4) and marks the permission `REVOKED`.
+`disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen should also work for an ERC-7715
+grant (not yet tried against a real MetaMask); the app sees it at the next check (Decision 4) and marks the permission
+`REVOKED`.
+
+**Revoking without the app.** `disableDelegation` takes the whole delegation struct, not its hash, and the struct is
+kept only in the encrypted vault, so a user could not build the call from what the app showed. Settings > *Save revoke
+kit* (`packages/ui/src/exit-kit.ts`) writes, for each live permission, the struct and the exact transaction (`to` the
+DelegationManager, value 0, `data`), plus a `cast send` line. Any wallet that sends hex data can send it from the user's
+account, with or without this app. The kit holds no key: only the delegate (the session key, inside [S]) can redeem.
 
 **Decision 3:** C (both), B only (MetaMask; Anvil tests then stub the wallet), or A only (Anvil only)?
 
@@ -206,8 +216,9 @@ Each step test-first (the test fails before the change).
 | `PERMISSION_REQUEST` payload, `GRANTED` outcome | `packages/interfaces/src/i5.ts`, `docs/INTERFACE_CHANGES.md` |
 | [9]: grant, revoke and redemption decoded twice (builder code, and ethers against its own address table) | `packages/verifier/src/permission.ts` |
 | Pipeline: precheck, within-scope per request (the enforcer's `getAvailableAmount`), K6 for both grant paths, revoke checked with `disabledDelegations`, `autoRedeem`, app-built Revoke and Fund | `packages/orchestrator/src/pipeline.ts`, `permissions.ts` |
-| Vault: one live permission per account and chain | `packages/orchestrator/src/permission-store.ts` |
-| [S]: key file (DPAPI), checks every redemption itself, allowlisted environment | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts` |
+| Vault: one live permission per account, chain, token and recipient | `packages/orchestrator/src/permission-store.ts` |
+| [S]: key file (DPAPI), checks every redemption and every return of its ETH itself, allowlisted environment | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts` |
+| Revoke kit and the return of the session ETH | `packages/ui/src/exit-kit.ts`, `server.ts` (`/api/permissions/revoke-kit`, `/api/permissions/sweep`), `app/Settings.tsx` |
 | Settings gating, Permissions panel with Revoke and Fund, result lines | `packages/ui/src/settings-api.ts`, `server.ts`, `app/Settings.tsx`, `app/Chat.tsx` |
 
 Tests: `packages/builder/test/permission*.test.ts` (unit, and every caveat against the real bytecode on Anvil),
@@ -218,8 +229,9 @@ a chain, and grant, automatic payment, over-limit, revoke on Anvil with the real
 
 Differences from the plan above:
 
-- **One live permission per account and chain.** Granting another while one is live is refused (revoke first). That
-  keeps R9's question about one delegation and the Revoke button unambiguous.
+- **One live permission per token and recipient.** Granting a second for the same token and recipient while one is
+  live is refused (revoke first). Grants for a different token, or a different recipient, are allowed and stack: each
+  has its own Revoke button, and the automatic path checks the one delegation that matches the payment.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
 - **No new `ACTION_REQUIRES` slots.** The delegate is never a slot (code supplies the session key, and a planner that
@@ -241,5 +253,5 @@ Not run: Sepolia with a real MetaMask (README known limits). On the test laptop'
 What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops
 a payload that changed after it was verified. It cannot tell a compromised UI server from an honest one, since that
 process sends the digest and the render model too. The bound in that case, as for a leaked session key, is the chain:
-at most one period's limit, only the delegation's token (and, for a typed-data grant, only its recipient), until expiry
-or revoke.
+at most one period's limit of each live permission (they stack, one per token and recipient), only those tokens (and,
+for a typed-data grant, only its recipient), until expiry or revoke.

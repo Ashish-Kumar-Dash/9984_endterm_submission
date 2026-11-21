@@ -46,7 +46,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 |---|---|---|
 | **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
 | **pnpm 10.18.0** (pinned in `package.json`) | Installs and runs everything. Node 24: `corepack enable`. Node 25 and later no longer ship corepack: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
-| **Foundry** (`anvil`, `cast`) | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast` every ERC-20 request fails K1, closed | `cast --version`, or set `ACL_CAST_PATH` |
+| **Foundry** (`anvil`, `cast`), optional on Sepolia | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast`, K1 uses an independent in-process decoder (ethers v6) instead (`packages/verifier/src/verifier.ts`) | `cast --version`, or set `ACL_CAST_PATH` |
 | **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
 | **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (about 2.5 GB, runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
 | **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
@@ -156,7 +156,11 @@ receipt read is asked of two independent providers at the same time, and if they
 the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
 This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
 also sees the addresses you read ([Privacy](#privacy-who-sees-what)). With the role split (on by default) the second
-provider is one of the same role, so a receipt lookup is never also sent to a read provider. Code: `packages/egress/src/crossCheck.ts`;
+provider is one of the same role, so a receipt lookup is never also sent to a read provider. When every provider of a
+role refuses for capacity (rate limit, plan), the request goes only to a Tier 2 provider no other role uses, and its
+answer is cross-checked like any other; with none left you get the provider's refusal. `RPC_ROLE_FALLBACK=cross-role`
+lets it go to another role's provider instead: more requests answered under rate limits, at the cost of one provider
+seeing both your reads and your broadcasts (`packages/egress/test/role-fallback.test.ts`). Code: `packages/egress/src/crossCheck.ts`;
 tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
 unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
@@ -303,6 +307,8 @@ works and what does not; "verified" notes say how it was checked for this README
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
+- [x] **Leave without losing anything.** Revoke kit (end a permission from any wallet), return the session key's
+  gas ETH, read or export the audit log ([Leaving this app](#leaving-this-app-what-you-keep)).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded) and private keys are blocked before
   the model; pasted text is quarantined (`UNTRUSTED_EXTERNAL`); look-alike contacts/sites are blocked (R15, R17); vague or
   over-limit requests ask fixed template questions (R4, R7, R8, R13).
@@ -628,8 +634,9 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
   events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
-  chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
-  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
+  chain to the last removed row, so what remains still verifies. You read it back in the app's **Audit** tab (the
+  recent requests in four columns, and the chain check), or whole with `pnpm audit:log verify|report|export`, which
+  opens the protected key as the same OS user and never prints it (`packages/ui/scripts/audit-log.ts`).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -712,7 +719,7 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 
 ## What the model sees / what the model can do / what the model can never do
 
-Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md)):
+Every line below is enforced in code:
 
 - **What the model sees:**
   - **Planner (`[3]`, `packages/wallet-access-layer/src/planner.ts:141-155`):** The sanitised request (`intake.text` with addresses, ENS names, amounts, hashes, and contacts replaced by `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`), handle kinds/units/contact `display_label` via `plannerView()` (`handleTable.ts`), configured chain name, and windowed turn history (~1,000 tokens, no document text). Unrecognised prose/payment reasons still reach the local model.
@@ -731,8 +738,59 @@ Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AU
 
 ## Existing components vs what we built
 
-- **Existing open-source components used:** `llama.cpp` (`llama-server`) / `Ollama` (local inference runtime), `Qwen3-4B-Instruct-2507` / `Qwen3-1.7B` GGUF weights, `viem` & `ethers` (ABI/EIP-712/ENS primitives), Foundry `anvil` & `cast` (local EVM & K1 second decoder), `jsdom` & `pdfjs-dist` (HTML/PDF parsing inside the sandbox), `zod` (schema validation), `better-sqlite3-multiple-ciphers` (SQLCipher storage), `@modelcontextprotocol/sdk` (MCP stdio transport), MetaMask Delegation Framework v1.3.0 (`ERC-7710`/`ERC-7715`), Chainlink AggregatorV3 price feeds, and `vitest` / `fast-check` (test runners).
-- **Built in this repo:** `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`), `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` + `G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`), `@acl/signer` (MetaMask, session worker, Anvil test signer), `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+**Existing components**, and what each can see and sign. Nothing here is run by this team: every row is software on
+your computer or a third party you can replace.
+
+| Component | Role | What it sees | Signing authority |
+|---|---|---|---|
+| **MetaMask** (browser extension) | Holds your account's key; shows and signs every transaction, typed data and permission grant | Everything it signs; your balance reads | **All of your account's.** Nothing reaches the chain from your account without your approval in MetaMask |
+| MetaMask's built-in Sepolia RPC (**Infura**) | MetaMask's own reads and broadcasts, unless you point MetaMask at the gateway (`127.0.0.1:8545`, see the start-up guide; `walletRoute: GATEWAY_ONLY` makes the app wait for it) | Your address, balance reads, your signed transactions | None |
+| **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, expiry, a plain transfer only | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
+| **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, gas, broadcast, through the gateway [13] with role split and cross-checks | Read provider: addresses read and decoys; verify provider: fee reads; broadcast provider: your signed transaction ([Privacy](#privacy-who-sees-what)). Your own node: all of it, and nobody else | None |
+| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1) | Its own upstreams see the reads | None |
+| **Tor** (optional) | Hides your IP from the RPC providers | The exit relay sees the RPC traffic, not who you are | None |
+| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b], refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([What the model sees](#what-the-model-sees--what-the-model-can-do--what-the-model-can-never-do)) | None: it proposes; code resolves, checks and builds |
+| **Chainlink** price feeds (read on chain) | USD amounts | Public on chain | None |
+| **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder | Local | None (used by the signers below) |
+| **Foundry** `anvil`, `cast` (optional) | Local chain; K1's second decoder | Local | Anvil's public test keys, local chain only |
+| `jsdom`, `pdfjs-dist`, `zod`, `better-sqlite3-multiple-ciphers` (SQLCipher), `@modelcontextprotocol/sdk`, `vitest`, `fast-check` | Document parsing in the sandbox, validation, encrypted storage, the MCP transport, tests | Local | None |
+
+**Built in this repo** (the access layer): `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste
+quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
+extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
+`@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` +
+`G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy`
+(`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`),
+`@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault),
+`@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and
+`@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+
+The signers this repo built, and what they may sign:
+
+| Signer | Holds | May sign | Bounded by |
+|---|---|---|---|
+| MetaMask adapter (`signer/src/metamask.ts`) | No key: asks MetaMask | What you approve in MetaMask | Your approval, per action; chain and account checked first |
+| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, expiry), your settings' limits; (2) recipient fixed by the key file, 21,000 gas, capped gas price |
+| Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); refuses any other chain |
+
+## Leaving this app: what you keep
+
+The app never holds your account's key, so stopping it, or deleting the repository, takes nothing from you:
+
+- **Your funds and account** stay in MetaMask. Nothing to export.
+- **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
+  without the app, save the **revoke kit** first (Settings, Session permissions, *Save revoke kit*;
+  `packages/ui/src/exit-kit.ts`): for each live permission, the delegation and the exact `disableDelegation`
+  transaction, to send from your account with any wallet (MetaMask with "Show hex data" on, or `cast send`). The
+  contract needs the whole delegation, which otherwise lives only in the encrypted vault. The kit holds no key: only
+  the session key can redeem a delegation, so the file cannot spend.
+- **The session key's gas ETH** goes back to your account with *Return its ETH to my account* (Settings). [S] signs
+  that transfer only to the account its key file is named for, so the button cannot pay anyone else. The session key
+  itself is never exported; once your permissions are revoked or expired it can do nothing.
+- **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere.
+- **Your settings and contacts** are local files (`docs/user-settings.md`); the vault (documents, history) is a local
+  SQLCipher file you can delete.
 
 ## Known limits and open bugs
 
