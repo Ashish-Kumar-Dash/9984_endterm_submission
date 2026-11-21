@@ -33,6 +33,12 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/node@24.19.2)(jsdom@31.0.0(@napi-rs/canvas@1.1.0)(@noble/hashes@2.4.0))(vite@8.3.6(@types/node@24.19.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
+  experiments/linkability:
+    dependencies:
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../../packages/interfaces
+
   experiments/sepolia-layer:
     dependencies:
       ethers:
