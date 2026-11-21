@@ -36,8 +36,10 @@ export interface LedgerRow {
 
 const LEDGER_COLUMN: Readonly<Record<string, Exclude<keyof LedgerRow, 'request_id'>>> = {
   'intent.proposed': 'proposed',
+  'intent.mode_lowered': 'proposed',
   approved: 'authorised',
   signed: 'signed',
+  'signed.late': 'signed',
   egress: 'disclosed',
   on_chain: 'disclosed',
 };
