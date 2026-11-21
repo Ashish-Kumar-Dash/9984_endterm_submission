@@ -29,6 +29,7 @@ const BY_EVENT: Record<string, StageKey> = {
   'paste.quarantined': 'sanitise',
   'doc.normalised': 'sanitise',
   'intent.proposed': 'understand',
+  'intent.mode_lowered': 'understand',
   'reader.labels': 'understand',
   'reader.rule': 'understand',
   resolved: 'understand',
@@ -38,6 +39,7 @@ const BY_EVENT: Record<string, StageKey> = {
   approved: 'confirm',
   sent_to_wallet: 'sign',
   signed: 'sign',
+  'signed.late': 'sign',
   egress: 'sign',
   on_chain: 'chain',
   post_verified: 'chain',
@@ -120,6 +122,8 @@ export function describe(e: EventLike): string {
     case 'paste.quarantined': return `Pasted text moved to ${String(d['handle_id'])}, read only as untrusted`;
     case 'doc.normalised': return `${String(d['handle_id'])} (${d['origin'] === 'UPLOAD' ? 'attached' : 'pasted'}) normalised: ${Number(d['blocks'])} blocks, ${Number(d['candidates'])} candidates${Array.isArray(d['flags']) && d['flags'].length ? `, ${(d['flags'] as string[]).join(' ')}` : ''}`;
     case 'intent.proposed': return `Intent: ${String(d['resolved_action'] ?? d['action'])}, mode ${String(d['mode'])}`;
+    case 'intent.mode_lowered': return `Prepared, not sent: your words are not a command to act now (${Array.isArray(d['reasons']) ? (d['reasons'] as string[]).join(', ').toLowerCase() : ''})`;
+    case 'signed.late': return `MetaMask sent ${short(d['tx_hash'])} after the app stopped waiting: recorded as unverified`;
     case 'resolved': return 'Handles resolved against your address book';
     case 'policy.verdict': return `Verdict ${String(detail['status'] ?? '')}${Array.isArray(detail['rule_ids']) ? `, rules ${(detail['rule_ids'] as string[]).join(' ')}` : ''}`;
     case 'built': return `Built ${String(d['kind'])}, ${d['assertions'] === 'compiled' ? 'assertions compiled' : 'simulation-only'}`;

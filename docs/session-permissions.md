@@ -218,8 +218,13 @@ a chain, and grant, automatic payment, over-limit, revoke on Anvil with the real
 
 Differences from the plan above:
 
-- **One live permission per account and chain.** Granting another while one is live is refused (revoke first). That
-  keeps R9's question about one delegation and the Revoke button unambiguous.
+- **One live permission per token and recipient.** Several can be live at once: one per (token, recipient) pair, plus
+  one open-recipient grant per token (`permissionPrecheck`, `permission-store.ts`). A second grant for the same pair is
+  refused (`PERMISSION_ALREADY_ACTIVE`, revoke first). R9 matches a transfer against all of them, recipient-specific
+  grants first (`matchingDelegationScope`), and the Revoke button names the one it revokes.
+- **A grant's period cap is bounded by the user's limits.** The cap is what the chain lets the session key move at once
+  with no prompt, so it may not exceed the hard cap the user set for that token (`GRANT_ABOVE_LIMIT`), and a token with
+  no limit set cannot be granted at all (`GRANT_NO_LIMIT`). A grant has no `amount`, so R4 never saw the cap before.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
 - **No new `ACTION_REQUIRES` slots.** The delegate is never a slot (code supplies the session key, and a planner that
@@ -241,5 +246,6 @@ Not run: Sepolia with a real MetaMask (README known limits). On the test laptop'
 What [S] can and cannot stop: it re-checks the payload's shape, the policy snapshot and the digest itself, which stops
 a payload that changed after it was verified. It cannot tell a compromised UI server from an honest one, since that
 process sends the digest and the render model too. The bound in that case, as for a leaked session key, is the chain:
-at most one period's limit, only the delegation's token (and, for a typed-data grant, only its recipient), until expiry
-or revoke.
+for each live grant, its period cap in every period until expiry or revoke, only in that grant's token (and, for a
+typed-data grant, only to its recipient). With several grants live, that is the sum over all of them; each cap is at
+most the user's hard cap for its token.
