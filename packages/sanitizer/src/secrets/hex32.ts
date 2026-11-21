@@ -69,7 +69,7 @@ export interface Hex32Match {
 const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
 /** A 32-byte value written one digit at a time: "a c 0 9 7 4 ...". */
 const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
-/** Contiguous hex of 16+ digits (an exact 0x address is skipped below). */
+/** Contiguous hex of 16+ digits (an exact 0x address is marked below). */
 const CONTIGUOUS_HEX = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
 
 export interface HexRun {
@@ -77,10 +77,12 @@ export interface HexRun {
   end: number;
   /** All digits of the run, lowercase, separators removed. */
   hex: string;
+  /** Shaped like an address ("0x" + 40 digits): only the first piece of a split value, never a later one. */
+  address?: true;
 }
 
 /**
- * Every hex run of 16+ digits, contiguous or grouped, except an exact 0x address. Fullwidth, mathematical,
+ * Every hex run of 16+ digits, contiguous or grouped (an exact 0x address is marked as such). Fullwidth, mathematical,
  * accented and look-alike characters a person reads as hex digits count as hex (hexReadingView keeps the
  * offsets, so spans index into the original text). A grouped run counts only if its groups share one
  * length (the last may be shorter) or it is two 32-digit halves, so unrelated hex is not glued together.
@@ -113,10 +115,10 @@ function scanHexRuns(text: string): HexRun[] {
     out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: m[0].replace(/[ \t]+/g, '').toLowerCase() });
   }
   for (const m of view.matchAll(CONTIGUOUS_HEX)) {
-    if (m[1]!.length === 40 && /^0x/i.test(m[0])) continue;
     const start = map[m.index]!;
     const end = map[m.index + m[0].length]!;
-    if (!taken(start, end)) out.push({ start, end, hex: m[1]!.toLowerCase() });
+    if (taken(start, end)) continue;
+    out.push({ start, end, hex: m[1]!.toLowerCase(), ...(m[1]!.length === 40 && /^0x/i.test(m[0]) ? { address: true as const } : {}) });
   }
   return out.sort((a, b) => a.start - b.start);
 }
@@ -186,6 +188,9 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   let tail = prevTail;
   for (const r of runs) {
     const combined = tail + r.hex;
+    // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
+    // digits put 59 in the planner). An address after a piece cannot continue it and must not reset it.
+    if (r.address && combined.length > 64) continue;
     if (tail && combined.length === 64) {
       const derived = deriveAddress(combined);
       const ref = hex32Ref(combined);
