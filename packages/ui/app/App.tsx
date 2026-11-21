@@ -6,6 +6,7 @@ import { api, ApiError, errorDetail, takeToken, type Action, type FeeQuote, type
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
+import { Audit } from './Audit.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
@@ -738,6 +739,7 @@ export function App() {
         {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
         {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} onUse={(c) => { setInsert((p) => ({ text: c.label, n: (p?.n ?? 0) + 1 })); setPane('chat'); if (!wide) setPanelOpen(false); }} />}
         {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
+        {panelTab === 'audit' && <Audit client={client} active={showPanel && panelTab === 'audit'} />}
         {panelTab === 'documents' && (
           <DocumentsList
             docs={docs.docs}
