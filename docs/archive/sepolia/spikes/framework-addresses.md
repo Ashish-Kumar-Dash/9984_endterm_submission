@@ -1,5 +1,7 @@
 # Spike: Canonical MetaMask Delegation Framework Addresses on Sepolia
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../../README.md).
+
 ## Executive Summary
 
 This spike investigates and documents the canonical contract addresses for the **MetaMask Delegation Framework** (ERC-7710 / ERC-7715) on the **Ethereum Sepolia Testnet** (`Chain ID: 11155111`).
