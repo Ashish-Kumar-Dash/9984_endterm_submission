@@ -116,7 +116,7 @@ export interface View {
   pending_clarification: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;
-    options: Array<{ candidate_id: string; label: string; kind: string }>;
+    options: Array<{ candidate_id: string; label: string; kind: string; context?: string }>;
   } | null;
 }
 
