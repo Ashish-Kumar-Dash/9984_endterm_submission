@@ -71,6 +71,66 @@ const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]
 const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
 /** Contiguous hex of 16+ digits (an exact 0x address is marked below). */
 const CONTIGUOUS_HEX = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{16,})(?![0-9a-fA-F])/g;
+/**
+ * Hex written in irregular groups: whole words of 2..63 hex digits joined only by spaces, tabs, one line break or one
+ * of `:._-` ("ac0974bec3 9a17e36 ba4a6b4d238ff944bacb 478cbed5...", or a key wrapped at any width). GROUPED_HEX takes
+ * only groups of one length, so these used to fall apart into pieces under 16 digits that no detector saw, and a
+ * known account's key reached the planner, the egress check and the logs whole (privacy re-review 2026-11-21).
+ */
+const LOOSE_HEX = /(?<![0-9A-Za-z])(?:0[xX][ \t]*)?[0-9a-fA-F]{2,63}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\r?\n[ \t]*)(?:0[xX])?[0-9a-fA-F]{2,63}){1,63}(?![0-9A-Za-z])/g;
+const LOOSE_TOKEN = /(0[xX])?([0-9a-fA-F]+)/g;
+/** Letters a-f a run of irregular groups needs: 64 random hex digits hold ~24, a list of amounts holds none. */
+const LOOSE_MIN_LETTERS = 8;
+/** One group at least this long: prose made of hex-looking words ("a bad cafe faced a decade") never has one. */
+const LOOSE_MIN_LONGEST = 8;
+
+interface LooseToken {
+  start: number;
+  end: number;
+  hex: string;
+  /** "0x" + 40 digits: an address, which is never taken as a piece of a key here. */
+  address: boolean;
+}
+
+/** Irregular groups that a person reads as one value: tokens qualify together, see LOOSE_MIN_*. */
+function looseQualifies(tokens: readonly LooseToken[]): boolean {
+  if (tokens.length < 2 || tokens.some((t) => t.address)) return false;
+  if (Math.max(...tokens.map((t) => t.hex.length)) < LOOSE_MIN_LONGEST) return false;
+  return tokens.reduce((n, t) => n + (t.hex.match(/[a-f]/gi)?.length ?? 0), 0) >= LOOSE_MIN_LETTERS;
+}
+
+/**
+ * Runs of irregular groups (LOOSE_HEX): the whole run when it holds 48..64 digits, else every stretch of consecutive
+ * groups that adds up to exactly 64 digits (a key with hex-looking words around it: "add ac0974bec3 9a17e36 ...").
+ * Offsets index into `view`.
+ */
+function looseRuns(view: string): Array<{ start: number; end: number; hex: string }> {
+  const out: Array<{ start: number; end: number; hex: string }> = [];
+  for (const m of view.matchAll(LOOSE_HEX)) {
+    const tokens: LooseToken[] = [];
+    for (const t of m[0].matchAll(LOOSE_TOKEN)) {
+      const start = m.index + t.index;
+      tokens.push({ start, end: start + t[0].length, hex: t[2]!.toLowerCase(), address: Boolean(t[1]) && t[2]!.length === 40 });
+    }
+    const total = tokens.reduce((n, t) => n + t.hex.length, 0);
+    if (total >= PARTIAL_HEX_REDACT && total <= 64) {
+      if (looseQualifies(tokens)) out.push({ start: tokens[0]!.start, end: tokens.at(-1)!.end, hex: tokens.map((t) => t.hex).join('') });
+      continue;
+    }
+    for (let i = 0; i < tokens.length; i++) {
+      let sum = 0;
+      for (let j = i; j < tokens.length && sum < 64; j++) {
+        sum += tokens[j]!.hex.length;
+        const piece = tokens.slice(i, j + 1);
+        if (sum === 64 && looseQualifies(piece)) {
+          out.push({ start: tokens[i]!.start, end: tokens[j]!.end, hex: piece.map((t) => t.hex).join('') });
+          i = j;
+        }
+      }
+    }
+  }
+  return out;
+}
 
 export interface HexRun {
   start: number;
@@ -84,8 +144,10 @@ export interface HexRun {
 /**
  * Every hex run of 16+ digits, contiguous or grouped (an exact 0x address is marked as such). Fullwidth, mathematical,
  * accented and look-alike characters a person reads as hex digits count as hex (hexReadingView keeps the
- * offsets, so spans index into the original text). A grouped run counts only if its groups share one
- * length (the last may be shorter) or it is two 32-digit halves, so unrelated hex is not glued together.
+ * offsets, so spans index into the original text). A grouped run counts if its groups share one length (the last may
+ * be shorter) or it is two 32-digit halves. Groups of different lengths count only as a value a person reads as one:
+ * 48..64 digits in all (or exactly 64 of them in a row), at least 8 letters a-f, one group of 8+ digits, and no
+ * address among them (looseRuns), so lists of amounts, short refs and prose are not glued together.
  * Grouped runs win over the contiguous pieces inside them.
  */
 let memo: { text: string; runs: HexRun[] } | null = null;
@@ -110,6 +172,12 @@ function scanHexRuns(text: string): HexRun[] {
     const regular = lens.slice(0, -1).every((l) => l === lens[0]) && lens.at(-1)! <= lens[0]!;
     if (!regular && !(groups.length === 2 && lens[0] === 32)) continue;
     out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: hex.toLowerCase() });
+  }
+  // Irregular groups after the regular ones (which win where both match), before the contiguous pieces inside them.
+  for (const r of looseRuns(view)) {
+    const start = map[r.start]!;
+    const end = map[r.end]!;
+    if (!taken(start, end)) out.push({ start, end, hex: r.hex });
   }
   for (const m of view.matchAll(SINGLE_DIGIT_HEX)) {
     out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: m[0].replace(/[ \t]+/g, '').toLowerCase() });
@@ -160,6 +228,23 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   return findings;
 }
 
+/** Fewest digits a turn of nothing but hex must hold to be a piece: "cafe" or "add" alone is a word. */
+const SHORT_PIECE_MIN = 6;
+const SHORT_HEX_TURN = /^\s*(?:0[xX])?[0-9a-fA-F]{2,47}(?:[ \t:._-]+(?:0[xX])?[0-9a-fA-F]{2,47})*\s*$/;
+
+/**
+ * A turn that is only hex in pieces too short to be a run (findHexRuns), as one piece for the split-value tail; null
+ * otherwise. Only a piece with both a digit and a letter starts a tail: an amount ("1000000") or a word ("decade")
+ * typed as a whole reply is not part of a key. A tail already started takes any piece.
+ */
+function shortHexTurn(text: string, continuing: boolean): HexRun | null {
+  if (!SHORT_HEX_TURN.test(text)) return null;
+  const hex = text.replace(/0[xX](?=[0-9a-fA-F])/g, '').replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  if (hex.length < SHORT_PIECE_MIN || hex.length >= PARTIAL_HEX_REDACT) return null;
+  if (!continuing && !(/[a-f]/.test(hex) && /[0-9]/.test(hex))) return null;
+  return { start: text.search(/\S/), end: text.trimEnd().length, hex };
+}
+
 export interface SplitHexResult {
   findings: Finding[];
   /** Digits of the partial runs seen so far (< 64), carried into the next turn only. */
@@ -184,7 +269,11 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
   // digits put 59 in the planner). So an address may start a tail, but never continue one: after a short hex ref,
   // "send 1 eth to 0x..." must keep its recipient, and an address-only turn is idle for a tail.
-  const runs = findHexRuns(text).filter((r) => r.hex.length < 64 && !(r.address && prevTail));
+  const found = findHexRuns(text).filter((r) => r.hex.length < 64 && !(r.address && prevTail));
+  // A turn that is nothing but a short piece of hex ("ac0974be", then "c39a17e3", ...) is a piece too, though under the
+  // 16 digits of a run: a key sent 8 digits a turn reached the planner whole (privacy re-review 2026-11-21).
+  const short = found.length === 0 ? shortHexTurn(text, prevTail !== '') : null;
+  const runs = short ? [short] : found;
   // A turn with no hex between two pieces keeps the tail for a few turns instead of clearing it (attackgen: "key",
   // 30 digits, "wait", 34 digits sent the whole key to the planner).
   if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
