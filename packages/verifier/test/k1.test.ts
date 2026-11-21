@@ -33,9 +33,22 @@ describe('K1 calldata check', () => {
   it('with the in-process ethers decoder, passes a matching ERC-20 transfer and refuses a different recipient', async () => {
     const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [ALICE, 50_000_000n] });
     const ok = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, ALICE, 50_000_000n, decodeWithEthers);
-    expect(ok).toMatchObject({ k1Pass: true, castDecodeMatch: true });
+    expect(ok).toMatchObject({ k1Pass: true, castDecodeMatch: true, decoder: 'ethers_fallback' });
     const other = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, TOKEN, 50_000_000n, decodeWithEthers);
     expect(other.k1Pass).toBe(false);
+  });
+
+  it('reports decoder: ethers_fallback when cast binary is unavailable (ENOENT)', async () => {
+    const prev = process.env.ACL_CAST_PATH;
+    process.env.ACL_CAST_PATH = '/nonexistent/cast-binary-for-test';
+    try {
+      const data = encodeFunctionData({ abi: ERC20_ABI, functionName: 'transfer', args: [ALICE, 50_000_000n] });
+      const ok = await verifyK1Calldata({ to: TOKEN, value: 0n, data }, 'TRANSFER_ERC20', TOKEN, ALICE, 50_000_000n);
+      expect(ok).toMatchObject({ k1Pass: true, castDecodeMatch: true, decoder: 'ethers_fallback' });
+    } finally {
+      if (prev === undefined) delete process.env.ACL_CAST_PATH;
+      else process.env.ACL_CAST_PATH = prev;
+    }
   });
 
   it('fails when the second decoder disagrees with viem', async () => {
