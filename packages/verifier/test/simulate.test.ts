@@ -35,6 +35,8 @@ describe('simulateAndVerify', () => {
     });
     expect(b.checks.K2).toBe('SKIPPED');
     expect(b.checks.K3).toBe('SKIPPED');
+    expect(b.simulation_mode).toBe('skipped');
+    expect(b.k1_decoder).toBe('ethers_fallback');
     expect(b.verified).toBe(true);
   });
 
