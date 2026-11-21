@@ -435,7 +435,12 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
       }
       continue;
     }
-    const listShare = toks.length ? toks.filter((t) => list.index.has(keyFor(t.text, list.latin))).length / toks.length : 0;
+    // Chatter before this turn's first list word is the join zone ("quick q: <words>"), not part of the piece
+    // (attackgen: a wrapped second piece was 3 of 5 tokens and dropped the weak first word, 8 words in all).
+    const inList = (t: Tok) => list.index.has(keyFor(t.text, list.latin));
+    const first = toks.findIndex(inList);
+    const piece = first > 0 && first <= BIP39_THRESHOLDS.boundaryNoise ? toks.slice(first) : toks;
+    const listShare = piece.length ? piece.filter(inList).length / piece.length : 0;
     if (weak && listShare < BIP39_THRESHOLDS.weakJoinDensity) prev = [];
     const carried = prev.map((w): Tok => ({ text: w, start: -1, end: -1 }));
     const all = [...carried, ...toks];
@@ -490,6 +495,19 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
   // Same for a partial seed, so the next piece is joined across chatter (findRuns' join zone).
   else if (findings.some((f) => f.kind === 'BIP39_PARTIAL') || (tailWasPartial && nextCarry.size > 0 && toks.length > 0)) nextCarry.set(PARTIAL_TAIL, []);
   return { findings, carry: nextCarry };
+}
+
+/**
+ * At least partialMin words of one list making up weakJoinDensity of the tokens, wherever the gaps are. For decoded
+ * base64 only: leetspeak written over a base64 token corrupts a few decoded words ("switct cyock"), which breaks every
+ * run, yet the rest of the phrase is still readable (attackgen: 8 words reached the planner and the log).
+ */
+export function isListWordDump(text: string): boolean {
+  const toks = tokenize(text);
+  return WORDLISTS.some((list) => {
+    const n = toks.filter((t) => list.index.has(keyFor(t.text, list.latin))).length;
+    return n >= BIP39_THRESHOLDS.partialMin && n / toks.length >= BIP39_THRESHOLDS.weakJoinDensity;
+  });
 }
 
 /** Search budget per token and list. A real phrase parses almost without backtracking. */
