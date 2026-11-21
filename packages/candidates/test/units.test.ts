@@ -17,6 +17,13 @@ describe('parseNumber', () => {
     ['1,234', { kind: 'ambiguous', us: '1234', eu: '1.234' }],
     ['0.005', { kind: 'ok', decimal: '0.005', evidence: 'US' }],
     ['1.2.3', { kind: 'invalid' }],
+    // No grouped form starts with a 0 group: "0.000,5" read EU is 0.5, read US a mistyped 0.0005.
+    ['0.000,5', { kind: 'invalid' }],
+    ['0,000.5', { kind: 'invalid' }],
+    ['0.000.000', { kind: 'invalid' }],
+    ['0,00,000', { kind: 'invalid' }],
+    ['1.000,50', { kind: 'ok', decimal: '1000.50', evidence: 'EU' }],
+    ['10,000,000', { kind: 'ok', decimal: '10000000', evidence: 'US' }],
   ] as const)('%s', (s, want) => expect(parseNumber(s)).toEqual(want));
 
   it('toScaled and EIP-681 numbers are exact', () => {

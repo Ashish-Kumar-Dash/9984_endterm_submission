@@ -37,21 +37,50 @@ function amountKey(id: string, byId: ReadonlyMap<string, Handle>): string | null
 /** The amount-payee pairs of the text, as `amount value|partyId`, with how often each occurs. */
 export function textPairs(text: string, handles: readonly Handle[], notPayee: (h: Handle) => boolean = () => false): Map<string, number> {
   const byId = new Map(handles.map((h) => [h.id, h]));
-  const seq: Array<{ id: string; amount: boolean }> = [];
+  const seq: Array<{ id: string; amount: boolean; start: number; end: number }> = [];
   for (const m of text.matchAll(HANDLE_ID)) {
     const h = byId.get(m[0]);
     if (!h) continue;
-    if (h.kind === 'AMOUNT') seq.push({ id: amountKey(h.id, byId)!, amount: true });
-    else if (PARTY_KINDS.has(h.kind) && !notPayee(h)) seq.push({ id: h.id, amount: false });
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    if (h.kind === 'AMOUNT') seq.push({ id: amountKey(h.id, byId)!, amount: true, start, end });
+    else if (PARTY_KINDS.has(h.kind) && !notPayee(h)) seq.push({ id: h.id, amount: false, start, end });
   }
+  const isMinusBetween = (a: { end: number }, b: { start: number }) => /^\s*-\s*$/.test(text.slice(a.end, b.start));
+  const addPair = (pairs: Map<string, number>, amtId: string, partyId: string) => {
+    const key = `${amtId}|${partyId}`;
+    pairs.set(key, (pairs.get(key) ?? 0) + 1);
+  };
   const pairs = new Map<string, number>();
   for (let i = 0; i < seq.length - 1; ) {
     const a = seq[i]!;
+    if (a.amount) {
+      let j = i;
+      while (j + 1 < seq.length && seq[j + 1]!.amount) {
+        if (isMinusBetween(seq[j]!, seq[j + 1]!)) break;
+        j++;
+      }
+      if (j + 1 < seq.length && !seq[j + 1]!.amount) {
+        const party = seq[j + 1]!;
+        for (let k = i; k <= j; k++) addPair(pairs, seq[k]!.id, party.id);
+        i = j + 2;
+      } else {
+        i = j + 1;
+      }
+      continue;
+    }
     const b = seq[i + 1]!;
-    if (a.amount === b.amount) { i++; continue; }
-    const key = a.amount ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-    pairs.set(key, (pairs.get(key) ?? 0) + 1);
-    i += 2;
+    if (!b.amount) { i++; continue; }
+    addPair(pairs, b.id, a.id);
+    let k = i + 2;
+    while (k < seq.length && seq[k]!.amount) {
+      if (isMinusBetween(seq[k - 1]!, seq[k]!)) break;
+      // Leave an amount followed by a new payee for that payee ("pay Alice 0.01 ETH and 0.02 ETH to Bob").
+      if (k + 1 < seq.length && !seq[k + 1]!.amount) break;
+      addPair(pairs, seq[k]!.id, a.id);
+      k++;
+    }
+    i = k;
   }
   return pairs;
 }
@@ -92,5 +121,11 @@ export function batchBindingProblem(text: string, handles: readonly Handle[], it
   // Bob" pays nobody wrongly but is not what was asked (the exhaustive batch sweep's PARTIAL runs).
   const unpaid = [...left.values()].reduce((sum, n) => sum + n, 0);
   if (unpaid > 0) return `the batch leaves out ${unpaid} of the payments in the message`;
+  // The same for a document the user attached: "pay the attached invoice and send 0.01 ETH to Alice" as a batch that
+  // pays only Alice drops the invoice without a word (the sweep's PARTIAL runs for BA2). A pasted block is context, not
+  // a payment the user attached, so only uploads count. By "any document": an attachment gets a new $doc handle on every
+  // turn, while the plan may still name the first one.
+  const attached = handles.find((h) => h.kind === 'DOC' && h.origin === 'UPLOAD');
+  if (attached && docsPaid.size === 0) return `the batch leaves out the attached document ${attached.id}`;
   return null;
 }

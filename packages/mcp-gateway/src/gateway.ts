@@ -24,8 +24,8 @@ export interface TokenLimits {
 
 export type GatewaySpendingLimits =
   | {
-      [token: string]: TokenLimits;
-    }
+    [token: string]: TokenLimits;
+  }
   | TokenLimits;
 
 export interface PendingProposal {
@@ -92,7 +92,14 @@ export interface GatewayConfig {
 }
 
 const SUPPORTED_CHAINS = new Set<number>(Object.values(SUPPORTED_NETWORKS).map((n) => n.chainId));
-const SUPPORTED_TOKENS = new Set<string>(['ETH', 'USDC', 'USDT', 'DAI', 'LINK', 'UNI']);
+/**
+ * ETH and every token in a supported network's registry: the same source `list_capabilities` advertises
+ * (capabilities.ts), so an agent is never told a token is supported and then refused it. A hand-kept list here had
+ * drifted (WETH advertised, then INVALID_TOKEN). Whether the token is registered on the requested chain is checked
+ * after the chain (UNSUPPORTED_TOKEN).
+ */
+const SUPPORTED_TOKENS = new Set<string>(['ETH', ...Object.values(SUPPORTED_NETWORKS).flatMap((n) => Object.values(n.registryTokens).map((t) => t.symbol.toUpperCase()))]);
+const SUPPORTED_TOKEN_LIST = [...SUPPORTED_TOKENS].join(', ');
 
 function findTokenMeta(chainId: number, symbol: string) {
   const net = SUPPORTED_NETWORKS[chainId];
@@ -248,7 +255,7 @@ export class AclWalletGateway {
       {
         to: z.string().describe('Recipient Ethereum address (0x...)'),
         amount: z.string().describe('Amount to transfer in standard decimal (e.g. 0.05)'),
-        token: z.string().optional().default('ETH').describe('Token symbol (e.g. ETH, USDC, USDT, DAI, LINK, UNI)'),
+        token: z.string().optional().default('ETH').describe(`Token symbol (${SUPPORTED_TOKEN_LIST})`),
         chain_id: z.number().int().optional().default(31337).describe('Target Chain ID (31337 or 11155111)'),
         client_provenance: z.string().optional().describe('Ignored: gateway strictly enforces AGENT_PROPOSED provenance'),
       },
@@ -363,7 +370,7 @@ export class AclWalletGateway {
                 type: 'text',
                 text: JSON.stringify({
                   status: 'INVALID_TOKEN',
-                  message: 'Unsupported token symbol. Supported tokens: ETH, USDC, USDT, DAI, LINK, UNI.',
+                  message: `Unsupported token symbol. Supported tokens: ${SUPPORTED_TOKEN_LIST}.`,
                 }),
               },
             ],

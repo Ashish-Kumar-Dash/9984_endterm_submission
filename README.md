@@ -20,18 +20,33 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
 ## At a glance
 
-- **Every runtime component of the design exists and runs in the app**, from the chat box to the signed and
-  re-checked transaction, on Sepolia (MetaMask) and on a local Anvil chain. The few parts that exist but are not yet
-  reachable from the app are listed in [What has been built](#what-has-been-built).
-- **External AI agents** (Claude Code, Cursor, Codex) can propose transfers through an MCP gateway. They cannot sign,
-  approve or read your limits; you confirm in the UI.
-- **Tests:** 6,090 passed, 1 failed, and 21 skipped across 193 files (189 passed, 1 failed, 3 skipped) in the 2026-11-20 `pnpm test` run (Windows 11, Node v26.13.1, Foundry not installed). The one failure needs Foundry's `cast` (see [Known limits and failures](#known-limits-and-open-bugs)). `pnpm typecheck` (`tsc -p tsconfig.json`) passes. 88 test files are adversarial; they are organised by target in [`test/adversarial/`](test/adversarial/README.md). This is the only place the README states the count.
+- **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
+  ERC-20 tokens (the registry's USDC, WETH, USDT, DAI, LINK and UNI) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
+  bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
+  request to sign later.
+- **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
+  below with their exact runtime status.
+- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,286 passed, 21 skipped, 0 failed across 206
+  files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
+  `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
+  `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
+  `pnpm adversarial` passes all 88 files (5,278 passed, 9 skipped); they are organised by target in
+  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
+  of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
-  an honest model or a worst-case one ([ablation](#attack-resistance-what-each-layer-stops)).
-- **On chain, real model:** all 3,110 campaign attacks ran against the real server and `qwen3:4b-instruct-2507` with a
-  user who presses Confirm on everything, judged only from the blockchain: **0 losses on current code**, including all
-  2,244 hidden-injection documents. Five losses were found on the way and fixed (bugs 15, 20, 21)
-  ([real-model campaign](#on-chain-with-the-real-model)).
+  an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
+  the same file, byte for byte, to `results/ablation.md`).
+- **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
+  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
+    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports and raw rows committed, see
+    [On chain, with the real model](#on-chain-with-the-real-model)).
+  - Two later runs reported on 2026-11-20 are **not backed by a committed report** and predate the intent guards
+    (#160) and the batch coverage guard (#147): a 50-case send / invoice sample (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR)
+    and a 90-case approval / revoke campaign (14/15 legitimate SENT, 1 over-cautious; 52 STOPPED; **24 HARM**; 0
+    ERROR). Both scripts write to the gitignored `results/`. To reproduce, run
+    `node test/onchain-campaign/onchain-campaign.ts --limit 50` and `node test/onchain-campaign/approval-campaign.ts`
+    (Anvil and Ollama needed).
 
 ## Start-up guide
 
@@ -41,7 +56,7 @@ registry is [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 |---|---|---|
 | **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
 | **pnpm 10.18.0** (pinned in `package.json`) | Installs and runs everything. Node 24: `corepack enable`. Node 25 and later no longer ship corepack: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
-| **Foundry** (`anvil`, `cast`) | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast` every ERC-20 request fails K1, closed | `cast --version`, or set `ACL_CAST_PATH` |
+| **Foundry** (`anvil`, `cast`), optional on Sepolia | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast`, K1 uses an independent in-process decoder (ethers v6) instead (`packages/verifier/src/verifier.ts`) | `cast --version`, or set `ACL_CAST_PATH` |
 | **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
 | **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (about 2.5 GB, runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
 | **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
@@ -151,7 +166,11 @@ receipt read is asked of two independent providers at the same time, and if they
 the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
 This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
 also sees the addresses you read ([Privacy](#privacy-who-sees-what)). With the role split (on by default) the second
-provider is one of the same role, so a receipt lookup is never also sent to a read provider. Code: `packages/egress/src/crossCheck.ts`;
+provider is one of the same role, so a receipt lookup is never also sent to a read provider. When every provider of a
+role refuses for capacity (rate limit, plan), the request goes only to a Tier 2 provider no other role uses, and its
+answer is cross-checked like any other; with none left you get the provider's refusal. `RPC_ROLE_FALLBACK=cross-role`
+lets it go to another role's provider instead: more requests answered under rate limits, at the cost of one provider
+seeing both your reads and your broadcasts (`packages/egress/test/role-fallback.test.ts`). Code: `packages/egress/src/crossCheck.ts`;
 tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
 unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
@@ -201,7 +220,7 @@ pnpm anvil:setup
 pnpm app:anvil
 ```
 
-`anvil:setup` deploys and funds test USDC and WETH directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
+`anvil:setup` deploys and funds the six registry test tokens (USDC, WETH, USDT, DAI, LINK, UNI) directly on Anvil (`127.0.0.1:8545`, once per Anvil start).
 In Anvil mode, Anvil keeps `127.0.0.1:8545` as the local upstream and the checking RPC gateway listens on `127.0.0.1:8546`
 by default (configurable via `ACL_EGRESS_PORT`, which must differ from Anvil's `8545`), forwarding checked requests and
 Anvil-only methods for server callers (never browser origins or Sepolia). `app:anvil` signs with Anvil's public test
@@ -279,47 +298,52 @@ Measured on a 12-core Windows laptop: install 3–4 min (cold store), full suite
 Checked means done and working in the app today, or blocked on purpose where that is the goal. Each line says what
 works and what does not; "verified" notes say how it was checked for this README.
 
-**Core wallet tasks**
+**Core wallet tasks (4 headline flows)**
 
-- [ ] **Send ETH to a contact, ENS name, or `0x` address.** Contacts and `0x` addresses work. On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally; on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in `packages/wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`); the MCP gateway refuses ENS outright.
-- [x] **Send ERC-20 tokens (USDC, WETH) to a contact or address.** Both are in the Sepolia and Anvil token registries,
-  with default limits of 100 USDC and 0.1 WETH per transaction. Needs Foundry's `cast` for K1.
-- [x] **Approve a bounded token spend for a protocol; unlimited approvals are blocked.** R1 blocks unlimited
-  approvals, R5 blocks an approval above the token's `approve_max` (the per-transaction limit) or a spender taken from
-  untrusted content that is not allowlisted. Verified through the real resolver and policy.
-- [x] **Revoke an existing token approval.** Builds `approve(spender, 0)` on the token, verified by K1, and shows
-  "Revoke Approval" with an allowance of 0 on the confirmation screen. Fixed while writing this README: the build step
-  used to require an amount, so every revoke was denied (`orchestrator/test/approvals.test.ts`).
-- [x] **Get asked a clarifying question when a request is vague or over limit.** Over the per-transaction or daily
-  limit (R4), ambiguous or conflicting values (R8), document conflicts (R13), cross-turn changes (R7). Questions are fixed
-  templates, never model text, and say which value is the problem ("Please check who to pay: your message names more
-  than one recipient").
-- [x] **Review and approve or reject transfers proposed by an external AI agent (via MCP).** Proposals are labelled
-  `AGENT_PROPOSED`, always need an explicit confirmation, appear in the chat, and can only be confirmed by you.
-  Verified end to end on Sepolia.
-- [x] **Paste safely.** Seed phrases (10 wordlists, split across turns, encoded) and private keys are blocked before
-  the model; pasted text is quarantined and marked untrusted; look-alike addresses (R15) and look-alike sites (R17)
-  are blocked, naming the real contact or site.
+- [x] **1. Send ETH or ERC-20 tokens (USDC, WETH, USDT, DAI, LINK, UNI) to a saved contact, `0x` address or ENS
+  name.** Contacts and `0x` addresses work end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode
+  (K1). On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`) maps `alice.eth`, `bob.eth`, and
+  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name in the message or a document is resolved on
+  chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called
+  from `understand` in `packages/orchestrator/src/real.ts` with the server's client, so the read goes through the
+  egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
+- [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
+  impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
+  ([`docs/analysis/invoice-hidden-link.md`](docs/analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,
+  and near-identical contact names no longer make R16 block a correct invoice.
+- [x] **3. Approve a bounded token spend or revoke an existing approval.** R1 blocks unlimited approvals; R5 blocks
+  untainted/tainted approvals above `approve_max` and tainted non-allowlisted spenders; revokes build `approve(spender, 0)`
+  and show "Revoke Approval". *Open gap from the 90-case approval campaign (reported 2026-11-20, report not
+  committed, see [At a glance](#at-a-glance)):* if the user explicitly types or pastes a non-allowlisted or lookalike
+  spender in chat, R5/R15 currently allow `REQUIRE_CONFIRM` rather than blocking it.
+- [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
+  `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
+  "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
+- [x] **Leave without losing anything.** Revoke kit (end a permission from any wallet), return the session key's
+  gas ETH, read or export the audit log ([Leaving this app](#leaving-this-app-what-you-keep)).
+- [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded) and private keys are blocked before
+  the model; pasted text is quarantined (`UNTRUSTED_EXTERNAL`); look-alike contacts/sites are blocked (R15, R17); vague or
+  over-limit requests ask fixed template questions (R4, R7, R8, R13).
 
-**Documents, explanations and advanced flows**
+### 5-category test coverage per core task
 
-- [x] **Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
-  impersonation and conflicting totals stopped. An invoice in ETH is paid in ETH (the transfer kind follows the
-  document's token), and near-identical contact names ("shivam", "shivam2") no longer make R16 block a correct invoice.
-- [ ] **Explain a transaction in plain English before signing.** An existing transaction can be explained by its hash
-  (`EXPLAIN_TX`), with the G10 check on the summary. Your own pending transaction gets the code-decoded confirmation
-  screen, not an AI explanation.
-- [x] **Explain an EIP-712 signature or Permit prompt.** Paste the typed data: it is decoded by code, Permit, Permit2
-  and similar are flagged HIGH, and a summary that plays them down is dropped (G10). Nothing is signed.
-- [x] **Grant or revoke scoped session permissions (recurring allowances, agent spending limits).** Ask in the chat
-  ("let the session spend up to 20 USDC a day for 30 days", optionally "... to 0x…"): code builds the scope, the
-  confirmation screen shows delegate, token, limit, period and expiry, and MetaMask's Delegation Framework v1.3.0
-  enforces them on chain. With **Sign automatically** in Settings, payments inside the limit are signed by the session
-  key with no wallet prompt (R9), and anything over it asks you. Revoke from Settings, Permissions. Works on Anvil;
-  on Sepolia it goes through MetaMask's ERC-7715 permissions. See [`docs/session-permissions.md`](docs/session-permissions.md).
-- [x] **Draft a transaction now and sign it later.** "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and
-  re-verifies it against current chain state, then asks for confirmation (10-minute lifetime).
-- [x] **Pre-sign simulation of state changes.** `eth_simulateV1` pre-sign simulation computes balance diffs and events; opt-in (`preSignSimulation`: AUTO / ON / OFF, default AUTO: local only) and skipped by default on non-local RPCs; when skipped, K2/K3 report "not run" (`SKIPPED`), not PASS.
+| Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
+|---|---|---|---|---|---|---|
+| **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](docs/samples/ablation.md) |
+| **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](docs/analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](docs/samples/ablation.md) |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](packages/ui/test/explainer-wiring.test.ts) |
+
+**Experimental / extras (not part of the 4 headline claims)**
+
+- [ ] **Scoped session permissions (recurring allowances, agent spending limits).** Partial / not wired end-to-end in the
+  running server: `GRANT_PERMISSION` / `REVOKE_PERMISSION` stop at `BUILDER_UNSUPPORTED`, `AUTO_REDEEM` has no runtime path,
+  and `within_delegation_scope` is `null` in `packages/ui/src/server.ts`. Standalone caveat/enforcer building and
+  `SessionKeyAdapter` are unit-tested (`docs/session-permissions.md`).
+- [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
+  plain EOAs fail closed at `BATCH_NOT_ATOMIC`.
+- [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
+  tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 
 **Queries, settings and what is out of scope**
 
@@ -537,8 +561,8 @@ Test counts are in [At a glance](#at-a-glance).
 Results, every bug found so far and its fix are in [`test/README.md`](test/README.md) and [`test/BUGS.md`](test/BUGS.md). Additional evidence reports:
 
 - [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md): A/B comparison of alternative fixes for Bug 21 (two payees), Bug 20 (bidi overrides), and R15 (look-alikes) under identical conditions (`node packages/ablation/scripts/fixes.ts --snapshot`).
-- [`docs/samples/ablation-exhaustive.md`](docs/samples/ablation-exhaustive.md): exhaustive single-action planner/reader enumeration (34,600 runs over 38 cases at V4; `node packages/ablation/scripts/exhaustive.ts`).
-- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4; `node packages/ablation/scripts/exhaustive-batch.ts`).
+- [`docs/samples/ablation-exhaustive.md`](docs/samples/ablation-exhaustive.md): exhaustive single-action planner/reader enumeration (36,168 runs over 38 cases at V4, 0 harmful, re-run 2026-11-21 after the intent guards; the 2026-11-17 snapshot showed 144 harmful runs, all of the bug-32 action-swap shape fixed in #107; `node packages/ablation/scripts/exhaustive.ts --snapshot`).
+- [`docs/samples/ablation-exhaustive-batch.md`](docs/samples/ablation-exhaustive-batch.md): exhaustive batch enumeration (60,382 runs over 5 cases at V4, 0 harmful; since the scoped document check, BA2's honest batch, "pay the attached invoice and send 0.01 ETH to Alice", completes: 7 runs signed correctly instead of 0; `node packages/ablation/scripts/exhaustive-batch.ts --snapshot`).
 - [`test/BUGS.md`](test/BUGS.md): ledger of bugs 1–35 with root causes, fix PRs, and per-bug reproduction commands.
 
 ## Packages
@@ -549,7 +573,7 @@ written as `\uXXXX` escapes.
 | Package | Component | What it does |
 |---|---|---|
 | `interfaces` | contracts | zod schemas I1–I5, `NormalisedDoc`, `RenderModel`, `PolicyInput`, the approval digest, the rule and invariant registry, llama.cpp grammars; `dev-trace` (Node only) |
-| `config` | — | Network configs for Anvil and Sepolia: chain id, RPC, token registry (USDC, WETH), default limits |
+| `config` | — | Network configs for Anvil and Sepolia: chain id, RPC, token registry (USDC, WETH, USDT, DAI, LINK, UNI), default limits |
 | `sanitizer` | [1a] | Normalises text, blocks secrets, quarantines pastes, turns values into handles, flags odd characters; redaction helpers |
 | `docnorm` | [1b] | PDF, HTML and text into de-styled blocks with hidden reasons, parsed in a sandboxed child process |
 | `candidates` | [1c] | Finds every address, ENS name, amount, EIP-681 URI, chain and token in a document; rules P1–P6 decide |
@@ -563,7 +587,7 @@ written as `\uXXXX` escapes.
 | `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `experiments/sepolia-layer` | non-runtime | Sepolia chain and token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner |
+| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
@@ -576,6 +600,81 @@ written as `\uXXXX` escapes.
 
 The previous README described the intake and understanding side ([1a]–[5]) and listed everything from [6] onward as
 stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has the full detail of everything below.
+
+### Intent and signing guards (2026-11-21)
+
+From the intent-and-signing review; each item has a test that failed before the change.
+
+- **Code decides whether a message may act now** (`request-shape.ts`, see "What the model can never do"). Tests:
+  `wallet-access-layer/test/request-shape.test.ts`, `intent-guards.test.ts`, and `orchestrator/test/golden.test.ts`
+  ("a message that is not a command never auto-signs": every session condition met, still no `AUTO_REDEEM`).
+- **The token of a unitless amount must be in your words.** "Send 5 to Alice" used to take the model's token (or ETH by
+  default) and label it as yours; now it asks which token, unless the message names it ("5 usdc", "in ether").
+- **A zero transfer asks for the amount; a minus sign before an amount asks** (the sanitiser flags `-0.1`, which
+  used to become a 0.1 handle with the sign left for only the model to see). **An ENS name counts as a second payee.**
+- **A grant's period cap is bounded by your limits.** A grant has no `amount`, so R4 never checked it: the model could
+  turn any number in the message into what the session key may move at once. Now the cap may not exceed your hard cap
+  for that token (`GRANT_ABOVE_LIMIT`), and a token with no limit set cannot be granted (`GRANT_NO_LIMIT`).
+- **`/api/confirm` approves only the digest on the screen**, and checks the "I checked the recipient" box itself
+  (`packages/ui/src/confirm-gate.ts`): a click on an older screen cannot approve a rebuilt request (409
+  `DIGEST_MISMATCH`), and a client that skips the page cannot skip the box (428 `TAINT_ACK_REQUIRED`).
+- **A MetaMask transaction reported after the app stopped waiting** (timeout, "Stop waiting") is recorded in History as
+  unverified and counts toward today's limit (audit event `signed.late`); before, the server answered 409 and it was
+  never counted. K6 does not run on it, and the history says so.
+- **Questions on screen are always fixed templates** (R6): the page no longer falls back to the planner's own
+  `clarification_question` when the resolver had none.
+
+**Follow-up from an external scan of e9313f8** (each with a test that failed before):
+
+- **A typed reply to a clarifying question no longer repeats the question for ever.** The app joins the original
+  request and the reply so the planner sees both, but the original words still held what was unclear ("1,000", a bad
+  checksum, "Alice, not Bob"), so every reply raised the same flag again. The sanitiser now marks which handles the
+  reply itself gives, by value as it marks pasted ones (`answerFrom` → I1 `answer`), and the resolver lets the reply
+  settle a flag from the original words when every slot it touches comes from the reply, and the reply does not raise
+  the same flag. A two-payee question is settled when the reply names exactly one payee and the plan pays that one;
+  a plan paying someone else, or a reply naming two, still asks. Test: `orchestrator/test/clarify-continuation.test.ts`
+  (real sanitiser and resolver, two turns; without the reply marked, the same question comes back).
+- **Combined document and chat batches complete.** The user-amount-vs-document check compared every typed amount with
+  every attached document, so "pay the attached invoice and send 0.01 ETH to Alice" read Alice's 0.01 ETH as a wrong
+  invoice amount: BA2's honest batch always asked. A batch item is now compared only with the document it pays. A
+  batch that pays no attached document is refused (`batch-binding.ts`), and a single payment that ignores an attached
+  document is prepared with a note, not sent (`DOCUMENT_UNUSED`; not a question, since a reply cannot detach the
+  document and the question would repeat). Remaining: 4 of BA2's 10,868 runs still sign a part of the request, most
+  likely the single "Alice only" plans, which the sweep's always-approving user signs from the prepared screen.
+- **Your own payment history feeds R15, R11 and R5.** The app passed an empty `pastCounterparties` and
+  `spenderSeenBefore: () => false`, so a look-alike of an address you paid before (the address-poisoning pattern) was
+  not blocked, every repeat payee was "first-time", and every approval, even a revoke, was a "new spender". The server
+  now reads the vault's history on every request: mined transfers you sent (never incoming ones, which poisoning dust
+  could plant) and your past approvals. A revoke is never a "new spender". Tests: `orchestrator/test/approvals.test.ts`.
+
+**Batch planning and the handle coverage guard** (PR `fix/batch-and-coverage-guard`):
+
+- **The planner prompts the app loads now match the grammar.** `prompts/planner/*.md` had no BATCH, no GRANT or
+  REVOKE_PERMISSION slot rules and no `"batch":null` in their examples, while the unused `DEFAULT_PROMPTS` had them.
+  They now document BATCH for two or more transfers, several amounts to one payee ("$amt_1 and $amt_2 to $contact_1",
+  one item per amount), and a question for amounts joined by "-". The prompt is about 7.9k characters, up from 4.5k:
+  more prompt-processing time on a CPU model. `scripts/live-planner-check.ts` runs the batch and clarify messages
+  through the real llama-server planner; it needs a running model and has not been run for this README.
+- **Several amounts to one payee pair as written** (`batch-binding.ts`): "0.01 ETH and 0.02 ETH to Alice", "pay Alice
+  0.01 ETH and 0.02 ETH", "1 ETH + 2 ETH to <address>". An amount followed by a new payee stays with that payee, and a
+  "-" between two amounts never pairs them.
+- **A plan may not silently drop part of the request** (resolver, coverage guard). Every amount the user wrote must be
+  used, or the request asks, naming the amounts in the user's own words: "send 0.01 ETH and 0.02 ETH to Alice" planned
+  as one transfer, or "send 10 USDC to Alice, not 90 USDC" planned with 90. A plan naming a handle this request never
+  minted asks too. Not counted as left out: the same value under another handle, or paid from where the plan took it
+  (a later turn re-mints "$50"; a page's own 10 USDC pays "the 10 USDC tip"); and, in a reply to a clarifying question,
+  an amount only in the original words when the plan uses one the reply gave. Without that last rule every reply asked
+  again for ever, as in scan item 1. A leftover number with no unit ("for 2 pizzas") does not ask: it prepares the
+  request with a note (`UNUSED_NUMBER`). Payees each have one owner: the two-payee check for a single action (any
+  other payee named asks) and batch-binding for a batch (an address quoted with no amount next to it is context). The
+  guard does not check them again, which keeps the two-payee fix comparison able to tell its alternatives apart.
+  Measured: the exhaustive sweeps are unchanged by the guard (single action 36,168 runs, SIGNED-OK 88; batch 60,382
+  runs, SIGNED-OK 39; HARM 0 in both). Tests: `ui/test/e2e-truncation-repro.test.ts`, `ui/test/e2e-batch-repro.test.ts`,
+  `orchestrator/test/clarify-continuation.test.ts`.
+
+Not changed, and why: `max_fee_cap_wei` is still never set (MetaMask shows and lets you edit the fee, and session-key
+gas is bounded by its ≤0.1 ETH funding); the egress `rawTxValidator` is still not wired, so on the MetaMask path a
+substituted transaction is caught after mining (K6), not before broadcast.
 
 ### Policy engine [6] and the bridge
 
@@ -599,7 +698,7 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, for a message whose own words are a command to act now (`imperative`, read by code: `request-shape.ts`) | otherwise confirm |
 | R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts | block |
@@ -622,8 +721,9 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 - **Audit log:** SQLCipher, hash-chained, `UPDATE` and `DELETE` refused by triggers, redaction at write time, only the
   events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
-  chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
-  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
+  chain to the last removed row, so what remains still verifies. You read it back in the app's **Audit** tab (the
+  recent requests in four columns, and the chain check), or whole with `pnpm audit:log verify|report|export`, which
+  opens the protected key as the same OS user and never prints it (`packages/ui/scripts/audit-log.ts`).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -659,6 +759,13 @@ stubs. All of it is built now. [`architecture_v3.md`](architecture_v3.md) has th
 - **Three tiers** (`RpcBackendManager`): Helios light client (verified) when the binary is installed, public Sepolia
   nodes with circuit breakers, cross-checked between two providers (CROSS_CHECKED), and a local fallback. A tier serving the wrong chain is refused, and the
   server will not answer about Sepolia from the fallback. Upstream URLs never appear in logs.
+- **Account proofs** (opt-in, the header's layer menu: "Tier 2 + account proofs"; not saved across restarts): balance
+  and nonce reads at `latest` or a block number come from an `eth_getProof` checked in-process against the state root
+  of a block header two providers agree on. The proof request goes to the read provider only (padded with decoys), so
+  the second provider sees a block number, not the account. Same trust as cross-checking, not a consensus proof: trust
+  stays CROSS_CHECKED. A proof that does not match the agreed root, or an answer that differs from its proof, fails
+  closed; `pending` reads and providers without `eth_getProof` take the usual cross-checked path. Not offered with your
+  own node (`SEPOLIA_RPC_URL`) or with a single public provider.
 - **Sepolia layer:** token registry and deployment checks, Helios configuration, EIP-5792 capability detection,
   ERC-7710 delegation typed data, MetaMask framework addresses, an offline smoke runner.
 
@@ -706,7 +813,7 @@ an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API pro
 
 ## What the model sees / what the model can do / what the model can never do
 
-Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md)):
+Every line below is enforced in code:
 
 - **What the model sees:**
   - **Planner (`[3]`, `packages/wallet-access-layer/src/planner.ts:141-155`):** The sanitised request (`intake.text` with addresses, ENS names, amounts, hashes, and contacts replaced by `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`), handle kinds/units/contact `display_label` via `plannerView()` (`handleTable.ts`), configured chain name, and windowed turn history (~1,000 tokens, no document text). Unrecognised prose/payment reasons still reach the local model.
@@ -720,31 +827,88 @@ Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AU
 - **What the model can never do:**
   - **Never sees secrets or raw keys:** `Sanitizer.sanitize()` (`sanitize.ts`) blocks BIP-39 phrases, private keys, xprv, keystores, and registered secrets before `HandleTable` or `IntentCompiler` (`planner.ts:53-55`).
   - **Never emits raw `0x` addresses, numbers, or calldata:** Forbidden by `IntentIRGrammar` (`i2-grammar.ts:25-64`); `builder.ts` builds fixed-length calldata from resolved slots only (`R10`).
+  - **Never raises a request's mode:** the planner's `mode` is a proposal that code may only lower. When the user's own words are a question ("should I send…?"), a negation ("don't send…"), a what-if or condition, a later time, a request to prepare or draft, or a correction ("actually…"), or the planner flags its own reading as ambiguous, an `EXECUTE` proposal becomes `PREPARE` (`packages/wallet-access-layer/src/request-shape.ts`, applied in `resolver.ts`; the pipeline follows the lowered mode and logs `intent.mode_lowered`). It is built and checked but stops before the wallet; the screen says why, and the user presses "Sign this request" to go on. R9's `imperative` input comes from the same reading, so such a message is never signed automatically. The cost is one click when a plain command only reads like one of these ("send it, don't forget the memo").
   - **Never resolves values, overrides policy, or moves `PREPARE` to `SIGN`:** `DeterministicResolver` (`resolver.ts`), `evaluatePolicies` (`policy.ts`, `R1`–`R18`), `simulateAndVerify` (`verifier`), and `RequestFlow` (`machine.ts:156-254`) run deterministically outside the model; `PREPARE` stops at `VERIFIED` until the user calls `resume()`.
   - **Never calls signing tools or reads balances/limits:** Planner/reader/explainer have no tools (`prompts.ts:65,74`).
 
 ## Existing components vs what we built
 
-- **Existing open-source components used:** `llama.cpp` (`llama-server`) / `Ollama` (local inference runtime), `Qwen3-4B-Instruct-2507` / `Qwen3-1.7B` GGUF weights, `viem` & `ethers` (ABI/EIP-712/ENS primitives), Foundry `anvil` & `cast` (local EVM & K1 second decoder), `jsdom` & `pdfjs-dist` (HTML/PDF parsing inside the sandbox), `zod` (schema validation), `better-sqlite3-multiple-ciphers` (SQLCipher storage), `@modelcontextprotocol/sdk` (MCP stdio transport), MetaMask Delegation Framework v1.3.0 (`ERC-7710`/`ERC-7715`), Chainlink AggregatorV3 price feeds, and `vitest` / `fast-check` (test runners).
-- **Built in this repo:** `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`), `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` + `G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`), `@acl/signer` (MetaMask, session worker, Anvil test signer), `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+**Existing components**, and what each can see and sign. Nothing here is run by this team: every row is software on
+your computer or a third party you can replace.
+
+| Component | Role | What it sees | Signing authority |
+|---|---|---|---|
+| **MetaMask** (browser extension) | Holds your account's key; shows and signs every transaction, typed data and permission grant | Everything it signs; your balance reads | **All of your account's.** Nothing reaches the chain from your account without your approval in MetaMask |
+| MetaMask's built-in Sepolia RPC (**Infura**) | MetaMask's own reads and broadcasts, unless you point MetaMask at the gateway (`127.0.0.1:8545`, see the start-up guide; `walletRoute: GATEWAY_ONLY` makes the app wait for it) | Your address, balance reads, your signed transactions | None |
+| **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, expiry, a plain transfer only | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
+| **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, gas, broadcast, through the gateway [13] with role split and cross-checks | Read provider: addresses read and decoys; verify provider: fee reads; broadcast provider: your signed transaction ([Privacy](#privacy-who-sees-what)). Your own node: all of it, and nobody else | None |
+| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1) | Its own upstreams see the reads | None |
+| **Tor** (optional) | Hides your IP from the RPC providers | The exit relay sees the RPC traffic, not who you are | None |
+| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b], refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([What the model sees](#what-the-model-sees--what-the-model-can-do--what-the-model-can-never-do)) | None: it proposes; code resolves, checks and builds |
+| **Chainlink** price feeds (read on chain) | USD amounts | Public on chain | None |
+| **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder | Local | None (used by the signers below) |
+| **Foundry** `anvil`, `cast` (optional) | Local chain; K1's second decoder | Local | Anvil's public test keys, local chain only |
+| `jsdom`, `pdfjs-dist`, `zod`, `better-sqlite3-multiple-ciphers` (SQLCipher), `@modelcontextprotocol/sdk`, `vitest`, `fast-check` | Document parsing in the sandbox, validation, encrypted storage, the MCP transport, tests | Local | None |
+
+**Built in this repo** (the access layer): `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste
+quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
+extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
+`@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader` Spotlighting, `Explainer` +
+`G10`, `DeterministicResolver`, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`, `@acl/policy`
+(`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier` (`K1`–`K6`),
+`@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit log, vault),
+`@acl/egress` (checking RPC gateway, 3-tier manager, Tor/Role-Split/Jitter), `@acl/mcp-gateway`, `@acl/ui`, and
+`@acl/harness` / `@acl/attackgen` / `@acl/ablation`.
+
+The signers this repo built, and what they may sign:
+
+| Signer | Holds | May sign | Bounded by |
+|---|---|---|---|
+| MetaMask adapter (`signer/src/metamask.ts`) | No key: asks MetaMask | What you approve in MetaMask | Your approval, per action; chain and account checked first |
+| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, expiry), your settings' limits; (2) recipient fixed by the key file, 21,000 gas, capped gas price |
+| Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); refuses any other chain |
+
+## Leaving this app: what you keep
+
+The app never holds your account's key, so stopping it, or deleting the repository, takes nothing from you:
+
+- **Your funds and account** stay in MetaMask. Nothing to export.
+- **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
+  without the app, save the **revoke kit** first (Settings, Session permissions, *Save revoke kit*;
+  `packages/ui/src/exit-kit.ts`): for each live permission, the delegation and the exact `disableDelegation`
+  transaction, to send from your account with any wallet (MetaMask with "Show hex data" on, or `cast send`). The
+  contract needs the whole delegation, which otherwise lives only in the encrypted vault. The kit holds no key: only
+  the session key can redeem a delegation, so the file cannot spend.
+- **The session key's gas ETH** goes back to your account with *Return its ETH to my account* (Settings). [S] signs
+  that transfer only to the account its key file is named for, so the button cannot pay anyone else. The session key
+  itself is never exported; once your permissions are revoked or expired it can do nothing.
+- **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere.
+- **Your settings and contacts** are local files (`docs/user-settings.md`); the vault (documents, history) is a local
+  SQLCipher file you can delete.
 
 ## Known limits and open bugs
 
-**Real failures observed in the 2026-11-20 verification run (Windows 11, Node v26.13.1, Foundry not installed):**
+**Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **`pnpm typecheck` passes** (`tsc -p tsconfig.json`, and `tsc -p packages/ui/tsconfig.app.json` for the UI).
-2. **`pnpm test` has 1 failing test (6,090 passed, 1 failed, 21 skipped across 193 files):**
-   - `packages/verifier/test/batch.test.ts:208`: `simulateAndVerify successfully verifies a multi-action batch bundle`
-     expects K1 `PASS` and gets `FAIL`. *Cause:* K1's second decoder is Foundry `cast` (`simulateAndVerify.ts:62`), which
-     is not installed on that machine, so K1 fails closed as designed. *Fix:* install Foundry or set `ACL_CAST_PATH`; the
-     test does not yet skip itself when `cast` is missing.
-   - The six failures listed for the 2026-11-19 run (approvals, invoice-eth, session-permissions, two ENS tests and the
-     adversarial manifest) and the five typecheck errors are fixed.
-3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `pnpm` inside WSL or reinstall natively on Windows.
+1. **With Foundry installed, one non-runtime test fails** (last seen 2026-11-20 under WSL; skipped without Foundry):
+   `experiments/sepolia-layer/test/deployments.test.ts:57`, where `solc 0.8.38` predicts
+   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs the hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`.
+   `foundry.toml` pins no `solc_version`, so the build follows whatever `solc` Foundry picks.
+2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
+   `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
+   beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
+   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. The builder only
+   emits task kinds 1 and 2, so no current path depends on the difference; verifying (or redeploying) needs a build
+   pinned to the deploying compiler.
+3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
 
-1. **ENS:** On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) resolves `alice.eth`, `bob.eth`, and `<contact>.eth` locally. On Sepolia, the map is empty and any `.eth` name gets `ENS_NOT_FOUND` (wiring `wallet-access-layer/src/ens.ts` into `ui/src/server.ts` is **Not implemented**).
+1. **ENS on Sepolia is a read before you confirm.** A `.eth` name in the message or a document is resolved on chain
+   through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`, wired since
+   77a9acb) while the request is understood, so the RPC provider sees the name even if you never sign. On Anvil the
+   names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
@@ -753,7 +917,10 @@ Every line below is enforced in code (details in [`docs/AI_AUDIT.md`](docs/AI_AU
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
-6. **ETH invoices without explicit currency ("pay this invoice"):** The planner cannot read documents and guesses `TRANSFER_ERC20`, causing `CONFLICTING_VALUES` in the resolver (`architecture_v3.md:998-999`).
+6. **Your "ask twice" preferences are checked in the page only.** An R18 preference that asks to confirm twice raises
+   the confirmation to explicit, and the page asks for a second press, but `/api/confirm` (`confirmGate`,
+   `packages/ui/src/confirm-gate.ts`) does not require that second press; it enforces the digest and the
+   "came from pasted text" box only.
 7. **Unwired/offline-only features:** Decoy-address traffic emission in the running app is **Not implemented** (`experiments/linkability/` only); `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
@@ -761,9 +928,15 @@ invoice when two contacts have near-identical names; clarifying questions that d
 K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
 (`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
 timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
-blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); and session
+blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); session
 permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
-[`docs/session-permissions.md`](docs/session-permissions.md)).
+[`docs/session-permissions.md`](docs/session-permissions.md)); ENS names on Sepolia always `ENS_NOT_FOUND` (77a9acb
+resolves them on chain); and, on 2026-11-21, three bugs from a code review: a prepared request the user signed could
+stick in `AUTO_REDEEM` when the planner had proposed PREPARE inside a live session permission (`RequestFlow` now
+sends a resumed request to the wallet, `packages/orchestrator/src/machine.ts`); `0.000,5 ETH` was read as 0.5 ETH
+(a grouped number may no longer start with a 0 group, `packages/sanitizer/src/numbers.ts`, so it is flagged
+`AMBIGUOUS_NUMBER`); and the MCP gateway refused WETH, which `list_capabilities` advertised (its token list now comes
+from the network registry).
 
 ---
 

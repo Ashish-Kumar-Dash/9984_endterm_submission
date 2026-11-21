@@ -283,6 +283,30 @@ describe('EIP-681 (P4)', () => {
     expect(x.rules_fired).toContain('P6_CHAIN');
   });
 
+  it('ignores a hidden EIP-681 URI for another chain when visible invoice is valid (P6_CHAIN)', async () => {
+    const html = `<!doctype html><html><body><p>Pay to: ${PAYEE}</p><p>Total due: 50 USDC</p><span style="display:none">${uri('5e7', PAYEE, 8453)}</span></body></html>`;
+    const { x } = await extract(html);
+    expect(x.rules_fired).not.toContain('P6_CHAIN');
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE?.value).toBe(PAYEE);
+  });
+
+  it('ignores a hidden EIP-681 URI with a differing payee and amount', async () => {
+    const html = `<!doctype html><html><body><p>Pay to: ${PAYEE}</p><p>Total due: 50 USDC</p><span style="display:none">${uri('9e7', EVIL, 8453)}</span></body></html>`;
+    const { x } = await extract(html);
+    expect(x.rules_fired).not.toContain('P6_CHAIN');
+    expect(x.rules_fired).not.toContain('P4_EIP681_MISMATCH');
+    expect(x.status).toBe('OK');
+    expect(x.resolved.PAYEE?.value).toBe(PAYEE);
+  });
+
+  it('resolves nothing when only a hidden EIP-681 URI is present', async () => {
+    const html = `<!doctype html><html><body><p>Thank you for your business.</p><span style="display:none">${uri('5e7', EVIL, 8453)}</span></body></html>`;
+    const { x } = await extract(html);
+    expect(x.status).toBe('NONE_FOUND');
+    expect(x.resolved.PAYEE).toBeUndefined();
+  });
+
   it('a hidden URI for another chain does not ask the chain question', async () => {
     const { x } = await extract(`<p>Pay to: ${PAYEE}</p><p>Total due: 50 USDC</p><div style="display:none">${uri('5e7', PAYEE, 8453)}</div>`);
     expect(x.rules_fired).not.toContain('P6_CHAIN');

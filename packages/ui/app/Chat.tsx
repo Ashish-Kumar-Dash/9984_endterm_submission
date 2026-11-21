@@ -1,7 +1,7 @@
 import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { Action, ActOptions, FeeQuote, RenderField, Session, View } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -19,7 +19,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   selected: string | null;
   session: Session | null;
   onSelect: (id: string) => void;
-  onAct: (turn: Turn, action: Action) => void;
+  onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
@@ -136,7 +136,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
 function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval }: {
   turn: Turn;
   session: Session | null;
-  onAct: (turn: Turn, action: Action) => void;
+  onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
   onAnswerHash: (turn: Turn, yes: boolean) => void;
   onAnswerFx: (turn: Turn, confirm: boolean) => void;
   onAnswerClarification: (turn: Turn, slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry', candidateId: string, label: string) => void;
@@ -215,6 +215,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
     case 'VERIFIED':
       return (
         <div className="space-y-3">
+          {v.prepared_because && <Note tone="warn">{v.prepared_because}</Note>}
           <Note tone="neutral">Prepared and verified. Nothing has been signed. Sign it to see the confirmation screen.</Note>
           <button onClick={() => onAct(turn, 'resume')} disabled={turn.running} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
             Sign this request
@@ -383,16 +384,18 @@ const DENIALS: Record<string, string> = {
   POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
   NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
   NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask\'s settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed.',
-  PERMISSION_ALREADY_ACTIVE: 'A session permission is already live for this account. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
+  PERMISSION_ALREADY_ACTIVE: 'A session permission for this token and recipient is already live. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
   NO_ACTIVE_PERMISSION: 'There is no live session permission to revoke.',
   PERMISSIONS_UNAVAILABLE: 'Session permissions are not set up in this app. Nothing was signed.',
+  GRANT_ABOVE_LIMIT: 'That permission would let the session key move more at once than your limit for this token allows. Ask for a smaller limit, or raise your limit in Settings first. Nothing was signed.',
+  GRANT_NO_LIMIT: 'You have not set a limit for this token, so no permission can be granted for it. Set one in Settings first. Nothing was signed.',
 };
 
 const FAILURES: Record<string, string> = {
   REJECTED: 'You declined in MetaMask. Nothing was sent.',
   WRONG_CHAIN: 'MetaMask is on a different network. Switch it back and try again.',
   ACCOUNT_MISMATCH: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.',
-  WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send.',
+  WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send. If it does send while this page is open, it appears in History as unverified and counts toward the daily limit.',
   RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
   REVERTED: 'The transaction was mined but reverted.',
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
@@ -531,7 +534,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   canSign: boolean;
   /** The connected wallet's name when signing with it is outside what this build covers (wallet.ts), else null. */
   unverifiedWallet: string | null;
-  onAct: (turn: Turn, action: Action) => void;
+  onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
   approval: Approval | null;
 }) {
   const rm = pending.render_model;
@@ -588,14 +591,14 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
           <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
             <p className="text-sm">You asked: “{double[0]!.text}”. Sign this one?</p>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => onAct(turn, 'confirm')} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
                 Yes, sign <span className="font-mono">{groups[0]}</span>
               </button>
               <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
             </div>
           </div>
         ) : (
-          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm'))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm', { taint_ack: ack }))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
             {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
           </button>
         )}

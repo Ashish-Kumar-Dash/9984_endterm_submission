@@ -64,7 +64,7 @@ Every statement names the file that implements it, so it can be checked. Paths a
                                                 │ signable
                           [7] builder + [8] assertions ─► unsigned payload (+ spec)
                                                 │
-                          [9] verifier K1–K4 ─► [6] policy again ─► render model + approval digest
+                          [9] verifier K1–K4 ─► [6] policy again ─► render model + K5 approval digest ([10])
                                                 │
                           [U] confirmation screen ─► user approves the digest
                                                 │ [6] policy re-checked at confirm
@@ -107,14 +107,14 @@ Every statement names the file that implements it, so it can be checked. Paths a
 
 | Process                                 | Listens on                                      | Started by                                  | Trust                                              |
 | --------------------------------------- | ----------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
-| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
-| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
+| API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `corepack pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
+| Vite dev server (UI)                    | 127.0.0.1:5173                                  | `corepack pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
 | Checking RPC listener + backend manager | 127.0.0.1:8545 (`ACL_EGRESS_PORT`)              | the API server, when the port is free       | The only door to the chain on Sepolia              |
 | MCP proposal bridge                     | 127.0.0.1:43123 (`ACL_GATEWAY_PORT`)            | the API server                              | Accepts `submit` and `status` only, with a token   |
 | Document sandbox child                  | none                                            | `docnorm/src/sandbox.ts`, per document      | No writes, no network, no child processes, no eval |
-| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`pnpm llama`)            | Sees prompts only                                  |
+| Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`corepack pnpm llama`)            | Sees prompts only                                  |
 | MCP gateway (stdio)                     | none (stdio)                                    | the agent (Claude Code, Cursor, Codex)      | Zero authority                                     |
-| Anvil                                   | 127.0.0.1:8545                                  | `pnpm anvil`                       | Local test chain only                              |
+| Anvil                                   | 127.0.0.1:8545                                  | `corepack pnpm anvil`                       | Local test chain only                              |
 | Helios (optional)                       | internal port, secret-guarded                   | the backend manager, when the binary exists | Verifies RPC answers                               |
 
 ## 3. Data contracts
@@ -212,7 +212,7 @@ What the confirmation screen shows, as data: `fields[]` (`key`, `canonical`, `di
 `keccak256("EF-AL/approval/v1" ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)))`, where
 `core = canonical(chainId, from, calls[(to, value, data)])` for transactions, or `canonical(chainId, from,
 typedDataHash)` for typed data. Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
-bytes. One implementation is shared by the state machine (`[10] RequestFlow`), the signer process (`[S]`) and the harness.
+bytes. One implementation (`approvalDigest` in `@acl/interfaces`) is shared by `[10]` `RequestFlow`, `[S]` `checkRedemption`, and the harness.
 
 ### 3.11 Invariant registry (`invariants.ts`)
 
@@ -574,7 +574,7 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
 
 The resolver's verdict is advisory: the bridge (§7.1) carries every flag into `PolicyInput`, and [6] decides.
 
-**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, the injected ENS map is empty (`ens.ts` is **Not implemented** in `ui/src/server.ts`), so ENS names get `ENS_NOT_FOUND`. The app passes no balances and no past counterparties, so `INSUFFICIENT_BALANCE` never fires, and every non-contact address is a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
+**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. The app passes no balances, so `INSUFFICIENT_BALANCE` never fires. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
 
 ### 6.6 USD amounts and FX (`fx.ts`)
 
@@ -997,9 +997,11 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 **Functional gaps in the app:**
 
-1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see the document and guesses `TRANSFER_ERC20`;
-   the resolver flags `CONFLICTING_VALUES`. Saying "in ETH" works around it.
-2. **ENS names on Sepolia do not resolve:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia (`11155111`), the map is empty and `wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`.
+1. **"Pay this invoice" for an invoice in ETH** no longer halts: when the token is the document's (`doc_role`), the
+   resolver takes the transfer kind from it instead of the planner's guess (85a67ad, `orchestrator/test/invoice-eth.test.ts`).
+   A token the user named still conflicts.
+2. **ENS names on Sepolia are read before the user confirms:** they resolve on chain (`populateEnsRegistry`, wired since
+   77a9acb) while the request is understood, so the RPC provider sees the name even for a request that is never signed.
 3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are active when an assertion contract and EIP-5792 atomic batching are supported, and simulation-only on plain EOAs.
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
    over MCP, `explain_tx` returns the code-decoded fields only.
@@ -1065,7 +1067,10 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests (2026-11-19 run):** 185 files (177 passed, 5 failed, 3 skipped), 6,027 tests (6,002 passed, 6 failed, 19 skipped) via `pnpm test`; `pnpm typecheck` currently fails with 5 TypeScript errors (details in [`docs/AI_AUDIT.md`](docs/AI_AUDIT.md) and `README.md`).
+- **Unit and integration tests:** see the README's "At a glance" for the current count (2026-11-21: 206 files, 6,274
+  passed, 21 skipped, 0 failed without Foundry; the skips need `anvil` or `cast`). With Foundry, the non-runtime
+  `experiments/sepolia-layer/test/deployments.test.ts:57` fails (a `solc 0.8.38` build predicts another CREATE2 address
+  than the `0.8.37` artifact). `pnpm typecheck` is clean; `forge test` runs the contract tests in `packages/assertions`.
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
