@@ -16,6 +16,13 @@ export function toScaled(decimal: string, scale = 18): bigint | null {
   return BigInt(m[1]!) * 10n ** BigInt(scale) + BigInt((frac + '0'.repeat(scale)).slice(0, scale) || '0');
 }
 
+/** The inverse of toScaled: 850000000000000n -> "0.00085". */
+export function fromScaled(v: bigint, scale = 18): string {
+  const s = v.toString().padStart(scale + 1, '0');
+  const frac = s.slice(-scale).replace(/0+$/, '');
+  return frac ? `${s.slice(0, -scale)}.${frac}` : s.slice(0, -scale);
+}
+
 const MAX_UINT256 = 2n ** 256n - 1n;
 /** Digits of 2^256 - 1. Anything longer cannot be a uint256, so it is refused before any string is built. */
 const MAX_UINT256_DIGITS = MAX_UINT256.toString().length;
