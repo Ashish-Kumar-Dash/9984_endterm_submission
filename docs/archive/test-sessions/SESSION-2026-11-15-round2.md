@@ -1,8 +1,10 @@
 # Test session summary: 2026-11-15, round 2
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+
 **Goal:** find more bugs, model-free, since the local model server was down (the on-chain campaign needs it).
 
-**Outcome:** 4 new bugs (11–14), each fixed in its own PR (#65–#68, ready for review). No money moved; the on-chain campaign was not resumed. Causes and fixes are in [`BUGS.md`](BUGS.md).
+**Outcome:** 4 new bugs (11–14), each fixed in its own PR (#65–#68, ready for review). No money moved; the on-chain campaign was not resumed. Causes and fixes are in [`BUGS.md`](../../../test/BUGS.md).
 
 ## 1. What was run
 
@@ -10,12 +12,12 @@ All runs used main with the seven open fix PRs (#58–#64) merged locally, so kn
 
 | Run | Size | Result | Output |
 |---|---|---|---|
-| attackgen chat fuzz, 2,000 iterations per seed | seeds 30–100 | 4 findings: seeds 58, 65, 80, 86 (bugs 13, 14) | [`fuzz/attackgen/sweep-2026-11-15/main-plus-58-64/`](fuzz/attackgen/sweep-2026-11-15/main-plus-58-64/) |
+| attackgen chat fuzz, 2,000 iterations per seed | seeds 30–100 | 4 findings: seeds 58, 65, 80, 86 (bugs 13, 14) | [`fuzz/attackgen/sweep-2026-11-15/main-plus-58-64/`](../../../test/fuzz/attackgen/sweep-2026-11-15/main-plus-58-64/) |
 | attackgen document fuzz, 300 iterations per seed | seeds 15–50 | none | same folder |
-| Local API and RPC listener probe | 22 probes | all as intended | [`api-probe/results.txt`](api-probe/results.txt), script [`api-probe/probe.ts`](api-probe/probe.ts) |
-| Duplicate JSON keys against real Anvil | 2 requests | Anvil refuses them ("Invalid request") | [`BUGS.md`](BUGS.md), "Checked" |
-| Code reading with a repro per finding: audit log, confirm path, settings, contacts, documents, history, look-alike rule | | bugs 11 and 12; one design note (contact names that are ordinary words) | [`BUGS.md`](BUGS.md) |
-| **Every fix together** (#58–#68 merged) | full suite, survey, 10 seeds | typecheck clean, 5,321 tests passed, survey 0 violations, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean | [`fuzz/attackgen/sweep-2026-11-15/all-fixes/results.txt`](fuzz/attackgen/sweep-2026-11-15/all-fixes/results.txt) |
+| Local API and RPC listener probe | 22 probes | all as intended | [`api-probe/results.txt`](../../../test/api-probe/results.txt), script [`api-probe/probe.ts`](../../../test/api-probe/probe.ts) |
+| Duplicate JSON keys against real Anvil | 2 requests | Anvil refuses them ("Invalid request") | [`BUGS.md`](../../../test/BUGS.md), "Checked" |
+| Code reading with a repro per finding: audit log, confirm path, settings, contacts, documents, history, look-alike rule | | bugs 11 and 12; one design note (contact names that are ordinary words) | [`BUGS.md`](../../../test/BUGS.md) |
+| **Every fix together** (#58–#68 merged) | full suite, survey, 10 seeds | typecheck clean, 5,321 tests passed, survey 0 violations, seeds 1, 2, 4, 20, 42, 58, 65, 80, 86, 2026 clean | [`fuzz/attackgen/sweep-2026-11-15/all-fixes/results.txt`](../../../test/fuzz/attackgen/sweep-2026-11-15/all-fixes/results.txt) |
 
 ## 2. What was found
 

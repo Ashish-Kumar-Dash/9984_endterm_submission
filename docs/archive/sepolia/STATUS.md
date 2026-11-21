@@ -1,5 +1,7 @@
 # Sepolia Testnet Layer: Final Implementation & Verification Status
 
+> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+
 This document provides the definitive implementation status for the standalone Sepolia testnet layer (`@acl/sepolia-layer`), in accordance with `architecture.md` (v2.1 §1.3, §5.9, §5.10, §5.12, §5.14, §9.1, §11.5, §16) and `AGENTS.md`.
 
 ---
