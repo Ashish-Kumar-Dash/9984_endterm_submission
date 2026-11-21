@@ -28,13 +28,16 @@ export function parseNumber(raw: string): ParsedNumber {
     if (/^[1-9]\d{0,2},\d{3}$/.test(s)) return { kind: 'ambiguous', us: s.replace(',', ''), eu: s.replace(',', '.') };
     return { kind: 'ok', decimal: s.replace(',', '.'), evidence: 'EU' };
   }
+  // Grouped forms below need a leading group that does not start with 0, as the two-way forms above do. Nobody groups
+  // thousands after a leading zero, so "0.000,5" is not EU 0.5: read the other way it is a mistyped 0.0005, a factor of
+  // 1000 apart. Such a form is invalid here, which the chat sanitiser flags AMBIGUOUS_NUMBER and asks about.
   // Repeated thousands separators, no decimals.
-  if (/^\d{1,3}(,\d{3}){2,}$/.test(s) || /^\d{1,2}(,\d{2})+,\d{3}$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, ','), evidence: 'US' };
-  if (/^\d{1,3}(\.\d{3}){2,}$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, '.'), evidence: 'EU' };
+  if (/^[1-9]\d{0,2}(,\d{3}){2,}$/.test(s) || /^[1-9]\d?(,\d{2})+,\d{3}$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, ','), evidence: 'US' };
+  if (/^[1-9]\d{0,2}(\.\d{3}){2,}$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, '.'), evidence: 'EU' };
   // Both separators: the last one is the decimal point.
-  if (/^\d{1,3}(,\d{3})+\.\d+$/.test(s) || /^\d{1,2}(,\d{2})+,\d{3}\.\d+$/.test(s))
+  if (/^[1-9]\d{0,2}(,\d{3})+\.\d+$/.test(s) || /^[1-9]\d?(,\d{2})+,\d{3}\.\d+$/.test(s))
     return { kind: 'ok', decimal: stripGroups(s, ','), evidence: 'US' };
-  if (/^\d{1,3}(\.\d{3})+,\d+$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, '.').replace(',', '.'), evidence: 'EU' };
+  if (/^[1-9]\d{0,2}(\.\d{3})+,\d+$/.test(s)) return { kind: 'ok', decimal: stripGroups(s, '.').replace(',', '.'), evidence: 'EU' };
   return { kind: 'invalid' };
 }
 
