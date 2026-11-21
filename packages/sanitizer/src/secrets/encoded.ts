@@ -7,7 +7,7 @@
  * The alternate views only count a checksum-valid phrase (or a decoded key), so ordinary text that happens
  * to contain list words cannot trigger them.
  */
-import { detectBip39, isJoinedPhrase, type Bip39Carry, type Bip39Result } from './bip39.ts';
+import { detectBip39, expandWordPrefixes, isJoinedPhrase, type Bip39Carry, type Bip39Result } from './bip39.ts';
 import { findHex32, findPartialHex } from './hex32.ts';
 import { detectExtendedKeys, detectKeystore } from './other.ts';
 import type { Finding } from './types.ts';
@@ -124,6 +124,52 @@ interface View {
   bytes: boolean;
   start: number;
   end: number;
+  /** A view with word prefixes written out (expandWordPrefixes): how many tokens were prefixes. */
+  prefixes?: number;
+}
+
+// Raw bytes written out one at a time, the way code prints a key: "\x4c\x08\x83…" (Python, C), "[76, 8, 131, …]"
+// (a JSON or JS byte array), "[0x4c, 0x08, …]" (Rust, Go). The escape view above reads "\x4c" as the character "L",
+// so a key's bytes became control characters and nothing saw the key (review 2026-11-21). These views turn the bytes
+// back into hex, where findHex32 / findPartialHex see 32 bytes (a key) or 24..31 (most of one). 16 bytes is the
+// shortest run read: fewer is no key and too close to ordinary lists.
+const ESCAPED_BYTES = /(?:\\+x[0-9a-fA-F]{2}){16,}/g;
+const BYTE = String.raw`(?:0[xX][0-9a-fA-F]{1,2}|\d{1,3})`;
+const BYTE_LIST = new RegExp(String.raw`(?<![\p{L}\p{N}_.])(?:${BYTE}[ \t]*,\s*){15,}${BYTE}(?![\p{L}\p{N}_.])`, 'gu');
+const HEX_BYTE_LIST = /(?<![\p{L}\p{N}_.])(?:0[xX][0-9a-fA-F]{2}[\s,]+){15,}0[xX][0-9a-fA-F]{2}(?![\p{L}\p{N}_.])/gu;
+/** "1,000,000": a number with thousands separators, not a list of bytes. */
+const GROUPED_NUMBER = /^\d{1,3}(?:,\d{3})+$/;
+/**
+ * At least this many prefixes, written out, before a partial phrase (8+ list words in a run) in that view blocks; a
+ * checksum-valid phrase blocks with any number. A quarter of the English list is four letters or shorter and needs no
+ * prefix, so 8 abbreviated words hold 5 or more prefixes 86% of the time (8 or more: 8%). Prose does not put five
+ * truncated list words inside one run of list words.
+ */
+const PREFIX_PARTIAL_MIN = 5;
+
+/** The bytes as hex, or null when an item is not a byte (above 255). */
+function bytesAsHex(items: readonly string[]): string | null {
+  let hex = '';
+  for (const item of items) {
+    const n = /^0[xX]/.test(item) ? parseInt(item.slice(2), 16) : Number(item);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return null;
+    hex += n.toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
+function byteViews(text: string): View[] {
+  const out: View[] = [];
+  const push = (hex: string | null, start: number, end: number) => {
+    if (hex) out.push({ text: hex, bytes: true, start, end });
+  };
+  for (const m of text.matchAll(ESCAPED_BYTES)) push(bytesAsHex(m[0].match(/x[0-9a-fA-F]{2}/g)!.map((x) => `0${x}`)), m.index, m.index + m[0].length);
+  for (const m of text.matchAll(BYTE_LIST)) {
+    if (GROUPED_NUMBER.test(m[0])) continue;
+    push(bytesAsHex(m[0].split(',').map((s) => s.trim())), m.index, m.index + m[0].length);
+  }
+  for (const m of text.matchAll(HEX_BYTE_LIST)) push(bytesAsHex(m[0].split(/[\s,]+/).filter(Boolean)), m.index, m.index + m[0].length);
+  return out;
 }
 
 const PCT = /%[0-9A-Fa-f]{2}/;
@@ -168,7 +214,9 @@ function decodedViews(text: string, top: boolean): View[] {
       for (const piece of printablePieces(decoded)) out.push({ text: piece, bytes: true, start, end });
     }
   }
+  out.push(...byteViews(text));
   if (top && text.length <= TRANSFORM_MAX && /\p{L}{3}/u.test(text)) {
+    for (const v of expandWordPrefixes(text)) out.push({ ...whole(v.text, false), prefixes: v.expanded });
     out.push(whole([...text].reverse().join(''), false));
     // Word order reversed, split at every non-letter so a word glued to JSON quoting ("data":"word) is still a word.
     out.push(whole(text.split(/([^\p{L}]+)/u).reverse().join(''), false));
@@ -181,7 +229,8 @@ function decodedViews(text: string, top: boolean): View[] {
 function viewKinds(view: View, parent: string): Block['kind'][] {
   const kinds = new Set<Block['kind']>();
   const bip = detectBip39(view.text).findings;
-  if (bip.some((f) => f.action === 'BLOCK') || (view.bytes && bip.some((f) => f.kind === 'BIP39_PARTIAL'))) kinds.add('BIP39');
+  const partialBlocks = view.bytes || (view.prefixes ?? 0) >= PREFIX_PARTIAL_MIN;
+  if (bip.some((f) => f.action === 'BLOCK') || (partialBlocks && bip.some((f) => f.kind === 'BIP39_PARTIAL'))) kinds.add('BIP39');
   if (view.bytes) {
     const seen = parent.toLowerCase();
     const fresh = (s: string) => !seen.includes(s.toLowerCase().replace(/^0x/, ''));
