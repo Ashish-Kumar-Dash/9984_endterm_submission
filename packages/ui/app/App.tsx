@@ -229,7 +229,37 @@ export function App() {
             })
             .catch(() => undefined);
         }
-        if (!p.running) break;
+        if (!p.running) {
+          const v = p.view;
+          if (v?.queue && v.queue.remaining > 0) {
+            const succeeded = v.state === 'POST_VERIFIED' || Boolean(v.tx_hash);
+            if (succeeded) {
+              try {
+                const nextRes = await client.queueNext(id);
+                if (nextRes.request_id) {
+                  const nextText = v.queue.next ?? 'Queued transaction';
+                  const nextSegments = [{ text: nextText, pasted: false }];
+                  setTurns((ts) => [
+                    ...ts,
+                    {
+                      id: nextRes.request_id,
+                      segments: nextSegments,
+                      events: [],
+                      view: null,
+                      running: true,
+                      error: null,
+                    },
+                  ]);
+                  setSelected(nextRes.request_id);
+                  void follow(nextRes.request_id, 0);
+                }
+              } catch (err) {
+                console.error('Failed to advance transaction queue:', err);
+              }
+            }
+          }
+          break;
+        }
         await sleep(POLL_MS);
       }
     } catch (e) {

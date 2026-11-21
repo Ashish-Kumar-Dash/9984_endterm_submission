@@ -16,3 +16,4 @@ export { findHex32 } from './secrets/hex32.ts';
 export { detectEncoded } from './secrets/encoded.ts';
 export { redactForLog, redactSecrets, redactDeep, containsSecret, secretKinds, documentRedactions } from './redact.ts';
 export type { RedactOptions, SecretSpan } from './redact.ts';
+export { splitMultiTransfers } from './split.ts';

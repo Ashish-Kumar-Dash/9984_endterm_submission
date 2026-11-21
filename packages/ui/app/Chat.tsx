@@ -121,13 +121,20 @@ const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
   const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
   const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle');
+  const q = turn.view?.queue;
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
       <span className="flex flex-1 gap-1" aria-hidden>
         {STAGES.map((s) => <span key={s.key} className={`h-1 flex-1 rounded-full ${SEGMENT[statuses[s.key]]}`} />)}
       </span>
       <span className={`shrink-0 text-xs ${active ? 'text-ink' : 'text-ink-3'} group-hover:text-ink`}>
-        {turn.running ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
+        {turn.running
+          ? `${current?.label ?? 'Starting'}…`
+          : q
+            ? `Queue ${q.current}/${q.total} · ${statuses.confirm === 'waiting' ? 'Needs approval' : `${turn.events.length} steps`}`
+            : statuses.confirm === 'waiting'
+              ? 'Needs your approval'
+              : `${turn.events.length} steps`}
       </span>
     </button>
   );
@@ -205,7 +212,18 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       }
     case 'DENIED': {
       const reason = lastReason(turn);
-      if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
+      if (reason === 'USER_REJECTED') {
+        return (
+          <Note tone="neutral">
+            Rejected. Nothing was signed.
+            {turn.view?.queue && turn.view.queue.remaining > 0 ? (
+              <span className="mt-1 block text-xs text-ink-3">
+                Transaction queue cancelled. The remaining {turn.view.queue.remaining} transaction(s) will not run.
+              </span>
+            ) : null}
+          </Note>
+        );
+      }
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
       const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
@@ -438,6 +456,12 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   return (
     <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
       <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
+      {view.queue && (
+        <p className="mt-1 text-xs font-medium text-accent">
+          Sequential Queue: Transaction {view.queue.current} of {view.queue.total} completed.
+          {view.queue.remaining > 0 && view.queue.next ? ` Advancing to next: ${view.queue.next}…` : ' All queued transactions completed.'}
+        </p>
+      )}
       <p className="mt-1 text-sm text-ink-2">{view.automatic
         ? "Signed automatically by this app's session key, inside your session permission and its limit, with no wallet prompt. The mined transaction matches the verified payload (K6)."
         : 'The mined transaction matches the payload you approved (K6).'}</p>
@@ -549,6 +573,19 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
 
   return (
     <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
+      {turn.view?.queue && (
+        <div className="flex items-center justify-between border-b border-line bg-raised/70 px-5 py-2.5 text-xs font-medium text-ink">
+          <span className="flex items-center gap-2">
+            <span className="inline-flex size-2 rounded-full bg-accent animate-pulse" />
+            Sequential Queue: Transaction {turn.view.queue.current} of {turn.view.queue.total}
+          </span>
+          {turn.view.queue.next && (
+            <span className="text-ink-3 truncate max-w-[280px]">
+              Next: <span className="font-mono text-ink">{turn.view.queue.next}</span>
+            </span>
+          )}
+        </div>
+      )}
       <header className="flex items-baseline justify-between gap-3 border-b border-line px-5 py-3">
         <h2 className="text-[15px] font-semibold">Review before signing</h2>
         {verdict && <span className="hidden font-mono text-[11px] text-ink-3 sm:inline">{verdict.status} · {verdict.rule_ids.join(' ')}</span>}

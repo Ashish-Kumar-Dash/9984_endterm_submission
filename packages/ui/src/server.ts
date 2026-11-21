@@ -38,7 +38,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
+import { Sanitizer, containsSecret, redactSecrets, splitMultiTransfers } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
@@ -724,6 +724,10 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** Queued sequential transactions waiting to execute one by one. */
+  queue?: string[];
+  queueIndex?: number;
+  queueTotal?: number;
 }
 type Segment = { text: string; pasted: boolean };
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
@@ -807,6 +811,12 @@ function view(job: Job) {
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
+    queue: job.queueTotal && job.queueTotal > 1 ? {
+      current: job.queueIndex ?? 1,
+      total: job.queueTotal,
+      remaining: job.queue?.length ?? 0,
+      next: job.queue?.[0] ?? null,
+    } : null,
   };
 }
 
@@ -835,6 +845,7 @@ function startRequest(
   opts?: {
     clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry'; candidate_id: string }>;
     continueJob?: Job;
+    queue?: { items: string[]; index: number; total: number };
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -849,7 +860,16 @@ function startRequest(
   // The reply starts after the earlier segments and the joining newline (see /api/submit); a reply to a reply keeps the
   // first reply's start, so the resolver sees every answer the user typed (clarification loop, scan item 1).
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
-  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}) };
+  const job: Job = {
+    o,
+    logicalRequestId,
+    eventOffset,
+    segments,
+    documents,
+    running: false,
+    ...(answerFrom !== undefined ? { answerFrom } : {}),
+    ...(opts?.queue ? { queue: opts.queue.items, queueIndex: opts.queue.index, queueTotal: opts.queue.total } : {}),
+  };
   jobs.set(jobId, job);
   lastJobId = jobId;
   turn += 1;
@@ -1402,9 +1422,47 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (!o) return conflict;
+    if (!continueJob) {
+      const splits = splitMultiTransfers(text);
+      if (splits && splits.length > 1) {
+        const first = splits[0]!;
+        const remaining = splits.slice(1);
+        const firstSegments = [{ text: first, pasted: input.segments.some((s) => s.pasted) }];
+        return withAdmission(() => ({
+          status: 200,
+          body: {
+            request_id: startRequest(o, firstSegments, docIds, attachments, [], false, {
+              queue: { items: remaining, index: 1, total: splits.length },
+            }),
+            queue: remaining,
+          },
+        }));
+      }
+    }
+
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } }));
+  }
+
+  if (path === '/api/queue-next') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job || !job.queue || job.queue.length === 0) return notFound;
+    const o = orchestrator;
+    if (!o) return conflict;
+    const nextText = job.queue.shift()!;
+    const nextIndex = (job.queueIndex ?? 1) + 1;
+    const nextTotal = job.queueTotal ?? nextIndex;
+    const segments = [{ text: nextText, pasted: false }];
+    const attachments = attachmentsFor(vault.documents, job.documents) ?? [];
+    return withAdmission(() => {
+      const nextId = startRequest(o, segments, job.documents, attachments, [], false, {
+        queue: { items: job.queue!, index: nextIndex, total: nextTotal },
+      });
+      return { status: 200, body: { request_id: nextId, queue: job.queue } };
+    });
   }
 
   if (path === '/api/answer-hash') {
@@ -1524,6 +1582,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
+      job.queue = [];
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(async () => {

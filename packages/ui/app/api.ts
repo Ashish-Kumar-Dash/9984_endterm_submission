@@ -123,6 +123,13 @@ export interface View {
     role: string;
     options: Array<{ candidate_id: string; label: string; kind: string; context?: string }>;
   } | null;
+  /** Active sequential queue state if part of a multi-transaction sequence. */
+  queue?: {
+    current: number;
+    total: number;
+    remaining: number;
+    next: string | null;
+  } | null;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
@@ -260,8 +267,10 @@ export function api(token: string) {
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. Only text and pasted go to the server (strict schema). */
     submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => {
       const s = segments.map(({ text, pasted }) => ({ text, pasted }));
-      return post<{ request_id: string }>('submit', documents.length ? { segments: s, documents } : { segments: s });
+      return post<{ request_id: string; queue?: string[] }>('submit', documents.length ? { segments: s, documents } : { segments: s });
     },
+    /** Advances to the next queued sequential transaction for this request. */
+    queueNext: (request_id: string) => post<{ request_id: string; queue: string[] }>('queue-next', { request_id }),
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
