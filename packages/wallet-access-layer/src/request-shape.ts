@@ -14,8 +14,13 @@
  * sits behind a $doc handle, so words inside a document can never make a request a command.
  */
 export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION'] as const;
-/** MODEL_UNSURE is not read from the words: the resolver adds it when the planner flagged its own reading as ambiguous. */
-export type ShapeReason = (typeof SHAPE_REASONS)[number] | 'MODEL_UNSURE';
+/**
+ * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
+ * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
+ * invoice and send 0.01 ETH to Alice" planned as Alice alone). Not a question: a follow-up answer cannot detach the
+ * document, so asking would repeat for ever. The user sees the note and signs, or asks again.
+ */
+export type ShapeReason = (typeof SHAPE_REASONS)[number] | 'MODEL_UNSURE' | 'DOCUMENT_UNUSED';
 
 export interface RequestShape {
   /** True only when none of the reasons fired: the message reads as a command to act now. */
@@ -81,4 +86,5 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
+  DOCUMENT_UNUSED: 'You attached a document, but this request does not pay or use anything from it, so it was prepared, not sent. If the document should be paid too, ask again.',
 };

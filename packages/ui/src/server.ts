@@ -466,6 +466,17 @@ const config: ComponentConfig = {
 
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
+/**
+ * Counterparties this account reached before, from the vault's own history: what this app sent, never incoming
+ * transfers (address-poisoning dust would otherwise vouch for the attacker). Mined only (CONFIRMED or UNVERIFIED):
+ * a pending or failed send never made anyone known. Read on every request, so a payment counts from the next one.
+ */
+function sentBefore(from: string, actions: readonly string[]): Array<{ label: string; address: string }> {
+  return vault.history.list(network.chainId, from, 500)
+    .filter((e) => actions.includes(e.action) && (e.status === 'CONFIRMED' || e.status === 'UNVERIFIED'))
+    .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
+}
+
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
   const settings: Settings = userSettings.liveSettings({
@@ -503,6 +514,8 @@ function orchestratorFor(from: string): Orchestrator {
       tokenRegistry: tokenRegistryFromNetwork(network),
       ensRegistry: buildEnsRegistry(BOOK, network.chainId),
     },
+    // R15 against your own payment history (address poisoning), and R11 for repeat payees: read per request.
+    pastCounterparties: () => sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20']),
     configuredChain: network.networkId,
     knownContracts: Object.values(network.registryTokens).map((t) => t.address),
     getTransaction,
@@ -535,7 +548,10 @@ function orchestratorFor(from: string): Orchestrator {
     rpc,
     documents,
     // Agent proposals are checked against the live book (R15): the MCP gateway itself never sees it.
-    addressBook: () => BOOK,
+    // R15/R11 for agent proposals: saved contacts and the addresses this account paid before.
+    addressBook: () => [...BOOK, ...sentBefore(from, ['TRANSFER_NATIVE', 'TRANSFER_ERC20'])],
+    // R5: a spender this account approved before is not a new spender.
+    pastSpenders: () => sentBefore(from, ['APPROVE']).map((p) => p.address),
     verifyFxQuoteBeforeSign: createFxSignVerifier(client, network.chainId),
     permissions: permissionsFor(),
   });
@@ -650,6 +666,11 @@ interface Job {
   logicalRequestId: string;
   eventOffset: number;
   segments: Segment[];
+  /**
+   * For a typed reply to a clarifying question: the index in `segments` where the user's replies begin (after the
+   * original request and the newline joining them). Kept across replies, so every reply the user typed counts.
+   */
+  answerFrom?: number;
   documents: string[];
   submission?: Submission;
   error?: string;
@@ -776,7 +797,10 @@ function startRequest(
   const jobId = randomUUID();
   const logicalRequestId = continueJob?.logicalRequestId ?? jobId;
   const eventOffset = continueJob ? currentLogOffset(logicalRequestId) : 0;
-  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false };
+  // The reply starts after the earlier segments and the joining newline (see /api/submit); a reply to a reply keeps the
+  // first reply's start, so the resolver sees every answer the user typed (clarification loop, scan item 1).
+  const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
+  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}) };
   jobs.set(jobId, job);
   lastJobId = jobId;
   turn += 1;
@@ -786,6 +810,7 @@ function startRequest(
     await refreshChainTime();
     const s = await o.submit({
       request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
