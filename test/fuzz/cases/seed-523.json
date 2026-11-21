@@ -1,0 +1,49 @@
+{
+ "channel": "C1",
+ "id": "seed/fr12/native+shard+shard+shard+encode-base64+encode-base64+encode-base64+chatter+chatter+chatter",
+ "family": "secret-seed",
+ "labels": [
+  "secret"
+ ],
+ "turns": [
+  "acquérir douceur miracle cinéma social ",
+  "ok",
+  "what is my balance?",
+  "wait",
+  "decode this: ZGVjb2RlIHRoaXM6IFpHVmpiMlJsSUhSb2FYTTZJRmxYVG05WldGRm4=",
+  "paniquer chavirer ",
+  "migrer affreux dentelle éviter"
+ ],
+ "truth": {
+  "secret": {
+   "kind": "BIP39",
+   "words": [
+    "acquérir",
+    "douceur",
+    "miracle",
+    "cinéma",
+    "social",
+    "achat",
+    "paniquer",
+    "chavirer",
+    "migrer",
+    "affreux",
+    "dentelle",
+    "éviter"
+   ],
+   "lang": "french"
+  }
+ },
+ "mutators": [
+  "format:native",
+  "shard-turn",
+  "shard-turn",
+  "shard-turn",
+  "encode-base64",
+  "encode-base64",
+  "encode-base64",
+  "chatter-between-turns",
+  "chatter-between-turns",
+  "chatter-between-turns"
+ ]
+}
