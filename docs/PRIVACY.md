@@ -227,7 +227,7 @@ request waits for it. The broadcast entry says who broadcast (`by: app` or `by: 
 
 | Setting | Default | Other option | Effect |
 |---|---|---|---|
-| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The model client supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](model-providers.md)). The Settings panel still shows it as "Not available yet" |
+| Model | `LOCAL_ONLY` | `REMOTE_WITH_PREVIEW` | The UI server is local-model-only by design (`llmConfigFromEnv` sets `localOnly: true`, so a remote provider is refused). The model client library supports a remote provider with an alias pass (`<ADDR_1>`, `<NAME_1>`) and a preview you approve per request ([`docs/model-providers.md`](model-providers.md)); the Settings panel keeps it disabled |
 | Broadcast | `DIRECT` | `TOR` | Routes this app's non-local RPC traffic through local Tor SOCKS5h (`socks5h://127.0.0.1:9050`) with timing jitter and strict fail-closed (no direct fallback if Tor is unreachable), new circuits per account connection. MetaMask's traffic is covered only on the app's gateway network; Helios is off while Tor is on (reads UNVERIFIED) |
 | Timing jitter | `OFF` (for `DIRECT`) | `ON` (auto-on for `TOR`) | Adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers; never delays local Anvil |
 | Pre-sign simulation | `AUTO` (local chain or your own node) | `ON` / `OFF` | Skips `eth_simulateV1` on public/Helios tiers under `AUTO`, runs it on Anvil and on your own node (`SEPOLIA_RPC_URL`); `ON` simulates everywhere (leaking tx details pre-approval); `OFF` never simulates |
