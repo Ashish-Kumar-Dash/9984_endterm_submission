@@ -590,11 +590,14 @@ function orchestratorFor(from: string): Orchestrator {
 const ethCall = async (to: Address, data: Hex): Promise<Hex | null> => ((await client.call({ to, data }).catch(() => null))?.data ?? null) as Hex | null;
 
 /** Session permissions for the pipeline (docs/session-permissions.md). */
+let erc7715Supported = true;
 function permissionsFor(): SessionPermissions {
   return {
     sessionAddress: () => sessionSigner?.address() ?? null,
-    // MetaMask refuses delegation typed data from a dApp for its own accounts; ERC-7715 is the path it supports.
-    grantVia: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
+    // MetaMask uses ERC-7715; other EIP-6963 wallets (or wallets where ERC-7715 is unsupported) fall back to EIP-712 TYPED_DATA.
+    get grantVia() {
+      return wallet === 'metamask' && erc7715Supported ? 'ERC7715' : 'TYPED_DATA';
+    },
     delegatorReady: () => delegatorReady,
     store: vault.permissions,
     // A minute back, and never after the latest block: the period enforcer refuses a redemption before the start.
@@ -983,7 +986,7 @@ const AnswerClarification = z.strictObject({
 });
 const CancelClarification = z.strictObject({ request_id: z.uuid() });
 const RevokePermission = z.strictObject({ id: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional() });
-const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
+const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional(), erc7715_supported: z.boolean().optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
@@ -1359,6 +1362,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
+    erc7715Supported = true;
     await useSessionKeyFor(null);
     // New Tor circuits for whoever connects next, so the next account's RPC traffic does not share this one's exit.
     backendManager?.newCircuitSession();
@@ -1377,6 +1381,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = getAddress(input.address);
+    erc7715Supported = input.erc7715_supported ?? true;
     await useSessionKeyFor(account);
     backendManager?.newCircuitSession();
     batchAccount = await batchAccountFor(account as Hex, input.atomic);
@@ -1650,6 +1655,9 @@ async function handler(path: string, body: string): Promise<Reply> {
         return conflict;
       }
       reported.set(key, job.minBlock);
+    }
+    if (outcome.status === 'ERROR' && outcome.code === 'UNSUPPORTED_KIND' && job.submission?.resolved?.action === 'GRANT_PERMISSION') {
+      erc7715Supported = false;
     }
     pending.settle(
       outcome.status === 'ERROR'

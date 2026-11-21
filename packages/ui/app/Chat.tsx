@@ -574,7 +574,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   const taint = rm.confirmation === 'TAINT_EXPLICIT' && (!double || rm.fields.some((f) => f.untrusted));
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
-  const ready = canSign && !unverifiedWallet && (!taint || ack) && !turn.running;
+  const ready = canSign && (!taint || ack) && !turn.running;
 
   return (
     <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
@@ -638,7 +638,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
         {canSign && unverifiedWallet && (
           <p className="flex w-full gap-2 text-xs text-warn">
             <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
-            {unverifiedWallet} can connect, but signing is only verified with MetaMask in this build. Connect MetaMask to sign this request. The checks above are the same whichever wallet you use.
+            {unverifiedWallet} is not MetaMask: standard transaction and typed-data signing is enabled with this warning, while MetaMask-specific features (EIP-5792 batches, ERC-7715) are skipped or fall back. All server-side checks above still apply.
           </p>
         )}
         {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
