@@ -22,6 +22,7 @@ Captured on `2026-11-19` using `packages/ui/src/server.ts` (`ACL_DEV_UI=1`, `qwe
 - **Pre-approval (`simulateAndVerify` + `/api/fee`):**
   - `simulateAndVerify` (`simulationSkipped: true`): `K1: PASS`, `K2: SKIPPED`, `K3: SKIPPED`, `K4: SKIPPED`. Zero `eth_simulateV1` calls sent.
   - `/api/fee` (`staticGasUpperBound` = `25000`): sent only `eth_feeHistory(["0x4", "latest", [50]])`. **Zero recipient, amount, or calldata** sent to the RPC node pre-approval.
+  - Scope of that result (note added 2026-11-21): the captured flows named the recipient as a contact or an address. A `.eth` name is resolved on chain while the request is understood, before approval and without decoys, so the read provider sees the name ([`docs/PRIVACY.md`](../PRIVACY.md) §2). This capture did not exercise that path.
 - **Post-approval (at sign time):** `eth_estimateGas` (`from`, `to`, `value`, `data`) runs only after user confirmation.
 
 ## 3. Audit Log Events Observed
@@ -31,4 +32,4 @@ Every confirmed flow recorded the full sequence in SQLCipher (`ui-audit.db`, req
 ## 4. Comparison with `README.md` Privacy Table
 All rows in `README.md` ("Privacy: who sees what") match the observed captures:
 - Planner receives only handle metadata (`kind`, `unit`, `display_label`, `origin`), never raw addresses, amounts, keys, or document text.
-- On non-local tiers under `preSignSimulation: AUTO`, pre-approval fee estimation uses `staticGasUpperBound` + generic `eth_feeHistory` and skips `eth_simulateV1`, so transaction details (`from`, `to`, `value`, `data`) are not sent to the RPC node until after Confirm.
+- On non-local tiers under `preSignSimulation: AUTO`, pre-approval fee estimation uses `staticGasUpperBound` + generic `eth_feeHistory` and skips `eth_simulateV1`, so transaction details (`from`, `to`, `value`, `data`) are not sent to the RPC node until after Confirm. Exception: a `.eth` name is looked up before Confirm (see the note in §2).

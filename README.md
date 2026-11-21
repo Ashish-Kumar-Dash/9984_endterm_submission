@@ -483,7 +483,8 @@ written as `\uXXXX` escapes.
 
 1. **ENS on Sepolia is a read before you confirm.** A `.eth` name in the message or a document is resolved on chain
    through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`, wired since
-   77a9acb) while the request is understood, so the RPC provider sees the name even if you never sign. On Anvil the
+   77a9acb) while the request is understood, so the read provider sees the name even if you never sign. The lookup is
+   not padded with decoys and carries your IP unless Tor is on; the Audit tab lists it as an ENS name lookup. On Anvil the
    names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
