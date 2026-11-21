@@ -44,6 +44,7 @@ import {
   makeFxQuoteKey,
 } from './fx.ts';
 import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, type DomainLookalikeMatch, type KnownAddress } from '@acl/lookalike';
+import { WELL_KNOWN_ENS } from './ens.ts';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
   ethereum: { chainId: 1, name: 'ethereum' },
@@ -598,6 +599,13 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DETAIL_UNCORROBORATED')) {
     return 'How much may it spend, how often, and for how long? Please say it in your message, for example "20 USDC a day for 30 days".';
   }
+  if (flags.has('ENS_NOT_FOUND')) {
+    const ensRef = intake.handles.find((h: Handle) => h.kind === 'ENS');
+    if (ensRef && (resolved as any)?.recommended_ens) {
+      return `Could not find "${ensRef.value}". Did you mean ${(resolved as any).recommended_ens.ens}?`;
+    }
+    return 'Could not resolve ENS name. Please check the name or provide an address.';
+  }
   if (flags.has('MISSING_REQUIRED_SLOT')) {
     if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
     if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
@@ -624,13 +632,6 @@ function clarificationTemplate(
   }
   if (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT')) {
     return 'You mentioned two amounts. How much would you like to send?';
-  }
-  if (flags.has('ENS_NOT_FOUND')) {
-    const ensRef = intake.handles.find((h: Handle) => h.kind === 'ENS');
-    if (ensRef && (resolved as any)?.recommended_ens) {
-      return `Could not find "${ensRef.value}". Did you mean ${(resolved as any).recommended_ens.ens}?`;
-    }
-    return 'Could not resolve ENS name. Please check the name or provide an address.';
   }
   if (flags.has('CONFLICTING_VALUES')) return 'Conflicting transaction values were detected. Please clarify before proceeding.';
   if (intake.flags.includes('AMBIGUOUS_NUMBER')) return 'The amount format is ambiguous. Please confirm the exact amount.';
@@ -1050,6 +1051,9 @@ export class DeterministicResolver {
               if (c.label && c.label.toLowerCase().endsWith('.eth') && c.address) {
                 pool.push({ ens: c.label.toLowerCase(), address: c.address });
               }
+            }
+            for (const [k, v] of Object.entries(WELL_KNOWN_ENS)) {
+              if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
             }
             let bestCandidate: { ens: string; address: string; dist: number } | null = null;
             const candStem = ensName.replace(/\.eth$/, '');

@@ -114,4 +114,51 @@ describe('Autocorrect & Disambiguation in Stubs Mode', () => {
     expect(res2.resolved.status).toBe('RESOLVED');
     expect(res2.resolved.slots.amount?.value).toBe(parseUnits('0.07', 18));
   });
+
+  it('recommends vitalik.eth via WELL_KNOWN_ENS even if ensRegistry in world is empty', async () => {
+    const emptyWorld: StubWorld = {
+      chain_id: 11155111,
+      addressBook: [],
+      pastCounterparties: [],
+      ensRegistry: {},
+    };
+    const stubs = createStubs(emptyWorld);
+    const sanitized = stubs.sanitizer({
+      request_id: 'req-stub-vitalik-wellknown',
+      turn: 1,
+      text: 'send 0.001 eth to vutalik.eth',
+    });
+
+    const res1 = await stubs.understand(sanitized.intake, {
+      turn: 1,
+      docs: [],
+      candidates: [],
+      clarifications: [],
+    });
+
+    expect(res1.resolved.status).toBe('HALT_CLARIFY');
+    expect(res1.resolved.pending_clarification?.slot).toBe('recipient');
+    expect(res1.resolved.pending_clarification?.options[0]?.candidate_id).toBe('ens:vitalik.eth');
+    expect(res1.resolved.pending_clarification?.options[0]?.label).toContain('vitalik.eth');
+    expect(res1.resolved.clarification_question).toBe('Could not find "vutalik.eth". Did you mean vitalik.eth?');
+  });
+
+  it('does NOT prompt compound sum amount options for multi-recipient requests like "send 0.05 eth to Alice and 0.02 eth to Bob"', async () => {
+    const stubs = createStubs(world);
+    const sanitized = stubs.sanitizer({
+      request_id: 'req-stub-multi-recipient',
+      turn: 1,
+      text: 'send 0.05 eth to Alice and 0.02 eth to Bob',
+    });
+
+    expect(sanitized.intake.flags).not.toContain('AMBIGUOUS_DUAL_AMOUNT');
+    const res = await stubs.understand(sanitized.intake, {
+      turn: 1,
+      docs: [],
+      candidates: [],
+      clarifications: [],
+    });
+    expect(res.resolved.clarification_question).not.toBe('You mentioned two amounts. How much would you like to send?');
+    expect(res.resolved.pending_clarification?.slot).not.toBe('amount');
+  });
 });

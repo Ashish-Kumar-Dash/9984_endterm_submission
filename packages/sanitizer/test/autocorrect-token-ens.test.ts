@@ -56,4 +56,10 @@ describe('Token typo autocorrect and ENS TLD repair (sanitizer)', () => {
     const amounts = r.intake.handles.filter((h) => h.kind === 'AMOUNT');
     expect(amounts).toHaveLength(2);
   });
+
+  it('does NOT flag AMBIGUOUS_DUAL_AMOUNT when multiple payees are present', () => {
+    const s = makeSanitizer();
+    const r = run(s, 'send 0.05 eth to Alice and 0.02 eth to Bob');
+    expect(r.intake.flags).not.toContain('AMBIGUOUS_DUAL_AMOUNT');
+  });
 });

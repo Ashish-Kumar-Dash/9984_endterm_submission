@@ -84,7 +84,10 @@ import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
 
 const argv = process.argv.slice(2);
 const isAnvil = argv.includes('anvil');
-const useStubs = argv.includes('--stub');
+const useStubs =
+  argv.includes('--stub') ||
+  process.env.ACL_USE_STUBS === 'true' ||
+  (!process.env.ACL_LLAMA_MODEL && (process.env.ACL_LLM_PROVIDER ?? 'llamacpp') === 'llamacpp');
 const anvilPort = (() => {
   try {
     return Number(new URL(ANVIL_CONFIG.rpcUrl).port) || ANVIL_DEFAULT_PORT;

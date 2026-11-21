@@ -21,6 +21,12 @@ export interface EnsLookupClient {
 export const SEPOLIA_UNIVERSAL_RESOLVER: Address = '0xeeeeeeee14d718c2b47d9923deab1335e144eeee';
 export const MAINNET_UNIVERSAL_RESOLVER: Address = '0xeeeeeeee14d718c2b47d9923deab1335e144eeee';
 
+export const WELL_KNOWN_ENS: Record<string, string> = {
+  'vitalik.eth': '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+  'alice.eth': '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+  'bob.eth': '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+};
+
 /**
  * Resolves a single ENS name via the given client.
  * Returns the checksummed 0x address string, or null if unresolvable or error.

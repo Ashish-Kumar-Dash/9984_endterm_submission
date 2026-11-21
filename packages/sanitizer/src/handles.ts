@@ -458,7 +458,9 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   }
   const amountHandles = handles.filter((h) => h.kind === 'AMOUNT');
   const payeeHandles = handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
-  if (amountHandles.length === 2 && payeeHandles.length <= 1 && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
+  const toClauses = text.match(/\bto\s+([a-zA-Z0-9_.-]+)/gi) ?? [];
+  const hasMultiplePayees = payeeHandles.length > 1 || toClauses.length > 1;
+  if (amountHandles.length === 2 && !hasMultiplePayees && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
     flags.add('AMBIGUOUS_DUAL_AMOUNT');
   }
   return { text: applyReplacements(text, ordered), handles, flags };

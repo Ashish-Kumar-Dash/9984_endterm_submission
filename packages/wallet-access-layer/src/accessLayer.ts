@@ -33,6 +33,7 @@ import { NOT_OK_RULES, chainLabel } from '@acl/interfaces';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { HardenedLLMClient } from './llm.ts';
+import { WELL_KNOWN_ENS } from './ens.ts';
 import { IntentCompiler } from './planner.ts';
 import { QuarantinedReader, type QuarantinedReaderOptions } from './reader.ts';
 import {
@@ -1032,12 +1033,17 @@ function buildAutoCorrectPendingClarification(
   const amountHandles = intake.handles.filter(
     (h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> => h.kind === 'AMOUNT',
   );
+  const payeeHandles = intake.handles.filter(
+    (h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS',
+  );
+  const toClauses = intake.text.match(/\bto\s+([a-zA-Z0-9_.-]+)/gi) ?? [];
+  const hasMultiplePayees = payeeHandles.length > 1 || toClauses.length > 1;
+
   if (
     amountHandles.length === 2 &&
+    !hasMultiplePayees &&
     !resolved.slots.batch &&
-    (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT') ||
-      resolved.conflict_fields?.includes('amount') ||
-      resolved.resolver_flags.includes('CONFLICTING_VALUES'))
+    (intake.flags.includes('AMBIGUOUS_DUAL_AMOUNT') || resolved.conflict_fields?.includes('amount'))
   ) {
     const a1 = amountHandles[0]!;
     const a2 = amountHandles[1]!;
@@ -1096,6 +1102,9 @@ function buildAutoCorrectPendingClarification(
         if (c.label && c.label.toLowerCase().endsWith('.eth') && c.address) {
           pool.push({ ens: c.label.toLowerCase(), address: c.address });
         }
+      }
+      for (const [k, v] of Object.entries(WELL_KNOWN_ENS)) {
+        if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
       }
       let bestMatch: { ens: string; address: string; score: number } | null = null;
       for (const item of pool) {

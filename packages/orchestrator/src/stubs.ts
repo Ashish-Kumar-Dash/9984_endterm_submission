@@ -113,7 +113,10 @@ function intakeFor(world: StubWorld) {
       return id;
     });
     const amtHandles = handles.filter((h) => h.kind === 'AMOUNT');
-    if (amtHandles.length === 2 && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
+    const payeeHandles = handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+    const toClauses = text.match(/\bto\s+([a-zA-Z0-9_.-]+)/gi) ?? [];
+    const hasMultiplePayees = payeeHandles.length > 1 || toClauses.length > 1;
+    if (amtHandles.length === 2 && !hasMultiplePayees && /(?:\s+and\s+|\s*\+\s*)/i.test(text)) {
       flags.push('AMBIGUOUS_DUAL_AMOUNT' as IntakeFlag);
     }
     return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: out, handles, pending_questions: [], flags });
@@ -228,6 +231,14 @@ function resolver(world: StubWorld) {
             if (c.label.toLowerCase().endsWith('.eth') && c.address) {
               pool.push({ ens: c.label.toLowerCase(), address: c.address });
             }
+          }
+          const WELL_KNOWN_ENS: Record<string, string> = {
+            'vitalik.eth': '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
+            'alice.eth': '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+            'bob.eth': '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+          };
+          for (const [k, v] of Object.entries(WELL_KNOWN_ENS)) {
+            if (v && v.startsWith('0x')) pool.push({ ens: k.toLowerCase(), address: v });
           }
           let bestMatch: { ens: string; address: string; score: number } | null = null;
           for (const item of pool) {
