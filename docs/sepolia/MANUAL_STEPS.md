@@ -1,5 +1,7 @@
 # Sepolia Layer: Consolidated Manual Operations Checklist
 
+> **Partly stale (audited 2026-11-20).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
+
 This document consolidates all manual human operations required for the Sepolia testnet layer into a single, strictly ordered checklist with explicit dependency tracking. In accordance with `AGENTS.md` and `architecture.md` (v2.1 §5.9, §9.1, §9.4, §16), autonomous agents are strictly forbidden from handling raw private keys, broadcasting live transactions, or signing public network payloads.
 
 ---
@@ -89,7 +91,7 @@ flowchart TD
   `sepolia-deployer` keystore was successfully created
   ```
 - **what to paste back**: Confirmation that `sepolia-deployer` appears in `cast wallet list` with its public address.
-- **which file it unlocks**: `packages/sepolia-layer/contracts-tooling/RUNBOOK.md` and unlocks `MS-007`.
+- **which file it unlocks**: `experiments/sepolia-layer/contracts-tooling/RUNBOOK.md` and unlocks `MS-007`.
 
 ---
 
@@ -171,7 +173,7 @@ flowchart TD
 - **expected output**:
   Sepolia Etherscan displays account with EIP-7702 delegation designation or code delegation pointer.
 - **what to paste back**: The upgrade transaction hash and Sepolia Etherscan verification link.
-- **which file it unlocks**: `packages/sepolia-layer/src/capabilities.ts` and unlocks `MS-011`, `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/capabilities.ts` and unlocks `MS-011`, `MS-013`.
 
 ---
 
@@ -179,11 +181,11 @@ flowchart TD
 
 - **ID**: `MS-006`
 - **Depends on**: `MS-001`
-- **why**: Autonomous agents must never invent contract addresses. The template at `packages/sepolia-layer/data/sepolia.tokens.template.json` contains `null` addresses. A human operator must copy it, populate verified addresses from official issuers, and run the validator.
+- **why**: Autonomous agents must never invent contract addresses. The template at `experiments/sepolia-layer/data/sepolia.tokens.template.json` contains `null` addresses. A human operator must copy it, populate verified addresses from official issuers, and run the validator.
 - **exact commands**:
   ```bash
   # 1. Copy template to active configuration
-  cp packages/sepolia-layer/data/sepolia.tokens.template.json packages/sepolia-layer/data/sepolia.tokens.json
+  cp experiments/sepolia-layer/data/sepolia.tokens.template.json experiments/sepolia-layer/data/sepolia.tokens.json
 
   # 2. Populate verified token entries:
   #    USDC (6 decimals): 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238 (Official Circle Sepolia Testnet)
@@ -202,7 +204,7 @@ flowchart TD
   SUCCESS: Token registry validation passed: all 2 token entries are verified, EIP-55 checksummed, and chainId matched.
   ```
 - **what to paste back**: Terminal confirmation showing both tokens validated with checksummed addresses.
-- **which file it unlocks**: `packages/sepolia-layer/src/registry.ts` and unlocks `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/registry.ts` and unlocks `MS-013`.
 
 ---
 
@@ -217,7 +219,7 @@ flowchart TD
   export SEPOLIA_RPC_URL="https://ethereum-sepolia-rpc.publicnode.com"
 
   # Run the deterministic Foundry deployment script with encrypted keystore
-  forge script packages/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
+  forge script experiments/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
     --rpc-url $SEPOLIA_RPC_URL \
     --account sepolia-deployer \
     --broadcast \
@@ -238,7 +240,7 @@ flowchart TD
 
 - **ID**: `MS-008`
 - **Depends on**: `MS-007`
-- **why**: Architecture requires contract source verification on public block explorers so users and verifiers can inspect bytecode transparency. The deployment record must be written to `packages/sepolia-layer/deployments/sepolia.json` and validated.
+- **why**: Architecture requires contract source verification on public block explorers so users and verifiers can inspect bytecode transparency. The deployment record must be written to `experiments/sepolia-layer/deployments/sepolia.json` and validated.
 - **exact commands**:
   ```bash
   # 1. Verify source code on Sepolia Etherscan (if not already verified by forge broadcast)
@@ -252,7 +254,7 @@ flowchart TD
     --watch
 
   # 2. Copy deployment template and record deployed address & transaction hash
-  cp packages/sepolia-layer/deployments/sepolia.template.json packages/sepolia-layer/deployments/sepolia.json
+  cp experiments/sepolia-layer/deployments/sepolia.template.json experiments/sepolia-layer/deployments/sepolia.json
   
   # Populate deployments/sepolia.json with:
   #   OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
@@ -272,7 +274,7 @@ flowchart TD
   SUCCESS: Sepolia deployment manifest is valid.
   ```
 - **what to paste back**: Terminal output confirming `OutcomeAssertions` validated with bytecode confirmed on-chain.
-- **which file it unlocks**: `packages/sepolia-layer/src/deployments.ts` and unlocks `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/deployments.ts` and unlocks `MS-013`.
 
 ---
 
@@ -303,7 +305,7 @@ flowchart TD
   SUCCESS: All verified MetaMask Delegation Framework contracts have deployed bytecode on Sepolia.
   ```
 - **what to paste back**: The terminal table showing non-empty bytecode and code hashes for all framework contracts.
-- **which file it unlocks**: `packages/sepolia-layer/src/frameworkAddresses.ts` and unlocks `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/frameworkAddresses.ts` and unlocks `MS-013`.
 
 ---
 
@@ -319,9 +321,9 @@ flowchart TD
   echo "Verified Checkpoint: $CHECKPOINT_ROOT"
 
   # 2. Configure .env.sepolia with consensus and execution endpoints
-  echo "SEPOLIA_CONSENSUS_RPC_URL=https://ethereum-sepolia-beacon-api.publicnode.com" >> packages/sepolia-layer/.env.sepolia
-  echo "SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com" >> packages/sepolia-layer/.env.sepolia
-  echo "SEPOLIA_CHECKPOINT=$CHECKPOINT_ROOT" >> packages/sepolia-layer/.env.sepolia
+  echo "SEPOLIA_CONSENSUS_RPC_URL=https://ethereum-sepolia-beacon-api.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
+  echo "SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
+  echo "SEPOLIA_CHECKPOINT=$CHECKPOINT_ROOT" >> experiments/sepolia-layer/.env.sepolia
 
   # 3. Start Helios on internal port 8546:
   #    helios --network sepolia --consensus-rpc https://ethereum-sepolia-beacon-api.publicnode.com --execution-rpc https://ethereum-sepolia-rpc.publicnode.com --checkpoint $CHECKPOINT_ROOT --rpc-port 8546
@@ -332,7 +334,7 @@ flowchart TD
 - **expected output**:
   Helios logs show synced slots from finalized checkpoint; MetaMask connects successfully to `http://127.0.0.1:8545`.
 - **what to paste back**: Helios synchronization output line showing slot verification and active RPC serving on 8546.
-- **which file it unlocks**: `packages/sepolia-layer/src/helios.ts`, `packages/sepolia-layer/src/listener.ts`, and unlocks `MS-011`, `MS-012`, `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/helios.ts`, `experiments/sepolia-layer/src/listener.ts`, and unlocks `MS-011`, `MS-012`, `MS-013`.
 
 ---
 
@@ -355,7 +357,7 @@ flowchart TD
 - **expected output**:
   Browser displays diagnostic JSON output indicating whether `wallet_grantPermissions` succeeded or failed with error `-32601` (Method Not Found), recommending the ERC-7710 fallback builder.
 - **what to paste back**: The diagnostic JSON output and your explicit fallback decision: `Decision: Proceed with ERC-7710 EIP-712 Fallback Builder`.
-- **which file it unlocks**: `packages/sepolia-layer/src/delegation.ts`, `docs/sepolia/spikes/erc7715.md`, and unlocks `MS-012`, `MS-013`.
+- **which file it unlocks**: `experiments/sepolia-layer/src/delegation.ts` [TODO: UNVERIFIED - file removed; see `packages/builder/src/permission.ts`], `docs/archive/sepolia/spikes/erc7715.md`, and unlocks `MS-012`, `MS-013`.
 
 ---
 
@@ -392,8 +394,8 @@ flowchart TD
   ```
 - **expected output**:
   Interactive step-by-step CLI prompts; user approves signatures in MetaMask; CLI logs decoded payloads, tx hashes, block numbers, and confirms 3/3 scenarios evaluated.
-- **what to paste back**: Populated comparison metrics in `docs/sepolia/spikes/comparison-template.md` (transaction hashes, block numbers, inclusion times).
-- **which file it unlocks**: `packages/sepolia-layer/src/smoke/liveRunner.ts`, `docs/sepolia/spikes/comparison-template.md`, and unlocks `MS-014`.
+- **what to paste back**: Populated comparison metrics in `docs/archive/sepolia/spikes/comparison-template.md` (transaction hashes, block numbers, inclusion times).
+- **which file it unlocks**: `experiments/sepolia-layer/src/smoke/liveRunner.ts`, `docs/archive/sepolia/spikes/comparison-template.md`, and unlocks `MS-014`.
 
 ---
 
