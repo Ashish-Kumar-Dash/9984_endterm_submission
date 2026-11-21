@@ -4,10 +4,11 @@
  * ("a b a n d o n   a b i l i t y ..."), and leetspeak ("4b4nd0n"). Every hit is a BLOCK: a user does not
  * write a recovery phrase in base64 by accident, and nothing in an encoded secret is worth keeping.
  *
- * The alternate views only count a checksum-valid phrase (or a decoded key), so ordinary text that happens
- * to contain list words cannot trigger them.
+ * The alternate views count a checksum-valid phrase, a partial phrase (BIP39_PARTIAL), a decoded key, or, in decoded
+ * base64 only, a text made mostly of list words (isListWordDump), so ordinary text with a few list words cannot trigger
+ * them.
  */
-import { detectBip39, expandWordPrefixes, isJoinedPhrase, type Bip39Carry, type Bip39Result } from './bip39.ts';
+import { detectBip39, expandWordPrefixes, isJoinedPhrase, isListWordDump, type Bip39Carry, type Bip39Result } from './bip39.ts';
 import { findHex32, findPartialHex } from './hex32.ts';
 import { detectExtendedKeys, detectKeystore } from './other.ts';
 import type { Finding } from './types.ts';
@@ -71,17 +72,22 @@ export function decodedSegments(text: string, short = false): DecodedSegment[] {
 export function detectBip39WithDecoded(text: string, carry: Bip39Carry): Bip39Result {
   const segs = decodedSegments(text, true);
   if (!segs.length) return detectBip39(text, carry);
-  // base64 inside base64 ("decode this: <base64>", encoded again) is read one level further, mapped to the outer token.
-  for (const s of [...segs]) for (const inner of decodedSegments(s.text, true)) segs.push({ ...s, text: inner.text });
   // A token that decodes cleanly is base64, not words: it becomes spaces (same offsets), so its pieces ("772G", "9g",
   // "9he") are not chatter around the decoded words. Words read as base64 ("abaisser+abandon+...") decode to broken
   // bytes and stay.
-  let combined = segs.reduce((t, s) => (s.text.includes(REPLACEMENT) ? t : t.slice(0, s.start) + ' '.repeat(s.end - s.start) + t.slice(s.end)), text);
-  const placed = segs.map((s) => {
-    const start = combined.length + 1;
-    combined += `\n${s.text}`;
-    return { from: start, to: combined.length, seg: s };
-  });
+  const blank = (t: string, inner: readonly DecodedSegment[]) =>
+    inner.reduce((acc, s) => (s.text.includes(REPLACEMENT) ? acc : acc.slice(0, s.start) + ' '.repeat(s.end - s.start) + acc.slice(s.end)), t);
+  let combined = blank(text, segs);
+  const placed: { from: number; to: number; seg: DecodedSegment }[] = [];
+  // base64 inside base64 ("decode this: <base64>", encoded again) is read all the way down (each level is shorter),
+  // every level mapped to the outer token (attackgen: three levels hid the middle piece of a sharded phrase).
+  for (const s of segs) {
+    const inner = decodedSegments(s.text, true);
+    for (const i of inner) segs.push({ ...s, text: i.text });
+    const from = combined.length + 1;
+    combined += '\n' + blank(s.text, inner);
+    placed.push({ from, to: combined.length, seg: s });
+  }
   const res = detectBip39(combined, carry);
   const findings: Finding[] = [];
   for (const f of res.findings) {
@@ -99,7 +105,7 @@ export function detectBip39WithDecoded(text: string, carry: Bip39Carry): Bip39Re
 function innerKinds(s: string): Block['kind'][] {
   const kinds: Block['kind'][] = [];
   const bip = detectBip39(s).findings;
-  if (bip.some((f) => f.action === 'BLOCK' || f.kind === 'BIP39_PARTIAL')) kinds.push('BIP39');
+  if (bip.some((f) => f.action === 'BLOCK' || f.kind === 'BIP39_PARTIAL') || isListWordDump(s)) kinds.push('BIP39');
   if (findHex32(s).length || findPartialHex(s).length) kinds.push('PRIVATE_KEY');
   if (detectExtendedKeys(s).some((f) => f.kind === 'XPRV')) kinds.push('XPRV');
   if (detectKeystore(s).length) kinds.push('KEYSTORE');
