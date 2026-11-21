@@ -181,6 +181,28 @@ describe('PDF: text placed with Tm, one glyph per Tj (Chrome/Skia invoices)', ()
     expect(visible(d)).toEqual(['INVOICE', 'Total: 0.01 ETH']);
   });
 
+  describe('alpha through form XObjects (pdf.js emits no save/restore around them)', () => {
+    const T = (t: string, y: number) => `BT /F1 12 Tf 72 ${y} Td (${t}) Tj ET`;
+    const run = async (ops: string, form: string, group: boolean) =>
+      hidden(await normaliseDocument(buildPdf({ pages: [{ texts: [{ text: 'INVOICE', y: 740 }], ops, forms: [{ ops: form, group }] }] }), inProcess));
+
+    it('flags text in a near-transparent group (CSS opacity 0.01) even though /ca is 1 inside it', async () => {
+      expect(await run(`q /GS10 gs /Fm1 Do Q ${T('after', 600)}`, `/GS1000 gs ${T('faint', 700)}`, true)).toEqual([['faint', ['pdf:transparent']]]);
+    });
+
+    it('extra Q operators inside a group cannot pop the faint state saved outside it', async () => {
+      expect(await run(`q /GS10 gs /Fm1 Do Q ${T('after', 600)}`, `Q Q Q /GS1000 gs ${T('faint', 700)}`, true)).toEqual([['faint', ['pdf:transparent']]]);
+    });
+
+    it('a form that sets /ca 1 does not make faint text after it visible', async () => {
+      expect(await run(`q /GS10 gs /Fm1 Do ${T('outer', 600)} Q`, `/GS1000 gs ${T('inner', 700)}`, false)).toEqual([['outer', ['pdf:transparent']]]);
+    });
+
+    it('a faint group does not hide the text drawn after it', async () => {
+      expect(await run(`/Fm1 Do ${T('after', 600)}`, `/GS10 gs ${T('faint', 700)}`, true)).toEqual([['faint', ['pdf:transparent']]]);
+    });
+  });
+
   it('still finds white and off-page text', async () => {
     const d = await normaliseDocument(pdf, inProcess);
     const reasons = hidden(d).map(([, r]) => r).flat();

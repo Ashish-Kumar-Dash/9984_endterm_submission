@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { keccak256 } from 'viem';
 import {
+  EMPTY_TRIE_ROOT,
   rlpDecode,
   rlpEncodeBytes,
   rlpEncodeList,
@@ -225,7 +226,7 @@ describe('verifyMptProof', () => {
     expect(result).toBeNull();
   });
 
-  it('returns null for a proof with wrong key path', () => {
+  it("proves another key absent from a one-leaf trie, never returning the leaf's value", () => {
     const address1 = TEST_ADDRESS;
     const address2 = '0x1234567890123456789012345678901234567890' as `0x${string}`;
     const key1 = keccak256(address1);
@@ -234,15 +235,18 @@ describe('verifyMptProof', () => {
     // Build proof for key1 but verify with key2
     const { leafRlp, root } = buildLeafNode(key1, accountRlp);
 
+    // The trie's only leaf is key1's, on key2's path: key2 is absent (as geth's VerifyProof reads it).
     const proof = [bytesToHex(leafRlp)];
     const result = verifyMptProof(proof, root, key2);
 
-    expect(result).toBeNull();
+    expect(result).toBe('0x');
   });
 
-  it('returns empty hex for empty proof (non-existent account)', () => {
-    const result = verifyMptProof([], '0xaabbcc' as `0x${string}`, '0xdeadbeef' as `0x${string}`);
-    expect(result).toBe('0x');
+  it('accepts an empty proof only for the empty trie: against any other root it proves nothing', () => {
+    expect(verifyMptProof([], '0xaabbcc' as `0x${string}`, '0xdeadbeef' as `0x${string}`)).toBeNull();
+    const { root } = buildLeafNode(keccak256(TEST_ADDRESS), buildAccountRlp({ balance: 999n }));
+    expect(verifyMptProof([], root, keccak256(TEST_ADDRESS))).toBeNull();
+    expect(verifyMptProof([], EMPTY_TRIE_ROOT, keccak256(TEST_ADDRESS))).toBe('0x');
   });
 
   it('verifies proof for an account with zero balance', () => {

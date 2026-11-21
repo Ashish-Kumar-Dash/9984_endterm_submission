@@ -26,6 +26,7 @@ import {
   isSelectable,
   ROLE_KINDS,
 } from './types.ts';
+import { sourceContext } from '@acl/candidates';
 import { NOT_OK_RULES, chainLabel } from '@acl/interfaces';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
@@ -713,7 +714,13 @@ export async function runAccessLayer(
         const opts = (extra?.only ? [] : clarifyExt.clarify.options)
           .map((id) => clarifyExt.candidates.find((c) => c.id === id))
           .filter((c): c is Candidate => c !== undefined && isSelectable(c) && allowedKinds.includes(c.kind))
-          .map((c) => ({ candidate_id: c.id, label: c.normalized, kind: c.kind }));
+          .map((c) => ({
+            candidate_id: c.id,
+            label: c.normalized,
+            kind: c.kind,
+            // Which document line each payee came from, so the user does not pick a "new address" notice blindly.
+            ...(clSlot === 'recipient' ? sourceContext(clarifyExt.candidates, c) : {}),
+          }));
         if (extra && (extra.only || opts.length > 0)) opts.push({ candidate_id: extra.id, label: extra.label, kind: extra.kind });
         if (opts.length > 0) {
           resolved = {
