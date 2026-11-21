@@ -40,7 +40,8 @@ import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-g
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
-import { HardenedLLMClient, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { HardenedLLMClient, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
+import { confirmGate } from './confirm-gate.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -659,6 +660,11 @@ interface Job {
   /** Block number when the user approved (MetaMask path). */
   minBlock?: bigint;
   /**
+   * What the user approved for MetaMask, kept after the wait for MetaMask ends (timeout, "stop waiting"): MetaMask can
+   * still send it, and a late report must still count toward today's limit. `late` once one has been recorded.
+   */
+  walletApproved?: { submission: Submission; late?: true };
+  /**
    * [1a] could not tell whether a 32-byte value is a transaction hash or a private key, and asked. What is needed to run
    * the message again once the user answers: the refs [1a] minted, and the message itself. Held in memory only, and
    * dropped on the answer or on the next request, whichever comes first (the value may be a key).
@@ -707,10 +713,14 @@ function view(job: Job) {
   // The flow's live state, not the snapshot: a confirm that threw part-way has already moved the flow on.
   const state = sign ? 'SENT_TO_WALLET' : s?.flow.state ?? null;
   const clarifiedQuestion = s?.resolved?.clarification_question ?? null;
+  const shape = s?.resolved?.request_shape;
+  const because = shape?.lowered_from ? shape.reasons.find((r): r is keyof typeof SHAPE_NOTE => r in SHAPE_NOTE) : undefined;
   return {
     state,
     blocked: s?.intake.blocked ?? null,
-    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.intent.clarification_question } : null,
+    // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
+    intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
+    prepared_because: because ? SHAPE_NOTE[because] : null,
     verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
@@ -864,7 +874,17 @@ const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(
 const ById = z.strictObject({ request_id: z.uuid() });
 const FeeQuery = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES) });
 const AnswerHash = z.strictObject({ request_id: z.uuid(), is_tx_hash: z.boolean() });
-const Confirm = z.strictObject({ request_id: z.uuid(), gas: z.enum(GAS_MODES).default('medium') });
+/**
+ * `digest`: the approval digest on the screen the user pressed Sign on. The server approves only that digest, so a
+ * request rebuilt after it was shown ("Sign this request", a policy re-run) is never approved by a click on the old one.
+ * `taint_ack`: the "I checked the recipient" box, required here (not only in the page) when the screen asks for it.
+ */
+const Confirm = z.strictObject({
+  request_id: z.uuid(),
+  gas: z.enum(GAS_MODES).default('medium'),
+  digest: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
+  taint_ack: z.boolean().default(false),
+});
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const AnswerClarification = z.strictObject({
   request_id: z.uuid(),
@@ -1343,6 +1363,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const s = job.submission;
     const o = job.o;
+    if (confirm && s?.pending && s.flow.state === 'AWAITING_CONFIRM') {
+      const refused = confirmGate(s.pending, confirm);
+      if (refused) return { status: refused.status, body: { error: refused.error } };
+    }
     if (path === '/api/reject') {
       if (busy || !s || s.flow.state !== 'AWAITING_CONFIRM') return conflict;
       proposalSink?.reject(input.request_id);
@@ -1351,7 +1375,10 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(async () => {
-      if (wallet === 'metamask') job.wallet = new BrowserWallet();
+      if (wallet === 'metamask') {
+        job.wallet = new BrowserWallet();
+        if (s) job.walletApproved = { submission: s };
+      }
       // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
       const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas));
       const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
@@ -1379,8 +1406,24 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     const pending = job?.wallet?.pending;
-    if (!job || !pending || job.minBlock === undefined) return conflict;
     const { outcome } = input;
+    // MetaMask answered after the app stopped waiting (WALLET_TIMEOUT_MS, "stop waiting", a reload). The request already
+    // failed, but MetaMask did send it, so it is recorded as UNVERIFIED (K6 never ran on it) and counts toward today's
+    // limit; before this, the 409 below dropped it and the daily limit undercounted. Once per request, never a replay.
+    const approved = job?.walletApproved;
+    if (job && !pending && approved && !approved.late && job.minBlock !== undefined && outcome.status === 'SUBMITTED'
+      && job.submission?.flow.state === 'FAILED' && !reported.has(outcome.tx_hash.toLowerCase())) {
+      reported.set(outcome.tx_hash.toLowerCase(), job.minBlock);
+      approved.late = true;
+      const tx_hash = outcome.tx_hash as Hex;
+      log.append({ request_id: job.logicalRequestId, event: 'signed.late', data: { tx_hash, kind: outcome.kind } });
+      if (account) {
+        const entries = await entriesFor(approved.submission, { ...approved.submission, tx_hash }, { chain_id: network.chainId, account, receipt }).catch(() => []);
+        for (const entry of entries) vault.history.record(entry);
+      }
+      return { status: 200, body: { ok: true, late: true } };
+    }
+    if (!job || !pending || job.minBlock === undefined) return conflict;
     if (outcome.status === 'SUBMITTED') {
       const key = outcome.tx_hash.toLowerCase();
       // A hash already reported for another request is a replay: refuse it, and let the wallet step fail.
@@ -1524,7 +1567,7 @@ console.log(`[ui-server] ${network.name} (chain ${network.chainId}) via ${networ
   const castPath = castBinary();
   const castCheck = spawnSync(castPath, ['--version'], { encoding: 'utf8', timeout: 3000 });
   if (castCheck.error || castCheck.status !== 0) {
-    console.warn(`[ui-server] WARNING: Foundry 'cast' not found at "${castPath}". ERC-20 transfer/approve/revoke K1 verification will fail closed until Foundry is installed or ACL_CAST_PATH is set.`);
+    console.warn(`[ui-server] WARNING: Foundry 'cast' not found at "${castPath}". K1 decodes ERC-20 calldata a second time with the in-process ethers decoder instead (an implementation independent of the viem builder, but in the same process). Install Foundry or set ACL_CAST_PATH for the out-of-process cast decoder.`);
   }
 }
 console.log(`[ui-server] settings: ${userSettings.describe()}`);
