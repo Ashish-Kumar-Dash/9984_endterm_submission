@@ -25,7 +25,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
 - **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,323 passed, 21 skipped, 0 failed across 208
-  files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  files. The split depends on the machine: with `anvil` on the PATH (Node 24) the pass/skip counts differ (earlier commit:
+  6,319 passed, 9 skipped). The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
@@ -118,7 +119,8 @@ ACL_LLM_URL=http://127.0.0.1:11434
 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
 ```
 
-Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. Ollama needs no API key, so any
+Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. To keep the model off the C: drive, set `OLLAMA_MODELS` (e.g. `D:/ollama/models`) before
+`ollama serve`. Ollama needs no API key, so any
 local program can call it. The on-chain campaign ([`test/onchain-campaign/`](test/onchain-campaign/README.md)) still
 expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/model-providers.md).
 
