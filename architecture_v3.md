@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** describes the code on `e2e/v0` at commit `29da250` (2026-11-16). Where v2.1 ([`architecture_v2.1.md`](architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against `main` `3b78758` on 2026-11-20 for the docs audit. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
@@ -834,8 +834,9 @@ ports:check` probes for open internal ports. Anvil cannot check a secret, so it 
 - **Tier 1:** Helios light client, verified against consensus. Used only when the `helios` binary is found. The
   weak-subjectivity checkpoint is pinned from config or fetched from the beacon API's latest finalized header; a pinned
   checkpoint older than two weeks raises a warning.
-- **Tier 2:** public Sepolia nodes (publicnode, Tenderly, dRPC by default), each behind a circuit breaker (consecutive
-  failures → cooldown), trust marked `UNVERIFIED`.
+- **Tier 2:** public Sepolia nodes (publicnode, Tenderly, ethpandaops, 1rpc, Tatum: `egress/src/types.ts`), each behind a
+  circuit breaker (consecutive failures → cooldown). Every state read and receipt is asked of two providers of the same
+  role and must agree (`crossCheck.ts`), so trust is `CROSS_CHECKED`; with only one Tier 2 endpoint it is `UNVERIFIED`.
 - **Tier 3:** a local chain, `LOCAL_MODE`, chain 31337.
 - A tier serving the wrong chain is refused on every tier; stale endpoints are skipped. With nothing available it fails
   closed.
@@ -1019,7 +1020,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 **Security and privacy:**
 
 12. **Remote models in the app are Not implemented** (`llmConfigFromEnv` hardcodes `localOnly: true`). Tor broadcast, Role-Split, and timing jitter are wired in `egress` (`socksTransport.ts`, `roleSplitManager.ts`, `jitter.ts`), though MetaMask's own background traffic uses MetaMask's provider.
-13. **Without Helios, RPC answers are unverified** (marked `UNVERIFIED`).
+13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`.
 14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
     separately keeps documents and history.
 15. **PDF optional-content layers, text under images and clipping paths** are not detected as hidden (the viewer still
@@ -1057,9 +1058,9 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 17  | §5.7            | —                                                                      | Policy runs three times (before build, after verify, at confirm)                                                                                                                |
 | 18  | §5.9            | Assertions in every signed batch                                       | Compiled only with an assertion contract and an atomic-batch wallet; the MetaMask EOA path is simulation-only and says so                                                       |
 | 19  | §5.10           | Fork simulation feeds K2/K3                                            | Pre-sign simulation (`eth_simulateV1`) implemented and wired; opt-in via `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`) |
-| 20  | §5.12           | Session key for T4                                                     | Built, not wired; presets disabled                                                                                                                                              |
+| 20  | §5.12           | Session key for T4                                                     | Built and wired: grant, automatic payments within the limit, revoke ([`docs/session-permissions.md`](docs/session-permissions.md)); not yet run against a real MetaMask on Sepolia |
 | 21  | §5.13           | One audit log                                                          | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime                 |
-| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes marked `UNVERIFIED`, else local; `CentralEgress` host allowlist + opt-in strict fail-closed Tor wired              |
+| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local; `CentralEgress` host allowlist + opt-in strict fail-closed Tor wired              |
 | 23  | §5.15           | —                                                                      | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority)                                                                                                              |
 | 24  | §5.6            | —                                                                      | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check                                                                                  |
 | 25  | §5.1            | —                                                                      | Per-character paste tracking in the composer; developer trace page                                                                                                              |
@@ -1067,10 +1068,11 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests:** see the README's "At a glance" for the current count (2026-11-21: 206 files, 6,274
-  passed, 21 skipped, 0 failed without Foundry; the skips need `anvil` or `cast`). With Foundry, the non-runtime
-  `experiments/sepolia-layer/test/deployments.test.ts:57` fails (a `solc 0.8.38` build predicts another CREATE2 address
-  than the `0.8.37` artifact). `pnpm typecheck` is clean; `forge test` runs the contract tests in `packages/assertions`.
+- **Unit and integration tests:** current counts are in the README (At a glance), the known failures in the
+  README's Known limits, and how to run each kind in [`docs/testing.md`](docs/testing.md). Not repeated here so
+  the two cannot drift apart. With Foundry installed, the non-runtime
+  `experiments/sepolia-layer/test/deployments.test.ts:57` fails (a `solc 0.8.38` build predicts another CREATE2
+  address than the `0.8.37` artifact).
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4

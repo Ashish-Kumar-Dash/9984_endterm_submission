@@ -515,6 +515,8 @@ function orchestratorFor(from: string): Orchestrator {
       userAddresses: [from],
       userAddress: from,
       pastCounterparties: [],
+      // R15 against Permit2, the routers and the DelegationManager too: a look-alike spender is blocked, not just new.
+      knownContracts: Object.values(network.allowlistedSpenders).map((s) => ({ label: s.label, address: s.address })),
       tokenRegistry: tokenRegistryFromNetwork(network),
       ensRegistry: buildEnsRegistry(BOOK, network.chainId),
     },

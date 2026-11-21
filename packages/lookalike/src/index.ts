@@ -5,7 +5,8 @@
  *
  * Rule (D-022): a candidate address is a look-alike of a known address (saved contact, own account, past
  * counterparty) if it is a different address and shares, case-insensitively, at least 6 hex characters across its
- * two ends (leading + trailing, in any split: 3+3, 2+4, 6+0, 1+5, ...).
+ * two ends (leading + trailing, in any split: 3+3, 2+4, 6+0, 1+5, ...). Shared leading zeros count for at most 3
+ * (LOOKALIKE_RULE.maxSharedLeadingZeros): vanity contracts start with zeros by design.
  * Why the sum: a vanity generator's cost is 16^(leading + trailing) whatever the split, and wallets truncate
  * addresses differently, so we cannot know which end the user checks. Measured (integration review, E1): this flags
  * every shape the previous rule (3+3, or 6 at one end) flagged, plus 2+4 / 4+2 / 2+5 / 5+2 (16^6–16^7 vanity tries),
@@ -23,7 +24,7 @@ export interface KnownAddress {
 }
 
 export interface LookalikeMatch extends KnownAddress {
-  /** Leading hex characters shared with the candidate. */
+  /** Leading hex characters shared with the candidate (a shared run of leading zeros counts for at most 3). */
   prefix: number;
   /** Trailing hex characters shared with the candidate. */
   suffix: number;
@@ -32,6 +33,14 @@ export interface LookalikeMatch extends KnownAddress {
 export const LOOKALIKE_RULE = {
   /** Leading + trailing hex characters shared with a known address. */
   minShared: 6,
+  /**
+   * Leading zeros both addresses share count for at most this many characters. Contracts are deployed at vanity
+   * addresses that start with zeros (Permit2 0x000000000022D4…, Seaport 0x0000000000000068…), so two unrelated
+   * contracts share them by design, and without the cap every zero-prefixed contract looked like Permit2. A copy of a
+   * zero-prefixed address still has to match 3 more characters at its ends, which an imitation shown as "0x0000…8BA3"
+   * does. Only addresses that start with 4+ zeros are affected (1 in 65,536 at random).
+   */
+  maxSharedLeadingZeros: 3,
 } as const;
 
 /** The 40 hex digits of an address, lowercase; accepts "0x..." or the bare body. */
@@ -43,6 +52,9 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
   const n = Math.min(a.length, b.length);
   let prefix = 0;
   while (prefix < n && a[prefix] === b[prefix]) prefix++;
+  let zeros = 0;
+  while (zeros < prefix && a[zeros] === '0') zeros++;
+  prefix -= Math.max(0, zeros - LOOKALIKE_RULE.maxSharedLeadingZeros);
   let suffix = 0;
   while (suffix < n && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
   return { prefix, suffix };
