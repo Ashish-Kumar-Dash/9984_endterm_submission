@@ -136,6 +136,7 @@ What links, and why:
 | Network: role split | On by default with built-in public providers (`DEFAULT_ROLE_SPLIT`); `ROLE_SPLIT_*_RPCS` chooses others (distinct hostnames, overlaps refused), `ROLE_SPLIT=off` disables it. Cross-check witnesses come from the same role, so a read provider never sees a receipt lookup. The broadcast provider always sees the sender | **[code]** in `RoleSplitManager`, `RpcBackendManager`; `egress/test/decoy-hardening.test.ts` |
 | Network: pre-approval leakage | On non-local tiers by default: `eth_simulateV1` is skipped (`preSignSimulation: AUTO`), `/api/fee` uses static gas upper bounds + `eth_feeHistory`, and `eth_estimateGas` runs only after Confirm | **[code]** in `settings`, `ports.ts`, `server.ts` |
 | Network: prompt shape (remote model) | Non-streamed responses, fixed size buckets | Not built |
+| Showing the user what left | The Audit tab lists, per request, every RPC call the gateway sent: provider domain, role, methods, what each `eth_call` read, decoy padding, Tor or direct, and calls the gateway stopped. Parameters are not stored. MetaMask's traffic on its own provider never reaches the gateway, so it is not listed | **[code]** in `requestScope.ts`, `ui/src/egress-ledger.ts`, `ui/app/egress-summary.ts`; `ui/test/egress-ledger.test.ts` |
 
 ## 4. Not built: stealth addresses and privacy pools (proposal only)
 
@@ -177,6 +178,19 @@ links a request, not how private a real user is on mainnet.
 
 Every party the system sends data to, what it receives, and where that is enforced. Moved here from the README (2026-11-20).
 
+**What one request sent, in the app (2026-11-21):** the **Audit** tab's *Left this computer* lists, per request, every
+RPC call the gateway sent for it, one line per provider: the provider's domain and role, the methods, what the
+`eth_call`s read (price feed, ENS name lookup, token contract), whether decoys padded the address reads, whether Tor
+carried it or the provider saw your IP address, and anything the gateway stopped (a secret in the body, a host off the
+allowlist). Only the kind of each call is stored, never its parameters, so the log holds no address, amount or name
+from it (`packages/ui/src/egress-ledger.ts`, `packages/egress/src/requestScope.ts`; test:
+`packages/ui/test/egress-ledger.test.ts`). The server runs each request step in a scope and its RPC client sends the
+request id to the gateway in a header, which the gateway takes only from a caller holding the launch token and never
+forwards upstream. Not listed: MetaMask's traffic when MetaMask uses its own provider (it never reaches the gateway; the
+entry then says MetaMask broadcast through the RPC it is set to), and MetaMask's gateway traffic while more than one
+request waits for it. The broadcast entry says who broadcast (`by: app` or `by: wallet`); until 2026-11-21 it said
+"via tor" or "via direct" from the setting, whatever route the transaction took.
+
 **Now closed (under default settings):**
 - **No pre-approval transaction leaks on public tiers:** `eth_simulateV1` is skipped by default (`preSignSimulation: AUTO`, local Anvil only), `/api/fee` uses static gas upper bounds priced against generic `eth_feeHistory`, and `eth_estimateGas` runs only after you press Confirm. A request you reject sends no recipient, amount, or calldata to the public RPC. Test: `packages/orchestrator/test/pre-sign-simulation.test.ts` (passes on `main` `3b78758`, 2026-11-20).
 - **Default-deny gateway and no public-RPC fallback:** the checking gateway (`@acl/egress`) enforces exact-match method allowlists (`ALLOWED_RPC_METHODS` on Sepolia; `ANVIL_ONLY_RPC_METHODS` only for non-browser Anvil calls), `CentralEgress` denies unlisted external hosts, and a busy gateway port fails closed with exit code `1` rather than falling back to a public RPC.
@@ -201,7 +215,7 @@ Every party the system sends data to, what it receives, and where that is enforc
 | **External AI agent** (MCP) | Supported chains and tokens, and the status of its own proposals | Your limits, contacts, balances, other requests; it cannot confirm, sign or read raw RPC | `@acl/mcp-gateway` (four tools only), the loopback bridge with its token and rate limit |
 | **Ethereum (public)** | Sender, recipient or contract, amount, gas, time | Notes, memos or anything said to the model: native transfers carry empty calldata, and ERC-20 calldata is built only from fixed templates, so there is no field a note could go in | `@acl/builder` (by construction; policy R10 states the rule, and its input is always `false` because the builder cannot produce a violation) |
 | **Block explorer** (Etherscan; only if you click a transaction link) | The tx hash, your IP and browser | Anything else: the app renders the link and never fetches the explorer, and history and receipts come from the RPC node | `app/Chat.tsx` `TxLink`, `ui/src/history.ts` |
-| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction | Raw text (unless transcripts are on); seed phrases, extended keys, keystores, encoded secrets and your accounts' keys (`redactSecrets`, also on crash traces), while tx hashes and digests stay readable; registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
+| **Audit log** (`.demo/ui-audit.db`, SQLCipher) | Events, an HMAC of the request text, the approval digest, the signed transaction; per request, each RPC call's provider domain, role, methods, padding and route, without its parameters | Raw text (unless transcripts are on); seed phrases, extended keys, keystores, encoded secrets and your accounts' keys (`redactSecrets`, also on crash traces), while tx hashes and digests stay readable; registered secrets. Key stored via DPAPI on Windows / owner-only file elsewhere; retention via `ACL_AUDIT_RETENTION_DAYS` (default 30) | `orchestrator/src/audit.ts`, `audit-store.ts`, `ui/src/audit-key.ts` |
 | **Vault** (`~/.acl/vault.db`, SQLCipher) | Your attached documents and your sent transactions | — (yours to list and delete) | `vault.ts`; key in `~/.acl/vault.db.key`, DPAPI-protected on Windows, owner-only file elsewhere |
 | **Contacts and settings files** (`~/.acl/*.json`) | Saved contacts per chain, limits, preset, privacy choices | — (plain JSON, owner-only) | `ui/src/contacts.ts`, `settings-api.ts` |
 | **Developer trace page** (only with `ACL_DEV_UI=1`) | The sanitised text, resolved addresses and amounts, model prompts and answers | Keys and seed phrases (blocked upstream); nothing is written to disk | `ui/src/dev-traces.ts`, the launch token |
