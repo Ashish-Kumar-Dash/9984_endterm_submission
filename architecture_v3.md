@@ -574,7 +574,7 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
 
 The resolver's verdict is advisory: the bridge (§7.1) carries every flag into `PolicyInput`, and [6] decides.
 
-**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, the injected ENS map is empty (`ens.ts` is **Not implemented** in `ui/src/server.ts`), so ENS names get `ENS_NOT_FOUND`. The app passes no balances and no past counterparties, so `INSUFFICIENT_BALANCE` never fires, and every non-contact address is a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
+**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. The app passes no balances, so `INSUFFICIENT_BALANCE` never fires. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
 
 ### 6.6 USD amounts and FX (`fx.ts`)
 
@@ -997,9 +997,11 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 **Functional gaps in the app:**
 
-1. **"Pay this invoice" for an invoice in ETH halts.** The planner cannot see the document and guesses `TRANSFER_ERC20`;
-   the resolver flags `CONFLICTING_VALUES`. Saying "in ETH" works around it.
-2. **ENS names on Sepolia do not resolve:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia (`11155111`), the map is empty and `wallet-access-layer/src/ens.ts` is **Not implemented** in `ui/src/server.ts`.
+1. **"Pay this invoice" for an invoice in ETH** no longer halts: when the token is the document's (`doc_role`), the
+   resolver takes the transfer kind from it instead of the planner's guess (85a67ad, `orchestrator/test/invoice-eth.test.ts`).
+   A token the user named still conflicts.
+2. **ENS names on Sepolia are read before the user confirms:** they resolve on chain (`populateEnsRegistry`, wired since
+   77a9acb) while the request is understood, so the RPC provider sees the name even for a request that is never signed.
 3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are active when an assertion contract and EIP-5792 atomic batching are supported, and simulation-only on plain EOAs.
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
    over MCP, `explain_tx` returns the code-decoded fields only.
@@ -1065,7 +1067,10 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 ## 13. Evidence: tests, harness, ablation
 
-- **Unit and integration tests:** 186 files (185 passed, 1 failed: non-runtime `experiments/sepolia-layer/test/deployments.test.ts:57`), 6,034 tests (6,029 passed, 4 skipped, 1 failed) via `corepack pnpm test -- --maxWorkers=4`; `corepack pnpm typecheck` is clean, and `forge test` passes 12/12 in `packages/assertions`.
+- **Unit and integration tests:** see the README's "At a glance" for the current count (2026-11-21: 206 files, 6,274
+  passed, 21 skipped, 0 failed without Foundry; the skips need `anvil` or `cast`). With Foundry, the non-runtime
+  `experiments/sepolia-layer/test/deployments.test.ts:57` fails (a `solc 0.8.38` build predicts another CREATE2 address
+  than the `0.8.37` artifact). `pnpm typecheck` is clean; `forge test` runs the contract tests in `packages/assertions`.
 - **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
