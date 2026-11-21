@@ -260,14 +260,18 @@ function decodeHpPath(encoded: Uint8Array): { isLeaf: boolean; nibbles: number[]
  * @param key    keccak256(address) for account trie, keccak256(slot) for storage trie.
  * @returns      The leaf value bytes as hex if valid, or null if the proof is invalid.
  */
+/** keccak256(rlp('')): the root of an empty trie. */
+export const EMPTY_TRIE_ROOT = '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421';
+
 export function verifyMptProof(
   proof: Hex[],
   root: Hex,
   key: Hex,
 ): Hex | null {
   if (proof.length === 0) {
-    // Empty proof → empty trie (account doesn't exist). Return empty bytes to signal absence.
-    return '0x';
+    // An empty proof shows absence only in an empty trie. Against any other root it proves nothing: accepting it let a
+    // node answer "no such account, balance 0" for any address.
+    return root.toLowerCase() === EMPTY_TRIE_ROOT ? ('0x' as Hex) : null;
   }
 
   const nibbles = keyToNibbles(key);
@@ -276,6 +280,8 @@ export function verifyMptProof(
 
   for (let nodeIdx = 0; nodeIdx < proof.length; nodeIdx++) {
     const nodeBytes = hexToBytes(proof[nodeIdx]!);
+    /** The key is absent: valid only when this hash-checked node is the proof's last, the only place the key could be. */
+    const absent = (): Hex | null => (nodeIdx === proof.length - 1 ? ('0x' as Hex) : null);
 
     // Each node in the proof must hash to the hash we're following.
     // Exception: for "short" nodes embedded inline (<32 bytes), the bytes themselves are the reference.
@@ -316,7 +322,7 @@ export function verifyMptProof(
 
       const child = decoded[nibble];
       if (!(child instanceof Uint8Array)) return null;
-      if (child.length === 0) return '0x' as Hex; // Empty slot → key not in trie (valid non-existence proof)
+      if (child.length === 0) return absent(); // empty slot on the key's path: the key is not in the trie
 
       currentHash = child;
     } else if (decoded.length === 2) {
@@ -328,10 +334,11 @@ export function verifyMptProof(
 
       if (isLeaf) {
         // Remaining nibbles must match exactly
+        // A leaf for another key where this key's path ends shows that this key is absent.
         const remaining = nibbles.slice(nibbleIdx);
-        if (remaining.length !== pathNibbles.length) return null;
+        if (remaining.length !== pathNibbles.length) return absent();
         for (let i = 0; i < pathNibbles.length; i++) {
-          if (remaining[i] !== pathNibbles[i]) return null;
+          if (remaining[i] !== pathNibbles[i]) return absent();
         }
         // Return the leaf value
         const val = decoded[1];
@@ -339,8 +346,9 @@ export function verifyMptProof(
         return bytesToHex(val);
       } else {
         // Extension node: skip path nibbles and follow child
+        // An extension that leaves this key's path shows that this key is absent.
         for (let i = 0; i < pathNibbles.length; i++) {
-          if (nibbles[nibbleIdx + i] !== pathNibbles[i]) return null;
+          if (nibbles[nibbleIdx + i] !== pathNibbles[i]) return absent();
         }
         nibbleIdx += pathNibbles.length;
 
