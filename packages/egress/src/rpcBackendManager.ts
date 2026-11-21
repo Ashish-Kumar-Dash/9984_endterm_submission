@@ -1145,12 +1145,14 @@ export class RpcBackendManager {
         // The first witness is asked at the same time as the primary, so a cross-checked read costs one round trip.
         const witnessRole = useRoleSplit ? role : undefined;
         const early = crossChecking ? this.askWitness(bodyStr, requests, targetUrl, timeoutMs, witnessRole) : null;
-        const res = await this.centralEgress.dispatch(targetUrl, {
+        let res = await this.centralEgress.dispatch(targetUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: bodyStr,
           timeoutMs,
         });
+        /** The provider whose answer is used: `targetUrl`, or a fallback once every provider of the role refused. */
+        let servedBy = targetUrl;
 
         // Only a request that actually went through the proxy shows Tor as working: a loopback backend is reached
         // directly, whatever the proxy setting.
@@ -1160,33 +1162,20 @@ export class RpcBackendManager {
 
         if (providerRefused(res.status, res.body)) {
           lastRefusal = { status: res.status, body: res.body };
+          let fallback: { url: string; res: typeof res } | null = null;
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl);
-            const roleEndpoints = this.roleSplitManager!.endpoints(role);
-            if (attempts >= roleEndpoints.length) {
-              const fallbacks = this.config.tier2PublicRpc.endpoints.filter(
-                (ep) => !roleEndpoints.includes(ep) && (this.tier2Breakers.get(ep)?.isAvailable() ?? true)
-              );
-              for (const fb of fallbacks) {
-                try {
-                  const fbRes = await this.centralEgress.dispatch(fb, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: bodyStr,
-                    timeoutMs,
-                  });
-                  if (!providerRefused(fbRes.status, fbRes.body)) {
-                    return { status: fbRes.status, body: fbRes.body, headers: { 'Content-Type': 'application/json' } };
-                  }
-                } catch {
-                  // try next fallback
-                }
-              }
+            if (attempts >= this.roleSplitManager!.endpoints(role).length) {
+              fallback = await this.firstFallbackAnswer(role, bodyStr, timeoutMs, requests);
             }
           } else {
             await this.handleActiveFailure(`HTTP status ${res.status} (provider refused)`);
           }
-          continue;
+          if (!fallback) continue;
+          // The fallback's answer goes through the same decoy harvest and cross-check as any other answer below; it
+          // is never returned unchecked.
+          res = fallback.res;
+          servedBy = fallback.url;
         }
 
         // Keep the active decoy pool fresh by harvesting active senders/recipients from block responses
@@ -1203,7 +1192,7 @@ export class RpcBackendManager {
         }
 
         if (crossChecking) {
-          const checked = await this.crossCheck(bodyStr, requests, res.body, targetUrl, timeoutMs, early, witnessRole);
+          const checked = await this.crossCheck(bodyStr, requests, res.body, servedBy, timeoutMs, early, witnessRole);
           if (!checked.ok) {
             console.warn(`[RpcBackendManager] Cross-check failed (${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}): ${checked.reason}`);
             return {
@@ -1285,6 +1274,48 @@ export class RpcBackendManager {
     const own = this.roleSplitManager.endpoints(role);
     const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
     return [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable).slice(0, 3);
+  }
+
+  /**
+   * Where a request may go once every provider of its role refused for capacity or plan. ROLE_ONLY (default): Tier 2
+   * endpoints no other role uses, the same rule as `witnessesFor`, so a refused broadcast or receipt lookup never lands
+   * on a read provider. CROSS_ROLE: any other Tier 2 endpoint (the user chose availability over unlinkability).
+   */
+  private roleFallbacks(role: RpcRole): string[] {
+    const own = this.roleSplitManager!.endpoints(role);
+    const crossRole = this.config.roleFallback === 'CROSS_ROLE';
+    const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
+    return this.config.tier2PublicRpc.endpoints.filter(
+      (ep) => !own.includes(ep) && (crossRole || !otherRoles.has(ep)) && (this.tier2Breakers.get(ep)?.isAvailable() ?? true)
+    );
+  }
+
+  /** The first fallback provider that does not refuse, or null. Each request it sends is in the egress record. */
+  private async firstFallbackAnswer(
+    role: RpcRole,
+    bodyStr: string,
+    timeoutMs: number,
+    requests: any[]
+  ): Promise<{ url: string; res: Awaited<ReturnType<CentralEgress['dispatch']>> } | null> {
+    for (const url of this.roleFallbacks(role)) {
+      this.onEgressRecord?.({
+        dest: redactUrl(url),
+        bytes: Buffer.byteLength(bodyStr),
+        purpose: `fallback:${Array.from(new Set(requests.map((r: any) => r?.method))).join(',')}`,
+      });
+      try {
+        const res = await this.centralEgress.dispatch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: bodyStr,
+          timeoutMs,
+        });
+        if (!providerRefused(res.status, res.body)) return { url, res };
+      } catch (err) {
+        if (err instanceof ProxyUnreachableError) throw err;
+      }
+    }
+    return null;
   }
 
   /** Starts the first witness request; the promise never rejects (an error comes back as the value). */
@@ -1389,8 +1420,9 @@ export class RpcBackendManager {
       }
     }
 
-    // Fallback: if all role-isolated witnesses were unavailable or returned noanswer, try other Tier 2 providers
-    if (role !== undefined && this.roleSplitManager) {
+    // Every witness this role may use was unavailable or gave no answer. Only when the user chose CROSS_ROLE is a
+    // provider of another role asked (it then sees this role's request); by default the read fails closed below.
+    if (role !== undefined && this.roleSplitManager && this.config.roleFallback === 'CROSS_ROLE') {
       const tried = new Set(this.witnessesFor(primaryUrl, role));
       tried.add(primaryUrl);
       const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));

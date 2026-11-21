@@ -1,15 +1,20 @@
 diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
-index 943457d..062108c 100644
+index fb4c62f..76ab760 100644
 --- a/packages/wallet-access-layer/src/resolver.ts
 +++ b/packages/wallet-access-layer/src/resolver.ts
-@@ -852,19 +852,12 @@ export class DeterministicResolver {
+@@ -1076,24 +1076,12 @@ export class DeterministicResolver {
          ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
          ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
        ].map((a) => a.toLowerCase()));
 -      for (const h of intake.handles) {
 -        let named: string | undefined;
 -        if (h.kind === 'ADDRESS') named = h.value;
--        else if (h.kind === 'CONTACT') {
+-        // An ENS name is a payee too ("send it to alice.eth and 0xabc…"). Unresolved, it still names someone other than
+-        // the address chosen, so it asks rather than being skipped.
+-        else if (h.kind === 'ENS') {
+-          const name = h.value.toLowerCase();
+-          named = this.ensCache.get(name) ?? this.env.ensRegistry?.[name] ?? `ens:${name}`;
+-        } else if (h.kind === 'CONTACT') {
 -          const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
 -          if (m.length === 1) named = m[0]!.address;
 -        }
