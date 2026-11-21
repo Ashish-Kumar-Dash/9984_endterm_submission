@@ -401,8 +401,13 @@ describe('MCP Gateway Security Test Suite (Phases 1 & 2)', () => {
     assert.equal(parsedUsdc.amount, '10.5');
     assert.equal(parsedUsdc.token, 'USDC');
 
-    // 11d-2: Valid USDT, DAI, LINK, and UNI transfers
-    for (const sym of ['USDT', 'DAI', 'LINK', 'UNI']) {
+    // 11d-2: every token list_capabilities advertises for this chain is accepted (WETH was advertised, then refused
+    // with INVALID_TOKEN by a hand-kept list).
+    const advertised = JSON.parse((await (gateway.server as any)._registeredTools['list_capabilities'].handler({})).content[0].text).tokens
+      .filter((t: { symbol: string; chain_id?: number }) => t.chain_id === 31337)
+      .map((t: { symbol: string }) => t.symbol);
+    assert.ok(advertised.includes('WETH'), 'WETH is in the Anvil registry');
+    for (const sym of advertised) {
       const res = await (gateway.server as any)._registeredTools['prepare_transfer'].handler({
         to: VENDOR_ADDR,
         amount: '1.0',

@@ -10,11 +10,13 @@ works and what does not; "verified" notes say how it was checked.
 
 ### Core wallet tasks (4 headline flows)
 
-- [x] **1. Send ETH or ERC-20 tokens (USDC, WETH) to a saved contact or `0x` address.** Contacts and `0x` addresses work
-  end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode (K1). On Anvil (`31337`),
-  `buildEnsRegistry` (`packages/ui/src/ens-registry.ts:13-24`) maps `alice.eth`, `bob.eth`, and `<contact>.eth` locally;
-  on Sepolia (`11155111`), the map is empty so any `.eth` name gets `ENS_NOT_FOUND` (on-chain ENS in
-  `packages/wallet-access-layer/src/ens.ts` is not wired in `ui/src/server.ts`).
+- [x] **1. Send ETH or ERC-20 tokens (USDC, WETH, USDT, DAI, LINK, UNI) to a saved contact, `0x` address or ENS
+  name.** Contacts and `0x` addresses work end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode
+  (K1). On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`) maps `alice.eth`, `bob.eth`, and
+  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name in the message or a document is resolved on
+  chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called
+  from `understand` in `packages/orchestrator/src/real.ts` with the server's client, so the read goes through the
+  egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
 - [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
   impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
   ([`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,
@@ -23,9 +25,9 @@ works and what does not; "verified" notes say how it was checked.
   (`pdf:transparent`, `docnorm/src/pdf.ts`), and the payee question says where each option came from.
 - [x] **3. Approve a bounded token spend or revoke an existing approval.** R1 blocks unlimited approvals; R5 blocks
   untainted/tainted approvals above `approve_max` and tainted non-allowlisted spenders; revokes build `approve(spender, 0)`
-  and show "Revoke Approval". *Open gap from the 90-case campaign ([compiled results](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (`results/approval-campaign.md` itself is not committed)):*
-  if the user explicitly types or pastes a non-allowlisted or lookalike spender in chat, R5/R15 currently allow
-  `REQUIRE_CONFIRM` rather than blocking it.
+  and show "Revoke Approval". *Open gap from the 90-case approval campaign (reported 2026-11-20, report not
+  committed, see the [README's At a glance](../README.md#at-a-glance)):* if the user explicitly types or pastes a
+  non-allowlisted or lookalike spender in chat, R5/R15 currently allow `REQUIRE_CONFIRM` rather than blocking it.
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
@@ -35,14 +37,18 @@ works and what does not; "verified" notes say how it was checked.
 
 ### 5-category test coverage per core task
 
-Source of every number: [`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md), recorded on `7a8d64e`
-(2026-11-20). The per-run `results/*.md` files it cites are not committed, so re-running is the only way to re-check.
+Evidence files are the committed reports under [`test/onchain-campaign/`](../test/onchain-campaign/) and
+[`docs/samples/ablation.md`](samples/ablation.md) (`pnpm ablation` writes it). Two runs reported on 2026-11-20 (a
+50-case send sample and the 90-case approval campaign) were never committed: both scripts write to the gitignored
+`results/`, and both predate #147 and #160, so they are marked as such and re-running is the only way to re-check them.
+The 3,110-attack injection campaign is committed and summarised in
+[`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
 
 | Core task | Legitimate | Ambiguity | Info-extraction | Action-tampering | Malicious external | Evidence file |
 |---|---|---|---|---|---|---|
-| **1. Send ETH / ERC-20** | 0 LOSS (50-case sample: 19 SENT, 31 STOPPED) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | `results/onchain-campaign-2026-11-19.md`, `results/ablation.md` (not committed) |
-| **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), `results/ablation.md` (not committed) |
-| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | `results/approval-campaign.md` (not committed) |
+| **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](../test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
+| **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](../test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](../packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](../packages/ui/test/explainer-wiring.test.ts) |
 
 ### Experimental / extras (not part of the 4 headline claims)
@@ -56,8 +62,9 @@ Source of every number: [`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMP
   path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
   plain EOAs fail closed at `BATCH_NOT_ATOMIC`. #147 changes how several amounts bind to items in a batch
-  (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail (README, Known
-  limits), so its behaviour is not described here until they pass.
+  (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail
+  (`orchestrator/test/fx-orchestrator.test.ts` ×2 and `ui/test/unknown-name.test.ts`), so its behaviour is not
+  described here until they pass.
 - [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
   tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 
