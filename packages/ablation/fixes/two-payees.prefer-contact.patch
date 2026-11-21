@@ -1,8 +1,8 @@
 diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
-index fb4c62f..20fbce7 100644
+index fb4c62f..b43bf9d 100644
 --- a/packages/wallet-access-layer/src/resolver.ts
 +++ b/packages/wallet-access-layer/src/resolver.ts
-@@ -1076,24 +1076,16 @@ export class DeterministicResolver {
+@@ -1076,23 +1076,16 @@ export class DeterministicResolver {
          ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
          ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
        ].map((a) => a.toLowerCase()));
@@ -23,7 +23,6 @@ index fb4c62f..20fbce7 100644
 -          conflict('recipient');
 -          break;
 -        }
--      }
 +      const contactAddrs = intake.handles.flatMap((h) => {
 +        if (h.kind !== 'CONTACT') return [];
 +        const m = (this.env.addressBook ?? []).filter((c) => c.contact_id.toLowerCase() === h.contact_id.toLowerCase());
@@ -34,6 +33,6 @@ index fb4c62f..20fbce7 100644
 +      else if (distinct.length === 1 && distinct[0] !== chosen) {
 +        const target = resolvedRecipient ?? resolvedSpender;
 +        if (target) target.value = contactAddrs.find((a) => a.toLowerCase() === distinct[0])!;
+       }
      }
  
-     // 5. Resolve Amount
