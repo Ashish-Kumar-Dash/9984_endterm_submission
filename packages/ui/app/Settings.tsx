@@ -294,9 +294,34 @@ function amountOf(p: PermissionItem, base: string): string {
 function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (request_id: string, label: string) => void }) {
   const [view, setView] = useState<PermissionsView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
+  const [note, setNote] = useState<string | null>(null);
+  const load = useCallback(() => {
     void post(token, '/api/permissions').then((r) => (r.status === 200 ? setView(r.body as unknown as PermissionsView) : setError('Could not read the permissions.'))).catch(() => setError('Could not reach the local server.'));
   }, [token]);
+  useEffect(load, [load]);
+  // The revoke kit (src/exit-kit.ts): each live permission's delegation and the transaction that ends it, to send from
+  // any wallet without this app.
+  const saveKit = async () => {
+    setError(null);
+    const r = await post(token, '/api/permissions/revoke-kit').catch(() => null);
+    if (r?.status !== 200) { setError('Could not build the revoke kit. Nothing was changed.'); return; }
+    const url = URL.createObjectURL(new Blob([`${JSON.stringify(r.body, null, 2)}\n`], { type: 'application/json' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `revoke-kit-${String(r.body.chain_id)}-${String(r.body.account).slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    setNote('Saved. It holds no key; keep it private, since it shows your limits and the session address.');
+  };
+  // Returns the session key's ETH to this account: [S] signs a plain transfer to the account its key belongs to, and
+  // nothing else (session-worker-core.ts checkSweep).
+  const sweep = async () => {
+    if (!confirm('Send all of the session key\'s ETH, less the network fee, back to your account? Automatic payments stop until you fund it again.')) return;
+    setError(null);
+    const r = await post(token, '/api/permissions/sweep').catch(() => null);
+    if (r?.status === 200) { setNote(`Sent back to your account (tx ${String(r.body.tx_hash).slice(0, 10)}…). The balance updates once it is mined.`); load(); }
+    else setError(r?.body.error === 'nothing_to_return' ? 'There is less ETH on the session key than the fee to send it back.' : r?.status === 409 ? 'A request is still running, or the signer refused. Nothing was sent.' : 'That did not go through. Nothing was sent.');
+  };
   const start = async (route: string, body: unknown, label: string) => {
     setError(null);
     const r = await post(token, route, body).catch(() => null);
@@ -316,8 +341,11 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
           <div className="rounded-lg border border-line p-3">
             <p className="text-ink-2">Session key <span className="font-mono text-xs text-ink">{view.session_address}</span></p>
             <p className="mt-1 text-ink-2">Gas: <span className="font-mono">{gas === null ? 'unknown' : `${fmt(gas, 18)} ETH`}</span>{gas !== null && gas < 10n ** 15n ? <span className="text-warn"> (too little to pay for an automatic payment)</span> : null}</p>
-            <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Send it 0.005 ETH for gas</button>
-            <p className="mt-1 text-xs text-ink-3">An ordinary transfer from your account, confirmed in your wallet. It links your account and the session key on chain.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Send it 0.005 ETH for gas</button>
+              {gas !== null && gas > 0n && <button onClick={() => void sweep()} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Return its ETH to my account</button>}
+            </div>
+            <p className="mt-1 text-xs text-ink-3">Funding is an ordinary transfer from your account, confirmed in your wallet; it links your account and the session key on chain. Returning sends the whole balance, less the fee, to your account only: the session key cannot pay anyone else this way.</p>
           </div>
         )}
         {!view.delegator_ready && <p className="text-xs text-warn">Your account is not a MetaMask smart account, which a permission needs. Turn on the smart account in MetaMask's settings, then reconnect.</p>}
@@ -335,11 +363,19 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
         }) : (
           <p className="text-ink-2">No live permission. To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days".</p>
         )}
+        {view.account && (
+          <div className="rounded-lg border border-line p-3">
+            <p className="text-ink-2">Revoke without this app</p>
+            <p className="mt-1 text-xs text-ink-3">Saves each live permission with the exact transaction that ends it: send it from your account with any wallet (MetaMask's "Show hex data", or <code className="font-mono">cast send</code>), even if this app is gone. Every permission also ends at its expiry, on chain.</p>
+            <button onClick={() => void saveKit()} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Save revoke kit</button>
+          </div>
+        )}
         {past.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs text-ink-3">
             {past.map((p) => <li key={p.id}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
           </ul>
         )}
+        {note && <p role="status" className="text-sm text-ink-2">{note}</p>}
         {error && <p className="text-sm text-bad">{error}</p>}
       </div>
     </Section>

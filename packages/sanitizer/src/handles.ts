@@ -62,6 +62,12 @@ const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`,
 /** "invoice 90014", "order #12", "PO: 77": a bare number right after one of these names a document, not an amount. */
 const ID_CUE = /(?<![\p{L}\p{N}])(?:invoice|inv|number|order|ref|po|no\.|#)\s*[:#.]?\s*$/iu;
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
+/**
+ * A minus sign right before a number ("send -0.1 ETH", "$-5", "- 3 USDC"). The handle holds the unsigned value and the
+ * sign was left in the text for only the model to see, so 0.1 would be sent for "-0.1". Flagged AMBIGUOUS_NUMBER, so
+ * the resolver asks. Only a sign that starts a word counts: "2026-11-20" and "0.1-0.2" are digits joined by a hyphen.
+ */
+const MINUS_BEFORE = /(?:^|[\s(:=$])[-−–]\s?\$?$/u;
 const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 
@@ -282,6 +288,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     const start = m.index;
     let end = start + m[0].length;
     if (!free(start, end)) continue;
+    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
     const decimal = sciToDecimal(m[1]!, Number(m[2]));
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
@@ -317,6 +324,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
     if (AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
+    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
     const decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');

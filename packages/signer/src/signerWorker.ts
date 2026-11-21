@@ -3,6 +3,7 @@
  *
  *   { id, type: 'INIT', keyPath, protector }  -> { id, status: 'READY', address }   reads or creates the key file
  *   { id, type: 'SIGN', request }             -> { id, status: 'SIGNED', raw_tx }    a checked redemption
+ *   { id, type: 'SWEEP', request }            -> { id, status: 'SIGNED', raw_tx }    the session ETH, back to its owner
  *                                             -> { id, status: 'ERROR', code }       anything else
  *
  * It answers with fixed codes only and never logs what it was sent. The key never leaves this process: not in a
@@ -10,19 +11,23 @@
  */
 import type { Hex } from 'viem';
 import { RAW_PROTECTOR, defaultProtector } from './key-protector.ts';
-import { checkRedemption, loadOrCreateSessionKey, sessionAddressOf, signRedemptionTx, type RedemptionRequest } from './session-worker-core.ts';
+import { checkRedemption, checkSweep, loadOrCreateSessionKey, sessionAddressOf, sessionKeyOwnerOf, signRedemptionTx, signSweepTx, type RedemptionRequest, type SweepRequest } from './session-worker-core.ts';
 
 type Message =
   | { id: number; type: 'INIT'; keyPath: string; protector: 'default' | 'raw' }
-  | { id: number; type: 'SIGN'; request: RedemptionRequest };
+  | { id: number; type: 'SIGN'; request: RedemptionRequest }
+  | { id: number; type: 'SWEEP'; request: SweepRequest };
 
 let key: Hex | null = null;
+/** Whose key this is, from the key file's name at INIT: the only address a SWEEP may pay. */
+let bound: ReturnType<typeof sessionKeyOwnerOf> = null;
 
 async function handle(msg: Message): Promise<Record<string, unknown>> {
   if (msg?.type === 'INIT') {
     if (key) return { status: 'ERROR', code: 'ALREADY_STARTED' };
     try {
       key = loadOrCreateSessionKey(msg.keyPath, msg.protector === 'raw' ? RAW_PROTECTOR : defaultProtector());
+      bound = sessionKeyOwnerOf(msg.keyPath);
     } catch (e) {
       // The message names the file and the reason; it never holds key material.
       return { status: 'ERROR', code: 'KEY_FILE', message: e instanceof Error ? e.message : 'cannot read the session key' };
@@ -35,6 +40,16 @@ async function handle(msg: Message): Promise<Record<string, unknown>> {
     if (refusal) return { status: 'ERROR', code: refusal };
     try {
       return { status: 'SIGNED', raw_tx: await signRedemptionTx(key, msg.request) };
+    } catch {
+      return { status: 'ERROR', code: 'SIGNING_FAILED' };
+    }
+  }
+  if (msg?.type === 'SWEEP') {
+    if (!key) return { status: 'ERROR', code: 'SIGNER_LOCKED' };
+    const refusal = checkSweep(msg.request, bound);
+    if (refusal) return { status: 'ERROR', code: refusal };
+    try {
+      return { status: 'SIGNED', raw_tx: await signSweepTx(key, msg.request, bound!) };
     } catch {
       return { status: 'ERROR', code: 'SIGNING_FAILED' };
     }

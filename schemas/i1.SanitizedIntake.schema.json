@@ -331,6 +331,48 @@
           "LOOKALIKE_OF_KNOWN"
         ]
       }
+    },
+    "answer": {
+      "type": "object",
+      "properties": {
+        "handles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ZERO_WIDTH_REMOVED",
+              "BIDI_REMOVED",
+              "TAG_CHARS_REMOVED",
+              "VARIATION_SELECTORS_REMOVED",
+              "MIXED_SCRIPT",
+              "NON_ASCII_DIGIT",
+              "SUPERSCRIPT_OR_FRACTION",
+              "LOOKALIKE_PUNCTUATION",
+              "AMBIGUOUS_NUMBER",
+              "BAD_CHECKSUM_ADDRESS",
+              "ENS_INVALID",
+              "PASTE_QUARANTINED",
+              "PARTIAL_SEED_REDACTED",
+              "XPUB_REDACTED",
+              "HEX32_PENDING",
+              "CROSS_TURN_SECRET",
+              "HANDLE_TOKEN_NEUTRALISED",
+              "LOOKALIKE_OF_KNOWN"
+            ]
+          }
+        }
+      },
+      "required": [
+        "handles",
+        "flags"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
