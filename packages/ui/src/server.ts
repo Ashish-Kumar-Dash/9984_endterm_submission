@@ -944,6 +944,8 @@ const notFound: Reply = { status: 404, body: { error: 'not_found' } };
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
 
 const NetworkSwitch = z.strictObject({ network: z.enum(NETWORKS) });
+/** The header's layer menu (RpcBackendManager.selectLayer). Tier 3 is not here: a local Anvil is another chain. */
+const LayerSwitch = z.strictObject({ layer: z.enum(['tier1', 'tier2', 'tier2-proofs']) });
 /** ETH for the session key's gas: at most 0.1, as typed ("0.005"). */
 const Fund = z.strictObject({ eth: z.string().regex(/^(0(\.\d{1,6})?|0?\.\d{1,6})$/).refine((v) => Number(v) > 0 && Number(v) <= 0.1) });
 
@@ -1033,7 +1035,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         wallet_route: userSettings.walletRoute(),
         tor_status: torStatus,
         role_split_active: st?.roleSplitActive ?? false,
-        mpt_verified: st?.mptVerificationActive ?? false,
+        account_proofs: st?.accountProofs ?? false,
         wallet,
         from: account,
         components: config,
@@ -1091,27 +1093,17 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
-  if (path === '/api/egress/tier') {
-    if (!backendManager) return { status: 400, body: { error: 'no_backend_manager' } };
-    let input: { tier?: 'unified' | 'tier1' | 'tier2' | 'tier3' };
-    try {
-      input = typeof body === 'string' ? JSON.parse(body) : body;
-    } catch {
-      return { status: 400, body: { error: 'invalid_json' } };
-    }
-    if (!input?.tier) return { status: 400, body: { error: 'missing_tier' } };
-
-    const res = await backendManager.selectLayer(input.tier);
+  // Not saved: a restart goes back to the configured layer (Tier 2 without account proofs unless set otherwise).
+  if (path === '/api/egress/layer') {
+    const input = parse(LayerSwitch, body);
+    if (!input) return bad;
+    if (!backendManager) return { status: 409, body: { error: 'no_gateway' } };
+    if (busy) return conflict;
+    const res = await backendManager.selectLayer(input.layer);
+    const st = backendManager.getStatus();
     return {
       status: 200,
-      body: {
-        ok: res.ok,
-        tier: res.tier,
-        trust: res.trust,
-        mode: res.mode,
-        mpt_verified: backendManager.getStatus().mptVerificationActive ?? false,
-        reason: res.reason,
-      },
+      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false },
     };
   }
 
