@@ -285,9 +285,9 @@ async function startServer(dir: string, logPath: string): Promise<{ child: Child
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
-    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',
-    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:8080',
-    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
+    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'ollama',
+    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:11434',
+    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M',
     ACL_LLM_TIMEOUT_MS: '300000',
   };
   const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', 'qwen3-4b-2507'])];
