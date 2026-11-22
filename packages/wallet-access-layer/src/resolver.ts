@@ -601,10 +601,14 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DELEGATE_FIXED')) {
     return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
   }
-  // R6: the token name comes from the fixed registry list (tokenTypoOf), never from the typed word.
-  const typo = intake.handles.find((h: Handle) => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
-  if (typo?.kind === 'AMOUNT' && conflictFields.has('amount_unit')) {
-    return `Did you mean ${typo.suggested_unit}? The unit after the amount is not a token this wallet knows.`;
+  // R6: a contact's own saved label and the fixed registry symbols (tokenTyposOf), never the word that was typed.
+  const nameTypo = intake.handles.find((h: Handle) => h.kind === 'CONTACT' && h.typo_suggestion === true);
+  if (nameTypo?.kind === 'CONTACT' && conflictFields.has('recipient')) {
+    return `Did you mean your contact ${nameTypo.display_label}? No saved contact has the name you typed.`;
+  }
+  const typo = intake.handles.find((h: Handle) => h.kind === 'AMOUNT' && h.suggested_units !== undefined);
+  if (typo?.kind === 'AMOUNT' && typo.suggested_units && conflictFields.has('amount_unit')) {
+    return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
   if (intent.action === 'GRANT_PERMISSION') {
@@ -754,8 +758,11 @@ export class DeterministicResolver {
     }
     // A unit one edit from a token ("5 eht"): ask "Did you mean ETH?" before anything is built, whatever the planner made
     // of it. Only the user's answer changes the unit (runAccessLayer rewrites the handle); code never corrects it.
-    const typoUnits = new Set(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.suggested_unit && h.unit ? [h.unit.toUpperCase()] : [])));
+    const typoUnits = new Set(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.suggested_units && h.unit ? [h.unit.toUpperCase()] : [])));
     if (typoUnits.size > 0 && intent.mode !== 'EXPLAIN') conflict('amount_unit');
+    // A name that only resembles a saved contact ("to Alcie"): ask "Did you mean your contact Alice?" and pay nobody
+    // before the answer, even when the planner already used that contact (TYPO_CONTACT_NAME).
+    if (intake.handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion) && intent.mode !== 'EXPLAIN') conflict('recipient');
 
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.

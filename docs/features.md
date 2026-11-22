@@ -37,10 +37,15 @@ works and what does not; "verified" notes say how it was checked.
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
   digits a turn, of which at most 40 reach the model before the rest is redacted) are blocked before the model; pasted text is quarantined
   (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
-  over-limit requests ask fixed template questions (R4, R7, R8, R13). A unit one edit from a registry token ("5 eht",
-  "10 udsc") asks "Did you mean ETH?" with that token as the only button; nothing is corrected without the answer, fiat
-  codes ("5 USD") are left to the FX path, and ENS names are not guessed (a near-name of a known one stays a look-alike,
-  R15) (`TYPO_TOKEN_UNIT`; `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`).
+  over-limit requests ask fixed template questions (R4, R7, R8, R13). Typos ask "Did you mean …?" with buttons and are
+  never corrected by code; nothing is built before the answer, and the answer builds what the user would have typed:
+  a token symbol one edit off ("5 eht", "10 udsc", "2 wbct"), a misspelled name ("etherium", "tehter", "chainlnk"), both
+  tokens when two are equally close ("seth": ETH or WETH) (`TYPO_TOKEN_UNIT`); and a name after "to"/"pay" one edit
+  (two for longer names) from exactly one saved contact, same first letter ("to Alcie": your contact Alice), in typed
+  text only, keeping that contact's provenance (`TYPO_CONTACT_NAME`). Fiat codes ("5 USD") stay with the FX path, and
+  addresses and ENS names are never guessed: a near miss of a known one stays a look-alike (R15). Tests:
+  `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`,
+  `ui/test/typo-clarification.test.ts` (end to end).
 
 ### 5-category test coverage per core task
 
