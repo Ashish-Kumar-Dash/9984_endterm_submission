@@ -91,4 +91,30 @@ describe('Audit regressions (mcp-gateway)', () => {
     const afterDay = await callPrepare('100');
     expect(afterDay.isError).not.toBe(true);
   });
+
+  it('a proposal the user rejected gives its amount back; a waiting one keeps counting', async () => {
+    let clock = 1_700_000_000_000;
+    const sink = new InMemoryProposalSink({ maxPending: 10 });
+    const gw = new AclWalletGateway({
+      configuredChainId: 31337,
+      contacts: [],
+      sink,
+      now: () => clock,
+      // A daily allocation of its own, below the hard cap: 150 USDC a day, at most 1000 in one go.
+      limits: { USDC: { per_tx: 1_000_000_000n, hard_cap: 1_000_000_000n, daily: 150_000_000n } },
+    });
+    const callPrepare = (amount: string) => {
+      clock += 60_000; // outside the proposal rate limit
+      return (gw.server as any)._registeredTools.prepare_transfer.handler({ chain_id: 31337, to: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8', amount, token: 'USDC' });
+    };
+
+    expect((await callPrepare('100')).isError).not.toBe(true);
+    // 100 waiting + 100 > 150: refused while the first one waits.
+    expect(JSON.parse((await callPrepare('100')).content[0].text)).toMatchObject({ status: 'BLOCK_VIOLATION', rule: 'R4' });
+
+    // The user rejects the first: its 100 USDC no longer counts against the agent's day.
+    expect(sink.reject(sink.pending()[0]!.request_id)).toBe(true);
+    expect((await callPrepare('100')).isError).not.toBe(true);
+    expect(sink.pending()).toHaveLength(1);
+  });
 });
