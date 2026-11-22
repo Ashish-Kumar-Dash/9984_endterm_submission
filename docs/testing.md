@@ -44,7 +44,7 @@ if they differ. After an intended change, rewrite them with
 
 ## Tests that depend on the machine
 
-Some tests skip themselves when a tool is missing. One does not, and fails instead.
+Some tests skip themselves when a tool is missing.
 
 | Test | Condition | When missing |
 |---|---|---|
@@ -53,9 +53,10 @@ Some tests skip themselves when a tool is missing. One does not, and fails inste
 | `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set in the shell, e.g. `http://127.0.0.1:8080` (tests do not read `.env`) | skipped |
 | `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set in the shell (tests do not read `.env`) | skipped |
 | `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
-| `verifier/test/batch.test.ts` (multi-action batch) | Foundry `cast` on `PATH`, in `~/.foundry/bin`, or `ACL_CAST_PATH` | **fails**: K1 fails closed by design, and the test does not skip yet |
 
-For a full green run, install Foundry and run `forge build` once.
+For a full green run, install Foundry and run `forge build` once. Without Foundry `cast`, K1's second decoder is the
+in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so `verifier/test/batch.test.ts` and the
+other K1 tests still run and pass.
 
 **Tests that used to fail under load** (2026-11-20) and the PR that fixed each. All of them pass in the 2026-11-21 run
 with those PRs merged (idle machine; the heavy-load case was not re-run):
