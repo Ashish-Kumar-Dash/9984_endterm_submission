@@ -1,11 +1,16 @@
 /**
  * Offline exit kit CLI: export your revoke kit or return leftover session-key ETH without starting the UI server.
  *
- *   pnpm exit:kit export [--account <addr>] [--chain-id <id>] [--vault <path>] [--out <file>] [--rpc-url <url>]
- *   pnpm exit:kit sweep  [--account <addr>] [--chain-id <id>] [--vault <path>] --rpc-url <url> [--to <owner>]
+ *   pnpm exit:kit export --account <addr> [--network sepolia|anvil | --chain-id <id>] [--vault <path>] [--out <file>] [--rpc-url <url>]
+ *   pnpm exit:kit sweep  --account <addr> [--network sepolia|anvil | --chain-id <id>] [--vault <path>] [--rpc-url <url>] [--to <owner>]
  *
  * Never creates a vault, key, or session key when missing, and never prints or exports any private key.
- * Sweeps only to the bound owner that the session-key filename is named for.
+ * Sweeps only to the bound owner that the session-key filename is named for. Only Sepolia (the default) and local
+ * Anvil, as everywhere in the app (R2).
+ *
+ * The sweep goes straight to the RPC it is given (--rpc-url, else SEPOLIA_RPC_URL, else local Anvil), not through the
+ * app's egress gateway: that RPC sees your IP. Use your own node, or Tor. The transfer itself (session key to owner) is
+ * public on chain either way.
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -37,20 +42,29 @@ const explicitRpc = takeFlag('--rpc-url');
 const explicitTo = takeFlag('--to');
 const command = args[0] ?? 'export';
 
-function resolveChain(): { chainId: number; name: string } {
-  if (explicitChainId) {
-    const id = Number(explicitChainId);
-    if (id === ANVIL_CONFIG.chainId) return { chainId: ANVIL_CONFIG.chainId, name: ANVIL_CONFIG.name };
-    if (id === SEPOLIA_CONFIG.chainId) return { chainId: SEPOLIA_CONFIG.chainId, name: SEPOLIA_CONFIG.name };
-    return { chainId: id, name: `Chain ${id}` };
-  }
-  if (explicitNetwork?.toLowerCase() === 'anvil') return { chainId: ANVIL_CONFIG.chainId, name: ANVIL_CONFIG.name };
-  return { chainId: SEPOLIA_CONFIG.chainId, name: SEPOLIA_CONFIG.name };
-}
-
 function exitWith(code: number, msg: string): never {
   console.error(msg);
   process.exit(code);
+}
+
+/** A refusal inside a block that holds a resource (the signer process): thrown, so `finally` still closes it. */
+class Refusal extends Error {
+  // A plain field, not a parameter property: Node runs this file by stripping types, which has no transform for those.
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Sepolia (default) or local Anvil only: the app's own networks (R2). */
+function resolveChain(): { chainId: number; name: string } {
+  const network = explicitNetwork?.toLowerCase();
+  if (network !== undefined && network !== 'anvil' && network !== 'sepolia') exitWith(2, `unknown --network: ${explicitNetwork} (sepolia | anvil)`);
+  const id = explicitChainId !== undefined ? Number(explicitChainId) : network === 'anvil' ? ANVIL_CONFIG.chainId : SEPOLIA_CONFIG.chainId;
+  if (id === ANVIL_CONFIG.chainId) return { chainId: ANVIL_CONFIG.chainId, name: ANVIL_CONFIG.name };
+  if (id === SEPOLIA_CONFIG.chainId) return { chainId: SEPOLIA_CONFIG.chainId, name: SEPOLIA_CONFIG.name };
+  exitWith(2, `refused: chain ${explicitChainId} is not one this app uses (Sepolia ${SEPOLIA_CONFIG.chainId}, Anvil ${ANVIL_CONFIG.chainId})`);
 }
 
 const { chainId, name: networkName } = resolveChain();
@@ -135,6 +149,7 @@ if (command === 'export') {
   if (rpcChainId !== chainId) exitWith(2, `RPC chainId mismatch: expected ${chainId}, got ${rpcChainId}`);
 
   const signer = await SessionSignerProcess.start({ keyPath: sessPath });
+  let refusal: Refusal | null = null;
   try {
     const session = signer.address();
     const [balance, gasPrice, nonce] = await Promise.all([
@@ -143,7 +158,7 @@ if (command === 'export') {
       client.getTransactionCount({ address: session, blockTag: 'pending' }),
     ]);
     const value = sweepValue(balance, gasPrice);
-    if (value === null) exitWith(1, `nothing to return (balance ${balance.toString()} wei)`);
+    if (value === null) throw new Refusal(1, `nothing to return (balance ${balance.toString()} wei)`);
 
     const { raw_tx } = await signer.signSweep({
       chain_id: chainId,
@@ -152,13 +167,18 @@ if (command === 'export') {
       tx: { nonce, gas_price: gasPrice.toString() },
     });
     if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: chainId })) {
-      exitWith(1, 'refused: signed sweep bytes did not match bound owner transfer');
+      throw new Refusal(1, 'refused: signed sweep bytes did not match bound owner transfer');
     }
     const tx_hash: Hex = await client.sendRawTransaction({ serializedTransaction: raw_tx });
     console.log(JSON.stringify({ tx_hash, value_wei: value.toString(), to: owner }));
+  } catch (e) {
+    if (!(e instanceof Refusal)) throw e;
+    refusal = e;
   } finally {
+    // Always, refusals included: process.exit would skip this and leave the signer process behind.
     signer.close();
   }
+  if (refusal) exitWith(refusal.code, refusal.message);
 } else {
   exitWith(2, `unknown command: ${command} (export | sweep)`);
 }
