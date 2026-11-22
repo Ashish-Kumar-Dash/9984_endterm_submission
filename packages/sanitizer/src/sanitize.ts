@@ -318,6 +318,7 @@ export class Sanitizer {
       // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment, or that
       //     touch pasted text across segment boundaries (a pasted address edited in the composer stays pasted).
       pasted: new Set([...pastedSpans.flatMap((span) => [...pastedValues(span)]), ...pastedValuesAcross(input.segments ?? [])]),
+      pastedText: pastedSpans.map((span) => normaliseWorkingCopy(span).text),
       ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
       // A near-miss name is suggested only when the user typed every word: never with pasted text in the message, and
       // never when the whole-message heuristics set anything aside as pasted.
