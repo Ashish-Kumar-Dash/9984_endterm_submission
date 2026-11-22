@@ -319,6 +319,9 @@ export class Sanitizer {
       //     touch pasted text across segment boundaries (a pasted address edited in the composer stays pasted).
       pasted: new Set([...pastedSpans.flatMap((span) => [...pastedValues(span)]), ...pastedValuesAcross(input.segments ?? [])]),
       ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
+      // A near-miss name is suggested only when the user typed every word: never with pasted text in the message, and
+      // never when the whole-message heuristics set anything aside as pasted.
+      suggestContacts: pastedSpans.length === 0 && quarantine.length === 0 && split.blobs.length === 0,
     });
     for (const f of ext.flags) flags.add(f);
     // GAP-01: an early warning for address poisoning in chat. R15 at the resolver stays authoritative and names the match.

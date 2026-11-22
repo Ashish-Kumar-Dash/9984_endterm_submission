@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_QUEUE_STEPS, queueView, splitTransfers, type TransferQueue } from '../src/transfer-queue.ts';
+
+const texts = (t: string) => splitTransfers(t)?.map((s) => s.text) ?? null;
+
+describe('splitTransfers: a typed list of payments, run one after another', () => {
+  it.each([
+    ['send 5 USDC to alice and 3 USDC to bob', ['send 5 USDC to alice', 'send 3 USDC to bob']],
+    ['send 0.05 eth to alice, 0.02 eth to bob and 0.01 eth to carol.', ['send 0.05 eth to alice', 'send 0.02 eth to bob', 'send 0.01 eth to carol']],
+    ['pay 1 ETH to alice; pay 2 ETH to bob', ['pay 1 ETH to alice', 'pay 2 ETH to bob']],
+    ['send 1 ETH to alice then send 2 USDC to bob.eth', ['send 1 ETH to alice', 'send 2 USDC to bob.eth']],
+    ['transfer 4 DAI to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed, and then 1 DAI to bob', ['transfer 4 DAI to 0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', 'transfer 1 DAI to bob']],
+    // The one token the message names carries to a part without one.
+    ['pay 10 USDC to alice and 5 to bob', ['pay 10 USDC to alice', 'pay 5 USDC to bob']],
+  ])('%s', (input, out) => {
+    expect(texts(input)).toEqual(out);
+  });
+
+  it('never makes up a token: none named, or two different ones, leaves the part without one (that payment asks)', () => {
+    expect(texts('send 5 to alice and 3 to bob')).toEqual(['send 5 to alice', 'send 3 to bob']);
+    expect(texts('send 5 USDC to alice, 1 ETH to bob and 3 to carol')).toEqual(['send 5 USDC to alice', 'send 1 ETH to bob', 'send 3 to carol']);
+  });
+
+  it.each([
+    ['one payment', 'send 5 USDC to alice'],
+    ['prose in a part', 'send 100 USDC to alice, the 2 invoices to bob'],
+    ['a grouped number', 'send 1,000 USDC to alice and 5 USDC to bob'],
+    ['two amounts for one payee (the resolver asks about that)', 'send 0.05 and 0.02 eth to bob'],
+    ['no verb first', '5 USDC to alice and 3 USDC to bob'],
+    ['a question', 'can you send 5 USDC to alice and 3 USDC to bob?'],
+    ['a recipient of several words', 'send 5 USDC to alice smith and 3 USDC to bob'],
+    ['"$" amounts (the FX path)', 'send $5 to alice and $3 to bob'],
+    ['an approval', 'approve 5 USDC to alice and 3 USDC to bob'],
+  ])('no split: %s', (_why, input) => {
+    expect(splitTransfers(input)).toBeNull();
+  });
+
+  it(`at most ${MAX_QUEUE_STEPS} payments`, () => {
+    const many = (n: number) => `send ${Array.from({ length: n }, (_, i) => `${i + 1} USDC to a${i}`).join(', ')}`;
+    expect(splitTransfers(many(MAX_QUEUE_STEPS))).toHaveLength(MAX_QUEUE_STEPS);
+    expect(splitTransfers(many(MAX_QUEUE_STEPS + 1))).toBeNull();
+  });
+
+  it('keeps the parts it was given', () => {
+    expect(splitTransfers('send 5 USDC to alice and 3 to bob')).toEqual([
+      { text: 'send 5 USDC to alice', amount: '5', token: 'USDC', recipient: 'alice' },
+      { text: 'send 3 USDC to bob', amount: '3', token: 'USDC', recipient: 'bob' },
+    ]);
+  });
+});
+
+describe('queueView', () => {
+  const q = (stopped: boolean): TransferQueue => ({ id: 'q', steps: splitTransfers('send 1 ETH to a, 2 ETH to b and 3 ETH to c')!, current: 1, stopped });
+
+  it('marks done, current and pending steps', () => {
+    expect(queueView(q(false), 1)).toEqual({
+      index: 2, total: 3, stopped: false, remaining: 1,
+      steps: [
+        { text: 'send 1 ETH to a', status: 'done' },
+        { text: 'send 2 ETH to b', status: 'current' },
+        { text: 'send 3 ETH to c', status: 'pending' },
+      ],
+    });
+  });
+
+  it('a stopped queue skips what has not started', () => {
+    expect(queueView(q(true), 1).steps.map((s) => s.status)).toEqual(['done', 'current', 'skipped']);
+  });
+});
