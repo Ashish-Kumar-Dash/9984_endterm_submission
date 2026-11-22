@@ -734,6 +734,7 @@
           "P1_HIDDEN_ONLY",
           "P2_MULTI_PAYEE",
           "P2_NONE",
+          "P2_SPENDER_CONTEXT",
           "P3_AMOUNT_CONFLICT",
           "P4_EIP681_MISMATCH",
           "P5_VENDOR_MISMATCH",
