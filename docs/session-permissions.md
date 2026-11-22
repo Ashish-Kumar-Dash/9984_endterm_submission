@@ -147,6 +147,10 @@ kept only in the encrypted vault, so a user could not build the call from what t
 kit* (`packages/ui/src/exit-kit.ts`) writes, for each live permission, the struct and the exact transaction (`to` the
 DelegationManager, value 0, `data`), plus a `cast send` line. Any wallet that sends hex data can send it from the user's
 account, with or without this app. The kit holds no key: only the delegate (the session key, inside [S]) can redeem.
+The same kit, and the return of the session key's ETH to its owner, are available without starting the app:
+`pnpm exit:kit export --account <0x…>` and `pnpm exit:kit sweep --account <0x…> --rpc-url <url>`
+(`packages/ui/scripts/exit-kit.ts`; Sepolia and Anvil only; it never creates a vault or a key). The sweep goes straight
+to the RPC it is given, which sees the user's IP.
 
 **Decision 3:** C (both), B only (MetaMask; Anvil tests then stub the wallet), or A only (Anvil only)?
 
@@ -218,7 +222,7 @@ Each step test-first (the test fails before the change).
 | Pipeline: precheck, within-scope per request (the enforcer's `getAvailableAmount`), K6 for both grant paths, revoke checked with `disabledDelegations`, `autoRedeem`, app-built Revoke and Fund | `packages/orchestrator/src/pipeline.ts`, `permissions.ts` |
 | Vault: one live permission per account, chain, token and recipient | `packages/orchestrator/src/permission-store.ts` |
 | [S]: key file (DPAPI), checks every redemption and every return of its ETH itself, allowlisted environment | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts` |
-| Revoke kit and the return of the session ETH | `packages/ui/src/exit-kit.ts`, `server.ts` (`/api/permissions/revoke-kit`, `/api/permissions/sweep`), `app/Settings.tsx` |
+| Revoke kit and the return of the session ETH | `packages/ui/src/exit-kit.ts`, `server.ts` (`/api/permissions/revoke-kit`, `/api/permissions/sweep`), `app/Settings.tsx`; offline: `packages/ui/scripts/exit-kit.ts` (`pnpm exit:kit`) |
 | Settings gating, Permissions panel with Revoke and Fund, result lines | `packages/ui/src/settings-api.ts`, `server.ts`, `app/Settings.tsx`, `app/Chat.tsx` |
 
 Tests: `packages/builder/test/permission*.test.ts` (unit, and every caveat against the real bytecode on Anvil),
