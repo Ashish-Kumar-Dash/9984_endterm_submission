@@ -18,6 +18,7 @@ import {
   type Candidate,
   type ClarificationRole,
   type ClarificationSlot,
+  type ContactRef,
   type PendingClarificationInfo,
   type ResolvedIntent,
   Role,
@@ -268,15 +269,16 @@ export async function runAccessLayer(
     }
   }
 
-  // 1b. Token typo answered ("5 eht" -> "Did you mean ETH?" -> ETH): this turn's answer, or one given earlier in this
-  //     request (re-applied on every turn, the sanitiser mints the typo again from the same words). Only an amount whose
-  //     suggestion is exactly the chosen token is rewritten, so the planner and the resolver see "5 ETH" as if typed.
-  const typoAnswer =
-    answeredOptionValues.get('asset') ??
-    (docs.length === 0
-      ? table.getAnsweredClarifications(currentIntake.request_id).find((a) => a.slot === 'asset' && a.role === 'TOKEN')?.normalized
-      : undefined);
-  if (typoAnswer !== undefined) currentIntake = applyTypoAnswer(currentIntake, typoAnswer, table);
+  // 1b. Typo answered: a token ("5 eht" -> "Did you mean ETH?" -> ETH) or a contact ("to Alcie" -> "Did you mean your
+  //     contact Alice?" -> yes). This turn's answer, or one given earlier in this request: the sanitiser mints the same
+  //     typo again from the same words on every turn. Only the handle the question was about changes, so the planner and
+  //     the resolver see "5 ETH" / Alice as if typed.
+  const earlier = docs.length === 0 ? table.getAnsweredClarifications(currentIntake.request_id) : [];
+  const tokenAnswer = answeredOptionValues.get('asset') ?? earlier.find((a) => a.slot === 'asset' && a.role === 'TOKEN')?.normalized;
+  if (tokenAnswer !== undefined) currentIntake = applyTypoAnswer(currentIntake, tokenAnswer, table);
+  const nameAnswer = [answeredOptionValues.get('recipient'), ...earlier.filter((a) => a.slot === 'recipient').map((a) => a.normalized)]
+    .find((v) => v?.startsWith(CONTACT_TYPO));
+  if (nameAnswer !== undefined) currentIntake = applyContactTypoAnswer(currentIntake, nameAnswer.slice(CONTACT_TYPO.length));
 
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
@@ -744,10 +746,10 @@ export async function runAccessLayer(
           };
         }
       }
-    } else if (resolved.conflict_fields?.includes('amount_unit') && typoPending(currentIntake)) {
-      // "Did you mean ETH?": one button, the registry token the unit is one edit from. The answer is checked against
-      // this list like any other (runAccessLayer, check 2) and applied by applyTypoAnswer on the next turn.
-      const { pending, optionValues } = typoPending(currentIntake)!;
+    } else if (typoPending(currentIntake, resolved, addressBook)) {
+      // "Did you mean your contact Alice?" / "Did you mean ETH (or WETH)?": one button per suggestion. The answer is
+      // checked against this list like any other (check 2 above) and applied before the planner on the next turn (1b).
+      const { pending, optionValues } = typoPending(currentIntake, resolved, addressBook)!;
       table.setPendingClarification(pending.slot, pending.role, pending.options.map((o) => o.candidate_id), turn, currentIntake.request_id, optionValues);
       resolved = { ...resolved, pending_clarification: pending };
     } else if (resolved.action === 'GRANT_PERMISSION') {
@@ -773,33 +775,61 @@ export async function runAccessLayer(
 }
 
 type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+type ContactHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }>;
+/** Option value of "yes, that contact": never a contact id itself, so the P5 contact binding below does not run on it. */
+const CONTACT_TYPO = 'typo-contact:';
 
-/** The first amount whose unit looks like a typo of a registry token, as a one-button question. */
-function typoPending(intake: SanitizedIntake): { pending: PendingClarificationInfo; optionValues: Record<string, string> } | undefined {
-  const typo = intake.handles.find((h): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
-  if (!typo?.suggested_unit) return undefined;
-  const symbol = typo.suggested_unit;
-  const id = `asset:${symbol}`;
-  return {
-    pending: { slot: 'asset', role: 'TOKEN', options: [{ candidate_id: id, label: `${typo.decimal} ${symbol}`, kind: 'TOKEN_SYMBOL' }] },
-    optionValues: { [id]: symbol },
-  };
+/** The typo question to ask, with its buttons: a contact first (who is paid), then a token. */
+function typoPending(
+  intake: SanitizedIntake,
+  resolved: ResolvedIntent,
+  addressBook: readonly ContactRef[],
+): { pending: PendingClarificationInfo; optionValues: Record<string, string> } | undefined {
+  const name = intake.handles.find((h): h is ContactHandleOf => h.kind === 'CONTACT' && h.typo_suggestion === true);
+  const contact = name && addressBook.find((c) => c.contact_id === name.contact_id);
+  if (name && contact && resolved.conflict_fields?.includes('recipient')) {
+    const id = `${CONTACT_TYPO}${contact.contact_id}`;
+    return {
+      pending: { slot: 'recipient', role: 'PAYEE', options: [{ candidate_id: id, label: `${contact.label} (${contact.address})`, kind: 'ADDRESS' }] },
+      optionValues: { [id]: id },
+    };
+  }
+  const typo = intake.handles.find((h): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_units !== undefined);
+  if (typo?.suggested_units && resolved.conflict_fields?.includes('amount_unit')) {
+    const options = typo.suggested_units.map((symbol) => ({ candidate_id: `asset:${symbol}`, label: `${typo.decimal} ${symbol}`, kind: 'TOKEN_SYMBOL' }));
+    return { pending: { slot: 'asset', role: 'TOKEN', options }, optionValues: Object.fromEntries(typo.suggested_units.map((s) => [`asset:${s}`, s])) };
+  }
+  return undefined;
 }
 
-/** The user chose `symbol` for a typo'd unit: those amounts now carry it, as if typed, and the typo flag goes when none is left. */
+/** The user chose `symbol` for a typo'd unit: those amounts now carry it, as if typed, and the flag goes when none is left. */
 function applyTypoAnswer(intake: SanitizedIntake, symbol: string, table: HandleTable): SanitizedIntake {
   const chosen = symbol.toUpperCase();
-  const hit = (h: SanitizedIntake['handles'][number]): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_unit?.toUpperCase() === chosen;
+  const hit = (h: SanitizedIntake['handles'][number]): h is AmountHandleOf =>
+    h.kind === 'AMOUNT' && (h.suggested_units ?? []).some((s) => s.toUpperCase() === chosen);
   if (!intake.handles.some(hit)) return intake;
   const handles: SanitizedIntake['handles'] = intake.handles.map((h) => {
     if (!hit(h)) return h;
-    const { suggested_unit: _dropped, ...rest } = h;
+    const { suggested_units: _dropped, ...rest } = h;
     const entry = table.getEntry(h.id);
     if (entry) table.setEntry({ ...entry, unit: chosen });
     return { ...rest, unit: chosen };
   });
-  const typosLeft = handles.some((h) => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
+  const typosLeft = handles.some((h) => h.kind === 'AMOUNT' && h.suggested_units !== undefined);
   return { ...intake, handles, flags: typosLeft ? intake.flags : intake.flags.filter((f) => f !== 'TYPO_TOKEN_UNIT') };
+}
+
+/** The user said yes to "Did you mean your contact Alice?": that handle is now Alice, as if typed. */
+function applyContactTypoAnswer(intake: SanitizedIntake, contactId: string): SanitizedIntake {
+  const hit = (h: SanitizedIntake['handles'][number]): h is ContactHandleOf => h.kind === 'CONTACT' && h.typo_suggestion === true && h.contact_id === contactId;
+  if (!intake.handles.some(hit)) return intake;
+  const handles: SanitizedIntake['handles'] = intake.handles.map((h) => {
+    if (!hit(h)) return h;
+    const { typo_suggestion: _confirmed, ...rest } = h;
+    return rest;
+  });
+  const typosLeft = handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion === true);
+  return { ...intake, handles, flags: typosLeft ? intake.flags : intake.flags.filter((f) => f !== 'TYPO_CONTACT_NAME') };
 }
 
 function buildGrantPendingClarification(
