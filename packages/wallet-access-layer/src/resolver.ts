@@ -124,6 +124,16 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
 const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
 const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
+/**
+ * Words that hand someone the right to spend from the account rather than send them anything: "permission to use",
+ * "access to spend", "let Bob use". "me" and "us" are left out ("let me use 5 USDC to pay Bob" is a payment).
+ */
+const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b|\blet\s+(?!me\b|us\b)\S+\s+(?:use|pull|take|withdraw)\b/i;
+/**
+ * "give X permission to use N": "give" there is not a transfer word. The phrase is taken out before the transfer words
+ * are read, so a request that also pays someone ("pay Alice 5 USDC and give Bob permission to spend 10") keeps its "pay".
+ */
+const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
@@ -133,13 +143,15 @@ const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE
  * (the exhaustive adversary found 144 such runs). `text` is the user's typed text: a paste sits behind a `$doc` handle,
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
+ * "give Bob permission to use 100 USDC" asks for an approval: before, its "give" let a transfer plan through, so a
+ * model that read it as a payment would have sent Bob the 100 USDC.
  */
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
-  const approve = APPROVE_WORDS.test(text);
+  const approve = APPROVE_WORDS.test(text) || SPEND_PERMISSION.test(text);
   const revoke = REVOKE_WORDS.test(text);
   if (action === 'APPROVE') return approve && !revoke;
   if (action === 'REVOKE_APPROVAL') return revoke;
-  if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text) || (!approve && !revoke);
+  if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text.replace(GIVE_PERMISSION, ' ')) || (!approve && !revoke);
   return true;
 }
 

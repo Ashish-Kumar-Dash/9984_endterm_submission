@@ -63,6 +63,27 @@ describe('the action must be the one the user asked for', () => {
     expect(asks(resolve('remove the allowance I gave $contact_1', 'REVOKE_APPROVAL'))).toBe(false);
   });
 
+  it('"give X permission to use N" is an approval, never a payment', () => {
+    // "give" is a transfer word, so a model that read this as a payment used to pass with the user's own values.
+    expect(asks(resolve('give $contact_1 permission to use $amt_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('give $contact_1 permission to spend $amt_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('give $contact_1 access to spend up to $amt_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('let $contact_1 use $amt_1', 'TRANSFER_ERC20'))).toBe(true);
+    expect(asks(resolve('grant $contact_1 the right to use $amt_1', 'TRANSFER_ERC20'))).toBe(true);
+    // ...and is accepted as the approval it is.
+    expect(asks(resolve('give $contact_1 permission to use $amt_1', 'APPROVE'))).toBe(false);
+    expect(asks(resolve('let $contact_1 use $amt_1', 'APPROVE'))).toBe(false);
+    expect(resolve('give $contact_1 permission to use $amt_1', 'TRANSFER_ERC20').status).toBe('HALT_CLARIFY');
+  });
+
+  it('a payment that also mentions a permission, or "let me use", is still a payment', () => {
+    // A batch item is checked against the whole message: the payment keeps its own "pay".
+    expect(asks(resolve('pay $contact_1 $amt_1 and give Bob permission to spend 10 USDC', 'TRANSFER_ERC20'))).toBe(false);
+    expect(asks(resolve('let me use $amt_1 to pay $contact_1', 'TRANSFER_ERC20'))).toBe(false);
+    expect(asks(resolve('give $contact_1 $amt_1', 'TRANSFER_ERC20'))).toBe(false);
+    expect(asks(resolve('give $contact_1 access to $amt_1', 'TRANSFER_ERC20'))).toBe(false);
+  });
+
   it('does not count words inside a pasted block, which the user only quoted', () => {
     // A paste is behind a $doc handle in intake.text, so "approve" inside it cannot authorise an approval.
     expect(asks(resolve('send $amt_1 to $contact_1 $doc_1', 'APPROVE'))).toBe(true);
