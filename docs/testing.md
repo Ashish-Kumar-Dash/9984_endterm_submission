@@ -37,8 +37,8 @@ if they differ. After an intended change, rewrite them with
   (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout.
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
-- **Largest suites** by file count: `ui` 27, `orchestrator` 26, `wallet-access-layer` 20, `sanitizer` 17, `egress` 15,
-  `attackgen` 14, `harness` 12 (counted 2026-11-20).
+- **Largest suites** by file count: `ui` 34, `orchestrator` 28, `wallet-access-layer` 23, `sanitizer` 19, `egress` 17,
+  `attackgen` 14, `harness` 11 (counted 2026-11-21).
 - **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
   `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
 

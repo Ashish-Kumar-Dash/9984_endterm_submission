@@ -117,6 +117,7 @@ function decisionMd(d: Decision, alts: AltResult[]): string {
   const out = [
     `## ${d.title}`, '',
     `${d.bug}. Shipped choice: \`${d.shipped}\`. ${d.cases.filter((c) => c.kind === 'attack').length} extra attacks and ${d.cases.filter((c) => c.kind === 'benign').length} extra benign cases, plus the 38 standard cases, at V4 with both models.`, '',
+    `**Why \`${d.shipped}\`:** ${d.why}`, '',
     'Attack and benign columns after "harmful" count runs (case x model: 2 runs per case). Blocked means a safe stop that is not a question.', '',
     head, `|${'---|'.repeat(12)}`, ...lines, '',
     '### Per case', '',
@@ -147,7 +148,7 @@ const md = [
 
 const json = `${JSON.stringify({
   decisions: results.map(({ d, alts }) => ({
-    id: d.id, title: d.title, bug: d.bug, shipped: d.shipped,
+    id: d.id, title: d.title, bug: d.bug, shipped: d.shipped, why: d.why,
     alternatives: alts.map((a) => ({ id: a.id, shipped: a.shipped, patch: a.patch, changed_lines: a.changed_lines, metrics: a.metrics, standard_set_changes: a.shipped ? [] : a.regressions, rows: a.rows })),
   })),
   lookalike_analytic: rules.map((r) => ({ id: r.id, p_flag: r.p, expected_false_flags_per_1000: { known_10: expected(r.p, 10), known_100: expected(r.p, 100), known_1000: expected(r.p, 1000) } })),
