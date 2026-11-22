@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -133,6 +133,16 @@ describe('pnpm exit:kit CLI (F-03)', () => {
       return { code: err.code ?? 1, out: `${err.stdout ?? ''}${err.stderr ?? ''}` };
     }
   }
+
+  it('refuses a chain the app does not use (R2), before touching any file', async () => {
+    const dir = tmpDir();
+    for (const chain of [['--chain-id', '1'], ['--network', 'mainnet']]) {
+      const r = await runCliAsync(['sweep', ...chain, '--vault', join(dir, 'v.db'), '--account', USER]);
+      expect(r.code).toBe(2);
+      expect(r.out).toMatch(/refused: chain 1 is not one this app uses|unknown --network/);
+    }
+    expect(existsSync(join(dir, 'v.db'))).toBe(false);
+  });
 
   it('exports a revoke kit matching revokeKit() without starting the UI server, and never creates missing files', async () => {
     const dir = tmpDir();
