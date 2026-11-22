@@ -1052,7 +1052,7 @@ export class RpcBackendManager {
     const header = async (url: string, block: 'latest' | bigint) => {
       const param = block === 'latest' ? 'latest' : `0x${block.toString(16)}`;
       const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: [param, false] });
-      const b = (await this.rpcJson(url, body, timeoutMs, 'account-proof:header'))?.result;
+      const b = (await this.rpcJson(url, body, timeoutMs, 'account-proof:header', role))?.result;
       if (!b || typeof b.number !== 'string' || typeof b.stateRoot !== 'string' || typeof b.hash !== 'string') return null;
       return { number: BigInt(b.number), root: b.stateRoot.toLowerCase() as Hex, hash: b.hash.toLowerCase() };
     };
@@ -1364,6 +1364,8 @@ export class RpcBackendManager {
           headers: { 'Content-Type': 'application/json' },
           body: bodyStr,
           timeoutMs,
+          // Under Tor, the role's own circuit (CentralEgress.credentialsFor).
+          ...(useRoleSplit ? { role } : {}),
         });
         /** The provider whose answer is used: `targetUrl`, or a fallback once every provider of the role refused. */
         let servedBy = targetUrl;
@@ -1500,6 +1502,7 @@ export class RpcBackendManager {
       headers: { 'Content-Type': 'application/json' },
       body,
       timeoutMs,
+      ...(role ? { role } : {}),
     });
     if (res.status < 200 || res.status >= 300) throw new Error(`HTTP status ${res.status}`);
     return JSON.parse(res.body);
@@ -1550,6 +1553,7 @@ export class RpcBackendManager {
           headers: { 'Content-Type': 'application/json' },
           body: bodyStr,
           timeoutMs,
+          role,
         });
         if (!providerRefused(res.status, res.body)) return { url, res };
       } catch (err) {
