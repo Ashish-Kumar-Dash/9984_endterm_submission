@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -548,8 +548,9 @@ function orchestratorFor(from: string): Orchestrator {
       const mode = userSettings.current()?.preSignSimulation ?? 'AUTO';
       if (mode === 'OFF') return null;
       if (mode === 'AUTO') {
+        // A local chain or the user's own node (SEPOLIA_RPC_URL): no third party learns the transaction before approval.
         const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
-        if (!isLocalTier(activeTier)) return null;
+        if (!upstreamIsUsersOwn(activeTier, backendManager?.getStatus().trust)) return null;
       }
       return simulatePayload((args) => rpc.request(args), payload);
     },
