@@ -108,6 +108,8 @@ const HANDLE_SHAPED = /\$(?=(?:addr|ens|amt|hash|contact|doc)_\d)/gi;
 const PLACEHOLDER_SHAPED = /\[(PENDING_HEX32_\d+)\]/gi;
 
 const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
+/** Words of a refusal in a clarification reply ("don't" splits into "don" and "t"). */
+const NEGATIONS = ['no', 'not', 'don', 'dont', 'never', 'nope', 'cancel', 'stop', 'nein', 'nicht', 'non'];
 
 /** A handle by what it stands for, not its id: the same value minted by another allocator has the same key. */
 function valueKey(h: Handle): string {
@@ -376,8 +378,10 @@ export class Sanitizer {
     for (const f of ext.flags) flags.add(f);
     const given = new Set(ext.handles.map(valueKey));
     // Whole words only, compared exactly (case aside): "Permit 2" or "Perrnit2" names nothing.
+    // A refusal ("no", "not Permit2", "don't approve Permit2") names nothing.
     const words = new Set(own.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
-    const named = new Set(Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
+    const refused = NEGATIONS.some((w) => words.has(w));
+    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
     return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }
