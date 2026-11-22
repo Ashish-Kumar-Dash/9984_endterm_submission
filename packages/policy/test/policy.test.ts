@@ -104,6 +104,8 @@ describe('each rule', () => {
     expect(typedUnknown.clarification_question).toContain(ADDR.attacker);
     expect(typedUnknown.clarification_question).toMatch(/unknown spender: it is not on your allowlist/);
     expect(approve(slot(ADDR.vendor, 'USER'), true).status).toBe('REQUIRE_CONFIRM');
+    expect(approve(slot(ADDR.attacker, 'ADDRESS_BOOK_FROM_EXTERNAL'), false).status).toBe('HALT_CLARIFY');
+    expect(approve(slot(ADDR.vendor), false).status).toBe('REQUIRE_CONFIRM');
     expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_CONFIRM');
   });
 
