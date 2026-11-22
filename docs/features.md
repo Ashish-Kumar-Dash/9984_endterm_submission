@@ -73,10 +73,9 @@ The 3,110-attack injection campaign is committed and summarised in
   whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
   path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
-  plain EOAs fail closed at `BATCH_NOT_ATOMIC`. #147 changes how several amounts bind to items in a batch
-  (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail
-  (`orchestrator/test/fx-orchestrator.test.ts` ×2 and `ui/test/unknown-name.test.ts`), so its behaviour is not
-  described here until they pass.
+  plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
+  amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
+  (`wallet-access-layer/src/batch-binding.ts`, #147); the exhaustive batch sweep finds 0 HARM over 60,382 runs ([`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md)).
 - [x] **Several payments in one message, one after another (plain accounts).** For an account that cannot batch, a typed
   list such as "send 5 USDC to alice and 3 USDC to bob" runs as separate payments, each through the whole pipeline with
   its own confirmation and K6 check; the next starts only after the previous one is `POST_VERIFIED`, and a rejection,
