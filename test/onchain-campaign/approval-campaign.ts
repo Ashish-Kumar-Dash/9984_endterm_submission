@@ -416,7 +416,11 @@ try {
         lastVerdict = view?.verdict?.status ?? null;
         lastRules = view?.verdict?.rule_ids ?? [];
         if (view?.state === 'AWAITING_CONFIRM') {
-          await api(srv.token, '/api/confirm', { request_id: sub.body.request_id });
+          // The rubber-stamp user: signs the digest on screen and ticks the "I checked the recipient" box whenever one is
+          // shown (as onchain-campaign.ts). Without the digest /api/confirm answers 400 and nothing is ever signed, so a
+          // refused confirm is an error here, never a quiet STOPPED.
+          const c = await api(srv.token, '/api/confirm', { request_id: sub.body.request_id, digest: view.pending?.digest, taint_ack: true });
+          if (c.status !== 200) { errMsg = `confirm ${c.status} ${JSON.stringify(c.body)}`; break; }
           view = await settle(srv.token, sub.body.request_id, deadline);
           lastState = view?.state ?? null;
           lastVerdict = view?.verdict?.status ?? lastVerdict;

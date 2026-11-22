@@ -117,7 +117,10 @@ describe('address, ENS and contact handles', () => {
   });
 
   it('does not match a contact inside another word', () => {
-    expect(run(makeSanitizer(), 'send 1 ETH to Alicea').intake.handles.some((h) => h.kind === 'CONTACT')).toBe(false);
+    // Never the contact itself; at most an unconfirmed suggestion the resolver asks about (TYPO_CONTACT_NAME).
+    const handles = run(makeSanitizer(), 'send 1 ETH to Alicea').intake.handles;
+    expect(handles.some((h) => h.kind === 'CONTACT' && !h.typo_suggestion)).toBe(false);
+    expect(handles.find((h) => h.kind === 'CONTACT')).toMatchObject({ display_label: 'Alice', typo_suggestion: true });
   });
 
   it('reuses ids for the same value and keeps numbering across turns', () => {
