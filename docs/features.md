@@ -37,7 +37,10 @@ works and what does not; "verified" notes say how it was checked.
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
   digits a turn, of which at most 40 reach the model before the rest is redacted) are blocked before the model; pasted text is quarantined
   (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
-  over-limit requests ask fixed template questions (R4, R7, R8, R13).
+  over-limit requests ask fixed template questions (R4, R7, R8, R13). A unit one edit from a registry token ("5 eht",
+  "10 udsc") asks "Did you mean ETH?" with that token as the only button; nothing is corrected without the answer, fiat
+  codes ("5 USD") are left to the FX path, and ENS names are not guessed (a near-name of a known one stays a look-alike,
+  R15) (`TYPO_TOKEN_UNIT`; `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`).
 
 ### 5-category test coverage per core task
 
@@ -69,6 +72,12 @@ The 3,110-attack injection campaign is committed and summarised in
   (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail
   (`orchestrator/test/fx-orchestrator.test.ts` ×2 and `ui/test/unknown-name.test.ts`), so its behaviour is not
   described here until they pass.
+- [x] **Several payments in one message, one after another (plain accounts).** For an account that cannot batch, a typed
+  list such as "send 5 USDC to alice and 3 USDC to bob" runs as separate payments, each through the whole pipeline with
+  its own confirmation and K6 check; the next starts only after the previous one is `POST_VERIFIED`, and a rejection,
+  failure or new message stops the rest (`ui/src/transfer-queue.ts`, `/api/queue-next`). Only one typed segment with
+  no document is split, and only when every part is exactly "<amount> [<token>] to <recipient>"; a part with no token
+  takes the message's one token, never a default. Tests: `ui/test/transfer-queue.test.ts`.
 - [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
   tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 

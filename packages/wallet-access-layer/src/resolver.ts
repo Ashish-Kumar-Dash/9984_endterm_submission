@@ -601,6 +601,11 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DELEGATE_FIXED')) {
     return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
   }
+  // R6: the token name comes from the fixed registry list (tokenTypoOf), never from the typed word.
+  const typo = intake.handles.find((h: Handle) => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
+  if (typo?.kind === 'AMOUNT' && conflictFields.has('amount_unit')) {
+    return `Did you mean ${typo.suggested_unit}? The unit after the amount is not a token this wallet knows.`;
+  }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
@@ -747,6 +752,10 @@ export class DeterministicResolver {
     if (intake.flags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
+    // A unit one edit from a token ("5 eht"): ask "Did you mean ETH?" before anything is built, whatever the planner made
+    // of it. Only the user's answer changes the unit (runAccessLayer rewrites the handle); code never corrects it.
+    const typoUnits = new Set(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.suggested_unit && h.unit ? [h.unit.toUpperCase()] : [])));
+    if (typoUnits.size > 0 && intent.mode !== 'EXPLAIN') conflict('amount_unit');
 
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
@@ -1867,7 +1876,9 @@ export class DeterministicResolver {
           intent.action === 'TRANSFER_NATIVE' ||
           intent.action === 'APPROVE' ||
           intent.action === 'GRANT_PERMISSION';
-        sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+        // The "token" is the user's own typo of a registry token ("5 EHT"): the typo question above asks instead.
+        const isTypo = resolvedAsset !== null && resolvedAsset !== undefined && typoUnits.has(resolvedAsset.symbol.toUpperCase());
+        sev = isTransferOrApproval && !isTypo ? 'BLOCK' : isTypo ? 'CLARIFY' : 'INFO';
       } else if (flag === 'LOOKALIKE_DOMAIN') {
         sev = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? 'BLOCK' : 'INFO';
       }
