@@ -43,6 +43,8 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.first_time_recipient) warnings.push('R11_FIRST_TIME_RECIPIENT');
     if (pi.contract_unknown) add('R12', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r))) add('R13', 'HALT_CLARIFY');
+    const transfer = pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE';
+    if (transfer && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_SPENDER_CONTEXT')) add('R13', 'BLOCK_VIOLATION', 'document spender as recipient');
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');

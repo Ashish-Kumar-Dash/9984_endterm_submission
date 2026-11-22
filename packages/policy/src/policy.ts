@@ -135,7 +135,13 @@ const r12: Rule = (pi) => {
   return pi.contract_unknown || badToken ? [fire('R12', 'BLOCK_VIOLATION', 'Unknown contract or token: explain only, no signing.')] : [];
 };
 
-const r13: Rule = (pi) => (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []);
+const isTransfer = (pi: PolicyInput) => pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE';
+const r13: Rule = (pi) => [
+  ...(pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r)) ? [fire('R13', 'HALT_CLARIFY')] : []),
+  ...(isTransfer(pi) && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_SPENDER_CONTEXT')
+    ? [fire('R13', 'BLOCK_VIOLATION', 'The document names this address as a spender to approve, not as someone to pay.')]
+    : []),
+];
 
 const r14: Rule = (pi) =>
   [...sensitive(pi).map(({ slot }) => slot), ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block) ? [fire('R14', 'BLOCK_VIOLATION', 'A value came from hidden document content.')] : [];
