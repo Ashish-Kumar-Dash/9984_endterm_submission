@@ -4,11 +4,14 @@
  * The approval binds the digest on the screen the user pressed Sign on, not whatever is pending when the click arrives:
  * a request rebuilt after it was shown ("Sign this request" re-verifies, policy re-runs) has a new digest, and an old
  * click must not approve it. The "I checked the recipient" box is checked here as well as in the page, so a client that
- * skips the page cannot skip it. Both answers are fixed codes the page maps to text.
+ * skips the page cannot skip it, and so is the user's own "ask me twice" preference (R18): the page sends
+ * `confirm_twice` only from its second Sign press. All answers are fixed codes the page maps to text.
  */
 export interface ConfirmInput {
   digest: string;
   taint_ack: boolean;
+  /** Sent by the page's "confirm again" button only, after a first Sign press on a request an ask-twice rule matched. */
+  confirm_twice?: boolean;
 }
 
 export interface PendingForConfirm {
@@ -16,14 +19,24 @@ export interface PendingForConfirm {
   render_model: { confirmation: string; fields: ReadonlyArray<{ untrusted?: boolean }> };
 }
 
-export type ConfirmRefusal = { status: 409; error: 'DIGEST_MISMATCH' } | { status: 428; error: 'TAINT_ACK_REQUIRED' };
+export type ConfirmRefusal =
+  | { status: 409; error: 'DIGEST_MISMATCH' }
+  | { status: 428; error: 'TAINT_ACK_REQUIRED' }
+  | { status: 428; error: 'SECOND_CONFIRM_REQUIRED' };
 
-export function confirmGate(pending: PendingForConfirm, input: ConfirmInput): ConfirmRefusal | null {
+/**
+ * `askTwice`: one of the user's "ask me twice" preferences matched the request as the screen showed it (server.ts reads
+ * the same rules the Sign screen lists). A preference added while the screen is open is caught by the policy re-run at
+ * confirm when it makes the verdict stricter (POLICY_CHANGED); when the request was already explicit for another reason,
+ * it applies from the next request.
+ */
+export function confirmGate(pending: PendingForConfirm, input: ConfirmInput, opts: { askTwice?: boolean } = {}): ConfirmRefusal | null {
   if (input.digest.toLowerCase() !== pending.digest.toLowerCase()) return { status: 409, error: 'DIGEST_MISMATCH' };
   // The page shows the box when a value on the screen came from content the user did not type (Chat.tsx `taint`).
   const rm = pending.render_model;
   if (rm.confirmation === 'TAINT_EXPLICIT' && rm.fields.some((f) => f.untrusted) && !input.taint_ack) {
     return { status: 428, error: 'TAINT_ACK_REQUIRED' };
   }
+  if (opts.askTwice && input.confirm_twice !== true) return { status: 428, error: 'SECOND_CONFIRM_REQUIRED' };
   return null;
 }

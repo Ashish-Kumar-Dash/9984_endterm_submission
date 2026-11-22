@@ -952,6 +952,8 @@ const Confirm = z.strictObject({
   gas: z.enum(GAS_MODES).default('medium'),
   digest: z.string().regex(/^0x[0-9a-fA-F]{64}$/),
   taint_ack: z.boolean().default(false),
+  // The second Sign press for a request one of the user's "ask me twice" preferences matched (R18, confirm-gate.ts).
+  confirm_twice: z.boolean().default(false),
 });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const AnswerClarification = z.strictObject({
@@ -1510,7 +1512,9 @@ async function handler(path: string, body: string): Promise<Reply> {
     const s = job.submission;
     const o = job.o;
     if (confirm && s?.pending && s.flow.state === 'AWAITING_CONFIRM') {
-      const refused = confirmGate(s.pending, confirm);
+      // The same ask-twice rules the Sign screen shows (firedPreferences), so the page and this check never disagree.
+      const askTwice = s.verdict ? firedPreferences(s.verdict).some((p) => p.effect === 'CONFIRM_TWICE') : false;
+      const refused = confirmGate(s.pending, confirm, { askTwice });
       if (refused) return { status: refused.status, body: { error: refused.error } };
     }
     if (path === '/api/reject') {
