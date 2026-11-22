@@ -752,6 +752,9 @@
     "recipient_is_contract": {
       "type": "boolean"
     },
+    "spender_confirmed": {
+      "type": "boolean"
+    },
     "lookalike_domain": {
       "type": "boolean"
     },
