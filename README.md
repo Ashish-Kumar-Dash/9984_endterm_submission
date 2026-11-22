@@ -37,7 +37,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   the same file, byte for byte, to `results/ablation.md`).
 - **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
   - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
-    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports and raw rows committed, see
+    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the 656 chat tests; the 2,468 document tests' rows
+    are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
   - **Approve / revoke has no current on-chain result.** A 90-case approval campaign run on 2026-11-20 found HARM
     cases, but its report was not committed and it ran before the intent guards (#160), the batch coverage guard
@@ -124,7 +125,8 @@ ACL_LLM_URL=http://127.0.0.1:11434
 ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
 ```
 
-Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. Ollama needs no API key, so any
+Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. To keep the model off the C: drive, set `OLLAMA_MODELS` (e.g. `D:/ollama/models`) before
+`ollama serve`. Ollama needs no API key, so any
 local program can call it. The on-chain campaign ([`test/onchain-campaign/`](test/onchain-campaign/README.md)) still
 expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/model-providers.md).
 
