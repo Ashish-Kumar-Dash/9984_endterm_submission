@@ -24,6 +24,7 @@ import {
 import { valueFlags } from './flags.ts';
 import { extractHandles, HandleAllocator, pastedValues, pastedValuesAcross, type ContactEntry } from './handles.ts';
 import { findLookalike } from '@acl/lookalike';
+import { getAddress } from 'viem';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
@@ -46,6 +47,8 @@ export interface SanitizerContext {
   registry?: SecretRegistry;
   /** The user's number format, if set in settings: resolves "1.234" / "1,234", otherwise flagged AMBIGUOUS_NUMBER. */
   numberLocale?: Locale;
+  /** Allowlisted spenders by configured name ("Permit2" -> address): a clarification reply may name one (R5). */
+  allowlistedSpenders?: Readonly<Record<string, string>>;
 }
 
 /** A run of the message as the user produced it: typed, or pasted (from UI paste events, v2.1 M3). */
@@ -359,7 +362,7 @@ export class Sanitizer {
    * the reply with a throwaway allocator (the conversation's handle ids and the secret carry are not touched; the
    * whole message was already scanned for secrets). Its handles are matched to the message's by value.
    */
-  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[] } {
+  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
     const norm = normaliseWorkingCopy(reply.slice(0, MAX_INPUT_CHARS));
     const own = norm.text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, (_m, inner: string) => inner);
     const flags = new Set<IntakeFlag>(valueFlags(own));
@@ -372,6 +375,9 @@ export class Sanitizer {
     });
     for (const f of ext.flags) flags.add(f);
     const given = new Set(ext.handles.map(valueKey));
-    return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags] };
+    // Whole words only, compared exactly (case aside): "Permit 2" or "Perrnit2" names nothing.
+    const words = new Set(own.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    const named = new Set(Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
+    return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }

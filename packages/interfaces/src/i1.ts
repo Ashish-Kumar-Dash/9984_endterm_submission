@@ -181,7 +181,12 @@ export const SanitizedIntake = z
      * value, as `pasted` is marked); `flags`: the value flags the reply alone raised. The resolver lets the reply settle
      * what the original words left unclear, instead of asking the same question again.
      */
-    answer: z.strictObject({ handles: z.array(z.string()), flags: z.array(IntakeFlag) }).optional(),
+    answer: z.strictObject({
+      handles: z.array(z.string()),
+      flags: z.array(IntakeFlag),
+      /** The allowlisted spender the reply names by its configured name ("Permit2"), when it names exactly one. */
+      spender: AddressHex.optional(),
+    }).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {
