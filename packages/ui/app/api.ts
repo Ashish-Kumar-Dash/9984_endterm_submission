@@ -80,6 +80,8 @@ export interface RenderField {
 export interface SignRequest {
   payload: { kind: 'TX' | 'BATCH' | 'TYPED_DATA'; chain_id: number; from: string; calls: Array<{ to: string; value: string; data: string }> };
   approval_digest: string;
+  /** The fee cap bound into the approval (RenderModel `max_fee_cap_wei`, wei per gas): the page refuses a higher fee. */
+  max_fee_cap_wei?: string;
 }
 
 export interface ExplanationView {
