@@ -475,10 +475,11 @@ written as `\uXXXX` escapes.
 
 **Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **With Foundry installed, one non-runtime test fails** (last seen 2026-11-20 under WSL; skipped without Foundry):
-   `experiments/sepolia-layer/test/deployments.test.ts:57`, where `solc 0.8.38` predicts
-   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs the hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`.
-   `foundry.toml` pins no `solc_version`, so the build follows whatever `solc` Foundry picks.
+1. **A local Foundry build of `OutcomeAssertions` predicts a different CREATE2 address than the committed one**
+   (e.g. `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen
+   2026-11-20 under WSL): `foundry.toml` pins no `solc_version`, and the bytecode carries the build's metadata hash.
+   `experiments/sepolia-layer/test/deployments.test.ts` no longer fails on it: the pinned address is checked against
+   the committed artifact, and a local build against the CREATE2 formula itself.
 2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
    `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
    beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
