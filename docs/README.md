@@ -3,16 +3,19 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**Which code these docs describe.** `main` at `094dc39` with the open PRs #147 and #151–#159 merged. That state was
-checked on a local merge on 2026-11-21: typecheck passes; 6,161 tests pass and 3 fail, all 3 from #147. A sentence
-that depends on one of those PRs names it. #137 is not included: it conflicts with `main` and with #159, and documents
-a `packages/zk-auth` that does not exist on `main`.
+**Which code these docs describe.** `main` at `3c6b04b` (2026-11-22), which includes #147, #151–#158, #159 (merged
+as #161) and #160–#167. Checked on that commit: `pnpm typecheck` and the UI typecheck pass; `pnpm test` 6,438 passed,
+21 skipped, 0 failed (215 files); `pnpm adversarial` 5,291 passed, 9 skipped (88 files). #137 is not included: it
+documents a `packages/zk-auth` that does not exist on `main`.
 
-**How far each doc was checked (2026-11-20/21 audit).** *Verified* means traced to the code or re-run.
+**How far each doc was checked.** *Verified* means traced to the code or re-run.
 
-- **Verified:** `testing.md`; in the README, the environment-variable table, resource usage, directory map, test
-  results, the At-a-glance claims and the Tier 2 Merkle-proof paragraph; in `architecture.md`, everything except the
-  policy-rules table; in `features.md`, the session-permissions line (it corrects #148's "not wired").
+- **Verified (2026-11-22 audit):** in the README, the test results, the Tier 2 Merkle-proof paragraph (corrected: the
+  state root is agreed by two providers), the components and signing-authority table, "Leaving this app", the optional
+  tools table; `pnpm invariants:doc` and `pnpm schemas` regenerate byte for byte; no relative link in `docs/` is broken.
+- **Verified (2026-11-20/21 audit):** `testing.md`; in the README, the environment-variable table, resource usage,
+  directory map and the At-a-glance claims; in `architecture.md`, everything except the policy-rules table; in
+  `features.md`, the session-permissions line (it corrects #148's "not wired").
 - **Carried over, spot-checked:** the README start-up guide (§1–8: commands and ports exist; the rest is as of commit
   `0c22b1e`), the policy-rules table in `architecture.md` (copied from the README; only R9 re-read against
   `policy.ts`), `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md`, the docs #148 added
