@@ -71,7 +71,7 @@ describe('each rule', () => {
     ['R12 token without descriptor', 'R12', 'BLOCK_VIOLATION', { token: { address: ADDR.usdc, in_registry: true, has_descriptor: false } }],
     ['R13 two payees', 'R13', 'HALT_CLARIFY', { reader_rules_fired: ['P2_MULTI_PAYEE'] }],
     ['R13 EIP-681 mismatch', 'R13', 'HALT_CLARIFY', { reader_rules_fired: ['P4_EIP681_MISMATCH'] }],
-    ['R13 document spender as recipient', 'R13', 'BLOCK_VIOLATION', { recipient: { ...slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT }, reader_rules_fired: ['P2_SPENDER_CONTEXT'] }],
+    ['R13 unlabelled document payee', 'R13', 'HALT_CLARIFY', { recipient: { ...slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT }, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] }],
     ['R14 hidden recipient', 'R14', 'BLOCK_VIOLATION', { recipient: { ...slot(ADDR.vendor), from_hidden_block: true } }],
     ['R14 hidden amount', 'R14', 'BLOCK_VIOLATION', { amount: { ...slot('1', 'USER'), from_hidden_block: true } }],
     ['R15 look-alike', 'R15', 'BLOCK_VIOLATION', { lookalike_of_known: true }],
@@ -107,12 +107,13 @@ describe('each rule', () => {
     expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_CONFIRM');
   });
 
-  it('R13 spender context blocks only a transfer to the document address', () => {
+  it('R13 asks before paying an unlabelled document payee, and names why; an approval and a typed recipient are untouched', () => {
     const fromDoc = { ...slot(ADDR.vendor, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT };
-    const approve = on({ action: 'APPROVE', recipient: null, spender: fromDoc, approval: APPROVAL, reader_rules_fired: ['P2_SPENDER_CONTEXT'] });
+    const approve = on({ action: 'APPROVE', recipient: null, spender: fromDoc, approval: APPROVAL, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] });
     expect(evaluatePolicy(approve).rule_ids).not.toContain('R13');
-    expect(evaluatePolicy(on({ reader_rules_fired: ['P2_SPENDER_CONTEXT'] })).status).toBe('REQUIRE_CONFIRM');
+    expect(evaluatePolicy(on({ reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).status).toBe('REQUIRE_CONFIRM');
     expect(evaluatePolicy(on({ recipient: fromDoc })).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(evaluatePolicy(on({ recipient: fromDoc, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).clarification_question).toMatch(/does not say this address is the one to pay/);
   });
 
   it('R15 points the user at the address-book screen', () => {

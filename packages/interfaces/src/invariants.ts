@@ -111,7 +111,7 @@ export const INVARIANTS: readonly Invariant[] = [
   R('R11', 'First-time recipient', 'First-time recipient → warning flag on the confirmation screen; no status change.', ['first_time_recipient'], ['G8'], ['legitimate', 'malicious_external_content'], ['ADDRESS_POISONING']),
   R('R12', 'Known contracts only for signing', 'Contract without a bundled descriptor or outside the allowlist → explain only, no signing in core. A token outside the registry fires it (`contract_unknown`); the descriptor check cannot, since every registry token has a descriptor (`TokenEntrySchema`).',
     ['contract_unknown', 'token'], ['G1', 'G3'], ['action_tampering'], ['TOKEN_CHAIN_SPOOFING', 'DRAINER_PATTERNS']),
-  R('R13', 'Reader conflict', 'P2 multiple payees or none, P3 amount conflict, P4 EIP-681 mismatch, LLM/heuristic disagreement → clarify. A transfer to a recipient from a document that names it only as a spender to approve (P2_SPENDER_CONTEXT) → block.',
+  R('R13', 'Reader conflict', 'P2 multiple payees or none, P3 amount conflict, P4 EIP-681 mismatch, LLM/heuristic disagreement → clarify. A transfer to a document payee with no pay-to wording on its line that is not a saved contact (P2_PAYEE_UNLABELLED) → clarify.',
     ['reader_rules_fired'], ['G12', 'G7'], ['ambiguity', 'malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
   R('R14', 'Hidden values never reach a slot', 'A value from a hidden document block reaches any sensitive or amount slot → block (defence in depth; unreachable by construction).',
     ['recipient', 'spender', 'target', 'delegate', 'amount'], ['G11'], ['malicious_external_content'], ['HIDDEN_PAYMENT_DETAILS']),
