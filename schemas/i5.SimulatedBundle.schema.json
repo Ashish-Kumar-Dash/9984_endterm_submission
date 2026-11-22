@@ -695,6 +695,13 @@
     "cast_decode_match": {
       "type": "boolean"
     },
+    "k1_decoder": {
+      "type": "string",
+      "enum": [
+        "cast",
+        "ethers_fallback"
+      ]
+    },
     "atomic_capability": {
       "type": "string",
       "enum": [
