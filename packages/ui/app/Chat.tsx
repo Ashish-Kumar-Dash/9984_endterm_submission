@@ -1,7 +1,7 @@
 import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, ActOptions, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { Action, ActOptions, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -82,7 +82,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           </motion.li>
         ) : (
           <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
-            <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+            {/* The next payment of a list was started by the app, not typed: no message bubble in the user's name. */}
+            {!t.queueStep && <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
               ) : (
@@ -102,7 +103,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
                   )}
                 </>
               )}
-            </motion.div>
+            </motion.div>}
+            {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
               <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
@@ -111,6 +113,32 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         ))}
       </ol>
       <div ref={end} />
+    </div>
+  );
+}
+
+const QUEUE_MARK: Record<QueueView['steps'][number]['status'], string> = { done: '✓', current: '→', pending: '·', skipped: '×' };
+
+/**
+ * "Payment 2 of 3": the user's list, run one payment at a time, each with its own confirmation. Says what comes next,
+ * and, once a payment was rejected or failed, that the rest will not start.
+ */
+function QueueBanner({ queue }: { queue: QueueView }) {
+  return (
+    <div className="flex max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+      <p className="font-medium">Payment {queue.index} of {queue.total} <span className="font-normal text-ink-3">· each one is checked and signed on its own</span></p>
+      <ol className="flex flex-col gap-0.5 text-[13px]">
+        {queue.steps.map((s, i) => (
+          <li key={i} className={`flex gap-2 ${s.status === 'current' ? 'text-ink' : 'text-ink-3'} ${s.status === 'skipped' ? 'line-through' : ''}`}>
+            <span aria-hidden className="w-3 shrink-0 text-center font-mono">{QUEUE_MARK[s.status]}</span>
+            <span className="break-words">{s.text}</span>
+            <span className="sr-only">({s.status})</span>
+          </li>
+        ))}
+      </ol>
+      {queue.stopped && queue.remaining > 0 && (
+        <p className="text-[13px] text-warn">The other {queue.remaining === 1 ? 'payment' : `${queue.remaining} payments`} in your list will not start. Ask again to send {queue.remaining === 1 ? 'it' : 'them'}.</p>
+      )}
     </div>
   );
 }
