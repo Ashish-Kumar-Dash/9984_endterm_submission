@@ -452,8 +452,9 @@ export const SimulatedBundle = z.strictObject({
   approval_digest: Bytes32Hex.optional(),
   risk_flags: z.array(RiskFlag),
   cast_decode_match: z.boolean(),
+  k1_decoder: z.enum(['cast', 'ethers_fallback']).optional(),
   atomic_capability: z.enum(['supported', 'ready', 'unsupported']),
-  simulation_mode: z.enum(['fork', 'local']),
+  simulation_mode: z.enum(['fork', 'local', 'skipped']),
   facts_summary: z.string().optional(),
 });
 export type SimulatedBundle = z.infer<typeof SimulatedBundle>;
