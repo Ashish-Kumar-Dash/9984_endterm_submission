@@ -163,8 +163,8 @@ export interface Components {
   builder: (resolved: Resolved, ctx: BuildContext) => UnsignedPayload | null;
   /** [9] BC1 */
   verifier: (payload: UnsignedPayload, spec: AssertionSpec | null, resolved: Resolved, ctx: BuildContext) => Promise<SimulatedBundle>;
-  /** K6, BC1: did the mined transaction match the verified payload? */
-  postVerify: (payload: UnsignedPayload, txHash: Hex) => Promise<boolean>;
+  /** K6, BC1: did the mined transaction match the verified payload (and optional per-gas fee cap)? */
+  postVerify: (payload: UnsignedPayload, txHash: Hex, maxFeeCapWei?: bigint) => Promise<boolean>;
   /** [4b] Quarantined explainer for Task T3 (optional so existing 6-component configs keep working). */
   explain?: (input: ExplainInput) => Promise<ExplanationOutput | null>;
 }

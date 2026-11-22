@@ -429,6 +429,7 @@ const FAILURES: Record<string, string> = {
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
   OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
   POLICY_REFUSED: 'The session signer refused this payment, so nothing was sent.',
+  FEE_CAP_EXCEEDED: 'Network fees are above the fee cap this approval allows, so nothing was sent. Try again when fees are lower.',
 };
 const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
