@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createPublicClient, http as viemHttp, parseEther, zeroAddress } from 'viem';
-import { LAUNCH_TOKEN_HEADER, isLocalTier, newInternalSecret, startCheckingRpcListener } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, isLocalTier, upstreamIsUsersOwn, newInternalSecret, startCheckingRpcListener } from '@acl/egress';
 import { ADDR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createRegistry, createStubs, simulatePayload, type Components, type Settings } from '@acl/orchestrator';
 import { UserSettings } from '@acl/settings';
@@ -158,7 +158,7 @@ describe('Phase 4d: LEAK-LEDGER acceptance test', () => {
       if (opts.preSignSimulation === 'OFF') return null;
       if (opts.preSignSimulation === 'AUTO') {
         const activeTier = manager.getActiveTier() ?? manager.getStatus().tier;
-        if (!isLocalTier(activeTier)) return null;
+        if (!upstreamIsUsersOwn(activeTier, manager.getStatus().trust)) return null;
       }
       return simulatePayload((args) => (client as any).request(args), payload);
     };

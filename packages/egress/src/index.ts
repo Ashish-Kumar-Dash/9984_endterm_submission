@@ -26,6 +26,7 @@ export {
   findBinary,
   fetchFinalizedBeaconCheckpoint,
   isLocalTier,
+  upstreamIsUsersOwn,
   roleSplitFromEnv,
   providerRefused,
   withOwnNode,
