@@ -59,6 +59,9 @@ export const AmountHandle = z.strictObject({
   raw: z.string().min(1).max(64),
   decimal: DecimalString,
   unit: z.string().min(1).max(12).optional(),
+  /** The registry token `unit` is one edit away from ("5 eht": unit EHT, suggested ETH). Never applied by itself: the
+   *  resolver asks, and only the user's answer changes the unit (TYPO_TOKEN_UNIT). */
+  suggested_unit: z.string().min(1).max(12).optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -129,6 +132,9 @@ export const IntakeFlag = z.enum([
   /** An address in the message is a look-alike of a saved or own address (shared rule, @acl/lookalike). An early
    *  warning only: the resolver's R15 blocks and names the match (v2.1 M9). */
   'LOOKALIKE_OF_KNOWN',
+  /** A unit after an amount is one edit from a registry token ("5 eht", "10 udsc"). The resolver asks "Did you mean
+   *  ETH?" with that token as the only option; nothing is corrected without the user's answer. */
+  'TYPO_TOKEN_UNIT',
 ]);
 export type IntakeFlag = z.infer<typeof IntakeFlag>;
 
