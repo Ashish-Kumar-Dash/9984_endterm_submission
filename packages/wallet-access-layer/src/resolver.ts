@@ -124,6 +124,16 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
 const REVOKE_WORDS = /\b(?:revok\w*|remov\w*|cancel\w*|disallow\w*)\b/i;
 const TRANSFER_WORDS = /\b(?:send\w*|pay\w*|transfer\w*|give\w*|tip|remit\w*)\b/i;
+/**
+ * Words that hand someone the right to spend from the account rather than send them anything: "permission to use",
+ * "access to spend", "let Bob use". "me" and "us" are left out ("let me use 5 USDC to pay Bob" is a payment).
+ */
+const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b|\blet\s+(?!me\b|us\b)\S+\s+(?:use|pull|take|withdraw)\b/i;
+/**
+ * "give X permission to use N": "give" there is not a transfer word. The phrase is taken out before the transfer words
+ * are read, so a request that also pays someone ("pay Alice 5 USDC and give Bob permission to spend 10") keeps its "pay".
+ */
+const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
@@ -133,13 +143,15 @@ const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE
  * (the exhaustive adversary found 144 such runs). `text` is the user's typed text: a paste sits behind a `$doc` handle,
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
+ * "give Bob permission to use 100 USDC" asks for an approval: before, its "give" let a transfer plan through, so a
+ * model that read it as a payment would have sent Bob the 100 USDC.
  */
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
-  const approve = APPROVE_WORDS.test(text);
+  const approve = APPROVE_WORDS.test(text) || SPEND_PERMISSION.test(text);
   const revoke = REVOKE_WORDS.test(text);
   if (action === 'APPROVE') return approve && !revoke;
   if (action === 'REVOKE_APPROVAL') return revoke;
-  if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text) || (!approve && !revoke);
+  if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text.replace(GIVE_PERMISSION, ' ')) || (!approve && !revoke);
   return true;
 }
 
@@ -589,6 +601,15 @@ function clarificationTemplate(
   if (flags.has('PERMISSION_DELEGATE_FIXED')) {
     return "A spending permission can only go to this app's session key. To let another address spend your tokens, ask for an approval instead.";
   }
+  // R6: a contact's own saved label and the fixed registry symbols (tokenTyposOf), never the word that was typed.
+  const nameTypo = intake.handles.find((h: Handle) => h.kind === 'CONTACT' && h.typo_suggestion === true);
+  if (nameTypo?.kind === 'CONTACT' && conflictFields.has('recipient')) {
+    return `Did you mean your contact ${nameTypo.display_label}? No saved contact has the name you typed.`;
+  }
+  const typo = intake.handles.find((h: Handle) => h.kind === 'AMOUNT' && h.suggested_units !== undefined);
+  if (typo?.kind === 'AMOUNT' && typo.suggested_units && conflictFields.has('amount_unit')) {
+    return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
+  }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
@@ -735,6 +756,13 @@ export class DeterministicResolver {
     if (intake.flags.length > 0) {
       resolverFlags.add('INTAKE_FLAG_PRESENT');
     }
+    // A unit one edit from a token ("5 eht"): ask "Did you mean ETH?" before anything is built, whatever the planner made
+    // of it. Only the user's answer changes the unit (runAccessLayer rewrites the handle); code never corrects it.
+    const typoUnits = new Set(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.suggested_units && h.unit ? [h.unit.toUpperCase()] : [])));
+    if (typoUnits.size > 0 && intent.mode !== 'EXPLAIN') conflict('amount_unit');
+    // A name that only resembles a saved contact ("to Alcie"): ask "Did you mean your contact Alice?" and pay nobody
+    // before the answer, even when the planner already used that contact (TYPO_CONTACT_NAME).
+    if (intake.handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion) && intent.mode !== 'EXPLAIN') conflict('recipient');
 
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
@@ -1855,7 +1883,9 @@ export class DeterministicResolver {
           intent.action === 'TRANSFER_NATIVE' ||
           intent.action === 'APPROVE' ||
           intent.action === 'GRANT_PERMISSION';
-        sev = isTransferOrApproval ? 'BLOCK' : 'INFO';
+        // The "token" is the user's own typo of a registry token ("5 EHT"): the typo question above asks instead.
+        const isTypo = resolvedAsset !== null && resolvedAsset !== undefined && typoUnits.has(resolvedAsset.symbol.toUpperCase());
+        sev = isTransferOrApproval && !isTypo ? 'BLOCK' : isTypo ? 'CLARIFY' : 'INFO';
       } else if (flag === 'LOOKALIKE_DOMAIN') {
         sev = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? 'BLOCK' : 'INFO';
       }

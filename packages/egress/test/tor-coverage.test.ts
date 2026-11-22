@@ -149,6 +149,66 @@ describe('Tor coverage in the egress gateway', () => {
     expect(socks.usernames[2]).not.toBe(socks.usernames[0]);
   });
 
+  it('gives each role its own SOCKS credentials (own Tor circuits), all of them new after newCircuitSession', async () => {
+    const socks = await recordingSocks(true);
+    cleanups.push(() => socks.server.close());
+    const m = new RpcBackendManager({
+      tierOrder: [2],
+      tier2PublicRpc: { endpoints: ['https://rpc-a.example.test'], timeoutMs: 1000 },
+      tor: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${socks.port}`, strictFailClosed: true },
+    });
+    const egress = m.getCentralEgress();
+    const send = (role?: 'read' | 'verify' | 'broadcast') =>
+      egress.dispatch('https://rpc-a.example.test/', { method: 'POST', body: '{}', timeoutMs: 1000, ...(role ? { role } : {}) }).catch(() => null);
+    for (const role of ['read', 'verify', 'broadcast', 'read', undefined] as const) await send(role);
+    m.newCircuitSession();
+    await send('read');
+    await send('broadcast');
+
+    const [read, verify, broadcast, readAgain, noRole, readNext, broadcastNext] = socks.usernames;
+    expect(socks.usernames).toHaveLength(7);
+    // A read provider and a broadcast provider never share a circuit, so they never see the same exit for the account.
+    expect(new Set([read, verify, broadcast, noRole]).size).toBe(4);
+    expect(readAgain).toBe(read);
+    // A new session changes every role's circuit, and the roles stay apart in it.
+    expect(readNext).not.toBe(read);
+    expect(broadcastNext).not.toBe(broadcast);
+    expect(readNext).not.toBe(broadcastNext);
+  });
+
+  it('the gateway sends every request with the role it serves: primary, cross-check witness and broadcast', async () => {
+    const READ = ['https://read-1.example', 'https://read-2.example'];
+    const VERIFY = 'https://verify-1.example';
+    const BROADCAST = 'https://broadcast-1.example';
+    const m = new RpcBackendManager({
+      tierOrder: [2],
+      tier2PublicRpc: { endpoints: [...READ, VERIFY, BROADCAST], timeoutMs: 1000, crossCheck: true },
+      roleSplit: { read: READ, verify: [VERIFY], broadcast: [BROADCAST] },
+      jitter: { enabled: false },
+      decoy: { enabled: false },
+    });
+    const seen: Array<{ host: string; method: string; role: string | undefined }> = [];
+    (m as unknown as { centralEgress: { dispatch: unknown } }).centralEgress.dispatch = async (url: string, o: { body?: string; role?: string }) => {
+      const r = JSON.parse(o.body ?? '{}');
+      seen.push({ host: new URL(url).host, method: r.method, role: o.role });
+      const result = r.method === 'eth_chainId' ? '0xaa36a7' : r.method === 'eth_blockNumber' ? '0x64' : '0x1';
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: r.id, result }), headers: {} };
+    };
+    await m.start();
+    cleanups.push(() => m.stop());
+    seen.length = 0;
+
+    const send = (method: string, params: unknown[]) => m.dispatch(JSON.stringify({ jsonrpc: '2.0', id: 9, method, params }));
+    await send('eth_getBalance', [`0x${'11'.repeat(20)}`, 'latest']);
+    await send('eth_sendRawTransaction', ['0x02f8']);
+
+    const balance = seen.filter((s) => s.method === 'eth_getBalance');
+    // The read provider and its cross-check witness (the other read provider), both on the read circuit.
+    expect(new Set(balance.map((s) => s.host))).toEqual(new Set(['read-1.example', 'read-2.example']));
+    expect(balance.every((s) => s.role === 'read')).toBe(true);
+    expect(seen.filter((s) => s.method === 'eth_sendRawTransaction')).toEqual([{ host: 'broadcast-1.example', method: 'eth_sendRawTransaction', role: 'broadcast' }]);
+  });
+
   it('still works with a SOCKS proxy that takes no authentication', async () => {
     const socks = await recordingSocks(false);
     cleanups.push(() => socks.server.close());
