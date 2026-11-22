@@ -127,7 +127,8 @@ export async function runAccessLayer(
   turn: number,
   options?: AccessLayerOptions,
 ): Promise<ResolvedIntent> {
-  const currentIntake: SanitizedIntake = {
+  // `let`: the user's answer to a token-typo question rewrites one amount handle below, before the planner runs.
+  let currentIntake: SanitizedIntake = {
     ...intake,
     turn,
   };
@@ -266,6 +267,16 @@ export async function runAccessLayer(
       if (pending.request_id) continuedRequests.add(pending.request_id);
     }
   }
+
+  // 1b. Token typo answered ("5 eht" -> "Did you mean ETH?" -> ETH): this turn's answer, or one given earlier in this
+  //     request (re-applied on every turn, the sanitiser mints the typo again from the same words). Only an amount whose
+  //     suggestion is exactly the chosen token is rewritten, so the planner and the resolver see "5 ETH" as if typed.
+  const typoAnswer =
+    answeredOptionValues.get('asset') ??
+    (docs.length === 0
+      ? table.getAnsweredClarifications(currentIntake.request_id).find((a) => a.slot === 'asset' && a.role === 'TOKEN')?.normalized
+      : undefined);
+  if (typoAnswer !== undefined) currentIntake = applyTypoAnswer(currentIntake, typoAnswer, table);
 
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
@@ -733,6 +744,12 @@ export async function runAccessLayer(
           };
         }
       }
+    } else if (resolved.conflict_fields?.includes('amount_unit') && typoPending(currentIntake)) {
+      // "Did you mean ETH?": one button, the registry token the unit is one edit from. The answer is checked against
+      // this list like any other (runAccessLayer, check 2) and applied by applyTypoAnswer on the next turn.
+      const { pending, optionValues } = typoPending(currentIntake)!;
+      table.setPendingClarification(pending.slot, pending.role, pending.options.map((o) => o.candidate_id), turn, currentIntake.request_id, optionValues);
+      resolved = { ...resolved, pending_clarification: pending };
     } else if (resolved.action === 'GRANT_PERMISSION') {
       const grantPending = buildGrantPendingClarification(resolved, currentIntake);
       if (grantPending) {
@@ -753,6 +770,36 @@ export async function runAccessLayer(
   }
   devStep('access_layer.final', () => structuredClone(resolved));
   return resolved;
+}
+
+type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+
+/** The first amount whose unit looks like a typo of a registry token, as a one-button question. */
+function typoPending(intake: SanitizedIntake): { pending: PendingClarificationInfo; optionValues: Record<string, string> } | undefined {
+  const typo = intake.handles.find((h): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
+  if (!typo?.suggested_unit) return undefined;
+  const symbol = typo.suggested_unit;
+  const id = `asset:${symbol}`;
+  return {
+    pending: { slot: 'asset', role: 'TOKEN', options: [{ candidate_id: id, label: `${typo.decimal} ${symbol}`, kind: 'TOKEN_SYMBOL' }] },
+    optionValues: { [id]: symbol },
+  };
+}
+
+/** The user chose `symbol` for a typo'd unit: those amounts now carry it, as if typed, and the typo flag goes when none is left. */
+function applyTypoAnswer(intake: SanitizedIntake, symbol: string, table: HandleTable): SanitizedIntake {
+  const chosen = symbol.toUpperCase();
+  const hit = (h: SanitizedIntake['handles'][number]): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_unit?.toUpperCase() === chosen;
+  if (!intake.handles.some(hit)) return intake;
+  const handles: SanitizedIntake['handles'] = intake.handles.map((h) => {
+    if (!hit(h)) return h;
+    const { suggested_unit: _dropped, ...rest } = h;
+    const entry = table.getEntry(h.id);
+    if (entry) table.setEntry({ ...entry, unit: chosen });
+    return { ...rest, unit: chosen };
+  });
+  const typosLeft = handles.some((h) => h.kind === 'AMOUNT' && h.suggested_unit !== undefined);
+  return { ...intake, handles, flags: typosLeft ? intake.flags : intake.flags.filter((f) => f !== 'TYPO_TOKEN_UNIT') };
 }
 
 function buildGrantPendingClarification(

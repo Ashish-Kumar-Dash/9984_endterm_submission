@@ -1,0 +1,80 @@
+/**
+ * Several payments in one typed message, run one after another ("send 5 USDC to alice and 3 USDC to bob").
+ *
+ * An account that cannot run a batch atomically (a plain MetaMask account: no EIP-7702 upgrade) has every BATCH denied
+ * (BATCH_NOT_ATOMIC). For that account the server splits such a message into single payments and runs each through the
+ * whole pipeline on its own: its own model call, resolver, policy, confirmation screen and K6 check. The next one starts
+ * only after the previous one was sent and checked (POST_VERIFIED); a rejection, a failure or a new message stops the rest.
+ *
+ * The split is deliberately narrow, so it can never turn prose into a payment:
+ *   - one typed segment only: no pasted text (whose provenance a split would lose) and no attached document;
+ *   - it starts with send / pay / transfer, and every part is exactly "<amount> [<token>] to <recipient>", with an
+ *     optional verb of its own; anything else in the message ("the 2 invoices to bob", "1,000") means no split, and the
+ *     message runs as before;
+ *   - a part with no token takes the message's token only when the message names exactly one ("5 USDC to alice and
+ *     3 to bob"); otherwise it stays without one and that payment asks. The token is never made up (no ETH default).
+ */
+export interface QueueStep {
+  /** The single payment, as it is submitted: "send 3 USDC to bob". Only words the user typed, plus the verb. */
+  text: string;
+  amount: string;
+  token: string | null;
+  recipient: string;
+}
+
+export const MAX_QUEUE_STEPS = 10;
+
+const VERB = /^(send|pay|transfer)\s+/i;
+const PART = /^(?:(send|pay|transfer)\s+)?(\d+(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;]+)$/i;
+const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+then\s+|\s+and\s+|\s+then\s+)\s*/i;
+
+/** The single payments in `text`, or null when it is not a plain list of two or more. */
+export function splitTransfers(text: string): QueueStep[] | null {
+  const trimmed = text.trim().replace(/[.!]+$/, '');
+  const lead = VERB.exec(trimmed);
+  if (!lead) return null;
+  const parts = trimmed.split(SEPARATOR).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2 || parts.length > MAX_QUEUE_STEPS) return null;
+
+  const parsed: Array<{ verb: string; amount: string; token: string | null; recipient: string }> = [];
+  for (const [i, part] of parts.entries()) {
+    const m = PART.exec(part);
+    // The first part carries the message's verb; a later one may repeat it ("…, then pay 3 USDC to bob").
+    if (!m || (i === 0 && !m[1])) return null;
+    const token = m[3] && m[3].toLowerCase() !== 'to' ? m[3] : null;
+    parsed.push({ verb: m[1] ?? lead[1]!, amount: m[2]!, token, recipient: m[4]! });
+  }
+
+  const named = new Set(parsed.flatMap((p) => (p.token ? [p.token.toUpperCase()] : [])));
+  const inherited = named.size === 1 ? parsed.find((p) => p.token)!.token : null;
+  return parsed.map((p) => {
+    const token = p.token ?? inherited;
+    return { text: `${p.verb.toLowerCase()} ${p.amount}${token ? ` ${token}` : ''} to ${p.recipient}`, amount: p.amount, token, recipient: p.recipient };
+  });
+}
+
+/** A queue's progress, shared by the jobs of its steps (a clarification turn inside a step continues the same queue). */
+export interface TransferQueue {
+  id: string;
+  steps: QueueStep[];
+  /** The step running now (0-based). Advanced only by /api/queue-next from the job of this very step. */
+  current: number;
+  /** Set by a rejection, a failed or blocked step, or a new message: no later step starts. */
+  stopped: boolean;
+}
+
+export type QueueStepStatus = 'done' | 'current' | 'pending' | 'skipped';
+
+/** What the page shows: each step's words and where the queue is. */
+export function queueView(q: TransferQueue, index: number) {
+  return {
+    index: index + 1,
+    total: q.steps.length,
+    stopped: q.stopped,
+    remaining: q.steps.length - index - 1,
+    steps: q.steps.map((s, i) => ({
+      text: s.text,
+      status: (i < index ? 'done' : i === index ? 'current' : q.stopped ? 'skipped' : 'pending') as QueueStepStatus,
+    })),
+  };
+}
