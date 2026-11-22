@@ -47,6 +47,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (transfer && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_SPENDER_CONTEXT')) add('R13', 'BLOCK_VIOLATION', 'document spender as recipient');
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
+    if (pi.recipient_is_contract) add('R15', 'BLOCK_VIOLATION', 'recipient is a contract');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
     if (pi.lookalike_domain) add('R17', 'BLOCK_VIOLATION');
     // R18: a preference fires when every part it sets matches a value-moving action; revocations are never stopped.

@@ -277,6 +277,8 @@ export const ResolverFlag = z.enum([
    * unsure: an EXECUTE proposal was lowered to PREPARE. Informational: the request still completes, the user signs it.
    */
   'NOT_A_COMMAND',
+  /** An ERC-20 transfer pays an allowlisted spender or a registry token contract (R15 blocks it in policy). */
+  'RECIPIENT_IS_CONTRACT',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 
