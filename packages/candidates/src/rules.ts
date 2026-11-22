@@ -39,7 +39,7 @@ export interface LlmLabels {
 
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
-const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire/i;
 const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
@@ -155,12 +155,20 @@ export function decide(
   // (dropping it on a text cue would let another address resolve silently) and never resolves on its own.
   const structuralToken = (c: Candidate) =>
     c.kind === 'ADDRESS' && (registryAddrs.has(c.normalized.toLowerCase()) || en.uriTokens.has(c.id));
+  // A pay-to cue on the address's own line, or on a short label line just above it that holds no value of its own
+  // ("Pay to:" then the address, a table header "Payee | Amount", <dt>Pay to</dt><dd>address</dd>).
+  const visibleBlocks = doc.blocks.filter((b) => b.visible);
+  const payeeCued = (o: Candidate) => {
+    const prev = visibleBlocks[visibleBlocks.findIndex((b) => b.block_id === o.block_id) - 1];
+    const label = prev !== undefined && prev.text.length <= 40 && !en.candidates.some((x) => x.block_id === prev.block_id && VALUE_KINDS.has(x.kind));
+    return PAYEE_CUE.test(block(o.block_id)?.text ?? '') || (label && PAYEE_CUE.test(prev.text));
+  };
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
     if (payees.length === 1) {
       const c = payees[0]!;
       if (c.flags.includes('TOKEN_CONTRACT')) clarify('PAYEE', [c]);
-      else resolve('PAYEE', c, sel.some((o) => key(o) === key(c) && PAYEE_CUE.test(block(o.block_id)?.text ?? '')) ? ['KEYWORD'] : []);
+      else resolve('PAYEE', c, sel.some((o) => key(o) === key(c) && payeeCued(o)) ? ['KEYWORD'] : []);
     } else if (payees.length > 1) {
       rules.add('P2_MULTI_PAYEE');
       clarify('PAYEE', payees);
