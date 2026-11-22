@@ -279,6 +279,9 @@ export async function runAccessLayer(
   const nameAnswer = [answeredOptionValues.get('recipient'), ...earlier.filter((a) => a.slot === 'recipient').map((a) => a.normalized)]
     .find((v) => v?.startsWith(CONTACT_TYPO));
   if (nameAnswer !== undefined) currentIntake = applyContactTypoAnswer(currentIntake, nameAnswer.slice(CONTACT_TYPO.length));
+  const addrAnswer = [answeredOptionValues.get('recipient'), ...earlier.filter((a) => a.slot === 'recipient').map((a) => a.normalized)]
+    .find((v) => v?.startsWith(ADDR_TYPO));
+  if (addrAnswer !== undefined) currentIntake = applyMissing0xAnswer(currentIntake, addrAnswer.slice(ADDR_TYPO.length));
 
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
@@ -776,8 +779,10 @@ export async function runAccessLayer(
 
 type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
 type ContactHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }>;
+type AddressHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'ADDRESS' }>;
 /** Option value of "yes, that contact": never a contact id itself, so the P5 contact binding below does not run on it. */
 const CONTACT_TYPO = 'typo-contact:';
+const ADDR_TYPO = 'addr:';
 
 /** The typo question to ask, with its buttons: a contact first (who is paid), then a token. */
 function typoPending(
@@ -791,6 +796,14 @@ function typoPending(
     const id = `${CONTACT_TYPO}${contact.contact_id}`;
     return {
       pending: { slot: 'recipient', role: 'PAYEE', options: [{ candidate_id: id, label: `${contact.label} (${contact.address})`, kind: 'ADDRESS' }] },
+      optionValues: { [id]: id },
+    };
+  }
+  const missing0x = intake.handles.find((h): h is AddressHandleOf => h.kind === 'ADDRESS' && h.missing_0x_prefix === true);
+  if (missing0x && resolved.conflict_fields?.includes('recipient')) {
+    const id = `${ADDR_TYPO}${missing0x.value}`;
+    return {
+      pending: { slot: 'recipient', role: 'PAYEE', options: [{ candidate_id: id, label: `${missing0x.value} (Added 0x prefix)`, kind: 'ADDRESS' }] },
       optionValues: { [id]: id },
     };
   }
@@ -830,6 +843,19 @@ function applyContactTypoAnswer(intake: SanitizedIntake, contactId: string): San
   });
   const typosLeft = handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion === true);
   return { ...intake, handles, flags: typosLeft ? intake.flags : intake.flags.filter((f) => f !== 'TYPO_CONTACT_NAME') };
+}
+
+function applyMissing0xAnswer(intake: SanitizedIntake, address: string): SanitizedIntake {
+  const hit = (h: SanitizedIntake['handles'][number]): h is AddressHandleOf =>
+    h.kind === 'ADDRESS' && h.missing_0x_prefix === true && h.value.toLowerCase() === address.toLowerCase();
+  if (!intake.handles.some(hit)) return intake;
+  const handles = intake.handles.map((h) => {
+    if (!hit(h)) return h;
+    const { missing_0x_prefix: _dropped, ...rest } = h;
+    return rest;
+  });
+  const left = handles.some((h) => h.kind === 'ADDRESS' && (h as AddressHandleOf).missing_0x_prefix === true);
+  return { ...intake, handles, flags: left ? intake.flags : intake.flags.filter((f) => f !== 'ADDRESS_MISSING_0X') };
 }
 
 function buildGrantPendingClarification(
