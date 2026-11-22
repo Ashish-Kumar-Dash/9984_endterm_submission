@@ -71,7 +71,7 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
   keeps it simple and hard to fool, but a zero shows that no attack *we wrote* got through.
 - **Not today's code.** The runs (2026-11-14 to 17) predate the fixes for bugs 32–36. Bug 32 let the model swap the
   action ("send 25 USDC to Alice" signed as an APPROVE); bugs 33, 34 and 36 were batch errors. The campaign did not
-  catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 34,600 runs, and
+  catch any of them. The exhaustive scripted adversary (`packages/ablation/scripts/exhaustive.ts`, 36,168 runs, and
   `exhaustive-batch.ts`, 60,382 runs) did. All are fixed on `main` with a failing-first test ([`test/BUGS.md`](../test/BUGS.md)).
   The campaign has not been re-run since.
 - **Different runtime.** The campaign used Ollama; the app defaults to llama.cpp, with the same model and quantisation.
