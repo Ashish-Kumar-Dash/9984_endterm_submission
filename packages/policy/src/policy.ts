@@ -4,6 +4,7 @@
  * One pure function per rule, each returning the outcomes it contributes. `combineOutcomes` (D-009) turns them into
  * the status. No I/O, no clock, no randomness: the same input always gives the same verdict. Text in a verdict is
  * fixed by this file and never contains values from the request, so untrusted content cannot reach the user through it.
+ * The one exception is R5 naming a typed spender address (r5Question).
  *
  * Stricter than `referencePolicy` in five places, each TODO(decision) for H1 (see README):
  *   R5  an APPROVE with no amount cannot be shown to be bounded, so it is blocked
@@ -70,6 +71,13 @@ const r4: Rule = (pi) => {
   return out;
 };
 
+const pastedApproval = (pi: PolicyInput) => Boolean(pi.spender?.pasted || pi.amount?.pasted);
+/** The spender is a schema-checked address, so naming it cannot carry words from the request. */
+const r5Question = (pi: PolicyInput) =>
+  pastedApproval(pi)
+    ? 'This approval was pasted. If you mean it, type the spender and the amount yourself.'
+    : `${pi.spender!.value} is an unknown spender: it is not on your allowlist. Check the address before you approve it.`;
+
 const r5: Rule = (pi) => {
   if (!pi.approval) return [];
   const out: Outcome[] = [];
@@ -77,6 +85,10 @@ const r5: Rule = (pi) => {
   if (noAmount || !pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max)))
     out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval is not bounded.'));
   if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'Spender comes from untrusted content and is not allowlisted.'));
+  if (pi.spender && pi.action !== 'REVOKE_APPROVAL') {
+    if (pastedApproval(pi)) out.push(pi.approval.spender_allowlisted ? fire('R5', 'HALT_CLARIFY', 'The approval was pasted.') : fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
+    else if (pi.spender.label === 'USER' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
+  }
   // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
   if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
   return out;
@@ -204,6 +216,7 @@ const TITLE = new Map<string, string>(INVARIANTS.map((i) => [i.id, i.title]));
 const QUESTIONS: ReadonlyArray<[RuleId, string]> = [
   ['R13', 'The document has conflicting payment details. Which ones should be used?'],
   ['R7', 'A value is different from what you said earlier. Which one should be used?'],
+  ['R5', ''], // r5Question
   ['R8', 'Some details are missing or conflicting. Please provide them.'],
   ['R4', 'This amount is over your limit. Please lower it or change your limit in settings.'],
 ];
@@ -260,7 +273,7 @@ export function evaluatePolicy(input: PolicyInput): PolicyVerdict {
   const reason = deciding.length ? deciding.map((o) => `${o.rule_id} ${TITLE.get(o.rule_id)}${o.detail ? `: ${o.detail}` : ''}`).join('; ').slice(0, 500) : 'No rule escalated; normal confirmation.';
   const halted = new Set(outcomes.filter((o) => o.status === 'HALT_CLARIFY').map((o) => o.rule_id));
   const asked = status === 'HALT_CLARIFY' ? QUESTIONS.find(([r]) => halted.has(r))?.[0] : undefined;
-  const question = asked === 'R8' ? r8Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
+  const question = asked === 'R8' ? r8Question(pi) : asked === 'R5' ? r5Question(pi) : asked ? QUESTIONS.find(([r]) => r === asked)?.[1] : undefined;
   return {
     version: 'I4.v2',
     request_id: pi.request_id,
