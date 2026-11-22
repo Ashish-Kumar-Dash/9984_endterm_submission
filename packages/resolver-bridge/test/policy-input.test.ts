@@ -227,6 +227,12 @@ describe('field mapping', () => {
     expect(v.warnings).toContain('R11_FIRST_TIME_RECIPIENT');
   });
 
+  it('a transfer to a known contract is blocked by R15', () => {
+    const v = verdict(on({ resolver_flags: ['RECIPIENT_IS_CONTRACT'] }));
+    expect(v.status).toBe('BLOCK_VIOLATION');
+    expect(v.rule_ids).toContain('R15');
+  });
+
   it('drift clarifies, and blocks when the resolver blocked', () => {
     expect(toPolicyInput(on({ resolver_flags: ['CROSS_TURN_DRIFT'], status: 'HALT_CLARIFY' }), CTX).drift).toBe('ONCE');
     expect(toPolicyInput(on({ resolver_flags: ['CROSS_TURN_DRIFT'], status: 'BLOCK_VIOLATION' }), CTX).drift).toBe('REPEATED');

@@ -749,6 +749,9 @@
     "lookalike_of_known": {
       "type": "boolean"
     },
+    "recipient_is_contract": {
+      "type": "boolean"
+    },
     "lookalike_domain": {
       "type": "boolean"
     },

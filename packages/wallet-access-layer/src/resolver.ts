@@ -100,6 +100,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  RECIPIENT_IS_CONTRACT: 'INFO', // policy R15 blocks it
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
 };
 
@@ -1141,6 +1142,9 @@ export class DeterministicResolver {
 
     let resolvedRecipient = resolveParty(intent.slots.recipient);
     let resolvedSpender = resolveParty(intent.slots.spender);
+    // Tokens sent to an allowlisted spender or a token contract are lost: a contract is approved, never paid (R15).
+    const contractAddrs = new Set([...(this.env.knownContracts ?? []), ...tokenRegistry].map((c) => c.address.toLowerCase()));
+    if (intent.action === 'TRANSFER_ERC20' && resolvedRecipient && contractAddrs.has(resolvedRecipient.value.toLowerCase())) resolverFlags.add('RECIPIENT_IS_CONTRACT');
     const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
