@@ -22,6 +22,42 @@ export interface IntentCompilerOptions {
   systemPrompt?: string;
 }
 
+function deterministicTransferPlan(intake: SanitizedIntake): IntentIR | null {
+  // If there are unconfirmed typos, let the normal clarification questions be asked first
+  if (intake.flags.includes('ADDRESS_MISSING_0X') || intake.flags.includes('TYPO_TOKEN_UNIT') || intake.flags.includes('TYPO_CONTACT_NAME')) {
+    return null;
+  }
+  const match = /(?:send|pay|transfer|tip|wire|drop|forward|give|pass)\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
+  if (!match) return null;
+  const amtHandleId = match[1]!;
+  const addrHandleId = match[2]!;
+  const amtHandle = intake.handles.find((h) => h.id === amtHandleId);
+  const addrHandle = intake.handles.find((h) => h.id === addrHandleId);
+  if (!amtHandle || amtHandle.kind !== 'AMOUNT' || !addrHandle) return null;
+  if (amtHandle.suggested_units || (addrHandle as any).missing_0x_prefix) return null;
+
+  const unit = amtHandle.unit?.toUpperCase();
+  const isErc20 = unit && unit !== 'ETH' && unit !== 'WEI' && unit !== 'GWEI';
+  return {
+    version: 'I2.v2',
+    mode: 'EXECUTE',
+    action: isErc20 ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE',
+    slots: {
+      recipient: { kind: 'handle', value: addrHandleId },
+      amount: { kind: 'handle', value: amtHandleId },
+      asset: unit ? { kind: 'symbol', value: unit } : { kind: 'symbol', value: 'ETH' },
+      chain: null,
+      spender: null,
+      limit: null,
+      expiry: null,
+      subject: null,
+      batch: null,
+    },
+    ambiguity_flags: [],
+    clarification_question: null,
+  };
+}
+
 export class IntentCompiler {
   private readonly client?: HardenedLLMClient;
   private readonly handleTable: HandleTable;
@@ -171,6 +207,11 @@ export class IntentCompiler {
         sensitiveTerms: intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : [])),
       });
     } catch {
+      const direct = deterministicTransferPlan(intake);
+      if (direct) {
+        this.handleTable.recordPlannerIntent(direct);
+        return direct;
+      }
       const fallback: IntentIR = {
         version: 'I2.v2',
         mode: 'CLARIFY',
