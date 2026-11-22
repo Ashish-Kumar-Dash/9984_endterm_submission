@@ -147,7 +147,10 @@ const r14: Rule = (pi) =>
   [...sensitive(pi).map(({ slot }) => slot), ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block) ? [fire('R14', 'BLOCK_VIOLATION', 'A value came from hidden document content.')] : [];
 
 /** TODO(decision): v2.1 M9 wants the known address named here; PolicyInput only has a boolean (docs/INTERFACE_CHANGES.md). */
-const r15: Rule = (pi) => (pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION', 'Looks like a known address. If it is legitimate, save it on the address-book screen.')] : []);
+const r15: Rule = (pi) => [
+  ...(pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION', 'Looks like a known address. If it is legitimate, save it on the address-book screen.')] : []),
+  ...(pi.recipient_is_contract ? [fire('R15', 'BLOCK_VIOLATION', 'The recipient is a contract (a spender or a token), not a person: tokens sent to it are lost.')] : []),
+];
 
 const r16: Rule = (pi) => (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH') ? [fire('R16', 'BLOCK_VIOLATION', 'The document names a saved contact but asks to pay a different address.')] : []);
 
