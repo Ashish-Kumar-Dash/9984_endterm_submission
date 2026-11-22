@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import { HandleTable, HardenedLLMClient, SanitizedIntake, runAccessLayer, type IntentIR } from '../src/index.ts';
+
+const RECIPIENT = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+
+function planner(slots: Partial<IntentIR['slots']> = {}): HardenedLLMClient {
+  const intent: IntentIR = {
+    version: 'I2.v2',
+    _slot_verification: '',
+    mode: 'EXECUTE',
+    action: 'TRANSFER_NATIVE',
+    ambiguity_flags: [],
+    clarification_question: null,
+    slots: {
+      recipient: { kind: 'handle', value: '$addr_1' },
+      amount: { kind: 'handle', value: '$amt_1' },
+      asset: { kind: 'symbol', value: 'ETH' },
+      chain: null,
+      spender: null,
+      limit: null,
+      expiry: null,
+      subject: null,
+      batch: null,
+      ...slots,
+    },
+  } as IntentIR;
+  const client = new HardenedLLMClient({ apiKey: 'test' });
+  client.setC4Override((req) => (req.channel === 'AI1_PLANNER' ? intent : null));
+  return client;
+}
+
+describe('Autocorrect Clarifications: Missing 0x prefix', () => {
+  function missing0xIntake(turn: number) {
+    return SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-missing-0x',
+      turn,
+      text: 'send $amt_1 to $addr_1',
+      handles: [
+        { id: '$amt_1', kind: 'AMOUNT', raw: '0.05 ETH', decimal: '0.05', unit: 'ETH', label: 'USER' },
+        { id: '$addr_1', kind: 'ADDRESS', value: RECIPIENT, eip55: 'CHECKSUMMED', pasted: false, missing_0x_prefix: true, label: 'USER' },
+      ],
+      flags: ['ADDRESS_MISSING_0X'],
+      pending_questions: [],
+    });
+  }
+
+  it('halts with clarification asking user to confirm 0x-prefixed address', async () => {
+    const table = new HandleTable('m0x');
+    const r = await runAccessLayer(missing0xIntake(1), [], [], 1, {
+      plannerClient: planner(),
+      handleTable: table,
+    });
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.pending_clarification?.slot).toBe('recipient');
+    expect(r.pending_clarification?.options[0]?.candidate_id).toBe(`addr:${RECIPIENT}`);
+    expect(r.pending_clarification?.options[0]?.label).toContain('Added 0x prefix');
+  });
+
+  it('applying the answer confirms the address and resolves the intent', async () => {
+    const table = new HandleTable('m0x-ans');
+    await runAccessLayer(missing0xIntake(1), [], [], 1, {
+      plannerClient: planner(),
+      handleTable: table,
+    });
+    const r2 = await runAccessLayer(missing0xIntake(2), [], [], 2, {
+      plannerClient: planner(),
+      handleTable: table,
+      clarifications: [{ slot: 'recipient', candidate_id: `addr:${RECIPIENT}` }],
+    });
+    expect(r2.status).toBe('RESOLVED');
+    expect(r2.action).toBe('TRANSFER_NATIVE');
+    expect(r2.slots.recipient?.value.toLowerCase()).toBe(RECIPIENT.toLowerCase());
+  });
+});
+
+describe('Autocorrect Clarifications: Truncated Address', () => {
+  it('halts when input has TRUNCATED_HEX_ADDRESS flag', async () => {
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-trunc-addr',
+      turn: 1,
+      text: 'send $amt_1 to [TRUNCATED_ADDRESS]',
+      handles: [
+        { id: '$amt_1', kind: 'AMOUNT', raw: '0.05 ETH', decimal: '0.05', unit: 'ETH', label: 'USER' },
+      ],
+      flags: ['TRUNCATED_HEX_ADDRESS'],
+      pending_questions: [],
+    });
+
+    const r = await runAccessLayer(intake, [], [], 1, {
+      plannerClient: planner(),
+      handleTable: new HandleTable('trunc'),
+    });
+    expect(r.status).toBe('HALT_CLARIFY');
+  });
+});
+
+describe('Autocorrect Clarifications: Chain Name Typos', () => {
+  it('maps spolia typo to sepolia and flags TYPO_CHAIN_NAME', async () => {
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-chain-typo',
+      turn: 1,
+      text: 'send $amt_1 to $addr_1 on spolia',
+      handles: [
+        { id: '$amt_1', kind: 'AMOUNT', raw: '0.05 ETH', decimal: '0.05', unit: 'ETH', label: 'USER' },
+        { id: '$addr_1', kind: 'ADDRESS', value: RECIPIENT, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' },
+      ],
+      flags: ['TYPO_CHAIN_NAME'],
+      pending_questions: [],
+    });
+
+    const r = await runAccessLayer(intake, [], [], 1, {
+      plannerClient: planner({ chain: 'spolia' }),
+      handleTable: new HandleTable('chain-typo'),
+      resolverEnv: { configuredChain: 'sepolia' } as any,
+    });
+
+    expect(r.resolver_flags).toContain('TYPO_CHAIN_NAME');
+    expect(r.slots.chain?.chainId).toBe(11155111);
+    expect(r.slots.chain?.name).toBe('sepolia');
+  });
+});
