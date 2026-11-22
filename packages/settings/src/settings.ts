@@ -63,7 +63,7 @@ export const UserSettings = z
     permission: z.enum(PERMISSION_PRESETS),
     limits: z.array(TokenLimitSetting).min(1),
     privacy: Privacy,
-    /** Pre-sign simulation via eth_simulateV1: AUTO (default: local only), ON (always), OFF (never). */
+    /** Pre-sign simulation via eth_simulateV1: AUTO (default: a local chain or the user's own node), ON (always), OFF (never). */
     preSignSimulation: z.enum(PRE_SIGN_SIMULATION).default('AUTO'),
     /** Bounded pre-read and pre-broadcast timing jitter on non-local tiers (always on when broadcast=TOR). */
     trafficJitter: z.enum(TRAFFIC_JITTER).optional(),

@@ -27,6 +27,7 @@ import {
   type RpcInputConfig,
   type RpcBackendStatus,
   type TierNumber,
+  type TrustType,
   type EgressLayer,
   type EgressRecord,
 } from './types.ts';
@@ -67,6 +68,16 @@ function failClosed(req: any, reason: string): { status: number; body: string; h
 
 export function isLocalTier(tier: TierNumber | null | undefined): boolean {
   return tier === 3;
+}
+
+/**
+ * Is the node answering now the user's own, so that a transaction's details may go to it before the user approves
+ * (pre-sign simulation under `preSignSimulation: AUTO`)? A local chain (tier 3), or the user's own node (trust
+ * USER_NODE, from SEPOLIA_RPC_URL), which then serves every request in place of the public pools and fails closed
+ * rather than fall back to them. Public RPCs and Helios's upstream are third parties, so AUTO skips them.
+ */
+export function upstreamIsUsersOwn(tier: TierNumber | null | undefined, trust: TrustType | null | undefined): boolean {
+  return isLocalTier(tier) || trust === 'USER_NODE';
 }
 
 /** A URL on this machine. CentralEgress never sends these through the SOCKS proxy. */

@@ -249,7 +249,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
                     </Group>
                     <Group label="Pre-sign transaction simulation">
-                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (local upstreams only)" text="Simulates only on local upstreams (Anvil). Skipped on public or light-client networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
+                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (your own node or a local chain)" text="Simulates on a local chain (Anvil) or on your own node (SEPOLIA_RPC_URL). Skipped on public or light-client networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
                       <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'ON'} label="Always simulate" text="Simulate on all networks before asking for confirmation." onSelect={() => setDraft({ ...draft, preSignSimulation: 'ON' })} />
                       {draft.preSignSimulation === 'ON' && <p className="text-xs text-warn">Sends the full transaction (to, value, data) to the RPC node before you approve, including payments you later reject.</p>}
                       <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'OFF'} label="Never simulate" text="Never send transaction details for simulation before approval." onSelect={() => setDraft({ ...draft, preSignSimulation: 'OFF' })} />
