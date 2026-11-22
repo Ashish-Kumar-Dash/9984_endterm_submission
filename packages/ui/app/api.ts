@@ -228,7 +228,8 @@ export function takeToken(): string | null {
 /** What a user can do to a request from the chat. */
 export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
 /** For 'confirm': whether the user ticked the "I checked the recipient" box on the confirmation screen. */
-export interface ActOptions { taint_ack?: boolean }
+/** `confirm_twice`: the second Sign press for a request the user's own "ask me twice" preference matched (the server checks it). */
+export interface ActOptions { taint_ack?: boolean; confirm_twice?: boolean }
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -265,7 +266,7 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
-    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack }),
+    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice }),
     /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
     walletProbe: () => post<{ address: string }>('wallet-probe'),
     walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),

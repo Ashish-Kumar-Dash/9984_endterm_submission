@@ -591,7 +591,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
           <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
             <p className="text-sm">You asked: “{double[0]!.text}”. Sign this one?</p>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack, confirm_twice: true })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
                 Yes, sign <span className="font-mono">{groups[0]}</span>
               </button>
               <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
