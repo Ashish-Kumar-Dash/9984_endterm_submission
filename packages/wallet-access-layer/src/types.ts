@@ -279,6 +279,8 @@ export const ResolverFlag = z.enum([
   'NOT_A_COMMAND',
   /** An ERC-20 transfer pays an allowlisted spender or a registry token contract (R15 blocks it in policy). */
   'RECIPIENT_IS_CONTRACT',
+  /** The user's typed clarification reply gives the spender back, by address or by its allowlisted name (R5). */
+  'SPENDER_CONFIRMED',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 

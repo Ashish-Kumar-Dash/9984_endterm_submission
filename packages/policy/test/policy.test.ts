@@ -98,6 +98,8 @@ describe('each rule', () => {
     const pastedSpender = { ...slot(ADDR.attacker, 'USER'), pasted: true };
     expect(approve(pastedSpender, false).status).toBe('BLOCK_VIOLATION');
     expect(approve(pastedSpender, true).status).toBe('HALT_CLARIFY');
+    const confirmed = (allowlisted: boolean) => evaluatePolicy(on({ action: 'APPROVE', recipient: null, spender: pastedSpender, approval: { ...APPROVAL, spender_allowlisted: allowlisted }, spender_confirmed: true })).status;
+    expect([confirmed(true), confirmed(false)]).toEqual(['REQUIRE_CONFIRM', 'BLOCK_VIOLATION']);
     expect(approve(slot(ADDR.vendor, 'USER'), true, { ...slot('10000000', 'USER'), pasted: true }).status).toBe('HALT_CLARIFY');
     const typedUnknown = approve(slot(ADDR.attacker, 'USER'), false);
     expect(typedUnknown.status).toBe('HALT_CLARIFY');

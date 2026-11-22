@@ -100,6 +100,8 @@ export const PolicyInput = z.strictObject({
   lookalike_of_known: z.boolean(),
   /** R15: a token transfer pays a contract the app knows (an allowlisted spender or a registry token). Absent = no. */
   recipient_is_contract: z.boolean().optional(),
+  /** R5: the user's typed clarification reply gave the spender back (its address or its allowlisted name). Absent = no. */
+  spender_confirmed: z.boolean().optional(),
   /** R17: the user's words or a document name a site that imitates a known dApp or wallet site (@acl/lookalike). */
   lookalike_domain: z.boolean(),
   /** R11: first-time recipient (warning only). */
