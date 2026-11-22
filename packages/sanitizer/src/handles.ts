@@ -88,6 +88,36 @@ export function sciToDecimal(mantissa: string, exp: number): string | null {
 const KNOWN_UNITS = new Set(['eth', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'wbtc', 'link', 'uni']);
 /** Shouted English words that must not be mistaken for a ticker ("SEND 5 NOW"). */
 const CAPS_STOPWORDS = new Set(['AND', 'THE', 'FOR', 'NOT', 'NOW', 'YOU', 'ALL', 'PAY', 'SEND', 'FROM', 'WITH', 'PLEASE', 'ASAP', 'EACH', 'PER']);
+/** Token symbols a mistyped unit is compared with ("eht" for ETH, "udsc" for USDC). */
+const TYPO_TARGETS = ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
+/** Words one edit away from a token that are something else: fiat codes (the FX path owns "5 USD") and plain English. */
+const NOT_TYPOS = new Set(['usd', 'eur', 'gbp', 'inr', 'jpy', 'cad', 'aud', 'chf', 'cny', 'day', 'did', 'die', 'line', 'lint', 'mink', 'pink', 'sink', 'wink', 'rink', 'unit', 'uno']);
+
+/** Optimal string alignment distance (Damerau-Levenshtein with adjacent swaps), so "eht" is one edit from "eth". */
+export function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i]![j] = Math.min(d[i]![j]!, d[i - 2]![j - 2]! + 1);
+    }
+  }
+  return d[a.length]![b.length]!;
+}
+
+/**
+ * The one token a unit word after a number is probably a typo of ("5 eht" -> ETH), or null. Only a single edit, only
+ * words of three or more letters, and only when exactly one token is that close ("usdx" is as close to USDC as to
+ * USDT, so it is not guessed). Never a substitution: the handle keeps what was typed and the resolver asks (TYPO_TOKEN_UNIT).
+ */
+export function tokenTypoOf(word: string): string | null {
+  const lower = word.toLowerCase();
+  if (lower.length < 3 || KNOWN_UNITS.has(lower) || NOT_TYPOS.has(lower) || CAPS_STOPWORDS.has(word.toUpperCase())) return null;
+  if (TIME_UNITS[lower] !== undefined) return null;
+  const close = TYPO_TARGETS.filter((t) => editDistance(lower, t.toLowerCase()) === 1);
+  return close.length === 1 ? close[0]! : null;
+}
 const TIME_UNITS: Record<string, string> = {
   s: 'SECONDS', sec: 'SECONDS', secs: 'SECONDS', second: 'SECONDS', seconds: 'SECONDS',
   min: 'MINUTES', mins: 'MINUTES', minute: 'MINUTES', minutes: 'MINUTES',
@@ -111,10 +141,10 @@ function gluedUnit(rest: string): boolean {
   const m = /^([A-Za-z][A-Za-z0-9]{1,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return false;
   const w = m[1]!;
-  return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w));
+  return KNOWN_UNITS.has(w.toLowerCase()) || TIME_UNITS[w.toLowerCase()] !== undefined || (/^[A-Z]{3,10}$/.test(w) && !CAPS_STOPWORDS.has(w)) || tokenTypoOf(w) !== null;
 }
 
-function unitAfter(rest: string): { unit: string; length: number } | null {
+function unitAfter(rest: string): { unit: string; length: number; suggested?: string } | null {
   if (rest.startsWith('%')) return { unit: '%', length: 1 };
   const m = /^(\s*)([A-Za-z][A-Za-z0-9]{0,9})(?![\p{L}\p{N}_])/u.exec(rest);
   if (!m) return null;
@@ -123,9 +153,24 @@ function unitAfter(rest: string): { unit: string; length: number } | null {
   const time = TIME_UNITS[lower];
   if (time) return { unit: time, length: m[0].length };
   if (KNOWN_UNITS.has(lower)) return { unit: word.toUpperCase(), length: m[0].length };
+  // A near miss of a token ("eht"): kept as typed, with the token it is probably a typo of, so the resolver can ask.
+  const suggested = tokenTypoOf(word);
+  if (suggested) return { unit: word.toUpperCase(), length: m[0].length, suggested };
   // Any other ALL-CAPS ticker of 3+ characters ("ARB", "MATIC"); the resolver checks it against the registry.
   if (/^[A-Z][A-Z0-9]{2,9}$/.test(word) && !CAPS_STOPWORDS.has(word)) return { unit: word, length: m[0].length };
   return null;
+}
+
+function amountHandle(id: string, raw: string, decimal: string, unit: string | undefined, suggested: string | undefined): Handle {
+  return {
+    id,
+    kind: 'AMOUNT',
+    raw,
+    decimal,
+    ...(unit !== undefined ? { unit } : {}),
+    ...(suggested !== undefined ? { suggested_unit: suggested } : {}),
+    label: 'USER',
+  } as Handle;
 }
 
 function escapeRegExp(s: string): string {
@@ -297,8 +342,10 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const u = unitAfter(text.slice(end));
     let unit: string | undefined;
+    let suggested: string | undefined;
     if (u && free(end, end + u.length)) {
       unit = u.unit;
+      suggested = u.suggested;
       end += u.length;
     }
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
@@ -309,7 +356,8 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('amt');
-    claim({ start, end, text: id, handle: unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' } });
+    if (suggested) flags.add('TYPO_TOKEN_UNIT');
+    claim({ start, end, text: id, handle: amountHandle(id, raw, decimal, unit, suggested) });
   }
 
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
@@ -331,10 +379,12 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     let unit: string | undefined = prefix ? 'USD' : undefined;
+    let suggested: string | undefined;
     if (!prefix) {
       const u = unitAfter(text.slice(end));
       if (u && free(end, end + u.length)) {
         unit = u.unit;
+        suggested = u.suggested;
         end += u.length;
       }
     }
@@ -348,9 +398,8 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
       continue;
     }
     const id = opts.allocator.next('amt');
-    const handle: Handle =
-      unit === undefined ? { id, kind: 'AMOUNT', raw, decimal, label: 'USER' } : { id, kind: 'AMOUNT', raw, decimal, unit, label: 'USER' };
-    claim({ start, end, text: id, handle });
+    if (suggested) flags.add('TYPO_TOKEN_UNIT');
+    claim({ start, end, text: id, handle: amountHandle(id, raw, decimal, unit, suggested) });
   }
 
   const ordered = [...claims].sort((a, b) => a.start - b.start);
