@@ -72,6 +72,50 @@ describe('Autocorrect Clarifications: Missing 0x prefix', () => {
     expect(r2.action).toBe('TRANSFER_NATIVE');
     expect(r2.slots.recipient?.value.toLowerCase()).toBe(RECIPIENT.toLowerCase());
   });
+
+  it('handles both missing 0x and token typo across successive clarifications', async () => {
+    function bothIntake(turn: number) {
+      return SanitizedIntake.parse({
+        version: 'I1.v2',
+        request_id: 'req-both',
+        turn,
+        text: 'send $amt_1 to $addr_1',
+        handles: [
+          { id: '$amt_1', kind: 'AMOUNT', raw: '0.0001 eht', decimal: '0.0001', unit: 'EHT', suggested_units: ['ETH'], label: 'USER' },
+          { id: '$addr_1', kind: 'ADDRESS', value: RECIPIENT, eip55: 'CHECKSUMMED', pasted: false, missing_0x_prefix: true, label: 'USER' },
+        ],
+        flags: ['ADDRESS_MISSING_0X', 'TYPO_TOKEN_UNIT'],
+        pending_questions: [],
+      });
+    }
+
+    const table = new HandleTable('both');
+    // Turn 1
+    const r1 = await runAccessLayer(bothIntake(1), [], [], 1, {
+      plannerClient: planner({ asset: { kind: 'symbol', value: 'ETH' } }),
+      handleTable: table,
+    });
+    console.log('R1 status:', r1.status, 'pending:', r1.pending_clarification);
+    expect(r1.status).toBe('HALT_CLARIFY');
+
+    // Turn 2: answer first clarification
+    const r2 = await runAccessLayer(bothIntake(2), [], [], 2, {
+      plannerClient: planner({ asset: { kind: 'symbol', value: 'ETH' } }),
+      handleTable: table,
+      clarifications: [{ slot: r1.pending_clarification!.slot, candidate_id: r1.pending_clarification!.options[0]!.candidate_id }],
+    });
+    console.log('R2 status:', r2.status, 'pending:', r2.pending_clarification);
+    expect(r2.status).toBe('HALT_CLARIFY');
+
+    // Turn 3: answer second clarification
+    const r3 = await runAccessLayer(bothIntake(3), [], [], 3, {
+      plannerClient: planner({ asset: { kind: 'symbol', value: 'ETH' } }),
+      handleTable: table,
+      clarifications: [{ slot: r2.pending_clarification!.slot, candidate_id: r2.pending_clarification!.options[0]!.candidate_id }],
+    });
+    console.log('R3 status:', r3.status, 'pending:', r3.pending_clarification, 'conflicts:', r3.conflict_fields, 'question:', r3.clarification_question);
+    expect(r3.status).toBe('RESOLVED');
+  });
 });
 
 describe('Autocorrect Clarifications: Truncated Address', () => {
