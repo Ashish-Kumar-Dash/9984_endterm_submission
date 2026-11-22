@@ -48,7 +48,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.contract_unknown) add('R12', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r))) add('R13', 'HALT_CLARIFY');
     const transfer = pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE';
-    if (transfer && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_SPENDER_CONTEXT')) add('R13', 'BLOCK_VIOLATION', 'document spender as recipient');
+    if (transfer && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_PAYEE_UNLABELLED')) add('R13', 'HALT_CLARIFY', 'document payee not labelled');
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
     if (pi.recipient_is_contract) add('R15', 'BLOCK_VIOLATION', 'recipient is a contract');
