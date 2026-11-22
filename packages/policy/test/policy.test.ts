@@ -75,6 +75,7 @@ describe('each rule', () => {
     ['R14 hidden recipient', 'R14', 'BLOCK_VIOLATION', { recipient: { ...slot(ADDR.vendor), from_hidden_block: true } }],
     ['R14 hidden amount', 'R14', 'BLOCK_VIOLATION', { amount: { ...slot('1', 'USER'), from_hidden_block: true } }],
     ['R15 look-alike', 'R15', 'BLOCK_VIOLATION', { lookalike_of_known: true }],
+    ['R15 recipient is a contract', 'R15', 'BLOCK_VIOLATION', { recipient_is_contract: true }],
     ['R16 vendor mismatch', 'R16', 'BLOCK_VIOLATION', { reader_rules_fired: ['P5_VENDOR_MISMATCH'] }],
     ['R17 look-alike site', 'R17', 'BLOCK_VIOLATION', { lookalike_domain: true }],
   ];
@@ -101,6 +102,10 @@ describe('each rule', () => {
 
   it('R15 points the user at the address-book screen', () => {
     expect(evaluatePolicy(on({ lookalike_of_known: true })).reason).toMatch(/address-book screen/);
+  });
+
+  it('R15 says why a contract is not paid', () => {
+    expect(evaluatePolicy(on({ recipient_is_contract: true })).reason).toMatch(/recipient is a contract/);
   });
 
   it('R17 warns off the site (the resolver gives the trusted-sites hint for a typed link), and does not block an explanation', () => {
