@@ -119,6 +119,7 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
   /** The reader LLM disagrees with the deterministic heuristic (D-019): ask, never pick. */
   LLM_HEURISTIC_DISAGREE: 'CLARIFY',
   P1_HIDDEN_ONLY: 'INFO',
+  P2_SPENDER_CONTEXT: 'INFO', // policy R13 blocks a transfer to it; an approval of it is unaffected
 };
 
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;

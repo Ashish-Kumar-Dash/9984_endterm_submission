@@ -32,7 +32,7 @@ export const RULE_OUTCOMES: Record<RuleId, readonly PolicyStatus[]> = {
   R10: ['BLOCK_VIOLATION'],
   R11: [],
   R12: ['BLOCK_VIOLATION'],
-  R13: ['HALT_CLARIFY'],
+  R13: ['HALT_CLARIFY', 'BLOCK_VIOLATION'],
   R14: ['BLOCK_VIOLATION'],
   R15: ['BLOCK_VIOLATION'],
   R16: ['BLOCK_VIOLATION'],
