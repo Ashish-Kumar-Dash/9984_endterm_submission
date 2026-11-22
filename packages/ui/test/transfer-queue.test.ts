@@ -47,6 +47,31 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
       { text: 'send 3 USDC to bob', amount: '3', token: 'USDC', recipient: 'bob' },
     ]);
   });
+
+  it('supports colloquial web3 verbs (tip, wire, drop, forward, give, pass)', () => {
+    expect(texts('tip 5 USDC to alice and wire 3 USDC to bob')).toEqual([
+      'tip 5 USDC to alice',
+      'wire 3 USDC to bob',
+    ]);
+    expect(texts('drop 0.05 eth to alice then give 0.02 eth to bob')).toEqual([
+      'drop 0.05 eth to alice',
+      'give 0.02 eth to bob',
+    ]);
+  });
+
+  it('supports European decimal commas without breaking clause splitting', () => {
+    expect(texts('send 0,05 eth to alice and 0,02 eth to bob')).toEqual([
+      'send 0.05 eth to alice',
+      'send 0.02 eth to bob',
+    ]);
+  });
+
+  it('supports magnitude multiplier suffixes in queue amounts', () => {
+    expect(texts('send 50k USDC to alice and 100k to bob')).toEqual([
+      'send 50k USDC to alice',
+      'send 100k USDC to bob',
+    ]);
+  });
 });
 
 describe('queueView', () => {

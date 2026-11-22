@@ -57,6 +57,20 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   anvil: { chainId: 31337, name: 'anvil' },
 };
 
+export const CHAIN_TYPOS: Readonly<Record<string, string>> = {
+  spolia: 'sepolia',
+  sepola: 'sepolia',
+  sepoila: 'sepolia',
+  mainet: 'mainnet',
+  etherium: 'ethereum',
+  arbtirum: 'arbitrum',
+  arb: 'arbitrum',
+  optmism: 'optimism',
+  op: 'optimism',
+  bas: 'base',
+  anvl: 'anvil',
+};
+
 export const configuredChainIdOf = (name: string): number => BUNDLED_CHAINS[name.toLowerCase()]?.chainId ?? 11155111;
 
 /** The first network other than the active one that a document names (what P6_CHAIN fired on), if any. */
@@ -100,6 +114,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  TYPO_CHAIN_NAME: 'CLARIFY',
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
 };
 
@@ -177,6 +192,7 @@ export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'LOOKALIKE_PUNCTUATION',
   'BAD_CHECKSUM_ADDRESS',
   'ENS_INVALID',
+  'TRUNCATED_HEX_ADDRESS',
   'BIDI_REMOVED',
 ]);
 
@@ -209,7 +225,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       if (settled(flag, [...amountSlots, ...partySlots])) continue;
     } else if (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') {
       if (settled(flag, amountSlots)) continue;
-    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') {
+    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') {
       if (settled(flag, partySlots)) continue;
     }
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
@@ -223,7 +239,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       return true;
     }
     if (
-      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') &&
+      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') &&
       hasPartySlot
     ) {
       return true;
@@ -764,6 +780,12 @@ export class DeterministicResolver {
     // before the answer, even when the planner already used that contact (TYPO_CONTACT_NAME).
     if (intake.handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion) && intent.mode !== 'EXPLAIN') conflict('recipient');
 
+    // A missing 0x prefix on a typed address: ask user to confirm the checksummed address (ADDRESS_MISSING_0X)
+    if (intake.handles.some((h) => h.kind === 'ADDRESS' && h.missing_0x_prefix) && intent.mode !== 'EXPLAIN') conflict('recipient');
+
+    // A truncated address (36-39 chars): cannot be paid, halt to ask user for full address (TRUNCATED_HEX_ADDRESS)
+    if (intake.flags.includes('TRUNCATED_HEX_ADDRESS') && intent.mode !== 'EXPLAIN') conflict('recipient');
+
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
     const domainLookalike = detectDomainLookalike(intake, this.env.attachedDocText, this.env.trustedDomains);
@@ -798,7 +820,13 @@ export class DeterministicResolver {
     const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
     const configuredChainId = configuredChainIdOf(configured);
 
-    const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    let intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    if (intentChain && CHAIN_TYPOS[intentChain]) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+      intentChain = CHAIN_TYPOS[intentChain]!;
+    } else if (/\bon\s+(?:spolia|sepola|sepoila|mainet|etherium|arbtirum|arb|optmism|op|bas|anvl)\b/i.test(intake.text)) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+    }
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
     if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
