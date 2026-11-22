@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseEther, type Address, type Hex } from 'viem';
 import { ADDR, PolicyVerdict, approvalDigest, fixtures, type UnsignedPayload } from '@acl/interfaces';
 import { verifyK6MinedTransaction } from '@acl/verifier';
-import { AuditLog, Orchestrator, RequestFlow, createRegistry, createStubs, type Components, type FlowEvent, type Settings, type StubWorld } from '../src/index.ts';
+import { AuditLog, COMPONENT_NAMES, Orchestrator, RequestFlow, createRegistry, createStubs, type Components, type FlowEvent, type Settings, type StubWorld } from '../src/index.ts';
 
 const KEY = 'ab'.repeat(32);
 const WORLD: StubWorld = {
@@ -300,6 +300,49 @@ describe('Phase 4 gap closures', () => {
         100n,
       );
       expect(k6Pass.k6Pass).toBe(true);
+    });
+
+    it('wires default max_fee_cap_wei into RenderModel, signer.sign(), and postVerify K6', async () => {
+      const { orch, signer } = makeRig({ settings: { ...SETTINGS, max_fee_cap_wei: 100n } });
+      const s = await orch.submit({ request_id: 'req-fee-cap', turn: 1, text: 'send 0.01 ETH to Alice' });
+      expect(s.state).toBe('AWAITING_CONFIRM');
+      expect(s.pending?.render_model.max_fee_cap_wei).toBe('100');
+
+      const seen: Array<{ payload: UnsignedPayload; hash: Hex; cap?: bigint }> = [];
+      const dir = mkdtempSync(join(tmpdir(), 'fee-cap-'));
+      dirs.push(dir);
+      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+      logs.push(log);
+      const stubs = createStubs(WORLD);
+      const rpc = { request: async () => ({ status: '0x1', blockNumber: '0x1' }) };
+      const orch2 = new Orchestrator({
+        registry: createRegistry(
+          { ...Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), postVerify: 'real' },
+          stubs,
+          {
+            postVerify: async (payload, hash, maxFeeCapWei) => {
+              seen.push({ payload, hash, cap: maxFeeCapWei });
+              return verifyK6MinedTransaction(
+                { chainId: 31337, from: ADDR.user as Address, to: ADDR.alice as Address, value: parseEther('0.01'), input: '0x', effectiveGasPrice: 5_000_000_000_000n },
+                31337,
+                [{ to: ADDR.alice as Address, value: parseEther('0.01'), data: '0x' }],
+                undefined,
+                ADDR.user as Address,
+                maxFeeCapWei,
+              ).k6Pass;
+            },
+          },
+        ),
+        log,
+        settings: { ...SETTINGS, max_fee_cap_wei: 100n },
+        rpc: rpc as any,
+      });
+      const sub = await orch2.submit({ request_id: 'req-fee-cap-k6', turn: 1, text: 'send 0.01 ETH to Alice' });
+      const done = await orch2.confirm(sub, signer as any);
+      expect(signer.sign).toHaveBeenCalledWith(expect.objectContaining({ render_model: expect.objectContaining({ max_fee_cap_wei: '100' }) }));
+      expect(seen[0]?.cap).toBe(100n);
+      expect(done.state).toBe('FAILED');
+      expect(done.post_verified).toBe(false);
     });
   });
 });

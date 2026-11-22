@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +16,7 @@ import {
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   CANONICAL_CREATE2_FACTORY,
+  OUTCOME_ASSERTIONS_FALLBACK_ARTIFACT_PATH,
   OUTCOME_ASSERTIONS_SALT,
   getOutcomeAssertionsArtifact,
   predictOutcomeAssertionsAddress,
@@ -47,14 +49,23 @@ describe('OutcomeAssertions Artifact & Address Prediction', () => {
     expect(artifact?.deployedBytecode.object.startsWith('0x')).toBe(true);
   });
 
-  it('predicts deterministic CREATE2 address matching canonical formula', () => {
+  // The address depends on the exact creation bytecode, and a local `forge build` differs from the committed artifact
+  // (solc version and the metadata hash: foundry.toml pins no solc_version), so the pinned address is checked against
+  // the committed artifact only. Any build in use is checked against the CREATE2 formula itself (EIP-1014), computed
+  // here by hand rather than with the helper under test.
+  it('the committed artifact predicts the pinned address (DeployOutcomeAssertions.s.sol)', () => {
+    const committed = JSON.parse(readFileSync(OUTCOME_ASSERTIONS_FALLBACK_ARTIFACT_PATH, 'utf-8')) as { bytecode: { object: Hex } };
+    expect(predictOutcomeAssertionsAddress(committed.bytecode.object).toLowerCase()).toBe('0x6d91041fc0418b997f16938dd899432c7f3321fc');
+  });
+
+  it('predicts by the EIP-1014 formula for whichever build is in use', () => {
     const artifact = getOutcomeAssertionsArtifact();
     expect(artifact).not.toBeNull();
-    const predicted = predictOutcomeAssertionsAddress(artifact!.bytecode.object);
-
+    const bytecode = artifact!.bytecode.object;
+    const predicted = predictOutcomeAssertionsAddress(bytecode);
     expect(predicted).toMatch(/^0x[0-9a-fA-F]{40}$/);
-    // Address must match the computed address from DeployOutcomeAssertions.s.sol
-    expect(predicted.toLowerCase()).toBe('0x6d91041fc0418b997f16938dd899432c7f3321fc');
+    const formula = `0x${keccak256(concat(['0xff', CANONICAL_CREATE2_FACTORY, OUTCOME_ASSERTIONS_SALT, keccak256(bytecode)])).slice(-40)}`;
+    expect(predicted.toLowerCase()).toBe(formula);
   });
 });
 

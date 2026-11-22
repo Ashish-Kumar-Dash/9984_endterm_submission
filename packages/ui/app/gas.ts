@@ -1,8 +1,12 @@
 /**
- * Gas speed the user picks in the header. Fees are not part of the approval digest or of K6 (which compares
- * to/value/input), so the speed never changes what was approved, only how fast it is mined. Used by the page
- * (MetaMask) and by the server (Anvil test signer), so it stays free of DOM and Node APIs.
+ * Gas speed the user picks in the header. The speed is not part of the approval, so it never changes what was approved,
+ * only how fast it is mined. The approval binds only a ceiling, the RenderModel's `max_fee_cap_wei` (default 500 gwei
+ * per gas, in the digest): a speed whose fee per gas is above it refuses with FEE_CAP_EXCEEDED before anything is sent,
+ * and K6 checks the mined transaction's fee against it. Used by the page (MetaMask) and by the server (Anvil test
+ * signer), so it stays free of DOM and Node APIs.
  */
+import { SignerError } from '../../signer/src/adapter.ts';
+
 export type GasMode = 'slow' | 'medium' | 'fast';
 export const GAS_MODES = ['slow', 'medium', 'fast'] as const;
 
@@ -37,7 +41,7 @@ export function withGas<P extends { request: Request }>(p: P, mode: GasMode, max
       // Only the fee lookup may fall back. A failed send (e.g. user rejected) must not be retried: that is a second prompt.
       const f = await feesFor((a) => p.request(a), mode).catch(() => null);
       if (maxFeeCapWei !== undefined && f && f.maxFeePerGas > maxFeeCapWei) {
-        throw new Error('FEE_CAP_EXCEEDED: maxFeePerGas exceeds approved max_fee_cap_wei');
+        throw new SignerError('FEE_CAP_EXCEEDED');
       }
       if (args.method === 'wallet_sendCalls' || !f) return p.request(args);
       const [tx, ...rest] = args.params as [Record<string, unknown>, ...unknown[]];
@@ -52,7 +56,7 @@ export function withGasPrice<P extends { request: Request }>(p: P, mode: GasMode
     request: (args) => (args.method === 'eth_gasPrice'
       ? feesFor((a) => p.request(a), mode).then((f) => {
           if (maxFeeCapWei !== undefined && f.maxFeePerGas > maxFeeCapWei) {
-            throw new Error('FEE_CAP_EXCEEDED: maxFeePerGas exceeds approved max_fee_cap_wei');
+            throw new SignerError('FEE_CAP_EXCEEDED');
           }
           return toHex(f.maxFeePerGas);
         }, () => p.request(args))

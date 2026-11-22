@@ -75,3 +75,22 @@ describe('withGasPrice', () => {
     expect(await withGasPrice(node(new Error('x')), 'medium').request({ method: 'eth_gasPrice' })).toBe('0x1');
   });
 });
+
+// The approval binds a fee cap (RenderModel max_fee_cap_wei). A speed whose fee per gas is above it refuses with the
+// fixed code FEE_CAP_EXCEEDED before anything is sent, so the page says why instead of a generic wallet error.
+describe('the approved fee cap', () => {
+  it('withGas: refuses above the cap without sending, sends with the chosen fees at or below it', async () => {
+    const over = node();
+    await expect(withGas(over, 'medium', gwei(42)).request({ method: 'eth_sendTransaction', params: [{ to: '0xb' }] })).rejects.toMatchObject({ code: 'FEE_CAP_EXCEEDED' });
+    expect(over.calls.some((c) => c.method === 'eth_sendTransaction')).toBe(false);
+
+    const under = node();
+    await withGas(under, 'medium', gwei(43)).request({ method: 'eth_sendTransaction', params: [{ to: '0xb' }] });
+    expect(under.calls.filter((c) => c.method === 'eth_sendTransaction')).toHaveLength(1);
+  });
+
+  it('withGasPrice: refuses above the cap with the same code', async () => {
+    await expect(withGasPrice(node(), 'fast', gwei(43)).request({ method: 'eth_gasPrice' })).rejects.toMatchObject({ code: 'FEE_CAP_EXCEEDED' });
+    expect(await withGasPrice(node(), 'medium', gwei(43)).request({ method: 'eth_gasPrice' })).toBe(hex(gwei(43)));
+  });
+});
