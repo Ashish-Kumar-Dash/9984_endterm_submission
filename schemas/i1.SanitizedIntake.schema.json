@@ -138,6 +138,9 @@
                   "maxLength": 12
                 }
               },
+              "pasted": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string",
                 "enum": [
