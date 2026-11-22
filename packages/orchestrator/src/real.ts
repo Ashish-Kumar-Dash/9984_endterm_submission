@@ -535,9 +535,10 @@ export function createReal(opts: RealOptions): Components {
       decoded_action: isContractCreation ? 'CONTRACT_CREATION' : payload.kind === 'TYPED_DATA' ? 'typed_data_signature' : (actionField?.canonical ?? action.toLowerCase()),
       decoded_fields: decodedFields,
       risk_flags: riskFlags,
-      cast_decode_match: true,
+      cast_decode_match: !typedDataK1Mismatch,
+      k1_decoder: 'ethers_fallback',
       atomic_capability: 'unsupported',
-      simulation_mode: 'local',
+      simulation_mode: 'skipped',
     };
 
     const res = await explainer.explainBundle(bundle);
