@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -1225,9 +1225,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     // A typed-data signature is not a transaction: no gas.
     if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0', is_upper_bound: false } };
     const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
-    const isLocal = isLocalTier(activeTier);
+    // A local chain or the user's own node (SEPOLIA_RPC_URL): no third party sees the transaction, as for AUTO simulation.
+    const isLocal = upstreamIsUsersOwn(activeTier, backendManager?.getStatus().trust);
     try {
-      // On non-local tiers (Phase 4a), never send from/to/value/data to eth_estimateGas before Confirm:
+      // Anywhere else (public RPCs, Helios), never send from/to/value/data to eth_estimateGas before Confirm:
       // show a static upper bound priced against generic eth_feeHistory, and run real eth_estimateGas only at sign time.
       // Filed under the request, so the fee reads show in its "Left this computer" (egress-ledger.ts).
       const [units, fees] = await runInEgressScope({ request_id: job?.logicalRequestId ?? input.request_id, caller: 'app' }, () => Promise.all([
