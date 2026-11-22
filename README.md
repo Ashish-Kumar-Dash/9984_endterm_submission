@@ -14,7 +14,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
 [`docs/INVARIANTS.md`](docs/INVARIANTS.md).
 
 **Contents:** [At a glance](#at-a-glance) · [Start-up guide](#start-up-guide) · [Resource usage](#resource-usage) · [Environment variables](#environment-variables) ·
-[Directory map](#directory-map) · [Packages](#packages) · [Known limits](#known-limits-and-open-bugs)
+[Directory map](#directory-map) · [Packages](#packages) · [Components and signing authority](#existing-components-vs-what-we-built) ·
+[Leaving this app](#leaving-this-app-what-you-keep) · [Known limits](#known-limits-and-open-bugs)
 
 ## At a glance
 
@@ -24,12 +25,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   request to sign later.
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
-- **Tests (2026-11-22, Windows 11, Node 26, no Foundry):** `pnpm test` 6,361 passed, 21 skipped, 0 failed across 210
-  files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+- **Tests (2026-11-22 at `3c6b04b`, Windows 11, Node 26, no Foundry):** `pnpm test` 6,438 passed, 21 skipped, 0
+  failed across 215 files (212 passed, 3 skipped). The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
-  `pnpm adversarial` passes all 88 files (5,290 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 88 files (5,291 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
   of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -188,15 +189,18 @@ tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4
 unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
 
-*Merkle proofs on Tier 2 (#159, on by default).* Balance and nonce reads are turned into `eth_getProof`, padded with
-the usual decoys and cross-checked like any other read. The account proof is then checked in-process against the
-block's `stateRoot` (`egress/src/merkleVerifier.ts`), and an answer that does not match its own proof fails closed
-(HTTP 503). The header's layer selector shows this as **Unified (Tier 1+2)** and the trust as `MPT_VERIFIED`. What it
-does and does not add: the `stateRoot` comes from the same public read provider (`getStateRoot` in
-`rpcBackendManager.ts`, `eth_getBlockByNumber`), not from a light client, and is not itself cross-checked. So the proof
-catches a node whose balance disagrees with its own proof, but not a node that returns a made-up root together with a
-proof built for it. Despite the label, no Tier 1 (Helios) check is involved, and only Tier 1 checks state against
-consensus. The selector (`POST /api/egress/tier`, `selectLayer()`) switches between Unified, Tier 1, Tier 2 and, on
+*Merkle proofs on Tier 2 (#159, on by default with cross-checking).* Balance and nonce reads at `latest` or a block
+number are turned into `eth_getProof`. First the read provider and a second provider (a witness of the same role) are
+each asked for the block header; they must report the same block number, `stateRoot` and block hash, and if they
+disagree the read fails closed (`agreedRoot` in `rpcBackendManager.ts`). The proof is then asked of the read provider
+only, at that block, padded with the usual decoys, and checked in-process against the agreed root
+(`egress/src/merkleVerifier.ts`); the answer's balance, nonce and hashes must equal what the proof shows. A proof that
+does not match fails closed (HTTP 503). The witness sees only the block header request, never the account. The
+header's layer selector shows this as **Unified (Tier 1+2)** and the trust as `MPT_VERIFIED`. What it does and does
+not add: a single lying node is caught, even one that builds a proof for a made-up root, but two providers that agree
+on a false header are not, and `pending` reads (a wallet's next nonce), storage proofs and every other method take the
+ordinary cross-checked path. Proofs are off on your own node and when cross-checking is off. Despite the label, no
+Tier 1 (Helios) check is involved, and only Tier 1 checks state against consensus. The selector (`POST /api/egress/tier`, `selectLayer()`) switches between Unified, Tier 1, Tier 2 and, on
 Anvil only, Tier 3; Tier 1 is refused when Helios is missing or Tor is on. While MetaMask uses its own provider instead
 of the gateway, the selector is dimmed and marked **(Shadowed)**, because none of these layers sees MetaMask's traffic.
 
@@ -274,6 +278,8 @@ To switch networks from the page's header instead, start the server with
 | **No model at all** (the stub planner, for the pipeline's spine) | `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub` |
 | **Terminal UI** for poking at the pipeline | `pnpm tui`, then `/help` |
 | **Command-line demo** | `pnpm demo` (Anvil, stubs) |
+| **Read your audit log** without the app: what the model proposed, what you authorised, what was signed and what left this computer | `pnpm audit:log report [out-dir]` writes `ledger.md` and `ledger.json`; `pnpm audit:log verify` checks the hash chain; `pnpm audit:log export` prints every event as JSONL (`packages/ui/scripts/audit-log.ts`). The **Audit** tab in the UI shows the same ledger |
+| **Leave without the app**: revoke kit and session-key ETH | `pnpm exit:kit export --account <0x…>` and `pnpm exit:kit sweep --account <0x…> --rpc-url <url>` (`packages/ui/scripts/exit-kit.ts`); see [Leaving this app](#leaving-this-app-what-you-keep) |
 
 ### 7. Things to try
 
@@ -461,6 +467,66 @@ written as `\uXXXX` escapes.
 | `harness` | §11 | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
 | `ablation` | §11 | The layer-by-layer attack table |
 | `devtui` | dev tool | A terminal UI for testing by hand |
+
+## Existing components vs what we built
+
+**Existing components**, and what each can see and sign. Nothing here is run by this team: every row is software on
+your computer or a third party you can replace.
+
+| Component | Role | What it sees | Signing authority |
+|---|---|---|---|
+| **MetaMask** (browser extension), or another EIP-6963 wallet | Holds your account's key; shows and signs every transaction, typed data and permission grant. Signing is tested with MetaMask; another wallet (Rabby, Coinbase Wallet, …) is asked only for standard calls and gets a warning on the confirmation screen (`ui/app/wallet.ts`) | Everything it signs; your balance reads | **All of your account's.** Nothing reaches the chain from your account without your approval in the wallet |
+| MetaMask's built-in Sepolia RPC (**Infura**) | MetaMask's own reads and broadcasts, unless you point MetaMask at the gateway (`127.0.0.1:8545`, see [§4](#4-run-on-sepolia-the-default); `walletRoute: GATEWAY_ONLY` makes the app wait for it) | Your address, balance reads, your signed transactions | None |
+| **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, token, expiry, and the recipient when the grant is EIP-712 typed data | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
+| **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
+| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
+| **Tor** (optional, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit | The exit relay sees the RPC traffic, not who you are | None |
+| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
+| **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
+| **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
+| **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder when `cast` is missing | Local | None (used by the signers below) |
+| **Foundry** `anvil`, `cast` (optional) | Local chain; K1's second decoder | Local | Anvil's public test keys, local chain only |
+| `jsdom`, `pdfjs-dist`, `zod`, `better-sqlite3-multiple-ciphers` (SQLCipher), `@modelcontextprotocol/sdk`, `vitest`, `fast-check` | Document parsing in the sandbox, validation, encrypted storage, the MCP transport, tests | Local | None |
+
+**Built in this repo** (the access layer): `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste
+quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
+extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
+`@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader`, `Explainer` + `G10`,
+`DeterministicResolver` + request-shape mode floor, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`,
+`@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier`
+(`K1`–`K6`), `@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit
+log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, cross-checks, Merkle proofs, decoys, Tor/role
+split/jitter), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
+`@acl/ablation`.
+
+The signers this repo built, and what they may sign:
+
+| Signer | Holds | May sign | Bounded by |
+|---|---|---|---|
+| Browser wallet adapter (`signer/src/metamask.ts`, run in the page by `ui/app/wallet.ts`) | No key: asks the wallet | What you approve in the wallet | Your approval, per action; chain and account checked first; the fee cap bound into the approval (`max_fee_cap_wei`, default 500 gwei per gas) is refused before sending (`ui/app/gas.ts`) and checked again after mining (K6) |
+| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry), your settings' limits; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
+| Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); the default build loads `anvil-test-disabled.ts`, which refuses with `NOT_A_TEST_BUILD` |
+
+## Leaving this app: what you keep
+
+The app never holds your account's key, so stopping it, or deleting the repository, takes nothing from you:
+
+- **Your funds and account** stay in your wallet. Nothing to export.
+- **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
+  without the app, save the **revoke kit** first (Settings, *Revoke without this app*, **Save revoke kit**; or
+  `pnpm exit:kit export --account <0x…>` without starting the server; `packages/ui/src/exit-kit.ts`): for each live
+  permission, the delegation and the exact `disableDelegation` transaction, to send from your account with any wallet
+  (MetaMask with "Show hex data" on, or `cast send`). The contract needs the whole delegation, which otherwise lives
+  only in the encrypted vault. The kit holds no key: only the session key can redeem a delegation, so the file cannot
+  spend.
+- **The session key's gas ETH** goes back to your account with **Return its ETH to my account** (Settings), or
+  `pnpm exit:kit sweep --account <0x…> --rpc-url <url>` without the app (that RPC sees your IP: use your own node or
+  Tor). [S] signs that transfer only to the account its key file is named for, so neither can pay anyone else. The
+  session key itself is never exported; once your permissions are revoked or expired it can do nothing.
+- **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere.
+- **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
+  (documents, history) is a local SQLCipher file you can delete.
 
 ## More docs
 
