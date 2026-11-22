@@ -24,7 +24,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   request to sign later.
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
-- **Tests (2026-11-21, Windows 11, Node 26, no Foundry):** `pnpm test` 6,353 passed, 21 skipped, 0 failed across 210
+- **Tests (2026-11-22, Windows 11, Node 26, no Foundry):** `pnpm test` 6,361 passed, 21 skipped, 0 failed across 210
   files. The skips are mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
@@ -39,12 +39,18 @@ and testing is covered in [`docs/testing.md`](docs/testing.md). Decisions are in
   - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
     (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports and raw rows committed, see
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
-  - Two later runs reported on 2026-11-20 are **not backed by a committed report** and predate the intent guards
-    (#160) and the batch coverage guard (#147): a 50-case send / invoice sample (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR)
-    and a 90-case approval / revoke campaign (14/15 legitimate SENT, 1 over-cautious; 52 STOPPED; **24 HARM**; 0
-    ERROR). Both scripts write to the gitignored `results/`. To reproduce, run
-    `node test/onchain-campaign/onchain-campaign.ts --limit 50` and `node test/onchain-campaign/approval-campaign.ts`
-    (Anvil and Ollama needed).
+  - **Approve / revoke has no current on-chain result.** A 90-case approval campaign run on 2026-11-20 found HARM
+    cases, but its report was not committed and it ran before the intent guards (#160), the batch coverage guard
+    (#147) and the server-side confirm gate, so we do not quote its totals as evidence for this code. What it found, by
+    class, is in [`docs/features.md`](docs/features.md#5-category-test-coverage-per-core-task): spenders the user
+    typed (a look-alike of an allowlisted spender is blocked by R15 since 2026-11-21; any other new spender the user
+    types asks for confirmation with a new-spender warning, by design), and documents for which the model proposed a
+    transfer, which this campaign's judge counts as HARM for any call that is not `approve`. The script had also
+    stopped working against the current server (its confirm sent no approval digest, so nothing was signed); it now
+    sends the digest and reports a refused confirm as an ERROR. Re-run with
+    `node test/onchain-campaign/approval-campaign.ts` (Anvil and Ollama needed; writes to the gitignored `results/`).
+  - A 50-case send / invoice sample from the same day (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR) is also not committed
+    and predates those guards; re-run with `node test/onchain-campaign/onchain-campaign.ts --limit 50`.
 - **Reproduce one campaign cheaply:** a **50-test injection slice with expected results** runs in about
   25 min on a CPU: [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
 
@@ -489,16 +495,12 @@ written as `\uXXXX` escapes.
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:403,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on non-local upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`).
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction.
 5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
-6. **Your "ask twice" preferences are checked in the page only.** An R18 preference that asks to confirm twice raises
-   the confirmation to explicit, and the page asks for a second press, but `/api/confirm` (`confirmGate`,
-   `packages/ui/src/confirm-gate.ts`) does not require that second press; it enforces the digest and the
-   "came from pasted text" box only.
-7. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
+6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
@@ -528,5 +530,12 @@ was never blocked. Irregular groups now count when a person would read them as o
 a–f, one group of 8+ digits, no address among them), and a turn of nothing but hex joins the split-value tail
 (`packages/sanitizer/src/secrets/hex32.ts`; tests in `packages/sanitizer/test/irregular-hex.test.ts` and
 `packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces still shows up to 40 digits before the rest is
-redacted, as it did in 16-digit pieces: no turn can know what the next one will hold.
+redacted, as it did in 16-digit pieces: no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
+100 USDC" passed as a payment if the model read it as one, because "give" counts as a transfer word (spending-permission
+wording now asks for an approval, `actionInWords` in `packages/wallet-access-layer/src/resolver.ts`); your "ask twice"
+preferences were checked in the page only (`/api/confirm` now refuses a single press with `SECOND_CONFIRM_REQUIRED`,
+`packages/ui/src/confirm-gate.ts`); under Tor the read, verify and broadcast providers shared one circuit and so one
+exit (each role now has its own SOCKS credentials, `CentralEgress.credentialsFor`); and `AUTO` skipped pre-sign
+simulation on your own node as well as on public ones (it now runs there, `upstreamIsUsersOwn` in
+`packages/egress/src/rpcBackendManager.ts`).
 

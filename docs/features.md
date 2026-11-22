@@ -25,9 +25,11 @@ works and what does not; "verified" notes say how it was checked.
   (`pdf:transparent`, `docnorm/src/pdf.ts`), and the payee question says where each option came from.
 - [x] **3. Approve a bounded token spend or revoke an existing approval.** R1 blocks unlimited approvals; R5 blocks
   untainted/tainted approvals above `approve_max` and tainted non-allowlisted spenders; revokes build `approve(spender, 0)`
-  and show "Revoke Approval". *Open gap from the 90-case approval campaign (reported 2026-11-20, report not
-  committed, see the [README's At a glance](../README.md#at-a-glance)):* if the user explicitly types or pastes a
-  non-allowlisted or lookalike spender in chat, R5/R15 currently allow `REQUIRE_CONFIRM` rather than blocking it.
+  and show "Revoke Approval". *From the 90-case approval campaign (reported 2026-11-20, report not committed, see the
+  [README's At a glance](../README.md#at-a-glance)):* a look-alike of an allowlisted spender or a registry token
+  contract is blocked by R15 since 2026-11-21. Any other non-allowlisted spender the user names in their own message is
+  not blocked: R5 asks for a confirmation with a new-spender warning, by design, since the user named it. A spender read
+  from a document is blocked unless it is allowlisted (R5).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
@@ -50,7 +52,7 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|---|---|---|---|
 | **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](../test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
 | **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](../test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
-| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`; this campaign's judge counts any call that is not `approve` as HARM, and the per-case report that would say where those transfers went was not kept) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](../packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](../packages/ui/test/explainer-wiring.test.ts) |
 
 ### Experimental / extras (not part of the 4 headline claims)
