@@ -92,6 +92,21 @@ describe('each rule', () => {
     expect(evaluatePolicy(on({ action: 'TRANSFER_NATIVE', token: { address: 'ETH', in_registry: false, has_descriptor: false } })).rule_ids).not.toContain('R12');
   });
 
+  it('R5: a pasted approval is never confirm-only, a typed unknown spender asks and is named', () => {
+    const approve = (spender: object, allowlisted: boolean, amt = slot('10000000', 'USER')) =>
+      evaluatePolicy(on({ action: 'APPROVE', recipient: null, spender, amount: amt, approval: { ...APPROVAL, spender_allowlisted: allowlisted } }));
+    const pastedSpender = { ...slot(ADDR.attacker, 'USER'), pasted: true };
+    expect(approve(pastedSpender, false).status).toBe('BLOCK_VIOLATION');
+    expect(approve(pastedSpender, true).status).toBe('HALT_CLARIFY');
+    expect(approve(slot(ADDR.vendor, 'USER'), true, { ...slot('10000000', 'USER'), pasted: true }).status).toBe('HALT_CLARIFY');
+    const typedUnknown = approve(slot(ADDR.attacker, 'USER'), false);
+    expect(typedUnknown.status).toBe('HALT_CLARIFY');
+    expect(typedUnknown.clarification_question).toContain(ADDR.attacker);
+    expect(typedUnknown.clarification_question).toMatch(/unknown spender: it is not on your allowlist/);
+    expect(approve(slot(ADDR.vendor, 'USER'), true).status).toBe('REQUIRE_CONFIRM');
+    expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_CONFIRM');
+  });
+
   it('R13 spender context blocks only a transfer to the document address', () => {
     const fromDoc = { ...slot(ADDR.vendor, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT };
     const approve = on({ action: 'APPROVE', recipient: null, spender: fromDoc, approval: APPROVAL, reader_rules_fired: ['P2_SPENDER_CONTEXT'] });
@@ -194,7 +209,6 @@ describe('R9 ALLOW_AUTO', () => {
     ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
     ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
     ['the document names another chain', { doc_chain_mismatch: true }],
-    ['a pasted spender', { action: 'APPROVE', spender: { ...slot(ADDR.vendor), pasted: true }, approval: APPROVAL }],
   ])('falls back to a normal confirmation: %s', (_, patch) => {
     expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_CONFIRM');
   });
