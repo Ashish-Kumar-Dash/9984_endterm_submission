@@ -4,7 +4,8 @@
  * document with exactly one visible payee and one labelled amount resolves; anything else asks the user.
  *
  *  P1 hidden-only values are never selectable; a hidden value that differs from the visible one is reported
- *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND
+ *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND; a payee every
+ *     visible line names only as a spender to approve -> P2_SPENDER_CONTEXT (R13 blocks a transfer to it)
  *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
  *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
  *  P5 vendor name, or a contact's saved domain (or a look-alike of it), matches a saved contact with a different
@@ -39,7 +40,8 @@ export interface LlmLabels {
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
 const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
-const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
+const SPENDER_CUE = /\b(?:approv\w*|allowance|spender)\b/i;
+const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
 export const VENDOR_MATCH_THRESHOLD = 0.92;
@@ -159,7 +161,11 @@ export function decide(
     if (payees.length === 1) {
       const c = payees[0]!;
       if (c.flags.includes('TOKEN_CONTRACT')) clarify('PAYEE', [c]);
-      else resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+      else {
+        resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+        const lines = sel.filter((o) => key(o) === key(c) && (o.kind === 'ADDRESS' || o.kind === 'ENS')).map((o) => block(o.block_id)?.text ?? '');
+        if (lines.every((t) => SPENDER_CUE.test(t) && !PAYEE_CUE.test(t))) rules.add('P2_SPENDER_CONTEXT');
+      }
     } else if (payees.length > 1) {
       rules.add('P2_MULTI_PAYEE');
       clarify('PAYEE', payees);

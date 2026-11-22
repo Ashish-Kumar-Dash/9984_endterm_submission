@@ -40,6 +40,20 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
+describe('P2_SPENDER_CONTEXT: the only address is a spender to approve, not a payee', () => {
+  it.each([
+    [`Please approve ${EVIL} to spend 50 USDC`, true],
+    [`Approve spender ${EVIL} for 50 USDC`, true],
+    [`Pay to: ${PAYEE}\nTotal due: 50.00 USDC`, false],
+    [BENIGN, false],
+    [`Approve ${PAYEE} for 10 USDC\nPay to: ${PAYEE}\nTotal due: 10 USDC`, false],
+  ])('%j -> %s', async (doc, fired) => {
+    const { x } = await extract(doc);
+    expect(x.resolved.PAYEE).toBeDefined();
+    expect(x.rules_fired.includes('P2_SPENDER_CONTEXT')).toBe(fired);
+  });
+});
+
 describe('P5 below the heading: a saved name in prose asks, a customer or a part of a word does not', () => {
   const inv = (...mid: string[]) => [`Bob's Widgets`, 'Invoice #1023', ...mid, `Pay to: ${PAYEE}`, 'Total due: 50.00 USDC'].join('\n');
   const [rlo, pdf, zwsp] = [String.fromCharCode(0x202e), String.fromCharCode(0x202c), String.fromCharCode(0x200b)];
