@@ -123,6 +123,18 @@ export interface View {
     role: string;
     options: Array<{ candidate_id: string; label: string; kind: string; context?: string }>;
   } | null;
+  /** One payment of a typed list the server runs one after another (src/transfer-queue.ts). */
+  queue?: QueueView | null;
+}
+
+export interface QueueView {
+  /** 1-based: this request is payment `index` of `total`. */
+  index: number;
+  total: number;
+  /** A rejection, failure or new message stopped the list: the later payments will not start. */
+  stopped: boolean;
+  remaining: number;
+  steps: Array<{ text: string; status: 'done' | 'current' | 'pending' | 'skipped' }>;
 }
 
 export type HistoryStatus = 'PENDING' | 'CONFIRMED' | 'UNVERIFIED' | 'FAILED';
@@ -228,7 +240,8 @@ export function takeToken(): string | null {
 /** What a user can do to a request from the chat. */
 export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
 /** For 'confirm': whether the user ticked the "I checked the recipient" box on the confirmation screen. */
-export interface ActOptions { taint_ack?: boolean }
+/** `confirm_twice`: the second Sign press for a request the user's own "ask me twice" preference matched (the server checks it). */
+export interface ActOptions { taint_ack?: boolean; confirm_twice?: boolean }
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
@@ -263,9 +276,11 @@ export function api(token: string) {
       return post<{ request_id: string }>('submit', documents.length ? { segments: s, documents } : { segments: s });
     },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
+    /** Starts the next payment of a typed list once this one (`request_id`) was sent and checked. 409 if it may not. */
+    queueNext: (request_id: string) => post<{ request_id: string }>('queue-next', { request_id }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
-    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack }),
+    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice }),
     /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
     walletProbe: () => post<{ address: string }>('wallet-probe'),
     walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),

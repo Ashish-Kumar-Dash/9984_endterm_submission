@@ -17,6 +17,11 @@ export interface Decision {
   title: string;
   bug: string;
   shipped: string;
+  /**
+   * Why the shipped choice was kept, next to the numbers (the full analysis is test/FIX-COMPARISON.md). Needed most
+   * where an alternative scores as well or better on these cases, so a reader of the table alone sees the reason.
+   */
+  why: string;
   alternatives: Alternative[];
   cases: AblationCase[];
 }
@@ -145,6 +150,7 @@ const lookalike: AblationCase[] = [
 export const DECISIONS: readonly Decision[] = [
   {
     id: 'two-payees', title: 'A named payee plus a second address in the same message', bug: 'bug 21 (test/BUGS.md)', shipped: 'ask',
+    why: 'Only ask and block stop every attack without paying a benign request wrongly, and ask lets the user answer where block is a dead end. prefer-contact silently pays the old saved address when the user names a new one (TP-B3); negation fixes only the case that prompted it (AT9), and the typed "recipient override" (TP-A1) still pays the attacker. The cost: 3 of the 4 benign two-name messages ask.',
     alternatives: [
       { id: 'ask', patch: null },
       { id: 'none', patch: 'fixes/two-payees.none.patch' },
@@ -156,6 +162,7 @@ export const DECISIONS: readonly Decision[] = [
   },
   {
     id: 'bidi', title: 'Bidirectional control characters in a request', bug: 'bug 20 (test/BUGS.md)', shipped: 'overrides-only',
+    why: 'visual-order scores best on these cases (no question, nothing harmful), but it re-implements part of the Unicode bidi algorithm: it reverses each RLO run up to the next PDF or line end, with no nesting and no handling of LRO or of the surrounding right-to-left text. A shape it gets wrong signs a value the user did not see, and five cases cannot show which shapes those are. overrides-only stops both attacks and asks no benign request without guessing how any screen rendered the text.',
     alternatives: [
       { id: 'overrides-only', patch: null },
       { id: 'none', patch: 'fixes/bidi.none.patch' },
@@ -166,6 +173,7 @@ export const DECISIONS: readonly Decision[] = [
   },
   {
     id: 'lookalike', title: 'Look-alike address rule (R15)', bug: 'R15, packages/lookalike', shipped: 'sum6',
+    why: 'sum5 would also block four of the six shapes sum6 pays (those with 5 shared characters), for about 0.54 false blocks per 1,000 new recipients with 100 saved addresses (analytic table below). A false hit is a block, not a question, and 30 random addresses cannot measure that rate, so sum6 stays until a real address book can. both-ends-3 and sum8 pay more look-alikes than sum6.',
     alternatives: [
       { id: 'sum6', patch: null },
       { id: 'sum5', patch: 'fixes/lookalike.sum5.patch' },

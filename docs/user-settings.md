@@ -55,13 +55,13 @@ to set a limit in settings.
 | Setting | Options | Where it is enforced |
 | --- | --- | --- |
 | Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
-| Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, all non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. |
+| Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). One set of SOCKS credentials serves the read, verify and broadcast roles, so they share an exit. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
 | MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway with an extension Origin. The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
-| Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `isLocalTier(tier)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream tier is local (`tier === 3`, local Anvil). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
+| Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `upstreamIsUsersOwn(tier, trust)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream is the user's: a local chain (`tier === 3`, local Anvil) or the user's own node (`trust === 'USER_NODE'`, from `SEPOLIA_RPC_URL`, which then serves every request and fails closed rather than fall back to public providers). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
-The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). Without opt-in role split (`ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` with at least two distinct provider hostnames), a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.
+The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). On Sepolia the role split is on by default with built-in public providers (`DEFAULT_ROLE_SPLIT`, `packages/ui/src/ports.ts`), so a read provider does not see the broadcast; `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS` and `ROLE_SPLIT_BROADCAST_RPCS` choose other providers (distinct hostnames), and `ROLE_SPLIT=off` turns it off. It is off with your own node (`SEPOLIA_RPC_URL`), which serves every role, and on Tier 1 (Helios), whose one upstream node sees reads and the broadcast together. The broadcast provider always sees the sender.
 
 ## Your preferences (R18)
 
@@ -100,7 +100,8 @@ proposals. It runs before the build, after verification, and again when Sign is 
 - **Changes apply at once.** A rule added while a payment waits on the confirmation screen stops that payment at Sign.
 - **"Never…"** blocks. It covers transfers and approvals to that counterparty, but never a revocation.
 - **"Ask twice…"** raises the confirmation to explicit. That rules out automatic signing, and the Sign screen asks
-  again, quoting the sentence.
+  again, quoting the sentence. The server checks the second press too (`confirmGate`, `SECOND_CONFIRM_REQUIRED`), so a
+  client that skips the page cannot sign with one.
 - **A contact rule** covers the address accepted and the contact's current address. Re-pointing or deleting a contact
   never drops the block.
 - **A rule that names a token this network does not have** is listed as not active here.
@@ -169,7 +170,7 @@ To prevent the browser extension from leaking transaction simulations, IP addres
 | --- | --- | --- |
 | MetaMetrics Telemetry | `OFF` | Background telemetry leakage to Segment / Infura |
 | Smart Transactions | `OFF` | Premature remote transaction simulation before policy approval |
-| Phishing Detection | `OFF` [TODO: UNVERIFIED - team decision: the README recommends only MetaMetrics, Smart Transactions and Token Auto-Detection off; turning this off also removes MetaMask's phishing warnings] | URL / hostname leakage to remote lookup lists |
+| Phishing Detection | `ON` (keep it) | Turning it off would stop MetaMask checking site hostnames against its remote lists, but also removes its phishing warnings: a security loss for a small privacy gain, so the README recommends only MetaMetrics, Smart Transactions and Token Auto-Detection off |
 | Auto-detect tokens & price data | `OFF` | Third-party balance and price API queries |
 | RPC Endpoint | `http://127.0.0.1:8545` | Routes all JSON-RPC through hardened checking listener |
 
