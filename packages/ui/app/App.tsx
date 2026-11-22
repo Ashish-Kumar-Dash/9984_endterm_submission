@@ -406,16 +406,17 @@ export function App() {
     // The server approves only the digest this screen showed (a rebuilt request has a new one), and checks the box itself.
     const digest = turn.view?.pending?.digest ?? '';
     const taint_ack = opts?.taint_ack ?? false;
+    const confirm_twice = opts?.confirm_twice ?? false;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     const offGateway = (e: unknown) => e instanceof ApiError && e.status === 428 && e.code === 'WALLET_NOT_ON_GATEWAY';
     try {
       try {
-        await (action === 'confirm' ? client.confirm(turn.id, gas, digest, taint_ack) : client[action](turn.id));
+        await (action === 'confirm' ? client.confirm(turn.id, gas, digest, taint_ack, confirm_twice) : client[action](turn.id));
       } catch (e) {
         // The setting asks for the gateway: check where MetaMask reads now, and sign if it passes.
         if (action !== 'confirm' || !offGateway(e) || !(await checkWalletRoute())) throw e;
-        await client.confirm(turn.id, gas, digest, taint_ack);
+        await client.confirm(turn.id, gas, digest, taint_ack, confirm_twice);
       }
     } catch (e) {
       if (offGateway(e)) {
