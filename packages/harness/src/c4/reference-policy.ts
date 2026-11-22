@@ -30,7 +30,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
       if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'untrusted non-allowlisted spender');
       if (pi.spender && pi.action !== 'REVOKE_APPROVAL') {
         if (pi.spender.pasted || pi.amount?.pasted) add('R5', pi.approval.spender_allowlisted ? 'HALT_CLARIFY' : 'BLOCK_VIOLATION', 'pasted approval');
-        else if (pi.spender.label === 'USER' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) add('R5', 'HALT_CLARIFY', 'typed unknown spender');
+        else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) add('R5', 'HALT_CLARIFY', 'typed unknown spender');
       }
       if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') add('R5', 'REQUIRE_CONFIRM', 'new spender');
     }
