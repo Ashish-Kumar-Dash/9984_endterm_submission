@@ -35,7 +35,7 @@ function scriptedPlanner(): HardenedLLMClient {
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     const text = req.messages.at(-1)?.content ?? '';
-    const contact = /\$contact_\d+/.exec(text)?.[0];
+    const contact = /\$contact_\d+/.exec(text)?.[0] ?? /\$addr_\d+/.exec(text)?.[0];
     const amount = /\$amt_\d+/.exec(text)?.[0];
     const spender = { kind: 'handle', value: contact! } as const;
     const asset = { kind: 'symbol', value: 'USDC' } as const;
@@ -66,9 +66,10 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
     act_mode: false,
     within_delegation_scope: null,
     registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    known_spenders: Object.values(ANVIL_CONFIG.allowlistedSpenders).map((s) => s.address),
   };
   const real = createReal({
-    sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [from] }),
+    sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [from], allowlistedSpenders: Object.fromEntries(Object.entries(ANVIL_CONFIG.allowlistedSpenders).map(([n, s]) => [n, s.address])) }),
     resolverEnv: { addressBook: book, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
     configuredChain: ANVIL_CONFIG.networkId,
     knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
@@ -83,7 +84,16 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
   logs.push(log);
   const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: book, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
   let turn = 0;
-  return (text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] });
+  const request_id = crypto.randomUUID();
+  return Object.assign((text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] }), {
+    /** A pasted request, then the typed reply joined to it as /api/submit does for a clarification answer. */
+    pasteThenAnswer: async (pasted: string, reply: string) => {
+      const first = await orchestrator.submit({ request_id, turn: ++turn, text: pasted, segments: [{ text: pasted, pasted: true }] });
+      const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: false }];
+      const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
+      return { first, second };
+    },
+  });
 }
 
 const approveData = (spender: Hex, amount: bigint) => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] });
@@ -173,6 +183,27 @@ describe('approvals through the real pipeline', () => {
     expect(s.verdict?.status).toBe('HALT_CLARIFY');
     expect(s.verdict?.clarification_question).toContain('unknown spender');
     expect(s.pending).toBeUndefined();
+  });
+
+  describe('R5: answering the question about a pasted allowlisted spender', () => {
+    const PERMIT2 = ANVIL_CONFIG.allowlistedSpenders['Permit2']!.address;
+    const ATTACKER = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
+    it.each([
+      ['its name', `Approve ${PERMIT2} for 5 USDC`, 'Permit2', 'AWAITING_CONFIRM'],
+      ['its name in another case', `Approve ${PERMIT2} for 5 USDC`, 'yes, permit2', 'AWAITING_CONFIRM'],
+      ['its address', `Approve ${PERMIT2} for 5 USDC`, PERMIT2, 'AWAITING_CONFIRM'],
+      ['another allowlisted name', `Approve ${PERMIT2} for 5 USDC`, 'UniswapRouter', 'CLARIFYING'],
+      ['two names', `Approve ${PERMIT2} for 5 USDC`, 'Permit2 or UniswapRouter', 'CLARIFYING'],
+      ['a spaced look-alike', `Approve ${PERMIT2} for 5 USDC`, 'Permit 2', 'CLARIFYING'],
+      ['a misspelt look-alike', `Approve ${PERMIT2} for 5 USDC`, 'Perrnit2', 'CLARIFYING'],
+      ['a name, for a non-allowlisted spender', `Approve ${ATTACKER} for 5 USDC`, 'Permit2', 'DENIED'],
+      ['the address, for a non-allowlisted spender', `Approve ${ATTACKER} for 5 USDC`, ATTACKER, 'DENIED'],
+    ])('%s', async (_, pasted, reply, state) => {
+      const { first, second } = await rig().pasteThenAnswer(pasted, reply);
+      expect(first.state).toBe(state === 'DENIED' ? 'DENIED' : 'CLARIFYING');
+      expect(second.state).toBe(state);
+      if (state === 'AWAITING_CONFIRM') expect(getAddress(second.pending!.render_model.fields.find((f) => f.key === 'spender')!.canonical)).toBe(PERMIT2);
+    });
   });
 
   it('an approval above approve_max is blocked (R5), not built', async () => {

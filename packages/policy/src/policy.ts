@@ -75,7 +75,7 @@ const pastedApproval = (pi: PolicyInput) => Boolean(pi.spender?.pasted || pi.amo
 /** The spender is a schema-checked address, so naming it cannot carry words from the request. */
 const r5Question = (pi: PolicyInput) =>
   pastedApproval(pi)
-    ? 'This approval was pasted. If you mean it, type the spender and the amount yourself.'
+    ? 'This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address.'
     : `${pi.spender!.value} is an unknown spender: it is not on your allowlist. Check the address before you approve it.`;
 
 const r5: Rule = (pi) => {
@@ -86,7 +86,10 @@ const r5: Rule = (pi) => {
     out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval is not bounded.'));
   if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'Spender comes from untrusted content and is not allowlisted.'));
   if (pi.spender && pi.action !== 'REVOKE_APPROVAL') {
-    if (pastedApproval(pi)) out.push(pi.approval.spender_allowlisted ? fire('R5', 'HALT_CLARIFY', 'The approval was pasted.') : fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
+    if (pastedApproval(pi)) {
+      if (!pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
+      else if (!pi.spender_confirmed) out.push(fire('R5', 'HALT_CLARIFY', 'The approval was pasted.'));
+    }
     else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
   }
   // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
