@@ -42,6 +42,7 @@ import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
+import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
@@ -718,8 +719,18 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
+  queue?: { q: TransferQueue; index: number };
 }
 type Segment = { text: string; pasted: boolean };
+/** States after which a queued payment did not go through: the rest of its queue never starts. */
+const QUEUE_STOPS = new Set(['DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
+/** Open payment queues, by id. A queue is dropped once it is finished or stopped. */
+const queues = new Map<string, TransferQueue>();
+function stopQueues(): void {
+  for (const q of queues.values()) q.stopped = true;
+  queues.clear();
+}
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let lastJobId: string | null = null;
@@ -801,6 +812,8 @@ function view(job: Job) {
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
+    /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
+    queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
   };
 }
 
@@ -829,6 +842,8 @@ function startRequest(
   opts?: {
     clarifications?: Array<{ slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry'; candidate_id: string }>;
     continueJob?: Job;
+    /** The queued payment this request runs. A turn that continues a step (an answer to its question) stays that step. */
+    queue?: { q: TransferQueue; index: number };
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -843,7 +858,8 @@ function startRequest(
   // The reply starts after the earlier segments and the joining newline (see /api/submit); a reply to a reply keeps the
   // first reply's start, so the resolver sees every answer the user typed (clarification loop, scan item 1).
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
-  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}) };
+  const queue = opts?.queue ?? continueJob?.queue;
+  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}), ...(queue ? { queue } : {}) };
   jobs.set(jobId, job);
   lastJobId = jobId;
   turn += 1;
@@ -1398,9 +1414,50 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (!o) return conflict;
+    if (!continueJob) {
+      // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
+      stopQueues();
+      // Several payments in one typed message, for an account that cannot batch (transfer-queue.ts). Typed text only,
+      // no document: each payment then runs exactly as if the user had typed it alone, starting with the first.
+      const only = input.segments.length === 1 ? input.segments[0]! : undefined;
+      const steps = only && !only.pasted && docIds.length === 0 && batchAccount === null ? splitTransfers(only.text) : null;
+      if (steps) {
+        const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
+        queues.set(q.id, q);
+        return withAdmission(() => ({
+          status: 200,
+          body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+        }));
+      }
+    }
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } }));
+  }
+
+  // The next payment of a typed list, once this one was sent and checked on chain (K6). Only from the step running now,
+  // and only once: a reload, a second tab or a replayed call cannot start a payment twice or skip one.
+  if (path === '/api/queue-next') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const o = orchestrator;
+    const at = job.queue;
+    if (!o || !at || at.q.stopped || !queues.has(at.q.id) || at.q.current !== at.index) return conflict;
+    if (job.running || job.submission?.flow.state !== 'POST_VERIFIED') return conflict;
+    const index = at.index + 1;
+    const step = at.q.steps[index];
+    if (!step) {
+      queues.delete(at.q.id);
+      return conflict;
+    }
+    at.q.current = index;
+    if (index === at.q.steps.length - 1) queues.delete(at.q.id);
+    return withAdmission(() => ({
+      status: 200,
+      body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
+    }));
   }
 
   if (path === '/api/answer-hash') {
@@ -1522,6 +1579,11 @@ async function handler(path: string, body: string): Promise<Reply> {
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
+      // Rejecting one payment of a list stops the rest: none of them starts without the user asking again.
+      if (job.queue) {
+        job.queue.q.stopped = true;
+        queues.delete(job.queue.q.id);
+      }
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(async () => {
