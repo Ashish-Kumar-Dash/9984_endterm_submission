@@ -97,6 +97,9 @@ export const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   // Network and chain identification
   'eth_chainId', // RpcBackendManager health checks (rpcBackendManager.ts); viem client.getChainId; MetaMask network checks
   'net_version', // MetaMask extension network verification
+  'web3_clientVersion', // MetaMask client version / node health check
+  'net_listening', // MetaMask node network status check
+  'eth_syncing', // MetaMask node sync check
 
   // Block information
   'eth_blockNumber', // RpcBackendManager sync check; viem client.getBlockNumber; MetaMask block polling
@@ -203,10 +206,11 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     // 3. Handle CORS Preflight (OPTIONS) for Extension & UI (v2.1 M4)
     if (req.method === 'OPTIONS') {
       if (origin !== undefined && (allowedBrowserOrigins.has(origin) || isExtension)) {
+        const reqHeaders = req.headers['access-control-request-headers'];
         res.writeHead(204, {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ef-token',
+          'Access-Control-Allow-Headers': (typeof reqHeaders === 'string' && reqHeaders) || 'Content-Type, Authorization, x-ef-token',
           'Access-Control-Max-Age': '86400',
         });
         res.end();
