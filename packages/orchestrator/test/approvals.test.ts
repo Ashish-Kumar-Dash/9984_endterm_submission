@@ -20,7 +20,7 @@ import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limits
 
 const ROUTER = getAddress('0x3bfa4769fb09eefc5a80d6e87c3b9c650f7ae48e');
 const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
-const BOOK = [{ contact_id: 'router', label: 'Router', address: ROUTER, provenance: 'ADDRESS_BOOK' as const }];
+const BOOK = [{ contact_id: 'router', label: 'Router', address: ROUTER, provenance: 'ADDRESS_BOOK' as 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }];
 
 const dirs: string[] = [];
 const logs: AuditLog[] = [];
@@ -52,7 +52,8 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () => readonly string[]; pastCounterparties?: RealOptions['pastCounterparties'] } = {}) {
+function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () => readonly string[]; pastCounterparties?: RealOptions['pastCounterparties']; book?: typeof BOOK } = {}) {
+  const book = history.book ?? BOOK;
   const dir = mkdtempSync(join(tmpdir(), 'approvals-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -67,8 +68,8 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
     registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
   };
   const real = createReal({
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
+    sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [from] }),
+    resolverEnv: { addressBook: book, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
     configuredChain: ANVIL_CONFIG.networkId,
     knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
     getTransaction: async () => null,
@@ -80,7 +81,7 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
   logs.push(log);
-  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: book, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
   let turn = 0;
   return (text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] });
 }
@@ -165,6 +166,13 @@ describe('approvals through the real pipeline', () => {
     const s = await run(`send 0.01 ETH to ${lookalike}`);
     expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_ADDRESS');
     expect(s.state).toBe('DENIED');
+  });
+
+  it('a spender saved from pasted text and not allowlisted is asked about (R5), not confirm-only', async () => {
+    const s = await rig(undefined, { book: [{ ...BOOK[0]!, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' }] })('approve 50 USDC for Router');
+    expect(s.verdict?.status).toBe('HALT_CLARIFY');
+    expect(s.verdict?.clarification_question).toContain('unknown spender');
+    expect(s.pending).toBeUndefined();
   });
 
   it('an approval above approve_max is blocked (R5), not built', async () => {
