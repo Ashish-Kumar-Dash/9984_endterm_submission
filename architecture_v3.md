@@ -272,7 +272,10 @@ Guards:
 6. Mode `EXPLAIN` → the explainer runs (§6.4) and the request ends `EXPLAINED`.
 7. **[8]** `assertions(resolved, buildCtx)` and **[7]** `builder(resolved, buildCtx)`. No builder for the action →
    `DENIED: BUILDER_UNSUPPORTED`. A `BATCH` on a plain account, or without the assertion contract, is refused before
-   the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one atomic bundle; it is never split up).
+   the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one atomic bundle; the pipeline never splits
+   it up). Before the pipeline, the server splits a plain typed list on such an account into single payments that run
+   one after another, each as its own request (`ui/src/transfer-queue.ts`); a list it cannot split still reaches this
+   check.
 8. **[9]** `verifier(payload, spec, resolved, buildCtx)`. Not verified → `DENIED: VERIFIER_FAILED`.
 9. **[6] after verify** with the real verifier result. A throw → `DENIED: POLICY_ERROR`.
 10. The render model is built from the bundle (§3.9) and `flow.verified()` runs; `pending` holds the payload, spec,
@@ -740,9 +743,16 @@ contract.
 
 One `SignerAdapter` interface; no adapter holds a key.
 
-- **MetaMask** (`src/metamask.ts`, runs in the page): refuses a wallet on another chain or another account (case-insensitive)
-  and sends nothing. Uses `eth_sendTransaction`, `wallet_sendCalls` or `eth_signTypedData_v4`. Typed-data signatures must
-  recover to the user. Wallet error text is hidden. MetaMask cannot enforce our digest, so this path relies on K6.
+- **MetaMask** (`src/metamask.ts`, runs in the page through `ui/app/wallet.ts`): refuses a wallet on another chain or
+  another account (case-insensitive) and sends nothing. Uses `eth_sendTransaction`, `wallet_sendCalls`,
+  `wallet_requestExecutionPermissions` (ERC-7715) or `eth_signTypedData_v4`. Typed-data signatures must recover to the
+  user. Wallet error text is hidden. MetaMask cannot enforce our digest, so this path relies on K6.
+  - The fee cap bound into the approval (`RenderModel.max_fee_cap_wei`, default 500 gwei per gas) is applied by the
+    page's provider wrapper (`ui/app/gas.ts`): a fee above it refuses with `FEE_CAP_EXCEEDED` before anything is sent,
+    and K6 checks the mined fee again.
+  - Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) uses the same adapter with a warning on the confirmation
+    screen; it is asked only for standard calls, and a session permission is asked for as an EIP-712 delegation
+    instead of ERC-7715 (`ui/app/wallet.ts`, `ui/test/wallet-signing-support.test.ts`).
   - The server-side `BrowserWallet` (`ui/src/server.ts`) hands the approved payload to the page through the poll.
   - The page asks MetaMask and posts the transaction hash to `/api/signed`.
   - Nothing the page reports is trusted: K6 reads the mined transaction itself.
@@ -751,8 +761,13 @@ One `SignerAdapter` interface; no adapter holds a key.
   `@acl/signer/anvil-test` is a stub that cannot sign. Chain 31337 only (checked in the payload and on the node), Anvil's
   public test accounts only, never a batch split into single calls. A test checks that no product file imports it.
 - **Session key** (`src/session-key.ts`, `src/signerWorker.ts`, `src/processManager.ts`): the key lives in a separate
-  process (scrypt-derived key encryption key, DPAPI-protected on Windows), which re-checks the digest and the delegation scope and never logs its
-  arguments. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
+  process [S] (key file DPAPI-protected on Windows, an owner-only file elsewhere; `src/key-protector.ts`), which never
+  logs its arguments. [S] signs only a single `redeemDelegations` call to the DelegationManager, value 0, from the
+  session address, on Anvil or Sepolia, after recomputing the approval digest over the payload and render model
+  (`checkRedemption`, `src/session-worker-core.ts`); it takes the parent's policy snapshot (`ALLOW_AUTO`, within the
+  delegation) as given, and the scope itself is bounded on chain by the caveats. Its one other signature returns its
+  ETH to the account its key file is named for (`checkSweep`: 21,000 gas, gas price at most 500 gwei). The adapter
+  refuses a gas price above the approval's fee cap before asking [S]. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
 - `signAndVerify` runs K6 on anything sent and treats a K6 hook that throws as a failed check.
 
 ## 9. Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP
@@ -979,8 +994,8 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Invalid `PolicyInput` or a policy throw                              | `DENIED` (R1 "Invalid policy input" before build; `POLICY_ERROR` after verify)                                              | `pipeline.ts`                             |
 | Token with no limits set                                             | R4 halts: "set a limit"                                                                                                     | `limitsFor`                               |
 | Action with no builder                                               | `DENIED: BUILDER_UNSUPPORTED`                                                                                               | `pipeline.ts`                             |
-| Several payments in one request on a plain account (no atomic batch) | `DENIED: BATCH_NOT_ATOMIC`; the user is told to send them one at a time or turn on the smart account                        | `pipeline.ts` `canBatch`                  |
-| `cast` missing                                                       | K1 fails for ERC-20: `DENIED: VERIFIER_FAILED`                                                                              | `verifier.ts`                             |
+| Several payments in one request on a plain account (no atomic batch) | A typed list ("send 5 USDC to alice and 3 USDC to bob", one segment, no paste or document) is split into single payments, each through the whole pipeline with its own confirmation and K6, the next only after the previous is `POST_VERIFIED`; anything else that plans a `BATCH` is `DENIED: BATCH_NOT_ATOMIC` | `ui/src/transfer-queue.ts`, `pipeline.ts` `canBatch` |
+| `cast` missing                                                       | K1's second decoder falls back to ethers v6 in process (`ethers_fallback`, shown in the bundle); an ERC-20 is still decoded twice | `verifier.ts` `decodeWithCastSubprocessDetailed` |
 | Policy stricter at confirm than when shown                           | `DENIED: POLICY_CHANGED`                                                                                                    | `pipeline.ts` `confirm`                   |
 | FX quote stale or moved beyond slippage                              | Question before; `DENIED` at signing, signer never called                                                                   | `fx.ts`, `createFxSignVerifier`           |
 | Payload changed after approval                                       | Approval invalidated, nothing sent                                                                                          | `machine.ts` `sendToWallet`               |
