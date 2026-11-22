@@ -62,7 +62,7 @@ export class AnvilTestSigner implements SignerAdapter {
     ])) as [Hex, Hex, Hex];
     const cap = render_model?.max_fee_cap_wei;
     if (cap !== undefined && BigInt(gasPrice) > BigInt(cap)) {
-      throw new SignerError('WALLET_ERROR');
+      throw new SignerError('FEE_CAP_EXCEEDED');
     }
     const raw_tx = await account.signTransaction({
       type: 'legacy',

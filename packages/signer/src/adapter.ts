@@ -53,6 +53,8 @@ export type SignOutcome =
 
 export const SIGNER_ERRORS = [
   'WRONG_CHAIN', 'ACCOUNT_MISMATCH', 'WALLET_ERROR', 'UNSUPPORTED_KIND', 'SIGNATURE_MISMATCH', 'POLICY_REFUSED', 'PAYLOAD_MISMATCH', 'NOT_A_TEST_ACCOUNT', 'NOT_A_TEST_BUILD',
+  /** The network's fee per gas is above the cap bound into the approval (RenderModel `max_fee_cap_wei`): nothing was sent. */
+  'FEE_CAP_EXCEEDED',
 ] as const;
 export type SignerErrorCode = (typeof SIGNER_ERRORS)[number];
 

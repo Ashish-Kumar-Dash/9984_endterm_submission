@@ -804,7 +804,7 @@ function view(job: Job) {
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
-    sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest } : null,
+    sign_request: sign ? { payload: sign.payload, approval_digest: sign.approval_digest, ...(sign.render_model?.max_fee_cap_wei !== undefined ? { max_fee_cap_wei: sign.render_model.max_fee_cap_wei } : {}) } : null,
     tx_hash: s?.tx_hash ?? null,
     post_verified: s?.post_verified ?? null,
     /** Signed by the session key inside the live permission (R9), with no wallet prompt. */
