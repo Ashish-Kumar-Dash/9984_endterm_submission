@@ -248,11 +248,13 @@ async function landedIn(adapter: MetaMaskAdapter, callsId: string): Promise<{ tx
   return { detail: `batch ${callsId.slice(0, 18)} had not landed after ${BATCH_WAIT_MS / 60_000} minutes (last: ${last}). It may still be sent: check MetaMask's Activity` };
 }
 
+/** The wallet does not have the method at all: EIP-1193 4200 (unsupported method) or JSON-RPC -32601 (method not found). */
 function isMethodUnsupportedError(e: unknown): boolean {
   const err = e as { code?: unknown; message?: unknown; detail?: unknown } | null;
   if (err?.code === 4200 || err?.code === -32601) return true;
   const text = [typeof err?.detail === 'string' ? err.detail : '', typeof err?.message === 'string' ? err.message : e instanceof Error ? e.message : ''].join(' ');
-  return /^(-32601|4200)\b/.test(text.trim()) || /unsupported|not supported|does not exist|not found/i.test(text);
+  // Only wording about the method itself: "account not found" or "chain not supported" is a different failure.
+  return /^(-32601|4200)\b/.test(text.trim()) || /\bmethod\b[^.]*\b(not found|not supported|unsupported|does not exist)\b|\bunsupported method\b/i.test(text);
 }
 
 /** Sends exactly the payload the server bound to the approved digest. MetaMask or any EIP-1193 wallet shows its own confirmation. */
@@ -263,7 +265,7 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
   const payload = req.payload as UnsignedPayload;
   // ERC-7715 permission requests are gated to MetaMask / wallets that support wallet_requestExecutionPermissions.
   if (payload.kind === 'PERMISSION_REQUEST' && unverified) {
-    return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: `${unverified} does not support ERC-7715 permission requests; falling back to EIP-712 typed-data delegation.` };
+    return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: `${unverified} does not take ERC-7715 permission requests. Reconnect it: a session permission is then asked for as an EIP-712 delegation.` };
   }
   try {
     // The fee cap the user approved (in the digest): a fee per gas above it refuses before MetaMask is asked.
@@ -286,7 +288,7 @@ export async function sign(request_id: string, req: SignRequest, gas: GasMode): 
     return { status: 'ERROR', code: 'UNSUPPORTED_KIND' };
   } catch (e) {
     if (payload.kind === 'PERMISSION_REQUEST' && isMethodUnsupportedError(e)) {
-      return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: 'Wallet does not support ERC-7715 wallet_requestExecutionPermissions; falling back to EIP-712 typed-data delegation.' };
+      return { status: 'ERROR', code: 'UNSUPPORTED_KIND', detail: 'This wallet does not support ERC-7715 (wallet_requestExecutionPermissions), so no permission was granted.' };
     }
     if (!(e instanceof SignerError)) return { status: 'ERROR', code: 'WALLET_ERROR' };
     return e.detail ? { status: 'ERROR', code: e.code, detail: e.detail } : { status: 'ERROR', code: e.code };

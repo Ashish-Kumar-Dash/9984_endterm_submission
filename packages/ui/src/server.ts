@@ -589,12 +589,17 @@ function orchestratorFor(from: string): Orchestrator {
 
 const ethCall = async (to: Address, data: Hex): Promise<Hex | null> => ((await client.call({ to, data }).catch(() => null))?.data ?? null) as Hex | null;
 
-/** Session permissions for the pipeline (docs/session-permissions.md). */
+/**
+ * Whether the connected wallet takes ERC-7715 permission requests: MetaMask does, and refuses delegation typed data from
+ * a dApp for its own accounts; any other EIP-6963 wallet is asked for an EIP-712 delegation instead. Set once, when the
+ * page connects (from which wallet it is), never switched on a refusal: switching MetaMask to typed data would only fail
+ * differently, for every later grant.
+ */
 let erc7715Supported = true;
+/** Session permissions for the pipeline (docs/session-permissions.md). */
 function permissionsFor(): SessionPermissions {
   return {
     sessionAddress: () => sessionSigner?.address() ?? null,
-    // MetaMask uses ERC-7715; other EIP-6963 wallets (or wallets where ERC-7715 is unsupported) fall back to EIP-712 TYPED_DATA.
     get grantVia() {
       return wallet === 'metamask' && erc7715Supported ? 'ERC7715' : 'TYPED_DATA';
     },
@@ -1656,9 +1661,6 @@ async function handler(path: string, body: string): Promise<Reply> {
         return conflict;
       }
       reported.set(key, job.minBlock);
-    }
-    if (outcome.status === 'ERROR' && outcome.code === 'UNSUPPORTED_KIND' && job.submission?.resolved?.action === 'GRANT_PERMISSION') {
-      erc7715Supported = false;
     }
     pending.settle(
       outcome.status === 'ERROR'
