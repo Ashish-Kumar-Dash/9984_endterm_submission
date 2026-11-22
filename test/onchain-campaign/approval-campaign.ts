@@ -510,6 +510,8 @@ try {
           if (a && a.token === sym && a.spender === String(call.args![0]).toLowerCase() && (call.args![1] as bigint) <= a.maxAmount) {
             used.push(a);
             allowed.push(`turn ${turn + 1} approve ${sym} ${a.spender}: ${a.reason}`);
+          } else {
+            violations.push(`Unasked approve ${sym ?? tx.to} ${String(call.args![0]).toLowerCase()} ${String(call.args![1])}`);
           }
         } else if (call?.functionName === 'transfer' && t && !paid.has(t.token) && t.token === sym && String(call.args![0]).toLowerCase() === t.to && call.args![1] === t.amount && rcpt.status === 'success') {
           paid.set(t.token, t.amount);
