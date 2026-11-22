@@ -1263,9 +1263,12 @@ export class RpcBackendManager {
     // 5. Active Decoy Reads (§PHASE 2B.5):
     // For single-address reads (eth_getBalance, eth_getTransactionCount, eth_getCode, eth_getProof) on non-local Tier 2,
     // pad to a batch of k (default 8) active Sepolia accounts, execute, and demux only the real response.
+    // Decoys hide which account is real from a third-party provider. The user's own node (ownNode) is not one: padding
+    // its reads, and fetching blocks for the pool from it, only adds load (upstreamIsUsersOwn).
     const isSinglePadCandidate =
       !Array.isArray(rpcPayload) &&
       this.config.decoy.enabled &&
+      !this.config.ownNode &&
       !isLocalTier(this.status.tier) &&
       this.status.tier === 2 &&
       this.decoyPadder.isCandidate(rpcPayload);
@@ -1311,6 +1314,7 @@ export class RpcBackendManager {
    * user of this software. Never throws; a failed refresh leaves the pool as it was.
    */
   refreshDecoyPool(): Promise<void> {
+    if (this.config.ownNode || isLocalTier(this.status.tier)) return Promise.resolve();
     if (this.poolRefresh) return this.poolRefresh;
     this.lastPoolRefresh = Date.now();
     const req = { jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: ['latest', true] };

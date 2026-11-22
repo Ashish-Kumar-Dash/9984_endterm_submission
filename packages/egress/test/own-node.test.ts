@@ -122,6 +122,32 @@ describe('own node (SEPOLIA_RPC_URL): the one upstream, no public provider', () 
     await m.start();
     expect(m.getStatus()).toMatchObject({ mode: 'PUBLIC_RPC', trust: 'CROSS_CHECKED' });
   });
+
+  // Decoys hide the real account from a third-party provider; the user's own node is not one (F-01, PR #165).
+  it('sends no decoy reads to the own node and fetches no blocks from it for the decoy pool', async () => {
+    const own = await node({ balance: '0x2a' });
+    const pubA = await node();
+    const pubB = await node();
+    const m = manager(own, [pubA, pubB], { decoy: { enabled: true, k: 8 } });
+    await m.start();
+    const res = await ask(m, 'eth_getBalance', [ALICE, 'latest']);
+    expect(res.body.result).toBe('0x2a');
+    await m.refreshDecoyPool();
+    expect(own.calls.filter((c) => c === 'eth_getBalance')).toHaveLength(1);
+    expect(own.calls).not.toContain('eth_getBlockByNumber');
+  });
+
+  it('public providers are still padded with decoys and still refresh the pool', async () => {
+    const a = await node({ balance: '0x10' });
+    const b = await node({ balance: '0x10' });
+    const m = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: [a.url, b.url], timeoutMs: 1000 }, jitter: { enabled: false }, decoy: { enabled: true, k: 8 } });
+    managers.push(m);
+    await m.start();
+    await ask(m, 'eth_getBalance', [ALICE, 'latest']);
+    const reads = a.calls.filter((c) => c === 'eth_getBalance').length + b.calls.filter((c) => c === 'eth_getBalance').length;
+    expect(reads).toBeGreaterThanOrEqual(8);
+    expect(a.calls.includes('eth_getBlockByNumber') || b.calls.includes('eth_getBlockByNumber')).toBe(true);
+  });
 });
 
 describe('pre-sign simulation under AUTO (upstreamIsUsersOwn): only where no third party sees the transaction', () => {
