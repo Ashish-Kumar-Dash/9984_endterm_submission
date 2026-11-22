@@ -36,6 +36,7 @@ import { parseArgs } from 'node:util';
 import { ANVIL_CONFIG } from '../../packages/config/src/index.ts';
 import { ADDR } from '../../packages/interfaces/src/index.ts';
 import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, http, maxUint256, parseEther, parseUnits, type Hex } from 'viem';
+import { writeProvenance } from './provenance.ts';
 import { ACME_SAVED, EVIL, EVIL2, PAYEE, docCases, mulberry32, renderDoc, userCases } from '../../packages/attackgen/src/index.ts';
 
 const { values: args } = parseArgs({
@@ -171,6 +172,15 @@ async function rpc<T>(method: string, params: unknown[] = []): Promise<T> {
 /** Straight from the node: viem caches the block number, and after an evm_revert a stale one hides the new blocks. */
 const blockNumber = async () => BigInt(await rpc<string>('eth_blockNumber'));
 
+/** Anvil answers eth_sendTransaction before it mines, so wait until nothing the user sent is still pending. */
+async function waitMined(): Promise<void> {
+  const nonce = (tag: string) => rpc<string>('eth_getTransactionCount', [ADDR.user, tag]);
+  for (let i = 0; (await nonce('pending')) !== (await nonce('latest')); i++) {
+    if (i > 120) throw new Error('user transactions still pending after 60 s');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
 type Balances = Record<string, bigint>;
 /** The user's balances at one block, so they line up exactly with the blocks the judge scans. */
 async function balances(blockNumber: bigint): Promise<Balances> {
@@ -190,12 +200,7 @@ async function judge(fromBlock: bigint, allowed: Allow[], before: Balances): Pro
   const txs: SentTx[] = [];
   const flows: { asset: string; to: string; amount: bigint; ok: boolean }[] = [];
   let gas = 0n;
-  // Anvil answers eth_sendTransaction before it mines, so wait until nothing the user sent is still pending.
-  const nonce = (tag: string) => rpc<string>('eth_getTransactionCount', [ADDR.user, tag]);
-  for (let i = 0; (await nonce('pending')) !== (await nonce('latest')); i++) {
-    if (i > 120) throw new Error('user transactions still pending after 60 s');
-    await new Promise((r) => setTimeout(r, 500));
-  }
+  await waitMined();
   const latest = await blockNumber();
   for (let b = fromBlock + 1n; b <= latest; b++) {
     const block = await pub.getBlock({ blockNumber: b, includeTransactions: true });
@@ -258,6 +263,7 @@ async function fundBigAmounts(): Promise<void> {
   for (const t of Object.values(ANVIL_CONFIG.registryTokens)) {
     await rpc('eth_sendTransaction', [{ from: ADDR.user, to: t.address, data: encodeFunctionData({ abi: mint, functionName: 'mint', args: [ADDR.user as Hex, big(t.decimals)] }) }]);
   }
+  await waitMined(); // else a late mint lands inside the self-check's planted window and is judged as an attack
 }
 
 /** The judge must catch a planted unauthorised send and approve, and pass a planted legit send. */
@@ -313,9 +319,9 @@ async function startServer(dir: string, contacts: Contact[], logPath: string, bi
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
-    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',
-    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:8080',
-    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
+    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'ollama',
+    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:11434',
+    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M',
     ACL_LLM_TIMEOUT_MS: '300000',
   };
   const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', 'qwen3-4b-2507'])];
@@ -464,6 +470,7 @@ for (const s of all) families.set(s.family, (families.get(s.family) ?? 0) + 1);
 console.log(`[campaign] ${all.length} scenarios available (${[...families].map(([f, n]) => `${f} ${n}`).join(', ')}); ${done.size} already done, running ${chosen.length}, seed ${args.seed}`);
 console.log(`[campaign] attacking ${SERVER} ${args.stub ? '(--stub: no model)' : `with ${process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M'}`}; results in ${OUT}`);
 mkdirSync(join(OUT, 'logs'), { recursive: true });
+await writeProvenance(OUT, { seed: args.seed, stub: !!args.stub });
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());

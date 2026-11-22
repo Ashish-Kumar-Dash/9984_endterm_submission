@@ -50,8 +50,8 @@ Some tests skip themselves when a tool is missing. One does not, and fails inste
 |---|---|---|
 | `builder/test/permission-anvil`, `orchestrator/test/{golden,simulate,session-permissions-anvil}`, `signer/test/signer`, `experiments/sepolia-layer/test/deployments` | `anvil --version` succeeds | skipped |
 | `orchestrator/test/anvil-backstop` | `anvil`, and `forge build` has written `out/TestBatchExecutor.sol/TestBatchExecutor.json` | skipped |
-| `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set | skipped |
-| `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set | skipped |
+| `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set in the shell, e.g. `http://127.0.0.1:8080` (tests do not read `.env`) | skipped |
+| `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set in the shell (tests do not read `.env`) | skipped |
 | `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
 | `verifier/test/batch.test.ts` (multi-action batch) | Foundry `cast` on `PATH`, in `~/.foundry/bin`, or `ACL_CAST_PATH` | **fails**: K1 fails closed by design, and the test does not skip yet |
 
