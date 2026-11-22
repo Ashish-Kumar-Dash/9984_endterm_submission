@@ -94,9 +94,9 @@ export const RuleFired = z.enum([
   'P1_HIDDEN_ONLY',
   'P2_MULTI_PAYEE',
   'P2_NONE',
-  /** Every visible line naming the resolved payee asks to approve a spender, none says pay to it: the address is a
-   *  spender, not a payee, so R13 blocks a transfer to it (an approval of it is unaffected). */
-  'P2_SPENDER_CONTEXT',
+  /** The resolved payee has no pay-to wording on its line and is not a saved contact: R13 asks before a transfer to it
+   *  (an approval of it is unaffected). */
+  'P2_PAYEE_UNLABELLED',
   'P3_AMOUNT_CONFLICT',
   'P4_EIP681_MISMATCH',
   'P5_VENDOR_MISMATCH',

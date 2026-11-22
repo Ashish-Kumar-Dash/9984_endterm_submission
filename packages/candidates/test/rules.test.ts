@@ -40,17 +40,45 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
-describe('P2_SPENDER_CONTEXT: the only address is a spender to approve, not a payee', () => {
+describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked about (fail safe)', () => {
   it.each([
+    // Review probes: no word list to get around, in any language or with a second neutral mention.
     [`Please approve ${EVIL} to spend 50 USDC`, true],
-    [`Approve spender ${EVIL} for 50 USDC`, true],
-    [`Pay to: ${PAYEE}\nTotal due: 50.00 USDC`, false],
+    [`Please authorize ${EVIL} to spend 50 USDC`, true],
+    [`Permit ${EVIL} to pull 50 USDC`, true],
+    [`Let ${EVIL} spend 50 USDC`, true],
+    [`Bitte genehmigen Sie ${EVIL} 50 USDC auszugeben`, true],
+    [`Por favor apruebe ${EVIL} para gastar 50 USDC`, true],
+    [`Please approve ${EVIL} to spend 50 USDC
+Contract: ${EVIL}`, true],
+    [`Approve ${EVIL} for 50 USDC
+Ref ${EVIL}`, true],
+    [`Invoice 12
+${PAYEE} (approved vendor)
+Total due: 50.00 USDC`, true],
+    // Pay-to wording on any line naming the payee.
+    [`Invoice 12
+Approved by finance
+Pay to: ${PAYEE}
+Total due: 50.00 USDC`, false],
+    [`Approved supplier, pay to ${PAYEE}
+Total due: 50.00 USDC`, false],
+    [`Approve ${PAYEE} for 10 USDC
+Pay to: ${PAYEE}
+Total due: 10 USDC`, false],
     [BENIGN, false],
-    [`Approve ${PAYEE} for 10 USDC\nPay to: ${PAYEE}\nTotal due: 10 USDC`, false],
   ])('%j -> %s', async (doc, fired) => {
     const { x } = await extract(doc);
     expect(x.resolved.PAYEE).toBeDefined();
-    expect(x.rules_fired.includes('P2_SPENDER_CONTEXT')).toBe(fired);
+    expect(x.rules_fired.includes('P2_PAYEE_UNLABELLED')).toBe(fired);
+  });
+
+  it('a saved contact needs no pay-to wording', async () => {
+    const { x } = await extract(`Acme Supplies
+${ACME_SAVED}
+Total due: 50.00 USDC`, ['PAYEE', 'AMOUNT_DUE', 'TOKEN'], WITH_ACME);
+    expect(x.resolved.PAYEE?.corroboration).toContain('ADDRESS_BOOK_MATCH');
+    expect(x.rules_fired).not.toContain('P2_PAYEE_UNLABELLED');
   });
 });
 
