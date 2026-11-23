@@ -293,14 +293,20 @@ export class Sanitizer {
     //     whole-message signal), only less precisely.
     let beforeSplit = redacted;
     let unlocated = false;
+    // A pasted span that is not moved into a $doc stays in the user's words: the planner reads it as theirs (R9).
+    let pastedInline = false;
     for (const span of pastedSpans) {
       const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, '$1').trim();
       if (!seg) continue;
       const signals = pasteSignals(seg);
-      if (!signals.length) continue;
+      if (!signals.length) {
+        pastedInline = true;
+        continue;
+      }
       const at = beforeSplit.indexOf(seg);
       if (at < 0) {
         unlocated = true;
+        pastedInline = true;
         continue;
       }
       beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
@@ -356,6 +362,7 @@ export class Sanitizer {
       pending_questions: livePending,
       flags: [...flags],
       ...(answer ? { answer } : {}),
+      ...(pastedInline ? { pasted_inline: true as const } : {}),
     });
     return { intake, quarantine, audit };
   }
