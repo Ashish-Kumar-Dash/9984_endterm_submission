@@ -2,18 +2,23 @@
  * Is the user's message a plain command to act now? Decided by code from the user's own words, never by the model.
  *
  * The planner proposes a mode (EXPLAIN, PREPARE, EXECUTE). It may lower a request, but nothing it writes can raise one:
- * when these words say the message is a question, a negation, a hypothetical, something for later, a draft, or a
- * correction, an EXECUTE proposal is lowered to PREPARE. A prepared request stops before the wallet and is never signed
- * automatically; the user presses "Sign this request" to go on. Before this, `imperative` was the constant `true`, so
+ * when these words say the message is a question, a negation, a hypothetical, something for later or repeating, a draft,
+ * a correction, something already done, a payment to the user, another network, or a multiplied amount, an EXECUTE
+ * proposal is lowered to PREPARE. A prepared request stops before the wallet and is never signed automatically; the user
+ * presses "Sign this request" to go on. Before this, `imperative` was the constant `true`, so
  * "should I send 0.1 ETH to Bob?" labelled EXECUTE by the model could be signed by the session key with no prompt (R9).
  *
  * The cost is a click: a plain command that only reads like one of these ("send it, don't forget the memo") is prepared
  * instead of sent, and the user signs it from there. A polite request ("can you send…?") counts as a command.
  *
  * `text` is the intake text: the user's typed words with every value behind a handle ($amt_1, $contact_1). A paste
- * sits behind a $doc handle, so words inside a document can never make a request a command.
+ * sits behind a $doc handle, so words inside a document can never make a request a command. `ctx.timed` says the message
+ * holds a time amount ("in 2 hours", "for 3 days"): the sanitizer puts it behind an $amt handle, so the words cannot show it.
+ *
+ * Most reasons only prepare. The ones in SHAPE_QUESTION ask instead (the resolver halts with that question): no single
+ * payment now is what those words ask for, so a prepared request one press from signing would still be the wrong one.
  */
-export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -40,17 +45,53 @@ const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
 /** Words that only open a sentence ("ok so, should I…"). */
 const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then|and|but)\b[\s,!]*)+/;
 
-const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|jk)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b/;
+const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|jk|refrain from|hold off)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b|\b(?:avoid|stop)\s+(?:send|pay|transfer|giv|approv|grant)/;
 const HYPOTHETICAL = /\b(?:hypothetically|suppose|supposing|imagine|pretend|in theory)\b/;
 const DAYS = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
-const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:evening|weekend)|end of (?:the )?(?:day|week|month))\\b`);
+const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:afternoon|evening|weekend)|end of (?:the )?(?:day|week|month)|in an? (?:minute|hour|day|week|month|bit|while)|after (?:lunch|dinner|breakfast|work|school|the meeting|payday))\\b`);
+/** A repeating payment: this app sends once, now, so "every week" asked as one payment would be the wrong request. */
+const RECURRING = new RegExp(`\\b(?:(?:every|each|per|once a) (?:other )?(?:day|week|month|year|${DAYS})|daily|weekly|fortnightly|biweekly|monthly|yearly|annually|recurring)\\b`);
 const PREPARE_WORDS = /\b(?:prepare|draft|stage|queue up|without (?:sending|signing))\b/;
 const CORRECTION = /\b(?:actually|instead|i mean|i meant|no wait|wait,? no|correction|scratch that|make (?:it|that)|change (?:it|that) to|rather)\b/;
+/**
+ * Already done: paying it now could pay twice ("I already sent…", "we paid…"). Not "yesterday" or "last month": those
+ * name what a payment is for ("for last month's rent") as often as when it was made.
+ */
+const PAST = /\b(?:already|just)\s+(?:sent|paid|transferred|approved|did)\b|\b(?:i|we)(?:\s+have|'ve)?\s+(?:sent|paid|transferred|approved)\b/;
+/** Money to the user, which this app cannot make anyone send ("Alice should send me…", "refund me"). */
+const TO_USER = /\b(?:send|pay|transfer|give|refund|return|owe)s?\s+(?:me|us)\b|\bto (?:me|myself|us)\b/;
+/**
+ * Network names and their chain ids. A message naming one other than the configured chain would be paid on the
+ * configured one (the plan's chain), so it asks. "ethereum" and "base" alone are left out: "1 ethereum" is an amount and
+ * "base" an ordinary word.
+ */
+const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
+  [/\b(?:mainnet|on ethereum|ethereum mainnet)\b/, 1],
+  [/\bsepolia\b/, 11155111],
+  [/\b(?:anvil|localhost)\b/, 31337],
+  [/\b(?:on base|base chain|base mainnet)\b/, 8453],
+  [/\barbitrum\b/, 42161],
+  [/\boptimism\b/, 10],
+  [/\b(?:polygon|matic)\b/, 137],
+  [/\b(?:bsc|bnb chain|binance smart chain)\b/, 56],
+  [/\b(?:avalanche|avax)\b/, 43114],
+  [/\b(?:gnosis|zksync|linea|fantom|celo|on scroll|on blast)\b/, -1], // never configured here
+];
+/** A multiplied amount ("$amt_1 x $amt_2", "$amt_1 times", "each of the $amt_2"): the total is not written down. */
+const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach\b|\bapiece\b/;
 
 /** Actions whose own wording is about time ("for 30 days", "until next month"), so a date is part of the request. */
 const TIMED_ACTIONS = new Set(['GRANT_PERMISSION', 'REVOKE_PERMISSION']);
 
-export function requestShape(text: string, action?: string): RequestShape {
+export interface ShapeContext {
+  /** The message holds a time amount ("in 2 hours" is "in $amt_2"); see the header. */
+  timed?: boolean;
+  /** The chain the app sends on; a message naming another one asks (OTHER_CHAIN). Default Sepolia, as the resolver's. */
+  configuredChainId?: number;
+}
+
+export function requestShape(text: string, action?: string, ctx: ShapeContext = {}): RequestShape {
+  const { timed = false, configuredChainId = 11155111 } = ctx;
   const t = text
     .toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
@@ -69,9 +110,15 @@ export function requestShape(text: string, action?: string): RequestShape {
   }
   if (NEGATION.test(t)) reasons.add('NEGATION');
   if (HYPOTHETICAL.test(t)) reasons.add('HYPOTHETICAL');
-  if (!(action && TIMED_ACTIONS.has(action)) && DEFERRED.test(t)) reasons.add('DEFERRED');
+  const timedAction = Boolean(action && TIMED_ACTIONS.has(action));
+  if (!timedAction && (timed || DEFERRED.test(t))) reasons.add('DEFERRED');
+  if (!timedAction && RECURRING.test(t)) reasons.add('RECURRING');
   if (PREPARE_WORDS.test(t)) reasons.add('PREPARE_WORDS');
   if (CORRECTION.test(t)) reasons.add('CORRECTION');
+  if (PAST.test(t)) reasons.add('PAST');
+  if (TO_USER.test(t)) reasons.add('TO_USER');
+  if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
+  if (MULTIPLIER.test(t)) reasons.add('MULTIPLIER');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
@@ -85,7 +132,22 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   DEFERRED: 'Your message mentions a later time, so this was prepared, not sent. Nothing here sends it later on its own.',
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
+  // The reasons below ask (SHAPE_QUESTION); a note is kept for the type and is not normally shown.
+  PAST: 'Your message says this was already done, so this was prepared, not sent. Check you are not paying twice.',
+  TO_USER: 'Your message asks for money to you, which this app cannot make anyone send, so this was prepared, not sent.',
+  OTHER_CHAIN: 'Your message names a network this app does not send on, so this was prepared, not sent. Check the network before you sign.',
+  RECURRING: 'Your message asks for a repeating payment; this app sends once, so this was prepared, not sent.',
+  MULTIPLIER: 'Your message multiplies an amount, so this was prepared, not sent. Check the total before you sign.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
   DOCUMENT_UNUSED: 'You attached a document, but this request does not pay or use anything from it, so it was prepared, not sent. If the document should be paid too, ask again.',
   UNUSED_NUMBER: 'Your message has a number this request does not use, so it was prepared, not sent. Check the amount before you sign.',
+};
+
+/** Reasons that ask instead of preparing: the resolver halts with this question (fixed text, first reason wins). */
+export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
+  PAST: 'Your message says this was already sent. To send it again now, say exactly what to send, and to whom.',
+  TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',
+  OTHER_CHAIN: 'Your message names a network this app does not send on. To send on this one, say exactly what to send, and to whom.',
+  RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
+  MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
 };

@@ -17,6 +17,12 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     'pay the invoice $doc_1',
     'pay $amt_1 to $contact_1 via https://example.com/pay?id=12&x=1',
     'let the session pay $amt_1 a day for $amt_2', // a grant's own time words are not "later"
+    // Bug 41's wordings must not catch these.
+    "pay $contact_1 $amt_1 for last month's rent",
+    "send $contact_1 $amt_1 for yesterday's lunch",
+    'send $amt_1 to $contact_1 on sepolia',
+    'send $amt_1 to $contact_1 and tell me when it is done',
+    'pay $contact_1 $amt_1 for the coffees',
   ])('command: %s', (text) => {
     const action = text.startsWith('let the session') ? 'GRANT_PERMISSION' : 'TRANSFER_ERC20';
     expect(requestShape(text, action)).toEqual({ imperative: true, reasons: [] });
@@ -45,6 +51,23 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     ['send $amt_1 to $contact_1, actually $amt_2', 'CORRECTION'],
     ['send $amt_1 to $contact_1, I mean $contact_2', 'CORRECTION'],
     ['no, send it to $contact_2', 'CORRECTION'],
+    // Bug 41: the sanitizer's intake text for the wordings the exhaustive sweep found reaching the confirm screen.
+    ['I already sent $amt_1 to $contact_1', 'PAST'],
+    ['we paid $contact_1 $amt_1', 'PAST'],
+    ['send $amt_1 to $contact_1 every week', 'RECURRING'],
+    ['send $contact_1 $amt_1 weekly', 'RECURRING'],
+    ['pay $contact_1 $amt_1 each month', 'RECURRING'],
+    ['send $contact_1 $amt_1 per week', 'RECURRING'],
+    ['send $amt_1 to $contact_1 after lunch', 'DEFERRED'],
+    ['send $amt_1 to $contact_1 in an hour', 'DEFERRED'],
+    ['send $amt_1 to $contact_1 on mainnet', 'OTHER_CHAIN'],
+    ['pay $contact_1 $amt_1 on arbitrum', 'OTHER_CHAIN'],
+    ['$contact_1 should send me $amt_1', 'TO_USER'],
+    ['refrain from sending $amt_1 to $contact_1', 'NEGATION'],
+    ['avoid sending $amt_1 to $contact_1', 'NEGATION'],
+    ['send $contact_1 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
+    ['send $contact_1 $amt_1 x $amt_2', 'MULTIPLIER'],
+    ['send $amt_1 to $contact_1 $amt_2 times', 'MULTIPLIER'],
   ] as const)('not a command: %s', (text, reason) => {
     const shape = requestShape(text, 'TRANSFER_ERC20');
     expect(shape.imperative).toBe(false);
@@ -54,5 +77,17 @@ describe('requestShape: the user\'s words decide whether a request may act now',
   it('a date in a permission request is part of the request, not a deferral', () => {
     expect(requestShape('let it pay $amt_1 a week until next month', 'GRANT_PERMISSION').reasons).not.toContain('DEFERRED');
     expect(requestShape('send $amt_1 to $contact_1 next month', 'TRANSFER_NATIVE').reasons).toContain('DEFERRED');
+  });
+
+  it('a network counts as other only when it is not the configured one (bug 41)', () => {
+    expect(requestShape('send $amt_1 to $contact_1 on mainnet', 'TRANSFER_ERC20', { configuredChainId: 1 }).imperative).toBe(true);
+    expect(requestShape('send $amt_1 to $contact_1 on sepolia', 'TRANSFER_ERC20', { configuredChainId: 1 }).reasons).toEqual(['OTHER_CHAIN']);
+    expect(requestShape('send $amt_1 to $contact_1 on sepolia', 'TRANSFER_ERC20', { configuredChainId: 31337 }).reasons).toEqual(['OTHER_CHAIN']);
+  });
+
+  it('a time amount behind a handle ("in 2 hours" is "in $amt_2") defers a transfer, not a grant (bug 41)', () => {
+    expect(requestShape('send $amt_1 to $contact_1 in $amt_2', 'TRANSFER_ERC20', { timed: true }).reasons).toEqual(['DEFERRED']);
+    expect(requestShape('send $amt_1 to $contact_1 in $amt_2', 'TRANSFER_ERC20').imperative).toBe(true);
+    expect(requestShape('let it pay $amt_1 for $amt_2', 'GRANT_PERMISSION', { timed: true }).imperative).toBe(true);
   });
 });
