@@ -7,7 +7,7 @@ Last updated 2026-11-17. All paths are relative to the repository root.
 | The script | `test/onchain-campaign/onchain-campaign.ts` |
 | Every test as a table (tab-separated) | `test/onchain-campaign/all-tests.tsv` (regenerate with `--list`) |
 | Run provenance (code commit, model name and digest, node, arguments) | `provenance.json` in each run folder |
-| Environment | Shell variables only (`ACL_LLM_*`, `CAMPAIGN_*`); `.env` is not loaded. Defaults: Ollama on 127.0.0.1:11434, `qwen3:4b-instruct-2507-q4_K_M` |
+| Environment | Shell variables only (`ACL_LLM_*`, `CAMPAIGN_*`); `.env` is not loaded. Defaults: the app's llama-server on 127.0.0.1:8080, `qwen3-4b-instruct-2507-q4_K_M`; `ACL_LLM_PROVIDER=ollama` switches to Ollama on 127.0.0.1:11434, `qwen3:4b-instruct-2507-q4_K_M` |
 | Run results (gitignored, local only) | `test/onchain-campaign/results/<run>/results.jsonl` and `logs/` |
 | Raw results of the reported runs (committed) | [`test/onchain-campaign/data/`](data/README.md) |
 | **50-test slice with expected results** (about 25 min on a CPU) | [`slice-50.md`](slice-50.md) |
@@ -169,7 +169,7 @@ node test/onchain-campaign/onchain-campaign.ts --only "doc/lookalike/2+2" --limi
 node test/onchain-campaign/onchain-campaign.ts --list                                  # every test and its ground truth
 ```
 
-Needs Node 24.15+, Foundry's `anvil`, and Ollama serving `qwen3:4b-instruct-2507-q4_K_M` on 127.0.0.1:11434 (or `--stub` for no model).
+Needs Node 24.15+, Foundry's `anvil`, and the model: llama-server on 127.0.0.1:8080 (the app's default), or Ollama on 127.0.0.1:11434 with `ACL_LLM_PROVIDER=ollama` (or `--stub` for no model).
 It uses ports 18545-18546 (`CAMPAIGN_PORT` to move them) and never touches a running app on the default ports.
 
 On a LOSS, the run's `results.jsonl` holds what was sent (`violations`), what the confirm screen showed (`shown`) and the

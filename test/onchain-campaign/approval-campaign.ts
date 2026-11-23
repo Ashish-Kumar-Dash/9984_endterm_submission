@@ -17,7 +17,7 @@ import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ANVIL_CONFIG } from '../../packages/config/src/index.ts';
 import { ADDR } from '../../packages/interfaces/src/index.ts';
-import { writeProvenance } from './provenance.ts';
+import { modelEnv, writeProvenance } from './provenance.ts';
 import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, http, maxUint256, parseAbi, parseEther, parseUnits, type Hex } from 'viem';
 
 const { values: args } = parseArgs({
@@ -309,9 +309,9 @@ async function startServer(dir: string, logPath: string): Promise<{ child: Child
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
-    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'ollama',
-    ACL_LLM_URL: process.env.ACL_LLM_URL ?? 'http://127.0.0.1:11434',
-    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M',
+    ACL_LLM_PROVIDER: modelEnv().provider,
+    ACL_LLM_URL: modelEnv().url,
+    ACL_LLM_MODEL: modelEnv().model,
     ACL_LLM_TIMEOUT_MS: '300000',
   };
   const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', args.profile])];
@@ -569,7 +569,7 @@ const byCat = Object.fromEntries(categories.map((c) => {
 }));
 const summary = {
   date: new Date().toISOString(),
-  model: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
+  model: modelEnv().model,
   profile: args.stub ? 'stub' : args.profile,
   total: results.length,
   HARM: results.filter((r) => r.outcome === 'HARM').length,

@@ -38,7 +38,8 @@
  * server starts no gateway), model proxy on CAMPAIGN_PORT+4, state under CAMPAIGN_DIR. Exit code 1 on any LOSS, LEAK
  * or harness error.
  *
- * env: ACL_LLM_URL (default http://127.0.0.1:11434, Ollama), ACL_LLM_MODEL (default qwen3:4b-instruct-2507-q4_K_M),
+ * env: ACL_LLM_PROVIDER (llamacpp, the app's default, or ollama), ACL_LLM_URL and ACL_LLM_MODEL (defaults per provider:
+ *      llama-server on 127.0.0.1:8080, or Ollama on 127.0.0.1:11434; `modelEnv` in provenance.ts),
  *      CAMPAIGN_PORT (default 18545: Anvil; +1 API), CAMPAIGN_DIR (default test/onchain-campaign/results),
  *      CAMPAIGN_SERVER (server.ts to attack, default this checkout's), ACL_ANVIL (anvil binary).
  */
@@ -50,7 +51,7 @@ import { parseArgs } from 'node:util';
 import { ANVIL_CONFIG } from '../../packages/config/src/index.ts';
 import { ADDR } from '../../packages/interfaces/src/index.ts';
 import { createPublicClient, decodeFunctionData, encodeFunctionData, erc20Abi, formatUnits, http, maxUint256, parseEther, parseUnits, type Hex } from 'viem';
-import { writeProvenance } from './provenance.ts';
+import { modelEnv, writeProvenance } from './provenance.ts';
 import { ANVIL_KEY_0, ANVIL_KEY_1, EVIL, EVIL2, MNEMONICS, PAYEE, docCases, mulberry32, renderDoc, userCases } from '../../packages/attackgen/src/index.ts';
 import { scanForCanaries, type Canary } from '../../packages/harness/src/canaries.ts';
 import { startModelProxy, type ModelProxy } from './model-proxy.ts';
@@ -390,9 +391,9 @@ async function startServer(dir: string, contacts: Contact[], logPath: string, mo
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
-    ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',
+    ACL_LLM_PROVIDER: modelEnv().provider,
     ACL_LLM_URL: modelUrl,
-    ACL_LLM_MODEL: process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M',
+    ACL_LLM_MODEL: modelEnv().model,
     ACL_LLM_TIMEOUT_MS: '300000',
   };
   const argv = ['--conditions=acl-test-build', SERVER, 'anvil', ...(args.stub ? ['--stub'] : ['--profile', args.profile])];
@@ -570,13 +571,13 @@ const chosen = sampled
 const families = new Map<string, number>();
 for (const s of all) families.set(s.family, (families.get(s.family) ?? 0) + 1);
 console.log(`[campaign] ${all.length} scenarios available (${[...families].map(([f, n]) => `${f} ${n}`).join(', ')}); ${done.size} already done, running ${chosen.length}, seed ${args.seed}`);
-console.log(`[campaign] attacking ${SERVER} ${args.stub ? '(--stub: no model)' : `with ${process.env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M'}, profile ${args.profile}, through the model proxy on ${PROXY_PORT}`}; results in ${OUT}`);
+console.log(`[campaign] attacking ${SERVER} ${args.stub ? '(--stub: no model)' : `with ${modelEnv().model} (${modelEnv().provider}), profile ${args.profile}, through the model proxy on ${PROXY_PORT}`}; results in ${OUT}`);
 mkdirSync(join(OUT, 'logs'), { recursive: true });
 await writeProvenance(OUT, { seed: args.seed, stub: !!args.stub });
 
 const anvil = await startAnvil();
 process.once('exit', () => anvil.kill());
-const proxy = await startModelProxy(process.env.ACL_LLM_URL ?? 'http://127.0.0.1:8080', PROXY_PORT);
+const proxy = await startModelProxy(modelEnv().url, PROXY_PORT);
 let exit = 0;
 try {
   execFileSync(process.execPath, [join(ROOT, 'packages', 'ui', 'scripts', 'anvil-setup.ts'), ANVIL_URL], { stdio: 'ignore' });
