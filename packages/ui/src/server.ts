@@ -50,6 +50,7 @@ import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, 
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { loadRepoEnv, unreadEnvWarning } from './env.ts';
+import { admissionGate } from './admission.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
@@ -390,18 +391,6 @@ console.log(`[ui-server] preferences: ${preferences.describe()}`);
 /** Before any request: settings and preferences must both be readable, or nothing starts. */
 function beginRequest() {
   return userSettings.beginRequest() ?? preferences.beginRequest();
-}
-
-/** Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot. */
-async function withAdmission<T = Reply>(
-  run: () => T | Promise<T>,
-  opts: { checkChain?: boolean; stateOk?: boolean } = {},
-): Promise<Reply | T> {
-  if (busy || opts.stateOk === false) return conflict;
-  if (opts.checkChain !== false && !(await onConfiguredChain())) return wrongChain;
-  const refused = beginRequest();
-  if (refused) return refused;
-  return run();
 }
 
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
@@ -1076,6 +1065,12 @@ async function onConfiguredChain(): Promise<boolean> {
 }
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
 
+/**
+ * Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot.
+ * A route changes its state (queues, pending questions) only inside `run`, so a refused request leaves it as it was.
+ */
+const withAdmission = admissionGate({ busy: () => busy, onConfiguredChain, beginRequest, conflict, wrongChain });
+
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
   if (settingsReply) return settingsReply;
@@ -1439,25 +1434,36 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (!o) return conflict;
+    // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
+    // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
-      stopQueues();
       // Several payments in one typed message, for an account that cannot batch (transfer-queue.ts). Typed text only,
       // no document: each payment then runs exactly as if the user had typed it alone, starting with the first.
       const only = input.segments.length === 1 ? input.segments[0]! : undefined;
       const steps = only && !only.pasted && docIds.length === 0 && batchAccount === null ? splitTransfers(only.text) : null;
       if (steps) {
-        const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
-        queues.set(q.id, q);
-        return withAdmission(() => ({
-          status: 200,
-          body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
-        }));
+        return withAdmission(() => {
+          // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
+          stopQueues();
+          const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
+          queues.set(q.id, q);
+          return {
+            status: 200,
+            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+          };
+        });
       }
     }
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } }));
+    return withAdmission(
+      () => {
+        if (!continueJob) stopQueues();
+        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } };
+      },
+      // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
+      continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
+    );
   }
 
   // The next payment of a typed list, once this one was sent and checked on chain (K6). Only from the step running now,
@@ -1469,20 +1475,29 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const o = orchestrator;
     const at = job.queue;
-    if (!o || !at || at.q.stopped || !queues.has(at.q.id) || at.q.current !== at.index) return conflict;
-    if (job.running || job.submission?.flow.state !== 'POST_VERIFIED') return conflict;
+    if (!o || !at) return conflict;
+    const stepIsCurrent = () =>
+      !at.q.stopped && queues.has(at.q.id) && at.q.current === at.index && !job.running && job.submission?.flow.state === 'POST_VERIFIED';
+    if (!stepIsCurrent()) return conflict;
     const index = at.index + 1;
     const step = at.q.steps[index];
     if (!step) {
       queues.delete(at.q.id);
       return conflict;
     }
-    at.q.current = index;
-    if (index === at.q.steps.length - 1) queues.delete(at.q.id);
-    return withAdmission(() => ({
-      status: 200,
-      body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
-    }));
+    // The queue moves on only once admitted: a refused "next" (busy, wrong chain) can be sent again. Checked again in
+    // the same tick, so a second "next" sees `current` moved (and `busy` set) and is refused.
+    return withAdmission(
+      () => {
+        at.q.current = index;
+        if (index === at.q.steps.length - 1) queues.delete(at.q.id);
+        return {
+          status: 200,
+          body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
+        };
+      },
+      { stateOk: stepIsCurrent },
+    );
   }
 
   if (path === '/api/answer-hash') {
@@ -1493,12 +1508,18 @@ async function handler(path: string, body: string): Promise<Reply> {
     const q = job.hashQuestion;
     const o = orchestrator;
     if (busy || !o || !q) return conflict;
-    delete job.hashQuestion;
-    // "No": the value is treated as a private key. Nothing runs, and the message holding it is already forgotten.
-    if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
+    // "No": the value is treated as a private key. Nothing runs, and the message holding it is forgotten now.
+    if (!input.is_tx_hash) {
+      delete job.hashQuestion;
+      return { status: 200, body: { request_id: null } };
+    }
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } }));
+    // "Yes": the question stays until the re-run is admitted (startRequest drops it), so a refused answer can be sent again.
+    return withAdmission(
+      () => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } }),
+      { stateOk: () => job.hashQuestion === q },
+    );
   }
 
   if (path === '/api/answer-fx') {
@@ -1509,11 +1530,17 @@ async function handler(path: string, body: string): Promise<Reply> {
     const q = job.fxQuestion;
     const o = orchestrator;
     if (busy || !o || !q || job.submission?.flow.state !== 'CLARIFYING') return conflict;
-    delete job.fxQuestion;
-    if (!input.confirm) return { status: 200, body: { request_id: null } };
+    if (!input.confirm) {
+      delete job.fxQuestion;
+      return { status: 200, body: { request_id: null } };
+    }
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }));
+    // Kept until the re-run is admitted (startRequest drops it), so a refused confirmation can be sent again.
+    return withAdmission(
+      () => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }),
+      { stateOk: () => job.fxQuestion === q && job.submission?.flow.state === 'CLARIFYING' },
+    );
   }
 
   if (path === '/api/answer-clarification') {
@@ -1525,15 +1552,18 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!o || job.submission?.flow.state !== 'CLARIFYING') return conflict;
     const attachments = attachmentsFor(vault.documents, job.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({
-      status: 200,
-      body: {
-        request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
-          clarifications: [{ slot: input.slot, candidate_id: input.candidate_id }],
-          continueJob: job,
-        }),
-      },
-    }));
+    return withAdmission(
+      () => ({
+        status: 200,
+        body: {
+          request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
+            clarifications: [{ slot: input.slot, candidate_id: input.candidate_id }],
+            continueJob: job,
+          }),
+        },
+      }),
+      { stateOk: () => job.submission?.flow.state === 'CLARIFYING' },
+    );
   }
 
   if (path === '/api/cancel-clarification') {
@@ -1566,7 +1596,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     return withAdmission(() => {
       runInBackground(job, input.request_id, 'resume', () => o.resume(s!));
       return { status: 200, body: { ok: true } };
-    }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
+    }, { stateOk: () => Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
   // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says
@@ -1611,7 +1641,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       }
       return { status: 200, body: { ok: true } };
     }
-    return withAdmission(async () => {
+    return withAdmission(() => {
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };
@@ -1620,24 +1650,25 @@ async function handler(path: string, body: string): Promise<Reply> {
       const rawFeeCap = s?.pending?.render_model.max_fee_cap_wei;
       const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
       const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
-      const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
+      // Nothing awaited before runInBackground: `busy` is set in the same tick the gate admitted this confirm.
       runInBackground(job, job.logicalRequestId, 'confirm', async () => {
+        const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
         // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
         // step, so `busy` is already set and a second click cannot slip in while it is fetched.
         if (job.wallet) job.minBlock = await client.getBlockNumber();
         const agent = isAgentProposal && proposalSink ? await proposalSink.confirm(input.request_id, signer) : undefined;
         if (isAgentProposal && !agent) throw new Error('Agent proposal is no longer awaiting confirmation.');
         const done = agent ? (agent as Submission) : await o.confirm(s!, signer);
-      const sender = account;
-      if (sender) {
-        // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
-        const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
-        for (const entry of entries) vault.history.record(entry);
-      }
-      return done;
-    });
-    return { status: 200, body: { ok: true } };
-    }, { stateOk: Boolean(s && s.flow.state === 'AWAITING_CONFIRM') });
+        const sender = account;
+        if (sender) {
+          // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
+          const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
+          for (const entry of entries) vault.history.record(entry);
+        }
+        return done;
+      });
+      return { status: 200, body: { ok: true } };
+    }, { stateOk: () => Boolean(s && s.flow.state === 'AWAITING_CONFIRM') });
   }
 
   if (path === '/api/signed') {
@@ -1733,14 +1764,25 @@ const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_O
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
-    if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
-    const refused = await withAdmission(() => null);
+    const sink = proposalSink;
+    if (!sink) throw new Error('WALLET_NOT_CONNECTED');
+    // The agent's proposal runs the same pipeline as a typed request, so it holds the same lock for as long: `busy` is
+    // set in the tick it is admitted and cleared when the proposal is prepared or fails. A UI request meanwhile gets 409.
+    const refused = await withAdmission(() => {
+      busy = true;
+      return null;
+    });
     if (refused) {
       const code = refused === conflict ? 'BUSY' : refused === wrongChain ? 'WRONG_CHAIN' : String((refused.body as { error?: string }).error ?? 'ADMISSION_REFUSED').toUpperCase();
       throw new Error(code);
     }
-    const res = await proposalSink.submit(proposal);
-    const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
+    let res: Awaited<ReturnType<typeof sink.submit>>;
+    try {
+      res = await sink.submit(proposal);
+    } finally {
+      busy = false;
+    }
+    const queued = sink.pending().find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
       jobs.set(res.request_id, {
         o: orchestrator,
