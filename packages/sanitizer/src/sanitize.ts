@@ -343,8 +343,9 @@ export class Sanitizer {
     const livePending = pending.filter((p) => text.includes(p.placeholder));
     if (livePending.length === 0) flags.delete('HEX32_PENDING');
     const replyFrom = input.answerFrom;
-    const answer = input.segments && replyFrom !== undefined && replyFrom > 0 && replyFrom < input.segments.length
-      ? this.#answerFacts(input.segments.slice(replyFrom).map((s) => s.text).join(''), handles)
+    const replySegments = input.segments && replyFrom !== undefined && replyFrom > 0 && replyFrom < input.segments.length ? input.segments.slice(replyFrom) : undefined;
+    const answer = replySegments
+      ? this.#answerFacts(replySegments.map((s) => s.text).join(''), replySegments.filter((s) => !s.pasted).map((s) => s.text).join(' '), handles)
       : undefined;
     const intake = SanitizedIntake.parse({
       version: I1_VERSION,
@@ -362,9 +363,11 @@ export class Sanitizer {
   /**
    * What the reply alone says: the same normalisation, value flags and handle extraction as the whole message, run on
    * the reply with a throwaway allocator (the conversation's handle ids and the secret carry are not touched; the
-   * whole message was already scanned for secrets). Its handles are matched to the message's by value.
+   * whole message was already scanned for secrets). Its handles are matched to the message's by value. `typed` is the
+   * part of the reply the user typed: only it can give an allowlisted spender back (R5), since a pasted instruction can
+   * carry its own "answer".
    */
-  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
+  #answerFacts(reply: string, typed: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
     const norm = normaliseWorkingCopy(reply.slice(0, MAX_INPUT_CHARS));
     const own = norm.text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, (_m, inner: string) => inner);
     const flags = new Set<IntakeFlag>(valueFlags(own));
@@ -377,11 +380,16 @@ export class Sanitizer {
     });
     for (const f of ext.flags) flags.add(f);
     const given = new Set(ext.handles.map(valueKey));
-    // Whole words only, compared exactly (case aside): "Permit 2" or "Perrnit2" names nothing.
-    // A refusal ("no", "not Permit2", "don't approve Permit2") names nothing.
-    const words = new Set(own.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    // An allowlisted spender given back in the typed words, by its name or its address. Names are whole words, compared
+    // exactly (case aside): "Permit 2" or "Perrnit2" names nothing. A refusal ("no", "not Permit2", "don't approve
+    // Permit2") names nothing.
+    const typedText = normaliseWorkingCopy(typed.slice(0, MAX_INPUT_CHARS)).text.toLowerCase();
+    const words = new Set(typedText.match(/[\p{L}\p{N}]+/gu) ?? []);
     const refused = NEGATIONS.some((w) => words.has(w));
-    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
+    const typedAddrs = new Set(typedText.match(/(?<![0-9a-z])0x[0-9a-f]{40}(?![0-9a-z])/g) ?? []);
+    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {})
+      .filter(([name, a]) => words.has(name.toLowerCase()) || typedAddrs.has(a.toLowerCase()))
+      .map(([, a]) => getAddress(a)));
     return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }
