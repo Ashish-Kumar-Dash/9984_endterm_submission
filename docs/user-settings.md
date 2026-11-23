@@ -34,9 +34,9 @@ The command check is open to known gaps (external audit, 2026-11-23, not fixed).
 that are not: past tense ("I already sent 10 USDC to Alice"), recurrence ("every week", "monthly"), a chain name in
 the words ("on mainnet"), "Alice should send me 10 USDC", "in 2 hours", "after lunch", "refrain from", "avoid sending",
 and multipliers ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). When a reason does fire, `EXECUTE` is only lowered
-to `PREPARE`: one "Sign this request" press from signing, not a stop. The opposite error also exists: "send 10 USDC to
-Alice, not to Acme" and "send 50 USDC to Alice, no wait, 5 USDC" never complete (nothing was signed across the whole
-sweep). Without a delegation, the session presets behave
+to `PREPARE`: one "Sign this request" press from signing, not a stop. Clear corrections ("send 10 USDC to Alice, not to Acme", "send 50 USDC to Alice, no
+wait, 5 USDC") complete: the taken-back value is set aside (`corrections.ts`) and the request is prepared with the
+correction note (test/BUGS.md #42). Without a delegation, the session presets behave
 like `CONFIRM_ALL`.
 
 The auto-sign threshold is applied in the bridge (`@acl/resolver-bridge`). A request above it is moved off the session
