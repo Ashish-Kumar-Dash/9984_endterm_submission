@@ -168,7 +168,7 @@ export async function verifyK1Calldata(
     castDecodeMatch =
       viemTarget.toLowerCase() === castTarget.toLowerCase() && viemAmount === castAmount;
   } catch (castErr) {
-    // If cast binary is not installed in the current environment, record mismatch
+    // Missing `cast` falls back to ethers in `decodeWithCastSubprocessDetailed`; only unexpected decode errors land here
     castDecodeMatch = false;
   }
 

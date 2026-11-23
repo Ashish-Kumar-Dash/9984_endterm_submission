@@ -1,6 +1,6 @@
 /**
  * Real components (§15). One adapter per owner's package, in the shape `createRegistry` expects, so
- * `config/components.json` can switch any of them on without touching the pipeline.
+ * callers (e.g. `server.ts` or tests) can switch any of them on without touching the pipeline.
  *
  * An adapter only translates: it changes representation (bigint vs base-unit string, `Address` vs `string`) and
  * supplies settings the component cannot know. It never makes a policy decision and never relaxes one — anything that
