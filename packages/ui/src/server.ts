@@ -21,6 +21,7 @@
  * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
  * each, never a shared one.
  */
+import './load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -49,7 +50,7 @@ import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
-import { loadRepoEnv, unreadEnvWarning } from './env.ts';
+import { unreadEnvWarning } from './env.ts';
 import { admissionGate } from './admission.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
@@ -78,8 +79,7 @@ const inRequest = <T,>(request_id: string, kind: string, run: () => Promise<T>):
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => inRequest(request_id, 'agent_proposal', run);
 
-// ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
-loadRepoEnv();
+// The repo's .env (see .env.example) was loaded by the first import (load-env.ts); the shell's own variables win.
 const unreadEnv = unreadEnvWarning(process.env);
 if (unreadEnv) console.warn(unreadEnv);
 import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
@@ -485,8 +485,6 @@ const config: ComponentConfig = {
   postVerify: 'real',
 };
 
-
-/** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 /**
  * Counterparties this account reached before, from the vault's own history: what this app sent, never incoming
  * transfers (address-poisoning dust would otherwise vouch for the attacker). Mined only (CONFIRMED or UNVERIFIED):
@@ -498,6 +496,7 @@ function sentBefore(from: string, actions: readonly string[]): Array<{ label: st
     .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
 }
 
+/** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
   const settings: Settings = userSettings.liveSettings({
@@ -782,7 +781,6 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
     .finally(() => { busy = false; job.running = false; });
 }
 
-/** What the screen needs from a submission. Everything else stays on the server. */
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
 function firedPreferences(v: NonNullable<Submission['verdict']>) {
   return v.outcomes.flatMap((o) => {
@@ -792,6 +790,7 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+/** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
