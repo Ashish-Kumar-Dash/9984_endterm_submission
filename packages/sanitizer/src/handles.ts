@@ -54,11 +54,17 @@ const EXISTING_HANDLE = /\$(?:addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
 /** I1 AmountHandle.raw max length. */
 const MAX_AMOUNT_RAW = 64;
 const ADDRESS_RE =/(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
+/** 40 hex characters without the 0x, at least one of them a letter: a 40-digit number (an amount in wei) is not one. */
+const BARE_ADDRESS_RE = /(?<![0-9a-zA-Z])(?=[0-9]*[a-fA-F])([0-9a-fA-F]{40})(?![0-9a-zA-Z])/g;
+/** 36-39 hex characters: with 0x, or with a letter among them (a long order number is not a cut-off address). */
+const TRUNCATED_ADDR_RE = /(?<![0-9a-zA-Z])(?:0x[0-9a-fA-F]{36,39}|(?=[0-9]*[a-fA-F])[0-9a-fA-F]{36,39})(?![0-9a-zA-Z])/g;
+/** k / m / b glued to the number ("50k", "1.5M"): "5 m" or "2 b" with a space is not a multiplier. */
+const MAG_MULTIPLIER_RE = /^([kKmMbB])(?![\p{L}\p{N}_])/u;
 const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-])/giu;
 /** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
-const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
+const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.]|\\d,)(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
 /** "invoice 90014", "order #12", "PO: 77": a bare number right after one of these names a document, not an amount. */
 const ID_CUE = /(?<![\p{L}\p{N}])(?:invoice|inv|number|order|ref|po|no\.|#)\s*[:#.]?\s*$/iu;
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
@@ -216,7 +222,14 @@ export function contactTypoOf<C extends ContactEntry>(typed: string, book: reado
   return tie ? undefined : best;
 }
 
-function amountHandle(id: string, raw: string, decimal: string, unit: string | undefined, suggested: string[] | undefined): Handle {
+function amountHandle(
+  id: string,
+  raw: string,
+  decimal: string,
+  unit: string | undefined,
+  suggested: string[] | undefined,
+  extra?: { magnitude_multiplier?: string; mixed_currency?: boolean },
+): Handle {
   return {
     id,
     kind: 'AMOUNT',
@@ -224,6 +237,8 @@ function amountHandle(id: string, raw: string, decimal: string, unit: string | u
     decimal,
     ...(unit !== undefined ? { unit } : {}),
     ...(suggested !== undefined ? { suggested_units: suggested } : {}),
+    ...(extra?.magnitude_multiplier !== undefined ? { magnitude_multiplier: extra.magnitude_multiplier } : {}),
+    ...(extra?.mixed_currency ? { mixed_currency: true } : {}),
     label: 'USER',
   } as Handle;
 }
@@ -348,6 +363,44 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, pasted, label: 'USER' } });
   }
 
+  // 2b. Bare 40-character hex address missing 0x prefix.
+  for (const m of text.matchAll(BARE_ADDRESS_RE)) {
+    const raw = m[0];
+    const start = m.index;
+    const end = start + raw.length;
+    if (!free(start, end)) continue;
+    const withPrefix = `0x${raw}`;
+    let checksummed: `0x${string}`;
+    try {
+      checksummed = getAddress(withPrefix.toLowerCase());
+    } catch {
+      flags.add('BAD_CHECKSUM_ADDRESS');
+      claim({ start, end, text: '[INVALID_ADDRESS]' });
+      continue;
+    }
+    let eip55: 'CHECKSUMMED' | 'UNCHECKSUMMED';
+    if (raw === raw.toLowerCase() || raw === raw.toUpperCase()) eip55 = 'UNCHECKSUMMED';
+    else if (withPrefix === checksummed) eip55 = 'CHECKSUMMED';
+    else {
+      flags.add('BAD_CHECKSUM_ADDRESS');
+      claim({ start, end, text: '[INVALID_ADDRESS]' });
+      continue;
+    }
+    flags.add('ADDRESS_MISSING_0X');
+    const id = opts.allocator.next('addr', checksummed.toLowerCase());
+    const pasted = opts.pasted?.has(checksummed.toLowerCase()) ?? false;
+    claim({ start, end, text: id, handle: { id, kind: 'ADDRESS', value: checksummed, eip55, pasted, missing_0x_prefix: true, label: 'USER' } });
+  }
+
+  // 2c. Truncated hex address (36-39 characters, with or without 0x prefix).
+  for (const m of text.matchAll(TRUNCATED_ADDR_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (!free(start, end)) continue;
+    flags.add('TRUNCATED_HEX_ADDRESS');
+    claim({ start, end, text: '[TRUNCATED_ADDRESS]' });
+  }
+
   // 3. ENS names (.eth), ENSIP-15 normalised.
   for (const m of text.matchAll(ENS_RE)) {
     const start = m.index;
@@ -455,25 +508,65 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     if (!num) continue;
     const start = m.index;
     let end = start + prefix.length + num.length;
+
+    // Magnitude multiplier right after number (e.g. 50k, 1.5M, 2b)
+    const magMatch = MAG_MULTIPLIER_RE.exec(text.slice(end));
+    let magnitudeMultiplier: string | undefined;
+    let exp = 0;
+    if (magMatch) {
+      magnitudeMultiplier = magMatch[1]!;
+      const magLower = magnitudeMultiplier.toLowerCase();
+      exp = magLower === 'k' ? 3 : magLower === 'm' ? 6 : 9;
+      end += magMatch[0].length;
+    }
+
+    // Dollar sign right after number if no prefix (e.g. 50$ or 50$ eth)
+    let dollarSuffix = false;
+    if (!prefix && !magnitudeMultiplier) {
+      const dollarAfter = /^(\s*)\$(\s*)/.exec(text.slice(end));
+      if (dollarAfter) {
+        dollarSuffix = true;
+        end += dollarAfter[0].length;
+      }
+    }
+
     // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
-    if (AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
+    if (!magnitudeMultiplier && !dollarSuffix && AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
     if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
-    const decimal = parseDecimal(num, opts.locale);
+    let decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
       continue;
     }
-    let unit: string | undefined = prefix ? 'USD' : undefined;
+    if (magnitudeMultiplier) {
+      const expanded = sciToDecimal(decimal, exp);
+      if (expanded === null) {
+        flags.add('AMBIGUOUS_NUMBER');
+        continue;
+      }
+      decimal = expanded;
+      flags.add('MAGNITUDE_MULTIPLIER_EXPANDED');
+    }
+
+    let unit: string | undefined = prefix || dollarSuffix ? 'USD' : undefined;
     let suggested: string[] | undefined;
-    if (!prefix) {
-      const u = unitAfter(text.slice(end));
-      if (u && free(end, end + u.length)) {
+    let mixedCurrency = false;
+
+    const u = unitAfter(text.slice(end));
+    if (u && free(end, end + u.length)) {
+      if (prefix || dollarSuffix) {
+        flags.add('MIXED_CURRENCY_NOTATION');
+        mixedCurrency = true;
+        unit = 'USD';
+        end += u.length;
+      } else {
         unit = u.unit;
         suggested = u.suggested;
         end += u.length;
       }
     }
+
     if (unit === undefined && ID_CUE.test(text.slice(0, start))) continue;
     const raw = text.slice(start, end).trim();
     // A handle's `raw` is at most 64 characters (I1 AmountHandle): a longer number ("1.000…0 ETH", 70 digits) failed
@@ -485,7 +578,18 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const id = opts.allocator.next('amt');
     if (suggested) flags.add('TYPO_TOKEN_UNIT');
-    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, decimal, unit, suggested), ...pastedAmount(raw) } });
+    claim({
+      start,
+      end,
+      text: id,
+      handle: {
+        ...amountHandle(id, raw, decimal, unit, suggested, {
+          magnitude_multiplier: magnitudeMultiplier,
+          mixed_currency: mixedCurrency,
+        }),
+        ...pastedAmount(raw),
+      },
+    });
   }
 
   const ordered = [...claims].sort((a, b) => a.start - b.start);

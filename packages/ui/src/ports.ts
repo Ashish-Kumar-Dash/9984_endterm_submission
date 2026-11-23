@@ -156,6 +156,8 @@ export interface StartEgressGatewayOptions {
   anvilPort?: number;
   uiOrigin: string;
   metamaskOrigin?: string;
+  /** Further wallet extension Origins the gateway accepts (`ACL_WALLET_ORIGINS`, `walletOriginsFromEnv`). */
+  walletOrigins?: readonly string[];
   launchToken: string;
   internalSecret: string;
   secretsToBlock?: string[];
@@ -252,6 +254,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     listenPort: opts.egressPort,
     uiOrigin: opts.uiOrigin,
     metamaskOrigin,
+    ...(opts.walletOrigins ? { walletOrigins: opts.walletOrigins } : {}),
     launchToken: opts.launchToken,
     internalSecret: opts.internalSecret,
     secretsToBlock: opts.secretsToBlock ?? [],

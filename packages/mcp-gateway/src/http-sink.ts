@@ -7,6 +7,12 @@ import { QueueFullError } from './sink.ts';
 
 export const GATEWAY_TOKEN_HEADER = 'x-acl-gateway-token';
 const MAX_BODY_BYTES = 64 * 1024;
+/**
+ * How long the gateway waits for the app before the agent's tool call fails, instead of never returning. Generous: a
+ * proposal is built, simulated and verified against the node first, which over Tor can take a while, and an agent that
+ * gives up early may propose the same payment again while the first is still waiting for the user.
+ */
+const REQUEST_TIMEOUT_MS = 120_000;
 
 export class RateLimitedError extends Error {
   constructor() {
@@ -89,7 +95,7 @@ export async function startProposalBridgeServer(opts: {
   const now = opts.now ?? Date.now;
   const timestamps: number[] = [];
 
-  const server: Server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const port = (server.address() as AddressInfo).port;
     const host = req.headers.host;
     if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) {
@@ -145,6 +151,14 @@ export async function startProposalBridgeServer(opts: {
     }
 
     return reply(res, 404, { error: 'NOT_FOUND' });
+  };
+  // This server runs inside the app, and Node ends the process on an unhandled rejection: a gateway process that dies
+  // mid-request, or a sink that throws, must end that one request only.
+  const server: Server = createServer((req, res) => {
+    handle(req, res).catch(() => {
+      if (res.headersSent || req.socket.destroyed) res.destroy();
+      else reply(res, 500, { error: 'INTERNAL_ERROR' });
+    });
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -192,6 +206,7 @@ export class HttpProposalSink implements ProposalSink {
     const res = await fetch(`${this.baseUrl}/proposals`, {
       method: 'POST',
       redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         'content-type': 'application/json',
         [GATEWAY_TOKEN_HEADER]: this.token,
@@ -209,6 +224,7 @@ export class HttpProposalSink implements ProposalSink {
     const res = await fetch(`${this.baseUrl}/proposals/status`, {
       method: 'POST',
       redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         'content-type': 'application/json',
         [GATEWAY_TOKEN_HEADER]: this.token,
@@ -224,6 +240,7 @@ export class HttpProposalSink implements ProposalSink {
     const res = await fetch(`${this.baseUrl}/explain`, {
       method: 'POST',
       redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         'content-type': 'application/json',
         [GATEWAY_TOKEN_HEADER]: this.token,

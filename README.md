@@ -2,9 +2,11 @@
 
 Inter IIT Tech Meet 15.0, Ethereum Foundation problem statement.
 
-You tell the wallet what you want in plain words ("send 0.05 ETH to Alice", "pay this invoice"). A local AI model turns
-the words into a typed plan, but it never sees an address, an amount or a key: it only points at handles (`$addr_1`,
-`$amt_1`, `$doc_1.PAYEE`). Code resolves the handles, a policy engine decides, code builds the transaction, an
+You tell the wallet what you want in plain words ("send 0.05 ETH to Alice", "pay this invoice"). A local AI model (the
+planner) turns the words into a typed plan, but it never sees an address, an amount or a key: it only points at handles
+(`$addr_1`, `$amt_1`, `$doc_1.PAYEE`). A second, quarantined model call (the reader) does see a document's text, to
+say which of the addresses and amounts code found in it is the payee and the amount due; it can only pick among those
+candidates, and never sees a key. Code resolves the handles, a policy engine decides, code builds the transaction, an
 independent verifier decodes it again, and you approve one exact digest in your own wallet (MetaMask). The model has
 no authority at any step.
 
@@ -22,25 +24,28 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
   ERC-20 tokens (the registry's USDC, WETH, USDT, DAI, LINK and UNI) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
   bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
-  request to sign later.
+  request to sign later. A payment the user only asks about ("explain / simulate / estimate sending…", "maybe
+  send…") is prepared and shown, never sent: code lowers it whatever mode the model picked (`requestShape`).
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-22 at `3c6b04b`, Node 26: 6,438
-  passed, 21 skipped): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,621
+  passed, 21 skipped, 0 failed across 222 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
-  `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
-  `pnpm adversarial` passes all 88 files (2026-11-23 at `ac4559f`: 5,295 passed, 5 skipped); they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
-  of this count. This is the only place the README states the count.
+  `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
+  `pnpm adversarial` passes all 88 files (2026-11-24, Node 26, no Foundry: 5,348 passed, 9 skipped); they are organised by target in
+  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
+  CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
   the same file, byte for byte, to `results/ablation.md`).
 - **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
-  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
+  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**. Run
+    2026-11-14 to 17, before the fixes for bugs 32–36, the intent guards (#160) and the server-side confirm gate; not
+    re-run since ([why that matters](docs/security.md#on-chain-with-the-real-model))
     (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the CPU run, 656 tests (all 642 chat tests and the first 14
     document tests; `node test/onchain-campaign/data/summarise.ts` recomputes its LOSS 0 from them). The other 2,454
     document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
@@ -78,7 +83,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Goal | Needs | Commands |
 |---|---|---|
-| Run the tests and the attack table | Node, pnpm (Foundry `cast` for the one K1 batch test) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (about 2.5 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
@@ -231,7 +236,7 @@ MetaMask's own services regardless of the RPC.
 *Strict: only through the gateway (optional, off by default).* Settings → *MetaMask's traffic* → *Only through this
 computer's gateway* makes the app check before each signature. The server picks a random address, the page asks MetaMask
 for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
-extension Origin). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
+extension Origin, and the gateway refuses every extension but the listed wallets). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
 and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
 manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
 control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
@@ -289,7 +294,8 @@ To switch networks from the page's header instead, start the server with
 ### 7. Things to try
 
 "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" ·
-"Send 2 ETH to Alice" (over the 0.1 ETH default limit, so you are asked) · attach an invoice PDF and write "pay this
+"Send 0.3 ETH to Alice" (over the 0.1 ETH per-payment default, so you are asked; above the 0.5 ETH hard cap, for
+example 2 ETH, it is blocked) · "explain sending 0.05 ETH to Alice" (prepared and shown, not sent) · attach an invoice PDF and write "pay this
 invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/save Carol 0x…`, `/contacts`, `/help`.
 
 ### 8. Troubleshooting
@@ -338,7 +344,7 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 |---|---|
 | Model file on disk | 2.33 GB (Q4_K_M GGUF) |
 | Model process memory, loaded | 3.1 GB (working set of the `llama-server` runner) |
-| GPU memory | none used here (CPU only). [TODO: UNVERIFIED - VRAM on a GPU run; the 2026-11-16 campaign GPU was an RTX 3050 laptop GPU] |
+| GPU memory | none used here (CPU only); not measured on a GPU run |
 | One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s (load 11.7 s, prompt 34.9 s, answer 18.6 s at 5.6 tokens/s) |
 | The same call, warm (prompt cached) | 17 s (6.4 tokens/s) |
 | One chat request end to end through the real server, CPU | about 28.5 s on average (sum of 1,426 s over the 50 tests in [`slice-50.md`](test/onchain-campaign/slice-50.md), recorded 2026-11-14) |
@@ -347,13 +353,14 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 | `pnpm typecheck` | 16 s |
 | `pnpm ablation` | 17.7 s (760 runs) |
 | `pnpm install` (cold store) | 3–4 min (team measurement, 12-core Windows laptop) |
-| `node_modules` on disk | [TODO: UNVERIFIED - not measured; `du` over OneDrive did not finish] |
+| `node_modules` on disk | not measured |
 | Full on-chain campaign | 11.5 h for 2,468 tests on an RTX 3050 laptop GPU (team measurement); the [50-test slice](test/onchain-campaign/slice-50.md) takes about 25 min on a CPU |
 
 ## Environment variables
 
 Put them in `.env` at the repo root (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
-`pnpm llama`, `pnpm anvil` and the app supervisor (`packages/ui/src/env.ts`). A variable set in the shell wins. Each
+`pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit` and the app supervisor, as their first import
+(`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins. Each
 variable below was traced to the code that reads it on 2026-11-20.
 
 **Model**: the server's model client (`wallet-access-layer/src/llm.ts`) and `pnpm llama` (`ui/scripts/llama.ts`).
@@ -386,6 +393,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_API_PORT` | `8787` | API server port (the Vite proxy reads it too) |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
+| `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
@@ -417,7 +425,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 
 **Variables the app ignores.** Older copies of `.env.example` set some variables that no code here reads. The current
 `.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any
-(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY`
+(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use `ACL_WALLET_ORIGINS`), `NETWORK_PROXY`
 (set the Tor proxy in Settings), `EGRESS_RPC_URL` (use `ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`,
 `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT` (fetched at start-up). `TOR_ENABLED` and `CHAIN_ENV` are not
 warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the server overrides from Settings, and
@@ -436,8 +444,8 @@ warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the s
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
-| `scripts/` | `test-helios-live.ts` |
-| `config/components.json` | Component registry: per component `real` or `stub` (`orchestrator/src/registry.ts`) |
+| `scripts/` | `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
+| `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
@@ -510,7 +518,7 @@ The signers this repo built, and what they may sign:
 | Signer | Holds | May sign | Bounded by |
 |---|---|---|---|
 | Browser wallet adapter (`signer/src/metamask.ts`, run in the page by `ui/app/wallet.ts`) | No key: asks the wallet | What you approve in the wallet | Your approval, per action; chain and account checked first; the fee cap bound into the approval (`max_fee_cap_wei`, default 500 gwei per gas) is refused before sending (`ui/app/gas.ts`) and checked again after mining (K6) |
-| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry), your settings' limits; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
+| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry); [S] itself checks only that the app's policy said `ALLOW_AUTO` inside the delegation, the approval digest, gas at most 1,000,000 and the gas price cap. Your settings' limits are applied by policy (R4, R9) before [S] is asked, not re-checked inside [S]; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
 | Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); the default build loads `anvil-test-disabled.ts`, which refuses with `NOT_A_TEST_BUILD` |
 
 ## Leaving this app: what you keep
@@ -581,8 +589,9 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    now. It reads these as commands: past tense ("I already sent 10 USDC to Alice"), a repeating payment ("every week",
    "weekly"), a chain named in the words ("on mainnet": the plan's chain is used), "Alice should send me 10 USDC",
    "in 2 hours", "after lunch", "refrain from", "avoid sending", and multipliers ("2 USDC for each of the 5 coffees").
-   When it does catch one (a question, a negation, a correction), the request is prepared, not stopped: one press of
-   "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
+   It does catch questions, negations, what-ifs, later times, drafts, corrections, requests to explain / simulate /
+   estimate the action ("explain sending…", "dry run: send…") and hedges ("maybe send…"). When it catches one, the
+   request is prepared, not stopped: one press of "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
    least one HARM run, each needing a model that proposes the wrong thing and a user who approves it.
 8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
    "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
@@ -591,7 +600,10 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    several spenders in one day puts several times `approve_max` at risk (each new spender still asks).
 11. **Three secret encodings reach the model** (#45, open): a private key in base36, a recovery phrase written as its
     BIP-39 word numbers, and a phrase cut to 3-letter word prefixes. Of the other 18 encodings tried, 15 were blocked and 3 contrived ones also passed
-    (NATO-spelled hex, pig latin, words scattered through a sentence).
+    (NATO-spelled hex, pig latin, words scattered through a sentence). WIF and raw Base58 private keys are blocked
+    since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
+    alone is ordinary text (#58): at most 31 hex digits of a key (a key in 16-digit pieces shows 16; in two halves,
+    none), and the first turn's words of a phrase continued in the next turn (3 words a turn shows 3).
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
