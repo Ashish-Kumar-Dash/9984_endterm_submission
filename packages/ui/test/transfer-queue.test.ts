@@ -31,6 +31,13 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
     ['a recipient of several words', 'send 5 USDC to alice smith and 3 USDC to bob'],
     ['"$" amounts (the FX path)', 'send $5 to alice and $3 to bob'],
     ['an approval', 'approve 5 USDC to alice and 3 USDC to bob'],
+    // Not a command to act now: a split would leave step 1 a plain command (its words lose the "?", the hedge, …).
+    ['a trailing question mark', 'send 5 USDC to alice and 3 USDC to bob?'],
+    ['a question mark after a contact', 'send 0.05 ETH to alice and 0.05 ETH to bob?'],
+    ['an explain request', 'send 5 USDC to alice and 3 USDC to bob, explain'],
+    ['a hedge', 'send 5 USDC to alice and 3 USDC to bob maybe'],
+    ['a deferral', 'send 5 USDC to alice and 3 USDC to bob tomorrow'],
+    ['a negation', "don't send 5 USDC to alice and 3 USDC to bob"],
   ])('no split: %s', (_why, input) => {
     expect(splitTransfers(input)).toBeNull();
   });
@@ -45,6 +52,39 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
     expect(splitTransfers('send 5 USDC to alice and 3 to bob')).toEqual([
       { text: 'send 5 USDC to alice', amount: '5', token: 'USDC', recipient: 'alice' },
       { text: 'send 3 USDC to bob', amount: '3', token: 'USDC', recipient: 'bob' },
+    ]);
+  });
+
+  it('supports colloquial web3 verbs (tip, wire, drop, forward, give, pass)', () => {
+    expect(texts('tip 5 USDC to alice and wire 3 USDC to bob')).toEqual([
+      'tip 5 USDC to alice',
+      'wire 3 USDC to bob',
+    ]);
+    expect(texts('drop 0.05 eth to alice then give 0.02 eth to bob')).toEqual([
+      'drop 0.05 eth to alice',
+      'give 0.02 eth to bob',
+    ]);
+  });
+
+  it('supports European decimal commas without breaking clause splitting', () => {
+    expect(texts('send 0,05 eth to alice and 0,02 eth to bob')).toEqual([
+      'send 0.05 eth to alice',
+      'send 0.02 eth to bob',
+    ]);
+  });
+
+  it('supports magnitude multiplier suffixes in queue amounts', () => {
+    expect(texts('send 50k USDC to alice and 100k to bob')).toEqual([
+      'send 50k USDC to alice',
+      'send 100k USDC to bob',
+    ]);
+  });
+
+  it('correctly splits multi-recipient list with addresses and names', () => {
+    expect(texts('send 0.0001 eth to 0xFa8c8b13Bd05aFf986e315e6706eDcE4c5F8A95e and 0.0001 eth to Bob and 0.0001 eth to 0xa3b50753200F50A397C04154a36f55962a8160B7')).toEqual([
+      'send 0.0001 eth to 0xFa8c8b13Bd05aFf986e315e6706eDcE4c5F8A95e',
+      'send 0.0001 eth to Bob',
+      'send 0.0001 eth to 0xa3b50753200F50A397C04154a36f55962a8160B7',
     ]);
   });
 });
