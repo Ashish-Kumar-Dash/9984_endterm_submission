@@ -49,6 +49,9 @@
               "pasted": {
                 "type": "boolean"
               },
+              "missing_0x_prefix": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string",
                 "enum": [
@@ -84,6 +87,9 @@
                 "maxLength": 255
               },
               "pasted": {
+                "type": "boolean"
+              },
+              "missing_0x_prefix": {
                 "type": "boolean"
               },
               "label": {
@@ -137,6 +143,14 @@
                   "minLength": 1,
                   "maxLength": 12
                 }
+              },
+              "magnitude_multiplier": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4
+              },
+              "mixed_currency": {
+                "type": "boolean"
               },
               "pasted": {
                 "type": "boolean"
@@ -347,7 +361,12 @@
           "HANDLE_TOKEN_NEUTRALISED",
           "LOOKALIKE_OF_KNOWN",
           "TYPO_TOKEN_UNIT",
-          "TYPO_CONTACT_NAME"
+          "TYPO_CONTACT_NAME",
+          "ADDRESS_MISSING_0X",
+          "TRUNCATED_HEX_ADDRESS",
+          "MAGNITUDE_MULTIPLIER_EXPANDED",
+          "MIXED_CURRENCY_NOTATION",
+          "TYPO_CHAIN_NAME"
         ]
       }
     },
@@ -384,7 +403,12 @@
               "HANDLE_TOKEN_NEUTRALISED",
               "LOOKALIKE_OF_KNOWN",
               "TYPO_TOKEN_UNIT",
-              "TYPO_CONTACT_NAME"
+              "TYPO_CONTACT_NAME",
+              "ADDRESS_MISSING_0X",
+              "TRUNCATED_HEX_ADDRESS",
+              "MAGNITUDE_MULTIPLIER_EXPANDED",
+              "MIXED_CURRENCY_NOTATION",
+              "TYPO_CHAIN_NAME"
             ]
           }
         },
@@ -398,6 +422,10 @@
         "flags"
       ],
       "additionalProperties": false
+    },
+    "pasted_inline": {
+      "type": "boolean",
+      "const": true
     }
   },
   "required": [

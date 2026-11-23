@@ -31,6 +31,8 @@ export const AddressHandle = z.strictObject({
    * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
    */
   pasted: z.boolean(),
+  /** True if the user typed 40 hex characters without a leading 0x. */
+  missing_0x_prefix: z.boolean().optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -46,6 +48,8 @@ export const EnsHandle = z.strictObject({
    * treat `pasted` as sticky (OR across turns). False when the caller sent no paste segments.
    */
   pasted: z.boolean(),
+  /** True if the user typed 40 hex characters without a leading 0x. */
+  missing_0x_prefix: z.boolean().optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -62,6 +66,10 @@ export const AmountHandle = z.strictObject({
   /** The registry token(s) `unit` is probably a typo of ("5 eht": unit EHT, [ETH]; "5 seth": [ETH, WETH]). Never
    *  applied by itself: the resolver asks, and only the user's answer changes the unit (TYPO_TOKEN_UNIT). */
   suggested_units: z.array(z.string().min(1).max(12)).min(1).max(2).optional(),
+  /** Suffix multiplier if user typed 50k, 1.5M, 2b. */
+  magnitude_multiplier: z.string().min(1).max(4).optional(),
+  /** True if user typed mixed notation like $50 eth. */
+  mixed_currency: z.boolean().optional(),
   /** True if the number appeared inside text the user pasted (R5: a pasted approval is never confirm-only). Absent = typed. */
   pasted: z.boolean().optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
@@ -143,6 +151,17 @@ export const IntakeFlag = z.enum([
   /** A name after "to" / "pay" in typed text is a near miss of exactly one saved contact ("Alcie" for Alice). The resolver
    *  asks "Did you mean your contact Alice?"; nothing is paid to the contact without the answer. */
   'TYPO_CONTACT_NAME',
+  /** A 40-character hex address was typed without a leading 0x; converted to checksummed 0x address. */
+  'ADDRESS_MISSING_0X',
+  /** A 36-39 character hex string was typed; truncated address that halts and asks user to paste the full address. */
+  'TRUNCATED_HEX_ADDRESS',
+  /** An amount with magnitude suffix (k/m/b) was expanded to full decimal representation. */
+  'MAGNITUDE_MULTIPLIER_EXPANDED',
+  /** An amount combined a fiat prefix/suffix with a token ticker ("$50 eth": 50 dollars' worth of ETH). Informational:
+   *  the amount is in USD, and the FX conversion confirm (FX_CONVERSION_CONFIRM) asks before anything is built. */
+  'MIXED_CURRENCY_NOTATION',
+  /** A near miss of a known network/chain name was detected ("spolia" for sepolia). */
+  'TYPO_CHAIN_NAME',
 ]);
 export type IntakeFlag = z.infer<typeof IntakeFlag>;
 
@@ -188,6 +207,13 @@ export const SanitizedIntake = z
        *  when they give exactly one. Pasted reply text never sets it (R5). */
       spender: AddressHex.optional(),
     }).optional(),
+    /**
+     * True when text the user pasted stayed in the user's words (a short paste with no paste signal, so it was not
+     * moved into a `$doc`). The planner reads it as the user's own words, so a pasted "send 0.05 ETH to Alice" can name
+     * the action, a saved contact and the amount. R9 never signs such a request automatically (`pasted_text`).
+     * Absent: nothing pasted, or every paste was quarantined.
+     */
+    pasted_inline: z.literal(true).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {
