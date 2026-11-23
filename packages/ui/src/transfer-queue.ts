@@ -26,7 +26,7 @@ export interface QueueStep {
 export const MAX_QUEUE_STEPS = 10;
 
 const VERB = /^(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+/i;
-const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?\s*[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;]+)$/i;
+const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;]+)$/i;
 const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
