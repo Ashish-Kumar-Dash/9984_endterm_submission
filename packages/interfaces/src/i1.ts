@@ -157,7 +157,8 @@ export const IntakeFlag = z.enum([
   'TRUNCATED_HEX_ADDRESS',
   /** An amount with magnitude suffix (k/m/b) was expanded to full decimal representation. */
   'MAGNITUDE_MULTIPLIER_EXPANDED',
-  /** An amount combined fiat prefix/suffix with crypto ticker ($50 eth); requires user clarification. */
+  /** An amount combined a fiat prefix/suffix with a token ticker ("$50 eth": 50 dollars' worth of ETH). Informational:
+   *  the amount is in USD, and the FX conversion confirm (FX_CONVERSION_CONFIRM) asks before anything is built. */
   'MIXED_CURRENCY_NOTATION',
   /** A near miss of a known network/chain name was detected ("spolia" for sepolia). */
   'TYPO_CHAIN_NAME',

@@ -287,3 +287,27 @@ describe('Autocorrect Clarifications: Multi-Amount Conflict Disambiguation', () 
     expect(r1.pending_clarification?.options[1]?.label).toContain('0.001 ETH (Option 1)');
   });
 });
+
+describe('Planner unavailable: the deterministic plan covers a plain payment only', () => {
+  const addr = { id: '$addr_1', kind: 'ADDRESS', value: RECIPIENT, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' };
+  const eth = { id: '$amt_1', kind: 'AMOUNT', raw: '5 ETH', decimal: '5', unit: 'ETH', label: 'USER' };
+  const offline = (id: string, text: string, handles: unknown[]) =>
+    runAccessLayer(SanitizedIntake.parse({ version: 'I1.v2', request_id: id, turn: 1, text, handles, flags: [], pending_questions: [] }), [], [], 1, { handleTable: new HandleTable(id) });
+
+  it('"send 5 ETH to <address>" resolves without the model', async () => {
+    const r = await offline('off-plain', 'send $amt_1 to $addr_1', [eth, addr]);
+    expect(r.status).toBe('RESOLVED');
+    expect(r.action).toBe('TRANSFER_NATIVE');
+  });
+
+  it.each([
+    ['a refusal', "don't send $amt_1 to $addr_1", [eth, addr]],
+    ['a question', 'should I send $amt_1 to $addr_1 or not?', [eth, addr]],
+    ['an amount with no unit', 'send $amt_1 to $addr_1', [{ id: '$amt_1', kind: 'AMOUNT', raw: '5', decimal: '5', label: 'USER' }, addr]],
+    ['a dollar amount', 'send $amt_1 to $addr_1', [{ id: '$amt_1', kind: 'AMOUNT', raw: '$5', decimal: '5', unit: 'USD', label: 'USER' }, addr]],
+    ['a pasted amount', 'send $amt_1 to $addr_1', [{ ...eth, pasted: true }, addr]],
+  ])('%s gets no plan without the model', async (_, text, handles) => {
+    const r = await offline(`off-${text.length}-${handles.length}`, text as string, handles as unknown[]);
+    expect(r.status).not.toBe('RESOLVED');
+  });
+});
