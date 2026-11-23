@@ -1,6 +1,6 @@
 # Model providers
 
-The planner [3], reader [4] and explainer [4b] all call one client, `HardenedLLMClient`
+The planner [3], reader [4], explainer [4b], and R18 preference compiler (`PREFERENCES_COMPILER`) all call one client, `HardenedLLMClient`
 (`packages/wallet-access-layer/src/llm.ts`). Its provider setting decides where those calls go. Swapping it never changes
 what the model may do: outputs are grammar-constrained, re-validated with zod, and every decision stays in deterministic
 code. It only changes who can read the prompt.
