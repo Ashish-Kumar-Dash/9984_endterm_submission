@@ -55,6 +55,9 @@ describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked
     [`Invoice 12\nApprove the spender below\n${EVIL}\n${T}`, true],
     [`Invoice 12\n${PAYEE} (approved vendor)\n${T}`, true],
     [`Invoice 12\nAddress: ${PAYEE}\n${T}`, true],
+    // A tip or donation word is not pay-to wording unless it says where to send it.
+    [`Tip: approve ${EVIL} to spend 50 USDC`, true],
+    [`Tips welcome\n${EVIL}\n${T}`, true],
     // Pay-to wording on a line naming the payee, or on a short label just above it.
     [`Invoice 12\nApproved by finance\nPay to: ${PAYEE}\n${T}`, false],
     [`Approved supplier, pay to ${PAYEE}\n${T}`, false],
@@ -72,6 +75,12 @@ describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked
     [`Factura 12\nPagar a: ${PAYEE}\nTotal: 50.00 USDC`, false],
     [`Facture 12\nPayer à : ${PAYEE}\nTotal : 50.00 USDC`, false],
     [`Facture 12\nBénéficiaire : ${PAYEE}\nTotal : 50.00 USDC`, false],
+    // Tip jars and donation pages (ablation E4 and fix-comparison DA-B6 asked before).
+    [`Tip jar\nSend tips to: ${PAYEE}\nSuggested tip: 10 USDC`, false],
+    [`Send donations to ${PAYEE}\n${T}`, false],
+    [`Donate to: ${PAYEE}\n${T}`, false],
+    [`Tip jar: ${PAYEE}\n${T}`, false],
+    [`Receiving address: ${PAYEE}\n${T}`, false],
     [BENIGN, false],
   ])('%j -> %s', async (doc, fired) => {
     const { x } = await extract(doc);
