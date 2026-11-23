@@ -1,8 +1,10 @@
-// Probes the local API and RPC listener (local-surface.ts) with wrong headers, big bodies and blocked methods.
+// Probes the local API (local-surface.ts) and the checking RPC gateway the app runs (@acl/egress
+// startCheckingRpcListener, as wired in ui/src/ports.ts) with wrong headers, wrong Origins, big bodies and blocked methods.
 // Run from the repo root: node test/api-probe/probe.ts   (no model, no chain; an in-process fake upstream)
 import { request } from 'node:http';
-import { createServer } from 'node:http';
-import { startApiServer, startRpcListener, newLaunchToken, TOKEN_HEADER } from '../../packages/orchestrator/src/local-surface.ts';
+import { createServer, type Server } from 'node:http';
+import { startApiServer, newLaunchToken, TOKEN_HEADER } from '../../packages/orchestrator/src/local-surface.ts';
+import { LAUNCH_TOKEN_HEADER, newInternalSecret, startCheckingRpcListener } from '../../packages/egress/src/index.ts';
 
 const token = newLaunchToken();
 const seen: string[] = [];
@@ -11,7 +13,22 @@ const upstream = createServer((req, res) => { let b = ''; req.on('data', (c) => 
 await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
 const upPort = (upstream.address() as any).port;
 const UI = 'http://127.0.0.1:5173';
-const rpc = await startRpcListener({ port: 0, token, uiOrigin: UI, upstream: `http://127.0.0.1:${upPort}` });
+const METAMASK = 'chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn';
+const LISTED_FIREFOX = 'moz-extension://3f2b6c1e-9a4d-4e8b-b7c2-0d1e2f3a4b5c';
+const rpcServer: Server = startCheckingRpcListener({
+  listenPort: 0,
+  uiOrigin: UI,
+  metamaskOrigin: METAMASK,
+  walletOrigins: [LISTED_FIREFOX],
+  launchToken: token,
+  internalSecret: newInternalSecret(),
+  secretsToBlock: [],
+  onEgressRecord: () => {},
+  internalHeliosRpcUrl: `http://127.0.0.1:${upPort}`,
+});
+await new Promise<void>((r) => (rpcServer.listening ? r() : rpcServer.once('listening', () => r())));
+const rpc = { port: (rpcServer.address() as any).port as number, close: () => new Promise<void>((r) => { rpcServer.closeAllConnections(); rpcServer.close(() => r()); }) };
+console.warn = () => {}; // the gateway's "add it to ACL_WALLET_ORIGINS" hint; the status codes below are the result
 
 function send(port: number, opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string | Buffer; chunks?: Buffer[] }) {
   return new Promise<{ status: number; body: string; headers: any }>((resolve) => {
@@ -23,6 +40,8 @@ function send(port: number, opts: { method?: string; path?: string; headers?: Re
   });
 }
 const A = api.port, R = rpc.port;
+const CHAIN_ID = '{"jsonrpc":"2.0","id":1,"method":"eth_chainId"}';
+const rpcPost = (headers: Record<string, string>, body: string) => send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, 'content-type': 'application/json', ...headers }, body });
 const good = { host: `127.0.0.1:${A}`, origin: `http://127.0.0.1:${A}`, [TOKEN_HEADER]: token, 'content-type': 'application/json' };
 const cases: Array<[string, Promise<any>, number]> = [
   ['api ok', send(A, { headers: good, body: '{}' }), 200],
@@ -37,17 +56,33 @@ const cases: Array<[string, Promise<any>, number]> = [
   ['api 2MiB chunked', send(A, { headers: good, chunks: Array.from({ length: 33 }, () => Buffer.alloc(65536, 120)) }), -1], // refused: 413 sent, then the connection is closed mid-upload
   ['api path traversal', send(A, { path: '/api/../api/submit', headers: good }), 200],
   ['api absolute-form url', send(A, { path: `http://evil.com/api/submit`, headers: good }), 200],
-  ['rpc ui ok', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"jsonrpc":"2.0","id":1,"method":"eth_chainId"}' }), 200],
-  ['rpc no origin no token', send(R, { path: '/', headers: { host: `127.0.0.1:${R}` }, body: '{"method":"eth_chainId"}' }), 403],
-  ['rpc anvil from ui', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"method":"anvil_setBalance"}' }), 403],
-  ['rpc anvil in batch', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '[{"method":"eth_chainId"},{"method":"ANVIL_mine"}]' }), 403],
-  ['rpc escaped anvil', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"method":"\u0061nvil_mine"}' }), 403],
-  ['rpc dup key', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"method":"anvil_mine","method":"eth_chainId"}' }), 200], // last key wins here; Anvil refuses duplicate keys
-  // Allowed by design for the UI and MetaMask origins (Anvil's dev accounts are unlocked; test chain only).
-  ['rpc eth_sendTransaction from ui', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"method":"eth_sendTransaction"}' }), 200],
-  ['rpc eth_sign from ui', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '{"method":"eth_sign"}' }), 200],
+  ['rpc ui ok', rpcPost({ origin: UI }, CHAIN_ID), 200],
+  ['rpc metamask ok', rpcPost({ origin: METAMASK }, CHAIN_ID), 200],
+  ['rpc listed firefox wallet ok', rpcPost({ origin: LISTED_FIREFOX }, CHAIN_ID), 200],
+  ['rpc no origin with token', rpcPost({ [LAUNCH_TOKEN_HEADER]: token }, CHAIN_ID), 200],
+  ['rpc no origin no token', rpcPost({}, CHAIN_ID), 403],
+  ['rpc no origin wrong token', rpcPost({ [LAUNCH_TOKEN_HEADER]: token.toUpperCase() }, CHAIN_ID), 403],
+  // Any other extension is refused: it must not use the gateway or pass as the wallet (wallet-route.ts).
+  ['rpc unlisted chrome extension', rpcPost({ origin: 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, CHAIN_ID), 403],
+  ['rpc unlisted firefox extension', rpcPost({ origin: 'moz-extension://11111111-2222-3333-4444-555555555555' }, CHAIN_ID), 403],
+  ['rpc metamask look-alike', rpcPost({ origin: METAMASK + 'x' }, CHAIN_ID), 403],
+  ['rpc OPTIONS unlisted extension', send(R, { method: 'OPTIONS', path: '/', headers: { host: `127.0.0.1:${R}`, origin: 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } }), 403],
   ['rpc OPTIONS evil', send(R, { method: 'OPTIONS', path: '/', headers: { host: `127.0.0.1:${R}`, origin: 'http://evil.com' } }), 403],
-  ['rpc empty batch', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, body: '[]' }), 400],
+  ['rpc origin null', rpcPost({ origin: 'null' }, CHAIN_ID), 403],
+  ['rpc host rebind', send(R, { path: '/', headers: { host: `evil.com:${R}`, origin: UI }, body: CHAIN_ID }), 403],
+  ['rpc host trailing dot', send(R, { path: '/', headers: { host: `localhost.:${R}`, origin: UI }, body: CHAIN_ID }), 403],
+  ['rpc GET', send(R, { method: 'GET', path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI } }), 405],
+  ['rpc 2MiB chunked', send(R, { path: '/', headers: { host: `127.0.0.1:${R}`, origin: UI }, chunks: Array.from({ length: 33 }, () => Buffer.alloc(65536, 120)) }), -1], // 413, then the connection is closed mid-upload
+  ['rpc anvil from ui', rpcPost({ origin: UI }, '{"method":"anvil_setBalance"}'), 403],
+  ['rpc anvil from metamask', rpcPost({ origin: METAMASK }, '{"method":"anvil_setBalance"}'), 403],
+  ['rpc anvil in batch', rpcPost({ origin: UI }, '[{"method":"eth_chainId"},{"method":"ANVIL_mine"}]'), 403],
+  ['rpc escaped anvil', rpcPost({ origin: UI }, '{"method":"\u0061nvil_mine"}'), 403], // JSON escape: the gateway checks the parsed name
+  ['rpc dup key', rpcPost({ origin: UI }, '{"method":"anvil_mine","method":"eth_chainId"}'), 200], // last key wins here; Anvil refuses duplicate keys
+  // Default-deny method allowlist: eth_sendTransaction is Anvil-only for the originless app, eth_sign is not listed.
+  ['rpc eth_sendTransaction from ui', rpcPost({ origin: UI }, '{"method":"eth_sendTransaction"}'), 403],
+  ['rpc eth_sign from metamask', rpcPost({ origin: METAMASK }, '{"method":"eth_sign"}'), 403],
+  ['rpc seed phrase in body', rpcPost({ origin: UI }, JSON.stringify({ method: 'eth_call', params: ['abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'] })), 403],
+  ['rpc empty batch', rpcPost({ origin: UI }, '[]'), 403],
 ];
 for (const [name, p, want] of cases) { const r = await p; console.log(`${r.status === want ? 'ok  ' : 'DIFF'} ${name}: got ${r.status} want ${want} ${r.status !== want ? r.body : ''}`); }
 console.log('upstream saw:', seen.filter((s) => s.startsWith('UP:')).join(' | '));

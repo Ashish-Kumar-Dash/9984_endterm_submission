@@ -12,8 +12,14 @@
  *     optional verb of its own; anything else in the message ("the 2 invoices to bob", "1,000") means no split, and the
  *     message runs as before;
  *   - a part with no token takes the message's token only when the message names exactly one ("5 USDC to alice and
- *     3 to bob"); otherwise it stays without one and that payment asks. The token is never made up (no ETH default).
+ *     3 to bob"); otherwise it stays without one and that payment asks. The token is never made up (no ETH default);
+ *   - the whole message must read as a command to act now (`requestShape`). A step carries only its own words, so a
+ *     split would drop the "?" of "send 5 USDC to alice and 3 USDC to bob?" from every step but the last, and step 1
+ *     would read as a plain command (and could be signed by the session key). Such a message is not split: it runs as
+ *     one request, which the resolver prepares instead of sending.
  */
+import { requestShape } from '@acl/wallet-access-layer';
+
 export interface QueueStep {
   /** The single payment, as it is submitted: "send 3 USDC to bob". Only words the user typed, plus the verb. */
   text: string;
@@ -26,7 +32,7 @@ export interface QueueStep {
 export const MAX_QUEUE_STEPS = 10;
 
 const VERB = /^(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+/i;
-const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;]+)$/i;
+const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
 const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
@@ -34,6 +40,7 @@ export function splitTransfers(text: string): QueueStep[] | null {
   const trimmed = text.trim().replace(/[.!]+$/, '');
   const lead = VERB.exec(trimmed);
   if (!lead) return null;
+  if (!requestShape(text).imperative) return null;
   const parts = trimmed.split(SEPARATOR).map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2 || parts.length > MAX_QUEUE_STEPS) return null;
 
