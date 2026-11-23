@@ -737,7 +737,7 @@ from the payload: unlimited and non-zero approvals, `setApprovalForAll`, permit 
 delegations, unknown verifying contracts, chain mismatch, long deadlines, multicalls, unknown contracts, native value to a
 contract.
 
-**Fallback:** without `cast`, K1 fails for every ERC-20 request (closed). `ACL_CAST_PATH` or `~/.foundry/bin` locate it.
+**Fallback:** without `cast`, K1's second decoder is the in-process ethers v6 decoder (`decodeWithCastSubprocessDetailed`, `k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed. `ACL_CAST_PATH` or `~/.foundry/bin` locate it.
 
 ### 8.4 [11] Signers (`signer`)
 
@@ -767,7 +767,7 @@ One `SignerAdapter` interface; no adapter holds a key.
   (`checkRedemption`, `src/session-worker-core.ts`); it takes the parent's policy snapshot (`ALLOW_AUTO`, within the
   delegation) as given, and the scope itself is bounded on chain by the caveats. Its one other signature returns its
   ETH to the account its key file is named for (`checkSweep`: 21,000 gas, gas price at most 500 gwei). The adapter
-  refuses a gas price above the approval's fee cap before asking [S]. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
+  refuses a gas price above the approval's fee cap before asking [S], and [S] checks it again itself: gas at most 1,000,000 (`REDEMPTION_MAX_GAS`), gas price at most the render model's `max_fee_cap_wei`, which the digest binds (500 gwei when it has none), so a compromised parent cannot spend the session balance as fee. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
 - `signAndVerify` runs K6 on anything sent and treats a K6 hook that throws as a failed check.
 
 ## 9. Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP
