@@ -254,4 +254,36 @@ describe('Autocorrect Clarifications: Multi-Amount Conflict Disambiguation', () 
     expect(r2.slots.amount?.decimal).toBe('0.0001');
     expect(r2.slots.amount?.value).toBe(100000000000000n);
   });
+
+  it('proposes sum and distinct option for identical amounts: "send 0.001 eth and 0.001 eth to Alice"', async () => {
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-multi-amt-identical',
+      turn: 1,
+      text: 'send $amt_1 and $amt_2 to $contact_1',
+      handles: [
+        { id: '$amt_1', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
+        { id: '$amt_2', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
+        { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+      ],
+      flags: [],
+      pending_questions: [],
+    });
+
+    const table = new HandleTable('multi-amt-identical');
+    const r1 = await runAccessLayer(intake, [], [], 1, {
+      handleTable: table,
+      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
+    });
+
+    expect(r1.status).toBe('HALT_CLARIFY');
+    expect(r1.pending_clarification?.slot).toBe('amount');
+    expect(r1.pending_clarification?.options).toHaveLength(2);
+    // Sum = 0.001 + 0.001 = 0.002
+    expect(r1.pending_clarification?.options[0]?.candidate_id).toBe('amount:sum:0.002');
+    expect(r1.pending_clarification?.options[0]?.label).toContain('0.002 ETH (Sum of all amounts)');
+    // Distinct amount: 0.001
+    expect(r1.pending_clarification?.options[1]?.candidate_id).toBe('amount:opt:0.001');
+    expect(r1.pending_clarification?.options[1]?.label).toContain('0.001 ETH (Option 1)');
+  });
 });
