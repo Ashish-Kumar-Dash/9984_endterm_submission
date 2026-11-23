@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, isLocalTier, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -589,12 +589,20 @@ function orchestratorFor(from: string): Orchestrator {
 
 const ethCall = async (to: Address, data: Hex): Promise<Hex | null> => ((await client.call({ to, data }).catch(() => null))?.data ?? null) as Hex | null;
 
+/**
+ * Whether the connected wallet takes ERC-7715 permission requests: MetaMask does, and refuses delegation typed data from
+ * a dApp for its own accounts; any other EIP-6963 wallet is asked for an EIP-712 delegation instead. Set once, when the
+ * page connects (from which wallet it is), never switched on a refusal: switching MetaMask to typed data would only fail
+ * differently, for every later grant.
+ */
+let erc7715Supported = true;
 /** Session permissions for the pipeline (docs/session-permissions.md). */
 function permissionsFor(): SessionPermissions {
   return {
     sessionAddress: () => sessionSigner?.address() ?? null,
-    // MetaMask refuses delegation typed data from a dApp for its own accounts; ERC-7715 is the path it supports.
-    grantVia: wallet === 'metamask' ? 'ERC7715' : 'TYPED_DATA',
+    get grantVia() {
+      return wallet === 'metamask' && erc7715Supported ? 'ERC7715' : 'TYPED_DATA';
+    },
     delegatorReady: () => delegatorReady,
     store: vault.permissions,
     // A minute back, and never after the latest block: the period enforcer refuses a redemption before the start.
@@ -983,7 +991,7 @@ const AnswerClarification = z.strictObject({
 });
 const CancelClarification = z.strictObject({ request_id: z.uuid() });
 const RevokePermission = z.strictObject({ id: z.string().regex(/^0x[0-9a-fA-F]{64}$/).optional() });
-const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional() });
+const Connect = z.strictObject({ address: z.string().regex(/^0x[0-9a-fA-F]{40}$/), atomic: z.enum(['supported', 'ready', 'unsupported']).optional(), erc7715_supported: z.boolean().optional() });
 const Signed = z.strictObject({
   request_id: z.uuid(),
   outcome: z.union([
@@ -1222,9 +1230,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     // A typed-data signature is not a transaction: no gas.
     if (!('calls' in payload)) return { status: 200, body: { gas_units: '0', likely_wei: '0', max_wei: '0', is_upper_bound: false } };
     const activeTier = backendManager?.getActiveTier() ?? backendManager?.getStatus().tier;
-    const isLocal = isLocalTier(activeTier);
+    // A local chain or the user's own node (SEPOLIA_RPC_URL): no third party sees the transaction, as for AUTO simulation.
+    const isLocal = upstreamIsUsersOwn(activeTier, backendManager?.getStatus().trust);
     try {
-      // On non-local tiers (Phase 4a), never send from/to/value/data to eth_estimateGas before Confirm:
+      // Anywhere else (public RPCs, Helios), never send from/to/value/data to eth_estimateGas before Confirm:
       // show a static upper bound priced against generic eth_feeHistory, and run real eth_estimateGas only at sign time.
       // Filed under the request, so the fee reads show in its "Left this computer" (egress-ledger.ts).
       const [units, fees] = await runInEgressScope({ request_id: job?.logicalRequestId ?? input.request_id, caller: 'app' }, () => Promise.all([
@@ -1359,6 +1368,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = null;
+    erc7715Supported = true;
     await useSessionKeyFor(null);
     // New Tor circuits for whoever connects next, so the next account's RPC traffic does not share this one's exit.
     backendManager?.newCircuitSession();
@@ -1377,6 +1387,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input || wallet !== 'metamask') return bad;
     if (busy) return conflict;
     account = getAddress(input.address);
+    erc7715Supported = input.erc7715_supported ?? true;
     await useSessionKeyFor(account);
     backendManager?.newCircuitSession();
     batchAccount = await batchAccountFor(account as Hex, input.atomic);

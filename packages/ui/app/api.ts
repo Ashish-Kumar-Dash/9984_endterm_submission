@@ -266,7 +266,8 @@ export function api(token: string) {
     switchLayer: (layer: EgressLayer) =>
       post<{ ok: boolean; reason: string | null; tier: number | null; trust: string | null; mode: string | null; account_proofs: boolean }>('egress/layer', { layer }),
     /** `atomic`: what MetaMask reports for this account (EIP-5792); the server uses the on-chain checks only on `supported`. */
-    connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported') => post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}) }),
+    connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported', erc7715_supported?: boolean) =>
+      post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}), ...(erc7715_supported !== undefined ? { erc7715_supported } : {}) }),
     disconnect: () => post<{ from: null }>('disconnect'),
     balance: () => post<WalletStatus>('balance'),
     allowances: () => post<{ allowances: AllowanceItem[] }>('allowances'),
