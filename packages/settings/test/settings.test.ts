@@ -69,9 +69,9 @@ describe('what each preset does to a request', () => {
     expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n), false)).toBe('REQUIRE_CONFIRM');
   });
 
-  it('no preset auto-signs a pasted address', () => {
-    expect(verdictUnder(settings('SESSION_AUTO'), transfer(1n, true))).toBe('REQUIRE_CONFIRM');
-    expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n, true))).toBe('REQUIRE_CONFIRM');
+  it('no preset auto-signs a pasted address: it needs the explicit "I checked the recipient" box (R3)', () => {
+    expect(verdictUnder(settings('SESSION_AUTO'), transfer(1n, true))).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n, true))).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
   });
 
   it('limits above the per-transaction limit still stop the request under every preset', () => {
