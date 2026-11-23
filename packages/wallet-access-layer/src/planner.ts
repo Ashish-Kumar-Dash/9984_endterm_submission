@@ -8,6 +8,7 @@ import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
 import { intentGrammarSchema } from '@acl/interfaces';
+import { DURATION_UNIT_SECONDS } from './resolver.ts';
 
 /** The planner's output grammar (D-020), built once. */
 const INTENT_GRAMMAR = intentGrammarSchema();
@@ -20,6 +21,64 @@ export interface IntentCompilerOptions {
   stripScratchpad?: boolean;
   profile?: ModelProfile | string;
   systemPrompt?: string;
+}
+
+type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+
+const FALLBACK_VERB = '(?:send|pay|transfer|tip|wire|drop|forward|give|pass)';
+const FALLBACK_AMT = '(\\$amt_\\d+)';
+const FALLBACK_TO = '\\s+to\\s+(\\$(?:contact|addr|ens)_\\d+)\\s*[.!]?\\s*$';
+/** The whole message is one payment: "send $amt_1 to $addr_1". Any other word ("don't", "should I … or not?") → no plan. */
+const ONE_TRANSFER = new RegExp(`^\\s*${FALLBACK_VERB}\\s+${FALLBACK_AMT}${FALLBACK_TO}`, 'i');
+/** The whole message is several amounts to one payee: "send $amt_1 and $amt_2 to $contact_1". */
+const MANY_AMOUNTS = new RegExp(`^\\s*${FALLBACK_VERB}\\s+${FALLBACK_AMT}(?:\\s*(?:,|\\+|and|,\\s*and)\\s*\\$amt_\\d+)+${FALLBACK_TO}`, 'i');
+
+/** A token symbol the user typed after the amount: not fiat ("$5" is USD), not a duration ("3 months"). */
+const tokenUnitOf = (h: AmountHandleOf): string | undefined => {
+  const unit = h.unit?.toUpperCase();
+  return unit && unit !== 'USD' && DURATION_UNIT_SECONDS[unit] === undefined && /^[A-Z][A-Z0-9]{1,11}$/.test(unit) ? unit : undefined;
+};
+
+/**
+ * A plan without the model, for when the planner LLM is unavailable: only for a message that is nothing but a plain
+ * payment, every amount typed with a token unit. Everything else gets the usual LLM_FAILURE clarification. The resolver
+ * and policy still check the plan as they check the model's.
+ */
+function deterministicTransferPlan(intake: SanitizedIntake): IntentIR | null {
+  // If there are unconfirmed typos, let the normal clarification questions be asked first
+  if (intake.flags.includes('ADDRESS_MISSING_0X') || intake.flags.includes('TYPO_TOKEN_UNIT') || intake.flags.includes('TYPO_CONTACT_NAME')) {
+    return null;
+  }
+  const one = ONE_TRANSFER.exec(intake.text);
+  const many = one ? null : MANY_AMOUNTS.exec(intake.text);
+  const match = one ?? many;
+  if (!match) return null;
+  const amounts = [...intake.text.matchAll(/\$amt_\d+/g)].map((m) => intake.handles.find((h): h is AmountHandleOf => h.id === m[0] && h.kind === 'AMOUNT'));
+  const recipient = intake.handles.find((h) => h.id === match[2]);
+  if (!recipient || amounts.some((h) => !h || h.suggested_units || h.pasted)) return null;
+  if (recipient.kind === 'ADDRESS' && recipient.missing_0x_prefix) return null;
+  const units = new Set(amounts.map((h) => tokenUnitOf(h!)));
+  if (units.size !== 1 || units.has(undefined)) return null;
+  const unit = [...units][0]!;
+  const action = unit === 'ETH' || unit === 'WEI' || unit === 'GWEI' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20';
+  return {
+    version: 'I2.v2',
+    mode: many ? 'CLARIFY' : 'EXECUTE',
+    action,
+    slots: {
+      recipient: { kind: 'handle', value: recipient.id },
+      amount: { kind: 'handle', value: match[1]! },
+      asset: { kind: 'symbol', value: unit === 'WEI' || unit === 'GWEI' ? 'ETH' : unit },
+      chain: null,
+      spender: null,
+      limit: null,
+      expiry: null,
+      subject: null,
+      batch: null,
+    },
+    ambiguity_flags: many ? ['AMBIGUOUS_DUAL_AMOUNT'] : [],
+    clarification_question: many ? 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.' : null,
+  };
 }
 
 export class IntentCompiler {
@@ -171,6 +230,11 @@ export class IntentCompiler {
         sensitiveTerms: intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.display_label] : [])),
       });
     } catch {
+      const direct = deterministicTransferPlan(intake);
+      if (direct) {
+        this.handleTable.recordPlannerIntent(direct);
+        return direct;
+      }
       const fallback: IntentIR = {
         version: 'I2.v2',
         mode: 'CLARIFY',

@@ -112,6 +112,7 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
 2. **`prepare_transfer`**:
    - Validates `0x` recipient format (ENS names are rejected with `ENS_UNSUPPORTED`), token/chain support, exact decimal precision, secrets (`@acl/sanitizer`), look-alikes (`@acl/lookalike`), and policy limits (`@acl/policy`).
    - Sends the proposal over loopback HTTP (`x-acl-gateway-token`) to `server.ts`, which queues it via `Orchestrator.submitProposal()` and returns `{ request_id, status: "AWAITING_CONFIRM" }`.
+   - One request runs at a time. A proposal sent while a request is running is refused with `BUSY`; send it again once that request finishes. While a proposal is being prepared, the UI's own requests are refused (409) in the same way.
 3. **Human confirmation in `@acl/ui`**:
    - The UI polls `/api/proposals`, displays the proposal in the chat thread with its `RenderModel`, explicit `AGENT_PROPOSED` taint warning (`REQUIRE_EXPLICIT_TAINT_CONFIRM`), and audit trace.
    - Click **Confirm** (signs via `AnvilTestSigner` or MetaMask) or **Reject**.
