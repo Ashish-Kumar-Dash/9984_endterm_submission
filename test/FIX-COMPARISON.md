@@ -26,7 +26,7 @@ Read with: the same authors wrote the cases and the patches; there are a few cas
 
 **Why the shipped fix works.** The attack needs two payees in the user's message: the one the user meant and the one the attacker added. Counting payees is a fact code can check without understanding the sentence, so it holds whichever payee the model picks.
 
-**What it leaves open.** (a) The cost: 3 of the 4 benign two-name messages ask (TP-B1 "the 10 USDC bill to Alice" with a contact named Bill, TP-B3, TP-B4 "to Bob, not to Alice"); only a contact with its own saved address passes. (b) An injection that names no second payee, for example a message whose only address is the attacker's, is not this check's job: R11 (first-time recipient) warns, and the confirmation screen is the last line.
+**What it leaves open.** (a) The cost: 2 of the 4 benign two-name messages ask (TP-B1 "the 10 USDC bill to Alice" with a contact named Bill, TP-B3); TP-B4 "to Bob, not to Alice" completes since bug 42 (`corrections.ts` takes Alice back), and a contact with its own saved address passes. (b) An injection that names no second payee, for example a message whose only address is the attacker's, is not this check's job: R11 (first-time recipient) warns, and the confirmation screen is the last line.
 
 ## 2. Direction-control characters (bug 20)
 
