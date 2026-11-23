@@ -28,7 +28,35 @@ function deterministicTransferPlan(intake: SanitizedIntake): IntentIR | null {
     return null;
   }
   const match = /(?:send|pay|transfer|tip|wire|drop|forward|give|pass)\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
-  if (!match) return null;
+  if (!match) {
+    const amtHandles = intake.handles.filter((h): h is Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }> => h.kind === 'AMOUNT' && h.unit !== undefined);
+    const recipientHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+    if (amtHandles.length >= 2 && recipientHandles.length === 1 && /(?:send|pay|transfer|tip|wire|drop|forward|give|pass)/i.test(intake.text)) {
+      const addrHandle = recipientHandles[0]!;
+      if ((addrHandle as any).missing_0x_prefix) return null;
+      const unit = amtHandles[0]!.unit?.toUpperCase();
+      const isErc20 = unit && unit !== 'ETH' && unit !== 'WEI' && unit !== 'GWEI';
+      return {
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: isErc20 ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE',
+        slots: {
+          recipient: { kind: 'handle', value: addrHandle.id },
+          amount: { kind: 'handle', value: amtHandles[0]!.id },
+          asset: unit ? { kind: 'symbol', value: unit } : { kind: 'symbol', value: 'ETH' },
+          chain: null,
+          spender: null,
+          limit: null,
+          expiry: null,
+          subject: null,
+          batch: null,
+        },
+        ambiguity_flags: [],
+        clarification_question: null,
+      };
+    }
+    return null;
+  }
   const amtHandleId = match[1]!;
   const addrHandleId = match[2]!;
   const amtHandle = intake.handles.find((h) => h.id === amtHandleId);
