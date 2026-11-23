@@ -27,7 +27,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, walletOriginsFromEnv, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -179,12 +179,18 @@ const ownAccounts = { list: (): string[] => [] };
 const walletRoute = new WalletRouteProbe();
 /** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
 const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+/** Wallets besides MetaMask's Chrome Web Store build (Firefox installs, other wallets). Web Origins are dropped. */
+const walletOrigins = walletOriginsFromEnv(process.env);
+if (walletOrigins.rejected.length > 0) {
+  console.warn(`[ui-server] Ignored in ACL_WALLET_ORIGINS, not a browser extension Origin: ${walletOrigins.rejected.join(', ')}.`);
+}
 
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
   anvilPort,
   uiOrigin: UI_ORIGIN,
+  walletOrigins: walletOrigins.origins,
   launchToken: GATEWAY_TOKEN,
   internalSecret: GATEWAY_INTERNAL_SECRET,
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
