@@ -1146,11 +1146,9 @@ export class DeterministicResolver {
     // Tokens sent to an allowlisted spender or a token contract are lost: a contract is approved, never paid (R15).
     const contractAddrs = new Set([...(this.env.knownContracts ?? []), ...tokenRegistry].map((c) => c.address.toLowerCase()));
     if (intent.action === 'TRANSFER_ERC20' && resolvedRecipient && contractAddrs.has(resolvedRecipient.value.toLowerCase())) resolverFlags.add('RECIPIENT_IS_CONTRACT');
-    // A typed clarification reply that gives the pasted spender back, by its address or its allowlisted name (R5).
-    const spenderSlot = intent.slots.spender;
-    const reply = intake.answer;
-    if (intent.action === 'APPROVE' && resolvedSpender && reply
-      && ((spenderSlot?.kind === 'handle' && reply.handles.includes(spenderSlot.value)) || reply.spender?.toLowerCase() === resolvedSpender.value.toLowerCase())) resolverFlags.add('SPENDER_CONFIRMED');
+    // A typed clarification reply that gives the pasted spender back, by its address or its allowlisted name (R5). The
+    // sanitizer sets `answer.spender` from typed words only: a pasted reply's values are in `answer.handles` and never count.
+    if (intent.action === 'APPROVE' && resolvedSpender && intake.answer?.spender?.toLowerCase() === resolvedSpender.value.toLowerCase()) resolverFlags.add('SPENDER_CONFIRMED');
     const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
