@@ -128,7 +128,8 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
   allowance per token (`TokenLimits.daily`, default the hard cap). Proposals still waiting or sent count; ones the user
   rejected, that expired or that the app denied give their amount back. This is an early check held in the gateway's
   memory (a restart starts a new window); the binding limit is the user's own daily limit, which the app checks on every
-  proposal against what was actually sent today.
+  proposal against what was actually sent today. That window is a calendar day in local time, not a rolling 24 hours, so
+  the two budgets reset at different moments.
 - **Current stubs / limits**:
   - `explain_tx` looks the hash up on the app's own node and returns the fields the verifier decodes (action, from, to,
     amount, risk flags). No model is called; any decoded text that is not an address, a number or the action label is
