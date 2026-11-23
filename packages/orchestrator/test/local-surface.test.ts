@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { connect, type AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INTERNAL_SECRET_HEADER, createHeliosRpcProxy, newInternalSecret, probeInternalPort } from '../../egress/src/index.ts';
 import { TOKEN_HEADER, launchUrl, newLaunchToken, startApiServer, startRpcListener, type Listener } from '../src/local-surface.ts';
 
@@ -179,6 +179,38 @@ describe('orchestrator API', () => {
     expect(boom.body).not.toContain('internal detail');
     const big = await send(api.port, 'POST', '/api/request', ok(api.port), 'x'.repeat(1024 * 1024 + 1)).catch(() => ({ status: 413 }));
     expect(big.status).toBe(413);
+  });
+
+  it('survives a page that closes mid-upload: that request ends, the app keeps serving', async () => {
+    // Node ends the process on an unhandled rejection, and this server runs inside the app.
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      await new Promise<void>((resolve) => {
+        const sock = connect(api.port, '127.0.0.1', () => {
+          sock.write(
+            [
+              'POST /api/documents HTTP/1.1',
+              `Host: 127.0.0.1:${api.port}`,
+              `Origin: ${UI_ORIGIN}`,
+              `${TOKEN_HEADER}: ${TOKEN}`,
+              'Content-Type: application/json',
+              'Content-Length: 100000',
+              '',
+              '{"name":"',
+            ].join('\r\n'),
+          );
+          setTimeout(() => sock.destroy(), 50);
+        });
+        sock.on('close', () => resolve());
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(apiCalls).toBe(0);
+      expect((await send(api.port, 'POST', '/api/request', ok(api.port), '{}')).status).toBe(200);
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
   });
 
   it('puts the token in the URL fragment, which browsers never send', () => {
