@@ -90,8 +90,8 @@ whether the audit log keeps the request text.
   transport exists). The API refuses them even when posted directly. If the file already holds one of them (set with
   `pnpm settings`), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly.
 - Changing the transcripts setting reopens the audit log and starts a new conversation.
-- "Sent today" (and so `daily_remaining`) is counted from the transaction history in the vault (see below): transfers
-  sent today that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
+- "Sent in the last 24 hours" (and so `daily_remaining`) is counted from the transaction history in the vault (see
+  below): transfers sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
   restart of the server.
 
 ## Contacts
