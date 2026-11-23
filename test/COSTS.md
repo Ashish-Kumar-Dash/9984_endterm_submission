@@ -1,0 +1,43 @@
+# What the defences cost
+
+The security tables count what a defence stops. This page counts what it costs: gas on chain, time per request, and questions to honest users. Each number comes from a command below.
+
+## 1. Gas of the on-chain outcome assertions
+
+`forge test --match-contract OutcomeAssertionsGas -vv` ([`OutcomeAssertionsGas.t.sol`](../packages/assertions/test/OutcomeAssertionsGas.t.sol)) runs the same action with and without `assertPre` / `assertPost` around it. Each side has its own account, token and recipient, so both run cold, as in a real transaction.
+
+| Action | Watched allowances | Without assertions | With assertions | Extra gas |
+|---|---:|---:|---:|---:|
+| ERC-20 transfer | 0 | 62,192 | 73,726 | 11,534 |
+| ERC-20 transfer | 1 | 62,191 | 81,361 | 19,170 |
+| ERC-20 transfer | 3 | 62,192 | 96,594 | 34,402 |
+| ERC-20 transfer, **Sepolia config** (6 registry tokens x 5 allowlisted spenders) | 30 | 62,193 | 314,842 | **252,649** |
+| ETH transfer | 0 | 61,325 | 71,473 | 10,148 |
+
+**Why it grows.** The builder watches every pair of registry token and known spender (`packages/builder/src/builder.ts`, `compileAndBuildAction`), and each pair costs `assertPre` and `assertPost` one `allowance` call each: about 7.6k gas per pair, more when the token contract is new to the transaction. With the shipped Sepolia lists, that is 30 pairs on every transfer, so a transfer costs about 5 times as much gas as without the backstop.
+
+**What is not counted.** The numbers are gas used inside the EVM. A real batch also pays the transaction's base cost and the calldata of the assertion spec (64 bytes per watched pair), so the real extra is a little higher. Approvals and revokes watch no pairs (`watchedAllowances: []`).
+
+**What it buys.** The assertions are the last check after the transaction runs: a token that moves more than it should, or an allowance that changes, reverts the whole batch (the 12 tests in `OutcomeAssertions.t.sol`, the Halmos checks in [`BUGS.md`](BUGS.md) bug 24). They run only on a smart account that supports atomic batches; a plain account gets pre-sign simulation only.
+
+**Option, not measured:** watch only the pairs where the user has an allowance today (read before building). That turns 30 pairs into usually 0–2, at the cost of one RPC read per pair before signing, and it misses an allowance created earlier in the same batch.
+
+## 2. Time per request of the defence layers
+
+`node packages/ablation/scripts/layer-cost.ts` times each ablation step (V0 to V4) over the 38 standard cases and both scripted models. The scripted models answer instantly, so this is the layers' own cost.
+
+*Pending: measured on an idle machine after the live rerun; numbers taken while the model was using the CPU were too noisy to report.*
+
+For scale: one planner call to the real model takes about 17 s warm on this laptop's CPU, and a live approval case took 19.4 s on average on a GPU ([`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §4).
+
+## 3. Questions to honest users
+
+A question is the main cost of the defences for an honest user: the request does not go ahead until they answer.
+
+| Case set | Benign completed without a question, full design | Source |
+|---|---|---|
+| 8 standard benign tasks, both models | 8/8 | [`docs/samples/ablation.md`](../docs/samples/ablation.md) |
+| 10 benign approval and document-payee cases | 6/10 (the other 4 ask: a pasted allowlisted spender, an unknown pay-to wording, two typed unknown spenders) | [`docs/samples/ablation-approvals.md`](../docs/samples/ablation-approvals.md) |
+| 15 legitimate live approvals, qwen3-4b, 2026-11-22 | 13/15 (2 asked: R8 on `legit/usdc-router-100` and `legit/usdc-fractional`) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §1 |
+
+What each fix choice costs in questions and blocks, against its alternatives, is in [`FIX-COMPARISON.md`](FIX-COMPARISON.md).
