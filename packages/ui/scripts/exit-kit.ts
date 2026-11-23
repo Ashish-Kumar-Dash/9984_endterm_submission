@@ -12,17 +12,16 @@
  * app's egress gateway: that RPC sees your IP. Use your own node, or Tor. The transfer itself (session key to owner) is
  * public on chain either way.
  */
+import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG } from '@acl/config';
 import { Vault } from '@acl/orchestrator';
 import { SessionSignerProcess } from '@acl/signer';
 import { createPublicClient, getAddress, http, isAddressEqual, type Address, type Hex } from 'viem';
-import { loadRepoEnv } from '../src/env.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from '../src/exit-kit.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from '../src/vault-key.ts';
 
-loadRepoEnv();
 
 const args = process.argv.slice(2);
 function takeFlag(name: string): string | undefined {
