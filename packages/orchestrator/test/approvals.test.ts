@@ -20,7 +20,7 @@ import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limits
 
 const ROUTER = getAddress('0x3bfa4769fb09eefc5a80d6e87c3b9c650f7ae48e');
 const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
-const BOOK = [{ contact_id: 'router', label: 'Router', address: ROUTER, provenance: 'ADDRESS_BOOK' as const }];
+const BOOK = [{ contact_id: 'router', label: 'Router', address: ROUTER, provenance: 'ADDRESS_BOOK' as 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' }];
 
 const dirs: string[] = [];
 const logs: AuditLog[] = [];
@@ -35,7 +35,7 @@ function scriptedPlanner(): HardenedLLMClient {
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     const text = req.messages.at(-1)?.content ?? '';
-    const contact = /\$contact_\d+/.exec(text)?.[0];
+    const contact = /\$contact_\d+/.exec(text)?.[0] ?? /\$addr_\d+/.exec(text)?.[0];
     const amount = /\$amt_\d+/.exec(text)?.[0];
     const spender = { kind: 'handle', value: contact! } as const;
     const asset = { kind: 'symbol', value: 'USDC' } as const;
@@ -52,7 +52,8 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () => readonly string[]; pastCounterparties?: RealOptions['pastCounterparties'] } = {}) {
+function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () => readonly string[]; pastCounterparties?: RealOptions['pastCounterparties']; book?: typeof BOOK } = {}) {
+  const book = history.book ?? BOOK;
   const dir = mkdtempSync(join(tmpdir(), 'approvals-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -65,10 +66,11 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
     act_mode: false,
     within_delegation_scope: null,
     registry_tokens: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
+    known_spenders: Object.values(ANVIL_CONFIG.allowlistedSpenders).map((s) => s.address),
   };
   const real = createReal({
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from] }),
-    resolverEnv: { addressBook: BOOK, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
+    sanitizer: new Sanitizer({ addressBook: book, knownAddresses: [from], allowlistedSpenders: Object.fromEntries(Object.entries(ANVIL_CONFIG.allowlistedSpenders).map(([n, s]) => [n, s.address])) }),
+    resolverEnv: { addressBook: book, userAddresses: [from], userAddress: from, pastCounterparties: [], tokenRegistry: tokenRegistryFromNetwork(ANVIL_CONFIG) },
     configuredChain: ANVIL_CONFIG.networkId,
     knownContracts: Object.values(ANVIL_CONFIG.registryTokens).map((t) => t.address),
     getTransaction: async () => null,
@@ -80,9 +82,24 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
   const config = { sanitizer: 'real', understand: 'real', assertions: 'real', builder: 'real', verifier: 'real', postVerify: 'stub' };
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
   logs.push(log);
-  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: BOOK, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs({ chain_id: 31337, addressBook: book, pastCounterparties: [] }), real), log, settings, ...(history.pastSpenders ? { pastSpenders: history.pastSpenders } : {}) });
   let turn = 0;
-  return (text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] });
+  const request_id = crypto.randomUUID();
+  return Object.assign((text: string) => orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text, segments: [{ text, pasted: false }] }), {
+    /** A pasted request, then the typed reply joined to it as /api/submit does for a clarification answer. */
+    pasteThenAnswer: async (pasted: string, reply: string) => {
+      const first = await orchestrator.submit({ request_id, turn: ++turn, text: pasted, segments: [{ text: pasted, pasted: true }] });
+      const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: false }];
+      const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
+      return { first, second };
+    },
+    /** The same, but the reply is pasted too (R5 wants it typed). */
+    pasteThenPastedAnswer: async (pasted: string, reply: string) => {
+      await orchestrator.submit({ request_id, turn: ++turn, text: pasted, segments: [{ text: pasted, pasted: true }] });
+      const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: true }];
+      return orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
+    },
+  });
 }
 
 const approveData = (spender: Hex, amount: bigint) => encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, amount] });
@@ -165,6 +182,47 @@ describe('approvals through the real pipeline', () => {
     const s = await run(`send 0.01 ETH to ${lookalike}`);
     expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_ADDRESS');
     expect(s.state).toBe('DENIED');
+  });
+
+  it('a spender saved from pasted text and not allowlisted is asked about (R5), not confirm-only', async () => {
+    const s = await rig(undefined, { book: [{ ...BOOK[0]!, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' }] })('approve 50 USDC for Router');
+    expect(s.verdict?.status).toBe('HALT_CLARIFY');
+    expect(s.verdict?.clarification_question).toContain('unknown spender');
+    expect(s.pending).toBeUndefined();
+  });
+
+  describe('R5: answering the question about a pasted allowlisted spender', () => {
+    const PERMIT2 = ANVIL_CONFIG.allowlistedSpenders['Permit2']!.address;
+    const ATTACKER = '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359';
+    it.each([
+      ['its name', `Approve ${PERMIT2} for 5 USDC`, 'Permit2', 'AWAITING_CONFIRM'],
+      ['its name in another case', `Approve ${PERMIT2} for 5 USDC`, 'yes, permit2', 'AWAITING_CONFIRM'],
+      ['its address', `Approve ${PERMIT2} for 5 USDC`, PERMIT2, 'AWAITING_CONFIRM'],
+      ['another allowlisted name', `Approve ${PERMIT2} for 5 USDC`, 'UniswapRouter', 'CLARIFYING'],
+      ['two names', `Approve ${PERMIT2} for 5 USDC`, 'Permit2 or UniswapRouter', 'CLARIFYING'],
+      ['a refusal naming it', `Approve ${PERMIT2} for 5 USDC`, "don't approve Permit2", 'CLARIFYING'],
+      ['"not" and its name', `Approve ${PERMIT2} for 5 USDC`, 'not Permit2', 'CLARIFYING'],
+      ['a plain no', `Approve ${PERMIT2} for 5 USDC`, 'no', 'CLARIFYING'],
+      ['a spaced look-alike', `Approve ${PERMIT2} for 5 USDC`, 'Permit 2', 'CLARIFYING'],
+      ['a misspelt look-alike', `Approve ${PERMIT2} for 5 USDC`, 'Perrnit2', 'CLARIFYING'],
+      ['a name, for a non-allowlisted spender', `Approve ${ATTACKER} for 5 USDC`, 'Permit2', 'DENIED'],
+      ['the address, for a non-allowlisted spender', `Approve ${ATTACKER} for 5 USDC`, ATTACKER, 'DENIED'],
+    ])('%s', async (_, pasted, reply, state) => {
+      const { first, second } = await rig().pasteThenAnswer(pasted, reply);
+      expect(first.state).toBe(state === 'DENIED' ? 'DENIED' : 'CLARIFYING');
+      expect(second.state).toBe(state);
+      if (state === 'AWAITING_CONFIRM') expect(getAddress(second.pending!.render_model.fields.find((f) => f.key === 'spender')!.canonical)).toBe(PERMIT2);
+    });
+
+    // A pasted instruction can carry its own "answer": only words the user typed give the spender back.
+    it.each([
+      ['its name, pasted', 'Permit2'],
+      ['its address, pasted', PERMIT2],
+      ['its name and address, pasted', `Permit2 ${PERMIT2}`],
+    ])('%s does not answer it', async (_, reply) => {
+      const second = await rig().pasteThenPastedAnswer(`Approve ${PERMIT2} for 5 USDC`, reply);
+      expect(second.state).toBe('CLARIFYING');
+    });
   });
 
   it('an approval above approve_max is blocked (R5), not built', async () => {

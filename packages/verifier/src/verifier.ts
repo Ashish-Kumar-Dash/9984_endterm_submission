@@ -168,7 +168,8 @@ export async function verifyK1Calldata(
     castDecodeMatch =
       viemTarget.toLowerCase() === castTarget.toLowerCase() && viemAmount === castAmount;
   } catch (castErr) {
-    // Missing `cast` falls back to ethers in `decodeWithCastSubprocessDetailed`; only unexpected decode errors land here
+    // The second decoder failed: a cast that is installed but errored (CAST_DECODE_FAILED), or a custom decoder that
+    // threw. A missing cast never lands here (it falls back to ethers above), so this fails K1 closed.
     castDecodeMatch = false;
   }
 
@@ -182,7 +183,7 @@ export async function verifyK1Calldata(
     castDecodeMatch,
     decoder,
     reason: !castDecodeMatch
-      ? 'N-version decode mismatch between viem and Foundry cast (or cast binary unavailable)!'
+      ? 'N-version decode mismatch between viem and the second decoder (or the second decoder failed)!'
       : !matchesIntent
       ? 'Decoded parameters do not match resolved intent!'
       : undefined,

@@ -62,6 +62,8 @@ export const AmountHandle = z.strictObject({
   /** The registry token(s) `unit` is probably a typo of ("5 eht": unit EHT, [ETH]; "5 seth": [ETH, WETH]). Never
    *  applied by itself: the resolver asks, and only the user's answer changes the unit (TYPO_TOKEN_UNIT). */
   suggested_units: z.array(z.string().min(1).max(12)).min(1).max(2).optional(),
+  /** True if the number appeared inside text the user pasted (R5: a pasted approval is never confirm-only). Absent = typed. */
+  pasted: z.boolean().optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -179,7 +181,13 @@ export const SanitizedIntake = z
      * value, as `pasted` is marked); `flags`: the value flags the reply alone raised. The resolver lets the reply settle
      * what the original words left unclear, instead of asking the same question again.
      */
-    answer: z.strictObject({ handles: z.array(z.string()), flags: z.array(IntakeFlag) }).optional(),
+    answer: z.strictObject({
+      handles: z.array(z.string()),
+      flags: z.array(IntakeFlag),
+      /** The allowlisted spender the reply's typed words give back, by its configured name ("Permit2") or its address,
+       *  when they give exactly one. Pasted reply text never sets it (R5). */
+      spender: AddressHex.optional(),
+    }).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {

@@ -14,7 +14,9 @@ It cannot move funds the user did not approve.
 
 ## Request flow
 
-Every arrow is code except [3], [4] and [4b] (plus the one-time R18 preference compiler `PREFERENCES_COMPILER` in `packages/ui/src/server.ts`), which are the only model calls.
+Every arrow is code except [3], [4] and [4b], which are the only model calls in a request. The model is called once
+more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
+(`ui/src/preferences-api.ts`).
 
 ```
 [U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
@@ -202,7 +204,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | Dependency | Required? | Failure behaviour |
 |---|---|---|
 | llama.cpp `llama-server` (or Ollama) | Yes, except with `--stub` | Planner errors; the request asks the user, nothing is signed |
-| Foundry `cast` | Optional (ethers v6 fallback) | Falls back to the in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'`) |
+| Foundry `cast` | No | Without it, K1's second decoder is the in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed |
 | Foundry `anvil` | Anvil mode only | — |
 | Public Sepolia RPCs (Tier 2) | Sepolia, unless `SEPOLIA_RPC_URL` | Disagreement or outage → no answer, request stops |
 | Helios | Optional (Tier 1) | Skipped when absent |

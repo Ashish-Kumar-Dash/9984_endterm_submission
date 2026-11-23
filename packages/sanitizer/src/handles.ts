@@ -239,6 +239,8 @@ export interface ExtractOptions {
   txHashes: ReadonlySet<string>;
   /** Lowercase addresses and normalised ENS names found in the message's pasted segments (pastedValues). */
   pasted?: ReadonlySet<string>;
+  /** The pasted segments, normalised: an amount whose text occurs in one is marked pasted. */
+  pastedText?: readonly string[];
   /** The user's number format, if known (resolves "1.234" / "1,234"). */
   locale?: Locale;
   /** Offer "Did you mean your contact Alice?" for a near-miss name. Only for a message with nothing pasted in it. */
@@ -311,6 +313,8 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   const claim = (c: Claim) => {
     if (free(c.start, c.end)) claims.push(c);
   };
+
+  const pastedAmount = (raw: string) => (opts.pastedText?.some((t) => t.includes(raw)) ? { pasted: true } : {});
 
   // 0. Handle tokens already in the text ($doc_n from the paste stage) are off limits.
   for (const m of text.matchAll(EXISTING_HANDLE)) claim({ start: m.index, end: m.index + m[0].length, text: m[0] });
@@ -439,7 +443,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const id = opts.allocator.next('amt');
     if (suggested) flags.add('TYPO_TOKEN_UNIT');
-    claim({ start, end, text: id, handle: amountHandle(id, raw, decimal, unit, suggested) });
+    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, decimal, unit, suggested), ...pastedAmount(raw) } });
   }
 
   // 5. Amounts: strict ASCII parsing, optional "$" prefix and unit suffix.
@@ -481,7 +485,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     }
     const id = opts.allocator.next('amt');
     if (suggested) flags.add('TYPO_TOKEN_UNIT');
-    claim({ start, end, text: id, handle: amountHandle(id, raw, decimal, unit, suggested) });
+    claim({ start, end, text: id, handle: { ...amountHandle(id, raw, decimal, unit, suggested), ...pastedAmount(raw) } });
   }
 
   const ordered = [...claims].sort((a, b) => a.start - b.start);
