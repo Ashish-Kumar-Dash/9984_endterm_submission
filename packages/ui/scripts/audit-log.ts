@@ -12,13 +12,12 @@
  * script opens the key the way the app does (`readAuditKey`), as the same OS user, and never prints it. It never
  * creates a key or a log, and it only reads.
  */
+import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { AuditLog, ledgerMarkdown } from '@acl/orchestrator';
 import { auditDbPath, auditKeyPathFor, readAuditKey } from '../src/audit-key.ts';
-import { loadRepoEnv } from '../src/env.ts';
 
-loadRepoEnv();
 
 const args = process.argv.slice(2);
 const dbFlag = args.indexOf('--db');

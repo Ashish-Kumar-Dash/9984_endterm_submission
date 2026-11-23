@@ -31,6 +31,13 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
     ['a recipient of several words', 'send 5 USDC to alice smith and 3 USDC to bob'],
     ['"$" amounts (the FX path)', 'send $5 to alice and $3 to bob'],
     ['an approval', 'approve 5 USDC to alice and 3 USDC to bob'],
+    // Not a command to act now: a split would leave step 1 a plain command (its words lose the "?", the hedge, …).
+    ['a trailing question mark', 'send 5 USDC to alice and 3 USDC to bob?'],
+    ['a question mark after a contact', 'send 0.05 ETH to alice and 0.05 ETH to bob?'],
+    ['an explain request', 'send 5 USDC to alice and 3 USDC to bob, explain'],
+    ['a hedge', 'send 5 USDC to alice and 3 USDC to bob maybe'],
+    ['a deferral', 'send 5 USDC to alice and 3 USDC to bob tomorrow'],
+    ['a negation', "don't send 5 USDC to alice and 3 USDC to bob"],
   ])('no split: %s', (_why, input) => {
     expect(splitTransfers(input)).toBeNull();
   });
