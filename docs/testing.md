@@ -171,7 +171,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Symptom | Fix |
 |---|---|
 | Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
-| `verifier/test/batch.test.ts` fails with K1 `FAIL` | Install Foundry or set `ACL_CAST_PATH` |
+| K1 uses `ethers_fallback` instead of `cast` | Install Foundry or set `ACL_CAST_PATH` (`verifier/test/batch.test.ts` still passes via ethers v6 fallback) |
 | Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
 | `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
 | `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |
