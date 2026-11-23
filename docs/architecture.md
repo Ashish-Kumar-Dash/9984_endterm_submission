@@ -153,7 +153,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
 | R3 | Recipient or spender from a document, a paste or the model's choice | explicit confirm |
-| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. Limit: the daily total counts transfers only, so approvals never use it up (N approvals at `approve_max` to N spenders are each allowed); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
 | R5 | Approvals bounded by the intent and `approve_max`; untrusted non-allowlisted spender | block; new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
