@@ -172,7 +172,10 @@ When the delegation stops being live (expired, revoked anywhere, key missing, no
 file but acts as `CONFIRM_ALL`, and the panel says why. It fails closed; it never silently changes the user's file.
 
 Then the auto path: R9 `ALLOW_AUTO` -> `AUTO_REDEEM` -> builder wraps the transfer in `redeemDelegations` -> `[S]`
-re-checks R9, the cap and the digest, signs with the session key (with nonce, gas and fees, which it lacks today) ->
+checks the call (a `redeemDelegations` to the DelegationManager, value 0, from the session address), that the policy
+snapshot it is handed says `ALLOW_AUTO` inside the delegation, the approval digest, gas at most 1,000,000 and the gas
+price cap, then signs with the session key. [S] does not re-run policy or re-check your settings' limits: it trusts
+the snapshot from the app, and the caveats you signed on chain are what bound a compromised app ->
 broadcast -> K6 on the mined transaction (the user's balance moved by exactly the amount to the recipient, and the
 transaction called the DelegationManager with our delegation).
 
