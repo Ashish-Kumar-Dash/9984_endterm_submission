@@ -103,7 +103,6 @@ export const isHexBytes = (x: unknown): x is Hex => typeof x === 'string' && /^0
 export const chainHex = (chainId: number): Hex => toHex(chainId);
 export const rpcCall = (c: { to: string; value: string; data: string }) => ({ to: c.to, value: toHex(BigInt(c.value)), data: c.data });
 
-/** Refuses to sign if the provider is on a different chain than the payload. */
 /** The wallet must hold the account the payload is from; otherwise it rejects without a prompt and only a generic error comes back. */
 export async function assertAccount(rpc: Eip1193, from: string): Promise<void> {
   const accounts = await rpc.request({ method: 'eth_accounts' }).catch(() => {
@@ -112,6 +111,7 @@ export async function assertAccount(rpc: Eip1193, from: string): Promise<void> {
   if (!Array.isArray(accounts) || !accounts.some((a) => typeof a === 'string' && a.toLowerCase() === from.toLowerCase())) throw new SignerError('ACCOUNT_MISMATCH');
 }
 
+/** Refuses to sign if the provider is on a different chain than the payload. */
 export async function assertChain(rpc: Eip1193, chainId: number): Promise<void> {
   const reported = await rpc.request({ method: 'eth_chainId' }).catch(() => {
     throw new SignerError('WALLET_ERROR');

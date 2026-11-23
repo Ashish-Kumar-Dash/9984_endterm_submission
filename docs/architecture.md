@@ -14,7 +14,9 @@ It cannot move funds the user did not approve.
 
 ## Request flow
 
-Every arrow is code except [3], [4] and [4b], which are the only model calls.
+Every arrow is code except [3], [4] and [4b], which are the only model calls in a request. The model is called once
+more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
+(`ui/src/preferences-api.ts`).
 
 ```
 [U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
@@ -134,7 +136,7 @@ Valid examples are in [`schemas/examples/`](../schemas/examples), and llama.cpp 
 | `NormalisedDoc` | [1b] → [1c]/[4] | `version, doc_id, sha256, origin, type, blocks, doc_flags, blocked` |
 | I2 `IntentIR` | [3] planner → [5] | `version, _slot_verification, mode, action, slots, ambiguity_flags, clarification_question` |
 | I3 `QuarantinedExtraction` | [4] reader → [5] | `version, doc_id, doc_sha256, origin, requested_roles, candidates, llm, resolved, rules_fired, rule_fields, status, clarify, doc_flags` |
-| `PolicyInput` | bridge → [6] | 36 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
+| `PolicyInput` | bridge → [6] | 39 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
 | I4 `PolicyVerdict` | [6] → [10] | `version, request_id, status, rule_ids, outcomes, reason, clarification_question, warnings` |
 | I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, k1_decoder, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
 | `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei` |
@@ -152,13 +154,13 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste or the model's choice | explicit confirm |
+| R3 | Recipient or spender from a document, a paste or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
 | R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
 | R5 | Approvals bounded by the intent and `approve_max`; untrusted non-allowlisted spender | block; new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
 | R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
 | R11 | First-time recipient | warning |
 | R12 | Unknown contracts | block |
@@ -202,7 +204,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | Dependency | Required? | Failure behaviour |
 |---|---|---|
 | llama.cpp `llama-server` (or Ollama) | Yes, except with `--stub` | Planner errors; the request asks the user, nothing is signed |
-| Foundry `cast` | Yes, for ERC-20 | K1 fails closed: every ERC-20 request is denied |
+| Foundry `cast` | No | Without it, K1's second decoder is the in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed |
 | Foundry `anvil` | Anvil mode only | — |
 | Public Sepolia RPCs (Tier 2) | Sepolia, unless `SEPOLIA_RPC_URL` | Disagreement or outage → no answer, request stops |
 | Helios | Optional (Tier 1) | Skipped when absent |

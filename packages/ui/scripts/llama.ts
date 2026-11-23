@@ -9,14 +9,13 @@
  * CPU or GPU comes from the Settings panel (src/model-compute.ts), else ACL_LLAMA_GPU. This process stays running and
  * restarts llama-server when the panel's choice changes.
  */
+import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, watchFile } from 'node:fs';
 import { cpus } from 'node:os';
 import { join, resolve } from 'node:path';
-import { loadRepoEnv } from '../src/env.ts';
 import { choicePath, clearRunning, deviceArgs, effectiveGpu, parseDevices, pickGpu, runningPath, writeRunning } from '../src/model-compute.ts';
 
-loadRepoEnv();
 const env = process.env;
 
 function fail(msg: string): never {
