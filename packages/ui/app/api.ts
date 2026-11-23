@@ -241,9 +241,13 @@ export function takeToken(): string | null {
 
 /** What a user can do to a request from the chat. */
 export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
-/** For 'confirm': whether the user ticked the "I checked the recipient" box on the confirmation screen. */
-/** `confirm_twice`: the second Sign press for a request the user's own "ask me twice" preference matched (the server checks it). */
-export interface ActOptions { taint_ack?: boolean; confirm_twice?: boolean }
+/** Options for 'confirm'. */
+export interface ActOptions {
+  /** Whether the user ticked the "I checked the recipient" box on the confirmation screen. */
+  taint_ack?: boolean;
+  /** The second Sign press for a request the user's own "ask me twice" preference matched (the server checks it). */
+  confirm_twice?: boolean;
+}
 
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
