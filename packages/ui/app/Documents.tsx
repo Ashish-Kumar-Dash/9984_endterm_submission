@@ -71,8 +71,7 @@ export function useDocuments(client: DocumentsApi | null) {
   };
 }
 
-/** The Documents panel: every stored document, to reuse in a new message or delete for good. */
-/** The stored documents, for the Documents tab of the side panel. */
+/** The Documents tab of the side panel: every stored document, to reuse in a new message or delete for good. */
 export function DocumentsList({ docs, attachedIds, canAttach, onUse, onDelete }: {
   docs: StoredDoc[];
   attachedIds: ReadonlySet<string>;

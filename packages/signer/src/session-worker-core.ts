@@ -9,7 +9,8 @@
  *   - whose approval digest, recomputed here over the payload and the render model, is the one approved;
  *   - under a policy snapshot of ALLOW_AUTO within the delegation.
  * The bounds on what the redemption can move are on chain (the caveats); this is the check that nothing else gets the
- * session key's signature.
+ * session key's signature. Its fee is bounded here too: at most `REDEMPTION_MAX_GAS` gas, at a price no higher than the
+ * approved render model's `max_fee_cap_wei` (or `SWEEP_MAX_GAS_PRICE_WEI` when it has none).
  *
  * And one more thing, so the gas ETH the user sent the session key is never stranded (`checkSweep`): a plain ETH
  * transfer of the session address's balance back to the account the key file is named for
@@ -80,9 +81,22 @@ export function checkRedemption(req: RedemptionRequest, session: Address): strin
     return 'DIGEST_MISMATCH';
   }
   if (digest.toLowerCase() !== req.approval_digest.toLowerCase()) return 'DIGEST_MISMATCH';
-  if (!Number.isSafeInteger(req.tx?.nonce) || req.tx.nonce < 0 || !/^\d+$/.test(req.tx.gas) || !/^\d+$/.test(req.tx.gas_price)) return 'BAD_TX_FIELDS';
+  if (!Number.isSafeInteger(req.tx?.nonce) || req.tx.nonce < 0 || typeof req.tx.gas !== 'string' || !/^\d{1,30}$/.test(req.tx.gas) || typeof req.tx.gas_price !== 'string' || !/^\d{1,30}$/.test(req.tx.gas_price)) return 'BAD_TX_FIELDS';
+  // The parent reads gas and gas price from the node, so they are not approved: without these bounds a compromised
+  // parent could have the session key pay its whole balance as fee for one redemption.
+  if (BigInt(req.tx.gas) > REDEMPTION_MAX_GAS) return 'GAS_TOO_HIGH';
+  // The user's fee cap is in the render model, which the digest above binds; without one, the sweep's cap.
+  const cap = req.render_model.max_fee_cap_wei;
+  if (cap !== undefined && (typeof cap !== 'string' || !/^\d{1,78}$/.test(cap))) return 'BAD_TX_FIELDS';
+  if (BigInt(req.tx.gas_price) > (cap !== undefined ? BigInt(cap) : SWEEP_MAX_GAS_PRICE_WEI)) return 'GAS_PRICE_TOO_HIGH';
   return null;
 }
+
+/**
+ * Gas limit [S] signs for a redemption at most. One `redeemDelegations` with its caveat enforcers and the
+ * OutcomeAssertions hooks needs a few hundred thousand; the parent asks for the node's estimate plus 20%.
+ */
+export const REDEMPTION_MAX_GAS = 1_000_000n;
 
 /** Signs the checked redemption. Callers run `checkRedemption` first; this signs exactly the payload's one call. */
 export async function signRedemptionTx(key: Hex, req: RedemptionRequest): Promise<Hex> {
