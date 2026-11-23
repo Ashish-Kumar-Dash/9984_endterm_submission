@@ -711,7 +711,10 @@ along (R10). With an assertion contract and an atomic-batch wallet, it emits a `
 
 - `BALANCE_DELTA_EQ` for the recipient and the user;
 - `BALANCE_DELTA_GTE` bounding the user's ETH by the gas budget;
-- allowance checks (`ALLOWANCE_EQ`, `ALLOWANCE_UNCHANGED`) for approvals;
+- `ALLOWANCE_EQ` for an approve or revoke: the spender's allowance ends at exactly the amount (0 for a revoke);
+- `ALLOWANCE_UNCHANGED` for a transfer, over the allowances it could change: an ERC-20 transfer watches the moved
+  token x every known spender (only that token's code runs); an ETH transfer watches every registry token x known
+  spender (the recipient's code runs as the user). Each watched pair costs about 7.6k gas (`test/COSTS.md`);
 - `CODE_UNCHANGED` against the expected code hash (default: the hash of empty code, an account not upgraded by EIP-7702).
 
 `OutcomeAssertions.sol` checks them on chain inside the same atomic batch. Network addresses are maintained in a single
