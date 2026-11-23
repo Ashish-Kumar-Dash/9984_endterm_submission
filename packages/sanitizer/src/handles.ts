@@ -54,9 +54,12 @@ const EXISTING_HANDLE = /\$(?:addr|ens|amt|hash|contact|doc)_[1-9]\d*/g;
 /** I1 AmountHandle.raw max length. */
 const MAX_AMOUNT_RAW = 64;
 const ADDRESS_RE =/(?<![0-9a-zA-Z])0x[0-9a-fA-F]{40}(?![0-9a-zA-Z])/g;
-const BARE_ADDRESS_RE = /(?<![0-9a-zA-Z])([0-9a-fA-F]{40})(?![0-9a-zA-Z])/g;
-const TRUNCATED_ADDR_RE = /(?<![0-9a-zA-Z])(?:0x)?([0-9a-fA-F]{36,39})(?![0-9a-zA-Z])/g;
-const MAG_MULTIPLIER_RE = /^(\s*)([kKmMbB])(?![a-zA-Z0-9_])/u;
+/** 40 hex characters without the 0x, at least one of them a letter: a 40-digit number (an amount in wei) is not one. */
+const BARE_ADDRESS_RE = /(?<![0-9a-zA-Z])(?=[0-9]*[a-fA-F])([0-9a-fA-F]{40})(?![0-9a-zA-Z])/g;
+/** 36-39 hex characters: with 0x, or with a letter among them (a long order number is not a cut-off address). */
+const TRUNCATED_ADDR_RE = /(?<![0-9a-zA-Z])(?:0x[0-9a-fA-F]{36,39}|(?=[0-9]*[a-fA-F])[0-9a-fA-F]{36,39})(?![0-9a-zA-Z])/g;
+/** k / m / b glued to the number ("50k", "1.5M"): "5 m" or "2 b" with a space is not a multiplier. */
+const MAG_MULTIPLIER_RE = /^([kKmMbB])(?![\p{L}\p{N}_])/u;
 const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-])/giu;
 /** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
@@ -511,7 +514,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     let magnitudeMultiplier: string | undefined;
     let exp = 0;
     if (magMatch) {
-      magnitudeMultiplier = magMatch[2]!;
+      magnitudeMultiplier = magMatch[1]!;
       const magLower = magnitudeMultiplier.toLowerCase();
       exp = magLower === 'k' ? 3 : magLower === 'm' ? 6 : 9;
       end += magMatch[0].length;
