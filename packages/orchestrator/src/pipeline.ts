@@ -320,6 +320,8 @@ export class Orchestrator {
   private readonly within = new Map<string, boolean | null>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
+  /** Per request: did pasted text stay in the user's words (I1 `pasted_inline`)? R9 never signs those automatically. */
+  private readonly pastedText = new Set<string>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
   private readonly verifyFxQuoteBeforeSign:
@@ -374,7 +376,7 @@ export class Orchestrator {
     return {
       // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
       // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
-      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, pasted_text: this.pastedText.has(request_id), prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
@@ -484,6 +486,8 @@ export class Orchestrator {
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
     if (shape) this.imperative.set(request_id, shape.imperative);
+    if (intake.pasted_inline) this.pastedText.add(request_id);
+    else this.pastedText.delete(request_id);
     if (lowered) this.log.append({ request_id, event: 'intent.mode_lowered', data: { from: 'EXECUTE', to: 'PREPARE', reasons: [...shape!.reasons] } });
     flow.interpreted(lowered ? 'PREPARE' : intent.mode);
     out.intent = intent;
@@ -588,6 +592,7 @@ export class Orchestrator {
         this.hiddenOnly.delete(request_id);
         this.within.delete(request_id);
         this.imperative.delete(request_id);
+        this.pastedText.delete(request_id);
       }
     };
     return new RequestFlow(request_id, sink);

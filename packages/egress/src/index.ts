@@ -40,6 +40,8 @@ export const PACKAGE = '@acl/egress' as const;
 /** Header carrying the per-launch token on requests that have no Origin (same name as the orchestrator's). */
 export const LAUNCH_TOKEN_HEADER = 'x-ef-token';
 const MAX_BODY_BYTES = 1024 * 1024;
+/** How long a forward to the internal node may take before the caller gets a 502 instead of a request that never ends. */
+const FORWARD_TIMEOUT_MS = 30_000;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
 const sameSecret = (given: unknown, secret: string) => typeof given === 'string' && timingSafeEqual(sha256(given), sha256(secret));
@@ -116,6 +118,9 @@ export const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   // Network and chain identification
   'eth_chainId', // RpcBackendManager health checks (rpcBackendManager.ts); viem client.getChainId; MetaMask network checks
   'net_version', // MetaMask extension network verification
+  'web3_clientVersion', // MetaMask client version / node health check
+  'net_listening', // MetaMask node network status check
+  'eth_syncing', // MetaMask node sync check
 
   // Block information
   'eth_blockNumber', // RpcBackendManager sync check; viem client.getBlockNumber; MetaMask block polling
@@ -232,10 +237,11 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     // 3. Handle CORS Preflight (OPTIONS) for Extension & UI (v2.1 M4)
     if (req.method === 'OPTIONS') {
       if (origin !== undefined && allowedBrowserOrigins.has(origin)) {
+        const reqHeaders = req.headers['access-control-request-headers'];
         res.writeHead(204, {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ef-token',
+          'Access-Control-Allow-Headers': (typeof reqHeaders === 'string' && reqHeaders) || 'Content-Type, Authorization, x-ef-token',
           'Access-Control-Max-Age': '86400',
         });
         res.end();
@@ -430,6 +436,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [INTERNAL_SECRET_HEADER]: config.internalSecret },
         body: bodyStr,
+        signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
       const upstreamText = await upstreamRes.text();
       res.writeHead(upstreamRes.status, { ...corsHeaders, 'Content-Type': 'application/json' });
@@ -440,7 +447,20 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     }
   };
   const server = http.createServer((req, res) => {
-    void runInEgressScope(scopeOf(req), () => handle(req, res));
+    // Nothing a caller sends may reject unhandled: this listener runs inside the app, and Node ends the process on an
+    // unhandled rejection. A client that hangs up mid-body, or a backend that throws, ends this one request only.
+    runInEgressScope(scopeOf(req), () => handle(req, res)).catch(() => {
+      if (res.headersSent || req.socket.destroyed) {
+        res.destroy();
+        return;
+      }
+      const origin = req.headers.origin;
+      res.writeHead(502, {
+        ...(origin !== undefined && allowedBrowserOrigins.has(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
+        'Content-Type': 'application/json',
+      });
+      res.end(JSON.stringify({ error: 'GATEWAY_ERROR' }));
+    });
   });
 
   // Never bind 0.0.0.0 (§5.15)
@@ -486,6 +506,7 @@ export function createHeliosRpcProxy(config: HeliosConfig & { listenPort: number
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: bodyStr,
+        signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
       const data = await upstreamRes.text();
       res.writeHead(upstreamRes.status, { 'Content-Type': 'application/json' });

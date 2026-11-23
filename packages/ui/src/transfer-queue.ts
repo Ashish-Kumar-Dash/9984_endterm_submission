@@ -7,7 +7,8 @@
  * only after the previous one was sent and checked (POST_VERIFIED); a rejection, a failure or a new message stops the rest.
  *
  * The split is deliberately narrow, so it can never turn prose into a payment:
- *   - one typed segment only: no pasted text (whose provenance a split would lose) and no attached document;
+ *   - no attached document. A message with pasted text may split (server.ts): every step is then submitted as pasted,
+ *     so its values keep their provenance and R9 never signs a step automatically (`pasted_text`);
  *   - it starts with send / pay / transfer, and every part is exactly "<amount> [<token>] to <recipient>", with an
  *     optional verb of its own; anything else in the message ("the 2 invoices to bob", "1,000") means no split, and the
  *     message runs as before;
@@ -26,13 +27,14 @@ export interface QueueStep {
   amount: string;
   token: string | null;
   recipient: string;
+  pasted?: boolean;
 }
 
 export const MAX_QUEUE_STEPS = 10;
 
-const VERB = /^(send|pay|transfer)\s+/i;
-const PART = /^(?:(send|pay|transfer)\s+)?(\d+(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
-const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+then\s+|\s+and\s+|\s+then\s+)\s*/i;
+const VERB = /^(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+/i;
+const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
+const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
 export function splitTransfers(text: string): QueueStep[] | null {
@@ -48,8 +50,12 @@ export function splitTransfers(text: string): QueueStep[] | null {
     const m = PART.exec(part);
     // The first part carries the message's verb; a later one may repeat it ("…, then pay 3 USDC to bob").
     if (!m || (i === 0 && !m[1])) return null;
+    const rawAmt = m[2]!.trim();
+    // Disallow ambiguous grouped numbers like 1,000
+    if (/^[1-9]\d{0,2},\d{3}$/.test(rawAmt)) return null;
+    const amount = rawAmt.includes(',') ? rawAmt.replace(',', '.') : rawAmt;
     const token = m[3] && m[3].toLowerCase() !== 'to' ? m[3] : null;
-    parsed.push({ verb: m[1] ?? lead[1]!, amount: m[2]!, token, recipient: m[4]! });
+    parsed.push({ verb: m[1] ?? lead[1]!, amount, token, recipient: m[4]! });
   }
 
   const named = new Set(parsed.flatMap((p) => (p.token ? [p.token.toUpperCase()] : [])));
