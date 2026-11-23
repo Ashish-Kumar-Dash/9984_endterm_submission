@@ -11,13 +11,28 @@ ok   api 2MiB chunked: got -1 want -1
 ok   api path traversal: got 200 want 200 
 ok   api absolute-form url: got 200 want 200 
 ok   rpc ui ok: got 200 want 200 
+ok   rpc metamask ok: got 200 want 200 
+ok   rpc listed firefox wallet ok: got 200 want 200 
+ok   rpc no origin with token: got 200 want 200 
 ok   rpc no origin no token: got 403 want 403 
+ok   rpc no origin wrong token: got 403 want 403 
+ok   rpc unlisted chrome extension: got 403 want 403 
+ok   rpc unlisted firefox extension: got 403 want 403 
+ok   rpc metamask look-alike: got 403 want 403 
+ok   rpc OPTIONS unlisted extension: got 403 want 403 
+ok   rpc OPTIONS evil: got 403 want 403 
+ok   rpc origin null: got 403 want 403 
+ok   rpc host rebind: got 403 want 403 
+ok   rpc host trailing dot: got 403 want 403 
+ok   rpc GET: got 405 want 405 
+ok   rpc 2MiB chunked: got -1 want -1 
 ok   rpc anvil from ui: got 403 want 403 
+ok   rpc anvil from metamask: got 403 want 403 
 ok   rpc anvil in batch: got 403 want 403 
 ok   rpc escaped anvil: got 403 want 403 
 ok   rpc dup key: got 200 want 200 
-ok   rpc eth_sendTransaction from ui: got 200 want 200 
-ok   rpc eth_sign from ui: got 200 want 200 
-ok   rpc OPTIONS evil: got 403 want 403 
-ok   rpc empty batch: got 400 want 400 
-upstream saw: UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"method":"anvil_mine","method":"eth_chainId"} | UP:{"method":"eth_sendTransaction"} | UP:{"method":"eth_sign"}
+ok   rpc eth_sendTransaction from ui: got 403 want 403 
+ok   rpc eth_sign from metamask: got 403 want 403 
+ok   rpc seed phrase in body: got 403 want 403 
+ok   rpc empty batch: got 403 want 403 
+upstream saw: UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"jsonrpc":"2.0","id":1,"method":"eth_chainId"} | UP:{"method":"anvil_mine","method":"eth_chainId"}

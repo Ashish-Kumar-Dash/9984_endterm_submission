@@ -1,13 +1,16 @@
-# Golden end-to-end tests (architecture 16), which need a real Anvil. Separate from ci.yml, which has no Foundry (D-015).
+# Tests that need Foundry (architecture 16): the golden end-to-end tests, the OutcomeAssertions contract tests
+# (forge test) and the Anvil backstop. Separate from ci.yml, which has no Foundry (D-015).
+# Runs on every push to main, since changes also land there without a pull request.
 name: golden
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
-      - 'packages/orchestrator/**'
-      - 'packages/policy/**'
-      - 'packages/resolver-bridge/**'
-      - 'packages/signer/**'
+      - 'packages/**'
       - 'config/**'
+      - 'foundry.toml'
+      - 'pnpm-lock.yaml'
       - '.github/workflows/golden.yml'
 jobs:
   golden:
@@ -21,4 +24,7 @@ jobs:
           cache: pnpm
       - uses: foundry-rs/foundry-toolchain@v1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm vitest run packages/orchestrator/test/golden packages/signer
+      # Also writes out/, which anvil-backstop.test.ts deploys from (it skips itself without it).
+      - name: contract tests
+        run: forge test
+      - run: pnpm vitest run packages/orchestrator/test/golden packages/orchestrator/test/anvil-backstop.test.ts packages/signer
