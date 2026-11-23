@@ -27,6 +27,19 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
   The label is the user's own address-book text, so it is safe to show.
 - **Impact.** The same files as above, and I4 if the UI should receive it as a structured field instead of in `reason`.
 
+### 3. Pasted text left in the typed words (`pasted_text`, I1 `pasted_inline`)
+
+- **Status.** Implemented on `main` (2026-11-24, bug 56). Both fields are optional, so existing producers are unchanged.
+- **Problem.** A short paste with no paste signal stays in the user's words. The planner reads it as theirs, and only
+  addresses, ENS names and amounts in it are marked `pasted`: a saved contact name is not. A pasted "send 0.05 ETH to
+  Alice" therefore passed every R9 slot check and could be signed by the session key with no prompt.
+- **Change.** I1 `SanitizedIntake.pasted_inline: z.literal(true).optional()`, set by the sanitizer when a pasted span
+  is not moved into a `$doc`. The pipeline passes it to the bridge, which sets `PolicyInput.pasted_text:
+  z.boolean().optional()`. R9 requires it to be absent or false. R3/R4 also treat a `pasted` slot as tainted (explicit
+  confirmation), except a pasted spender the user typed back (`spender_confirmed`, R5).
+- **Impact.** `interfaces` (i1.ts, policy-input.ts, invariants.ts R3/R4/R9), `sanitizer`, `orchestrator` (pipeline,
+  stub), `resolver-bridge`, `policy`, the C4 reference policy and arbitraries; schemas and INVARIANTS.md regenerated.
+
 ## I5 UnsignedPayload and SignOutcome (owner BC1/BC2), raised for session permissions
 
 ### 1. `PERMISSION_REQUEST` payload and `GRANTED` outcome
