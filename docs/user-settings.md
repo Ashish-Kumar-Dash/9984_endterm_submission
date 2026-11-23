@@ -25,9 +25,18 @@ The session presets only auto-sign when R9 holds:
 
 - an active delegation (`within_delegation_scope`);
 - a passed verifier;
-- every address typed or picked from the address book, so not pasted, not from a document, and not saved from external content.
+- every address typed or picked from the address book, so not pasted, not from a document, and not saved from external content;
+- a message that reads as a plain command to act now (`requestShape`, `packages/wallet-access-layer/src/request-shape.ts`).
 
-When any of these fails, the request gets a normal wallet confirmation. Without a delegation, the session presets behave
+When any of these fails, the request gets a normal wallet confirmation.
+
+The command check is open to known gaps (external audit, 2026-11-23, not fixed). Some messages read as plain commands
+that are not: past tense ("I already sent 10 USDC to Alice"), recurrence ("every week", "monthly"), a chain name in
+the words ("on mainnet"), "Alice should send me 10 USDC", "in 2 hours", "after lunch", "refrain from", "avoid sending",
+and multipliers ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). When a reason does fire, `EXECUTE` is only lowered
+to `PREPARE`: one "Sign this request" press from signing, not a stop. The opposite error also exists: "send 10 USDC to
+Alice, not to Acme" and "send 50 USDC to Alice, no wait, 5 USDC" never complete (nothing was signed across the whole
+sweep). Without a delegation, the session presets behave
 like `CONFIRM_ALL`.
 
 The auto-sign threshold is applied in the bridge (`@acl/resolver-bridge`). A request above it is moved off the session
@@ -40,15 +49,24 @@ values per token. It derives the other two so the step stays short:
 
 - **Asked:** the per-transaction limit and the daily limit.
 - **Hard cap:** equals the daily limit. A single transfer above the whole day's budget is blocked, not queried.
-- **Approval maximum:** equals the per-transaction limit.
+- **Approval maximum (`approve_max`):** equals the per-transaction limit. It caps each approval on its own.
 
 `PolicyInput.limits.token` names the token the limits were set for. R4 blocks when the limits belong to another token,
 so an amount is never compared against a limit in another unit (1 USDC = 10^6 base units; 1 ETH = 10^18).
 
-A token with no limits gets zero limits: every amount is over the limit, R4 halts, and the clarification asks the user
+A token with no limits gets a zero per-transaction limit (`packages/resolver-bridge/src/policy-input.ts`): every amount is over the limit, R4 halts, and the clarification asks the user
 to set a limit in settings.
 
 `daily_remaining` is the daily limit minus what was already sent today in that token (`policySettings(settings, spentToday)`).
+
+Two limits of the daily limit, both open findings (external audit, 2026-11-23, not fixed):
+
+- **Approvals never count toward it.** `spentToday` (`packages/orchestrator/src/history-store.ts`) adds up only
+  `TRANSFER_NATIVE` and `TRANSFER_ERC20` rows. An approval is checked against `approve_max` alone, so N approvals at
+  `approve_max` to N different spenders are each allowed, and none of them lowers `daily_remaining`.
+- **"Today" is a calendar day in local time.** `spentToday` compares year, month and day of the machine's clock, so the
+  budget resets at local midnight, not 24 hours after the first send. The MCP gateway's early check is a rolling 24
+  hours instead (`mcp-gateway.md`), so the two windows differ.
 
 ## 3. Privacy level
 
@@ -61,7 +79,7 @@ to set a limit in settings.
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
 | Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `upstreamIsUsersOwn(tier, trust)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream is the user's: a local chain (`tier === 3`, local Anvil) or the user's own node (`trust === 'USER_NODE'`, from `SEPOLIA_RPC_URL`, which then serves every request and fails closed rather than fall back to public providers). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
-The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). On Sepolia the role split is on by default with built-in public providers (`DEFAULT_ROLE_SPLIT`, `packages/ui/src/ports.ts`), so a read provider does not see the broadcast; `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS` and `ROLE_SPLIT_BROADCAST_RPCS` choose other providers (distinct hostnames), and `ROLE_SPLIT=off` turns it off. It is off with your own node (`SEPOLIA_RPC_URL`), which serves every role, and on Tier 1 (Helios), whose one upstream node sees reads and the broadcast together. The broadcast provider always sees the sender.
+The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT` (`1024`–`65535`; defaults to `8545` on Sepolia for MetaMask compatibility and `8546` on Anvil so Anvil keeps `8545`). On Sepolia the role split is on by default with built-in public providers (`DEFAULT_ROLE_SPLIT`, `packages/egress/src/types.ts`, used in `packages/ui/src/ports.ts`), so a read provider does not see the broadcast; `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS` and `ROLE_SPLIT_BROADCAST_RPCS` choose other providers (distinct hostnames), and `ROLE_SPLIT=off` turns it off. It is off with your own node (`SEPOLIA_RPC_URL`), which serves every role, and on Tier 1 (Helios), whose one upstream node sees reads and the broadcast together. The broadcast provider always sees the sender.
 
 ## Your preferences (R18)
 
@@ -146,8 +164,8 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 - No file: the safe defaults apply until the first save. An invalid file is reported and requests are refused until the
   user fixes or resets it; it is never reset silently.
 - Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
-- `daily_remaining` uses what this account sent today (local date), read from the encrypted history in the vault
-  (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. It survives restarts;
+- `daily_remaining` uses what this account sent today (local calendar day), read from the encrypted history in the vault
+  (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. Approvals are not counted. It survives restarts;
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`
   and `SESSION_AUTO`. Never offered: `REMOTE_WITH_PREVIEW` (the app's model client is local-only). `TOR` is offered;
