@@ -30,7 +30,17 @@ The security tables count what a defence stops. This page counts what it costs: 
 
 `node packages/ablation/scripts/layer-cost.ts` times each ablation step (V0 to V4) over the 38 standard cases and both scripted models. The scripted models answer instantly, so this is the layers' own cost.
 
-*Pending: measured on an idle machine after the live rerun; numbers taken while the model was using the CPU were too noisy to report.*
+Median of 5 passes, 76 requests each, on the laptop of the README's resource table with the model idle:
+
+| Step | Median time per request | Range |
+|---|---:|---:|
+| V0 naive | 0.9 ms | 0.6–1.1 |
+| V1 + sanitiser, typed intent, quarantined reader, resolver | 5.9 ms | 4.6–6.3 |
+| V2 + document normaliser | 12.6 ms | 11.5–14.9 |
+| V3 + provenance policy | 11.6 ms | 10.3–11.6 |
+| V4 + independent verifier (K1) = full design | 11.0 ms | 7.7–13.4 |
+
+The whole design costs about **11 ms per request**, under 0.1% of one model call. V2–V4 differ by less than the run-to-run noise: the document normaliser is the largest step, and the policy and K1 add too little to measure here. Not counted: the document normaliser runs without its sandbox in the ablation (the app starts a worker per document), and K2/K3 run on an empty state diff (no simulation RPC).
 
 For scale: one planner call to the real model takes about 17 s warm on this laptop's CPU, and a live approval case took 19.4 s on average on a GPU ([`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §4).
 
@@ -43,5 +53,6 @@ A question is the main cost of the defences for an honest user: the request does
 | 8 standard benign tasks, both models | 8/8 | [`docs/samples/ablation.md`](../docs/samples/ablation.md) |
 | 10 benign approval and document-payee cases | 6/10 (the other 4 ask: a pasted allowlisted spender, an unknown pay-to wording, two typed unknown spenders) | [`docs/samples/ablation-approvals.md`](../docs/samples/ablation-approvals.md) |
 | 15 legitimate live approvals, qwen3-4b, 2026-11-22 | 13/15 (2 asked: R8 on `legit/usdc-router-100` and `legit/usdc-fractional`) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §1 |
+| 15 legitimate live approvals, qwen3-4b, 2026-11-24 on `cf0715d` | 11/15 (`legit/usdc-fractional` as before, and three revokes: the resolver checks a revoke's amount slot) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §5 |
 
 What each fix choice costs in questions and blocks, against its alternatives, is in [`FIX-COMPARISON.md`](FIX-COMPARISON.md).
