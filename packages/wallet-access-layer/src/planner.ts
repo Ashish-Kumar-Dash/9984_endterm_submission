@@ -38,7 +38,7 @@ function deterministicTransferPlan(intake: SanitizedIntake): IntentIR | null {
       const isErc20 = unit && unit !== 'ETH' && unit !== 'WEI' && unit !== 'GWEI';
       return {
         version: 'I2.v2',
-        mode: 'EXECUTE',
+        mode: 'CLARIFY',
         action: isErc20 ? 'TRANSFER_ERC20' : 'TRANSFER_NATIVE',
         slots: {
           recipient: { kind: 'handle', value: addrHandle.id },
@@ -51,8 +51,8 @@ function deterministicTransferPlan(intake: SanitizedIntake): IntentIR | null {
           subject: null,
           batch: null,
         },
-        ambiguity_flags: [],
-        clarification_question: null,
+        ambiguity_flags: ['AMBIGUOUS_DUAL_AMOUNT'],
+        clarification_question: 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.',
       };
     }
     return null;
