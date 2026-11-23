@@ -552,6 +552,7 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
+  [/^AMBIGUOUS_.*AMOUNT/, 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.'],
 ];
 
 /**
@@ -627,6 +628,7 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  if (conflictFields.has('amount')) return 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
     if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
@@ -1975,6 +1977,13 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
+    const userAmtHandles = intake.handles.filter((h) => h.kind === 'AMOUNT' && h.unit !== undefined);
+    const recipientHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+    const isMultiAmountSingleRecipient = userAmtHandles.length >= 2 && recipientHandles.length === 1 && !intake.answer && (!intent.slots.batch || intent.slots.batch.length === 0);
+    if (isMultiAmountSingleRecipient) {
+      conflictFields.add('amount');
+      clarifyReasons.push('Multiple amounts were specified for a single recipient.');
+    }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
       const take = (sl: { kind: string; value: string } | null | undefined) => {
@@ -2006,10 +2015,11 @@ export class DeterministicResolver {
 
       const asked: string[] = [];
       const numbers: string[] = [];
+
       for (const h of intake.handles) {
         if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
         const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
-        if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        if (!isMultiAmountSingleRecipient && consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
         if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
         if (h.unit === undefined) numbers.push(h.raw);
@@ -2020,7 +2030,9 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+      } else if (isMultiAmountSingleRecipient) {
+        coverageQuestion = 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;

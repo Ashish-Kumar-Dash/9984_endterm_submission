@@ -61,7 +61,7 @@ const ENS_RE = /(?<![\p{L}\p{N}_.$-])((?:[\p{L}\p{N}_-]+\.)+eth)(?![\p{L}\p{N}_-
 /** Characters that may not touch a number for it to be parsed: letters, digits of any script, marks,
  *  "_", "$" (handle tokens) and look-alike decimal points. "." and "," are handled by the parser. */
 const NUM_ADJ = `\\p{L}\\p{N}\\p{M}_$${LOOKALIKE_PUNCT}`;
-const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.,])(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
+const AMOUNT_RE = new RegExp(`(?<![${NUM_ADJ}.]|\\d,)(\\$\\s?)?(\\.?[0-9][0-9.,]*)`, 'gu');
 /** "invoice 90014", "order #12", "PO: 77": a bare number right after one of these names a document, not an amount. */
 const ID_CUE = /(?<![\p{L}\p{N}])(?:invoice|inv|number|order|ref|po|no\.|#)\s*[:#.]?\s*$/iu;
 const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
