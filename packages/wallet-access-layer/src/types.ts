@@ -370,7 +370,7 @@ export const ResolvedIntent = z.strictObject({
    */
   request_shape: z.strictObject({
     imperative: z.boolean(),
-    reasons: z.array(z.enum(['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'MODEL_UNSURE', 'DOCUMENT_UNUSED', 'UNUSED_NUMBER'])),
+    reasons: z.array(z.enum(['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'MODEL_UNSURE', 'DOCUMENT_UNUSED', 'UNUSED_NUMBER'])),
     lowered_from: IntentMode.optional(),
   }).optional(),
 });
