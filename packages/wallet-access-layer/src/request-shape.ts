@@ -18,6 +18,7 @@
  *
  * Most reasons only prepare. The ones in SHAPE_QUESTION ask instead (the resolver halts with that question): no single
  * payment now is what those words ask for, so a prepared request one press from signing would still be the wrong one.
+ * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
  */
 export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER'] as const;
 /**
@@ -172,9 +173,9 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
 
 /** Reasons that ask instead of preparing: the resolver halts with this question (fixed text, first reason wins). */
 export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
+  NEGATION: 'Your message says not to send this. If you do want to send it, say exactly what to send, and to whom.',
   PAST: 'Your message says this was already sent. To send it again now, say exactly what to send, and to whom.',
   TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',
-  OTHER_CHAIN: 'Your message names a network this app does not send on. To send on this one, say exactly what to send, and to whom.',
   RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
   MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
 };

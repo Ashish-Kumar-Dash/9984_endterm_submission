@@ -808,7 +808,10 @@ export class DeterministicResolver {
     const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
-    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
+    // A network the user's own words name ("on mainnet") counts like one the plan names: the plan's chain would be used
+    // instead, so a payment the user meant for another network would land on this one (bug 41).
+    const wordsNameOtherChain = shapeReasons.includes('OTHER_CHAIN') && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
+    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId) || wordsNameOtherChain) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
     const resolvedChain: ResolvedChain | null = chainInfo ?? null;
@@ -1913,7 +1916,9 @@ export class DeterministicResolver {
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
-          blockReasons.push(`Unsupported chain "${chainName}"`);
+          blockReasons.push(wordsNameOtherChain && (intentChain === null || chainInfo?.chainId === configuredChainId)
+            ? `Refused: your message names another network, and this app sends only on ${chainLabel(configuredChainId)}. Nothing was signed.`
+            : `Unsupported chain "${chainName}"`);
         } else if (flag === 'UNKNOWN_ACTION') {
           blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
         } else if (flag === 'NON_REGISTRY_TOKEN') {

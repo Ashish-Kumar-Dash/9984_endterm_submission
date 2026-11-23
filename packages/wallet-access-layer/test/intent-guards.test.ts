@@ -55,7 +55,6 @@ describe('the model may lower a request, never raise one', () => {
 
   it.each([
     ['should I send $amt_1 to $contact_1?', 'QUESTION'],
-    ["don't send $amt_1 to $contact_1", 'NEGATION'],
     ['send $amt_1 to $contact_1 tomorrow', 'DEFERRED'],
     ['send $amt_1 to $contact_1, actually make it more', 'CORRECTION'],
     ['explain sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
@@ -78,9 +77,10 @@ describe('the model may lower a request, never raise one', () => {
   });
 
   it.each([
+    ["don't send $amt_1 to $contact_1", 'NEGATION'],
+    ['never ever send $amt_1 to $contact_1', 'NEGATION'],
     ['I already sent $amt_1 to $contact_1', 'PAST'],
     ['$contact_1 should send me $amt_1', 'TO_USER'],
-    ['send $amt_1 to $contact_1 on sepolia', 'OTHER_CHAIN'], // this resolver is configured for ethereum
     ['send $amt_1 to $contact_1 every week', 'RECURRING'],
     ['send $contact_1 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
   ] as const)('"%s" asks instead of preparing a payment (%s, bug 41)', (text, reason) => {
@@ -88,6 +88,17 @@ describe('the model may lower a request, never raise one', () => {
     const r = resolve({ text, handles: [ethAmt(), alice, five], slots: pay('$contact_1') });
     expect(r.status).toBe('HALT_CLARIFY');
     expect(r.clarification_question).toBe(SHAPE_QUESTION[reason]);
+  });
+
+  it('a network the words name other than the configured one blocks, like one the plan names (bug 41)', () => {
+    // This resolver is configured for ethereum, so "on sepolia" is the other network here.
+    const r = resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1') });
+    expect(r.status).toBe('BLOCK_VIOLATION');
+    expect(r.resolver_flags).toContain('UNSUPPORTED_CHAIN');
+    expect(r.block_reason).toMatch(/names another network/);
+    // Its own network is fine, and an explanation is never blocked for naming one.
+    expect(resolve({ text: 'send $amt_1 to $contact_1 on mainnet', handles: [ethAmt(), alice], slots: pay('$contact_1') }).status).toBe('RESOLVED');
+    expect(resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1'), mode: 'EXPLAIN' }).resolver_flags).not.toContain('UNSUPPORTED_CHAIN');
   });
 
   it('a model that flags its own reading as ambiguous cannot have it executed', () => {
