@@ -422,6 +422,10 @@
         "flags"
       ],
       "additionalProperties": false
+    },
+    "pasted_inline": {
+      "type": "boolean",
+      "const": true
     }
   },
   "required": [

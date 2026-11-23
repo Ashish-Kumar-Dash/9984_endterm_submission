@@ -30,7 +30,7 @@ const randomRecordArb = fc.record({
   mode: fc.oneof({ arbitrary: fc.constantFrom('PREPARE' as const, 'EXECUTE' as const), weight: 8 }, { arbitrary: fc.constantFrom('EXPLAIN' as const, 'CLARIFY' as const), weight: 1 }),
   action: fc.oneof({ arbitrary: fc.constantFrom(...SIGNING_ACTIONS), weight: 6 }, { arbitrary: fc.constantFrom(...NON_PROPOSABLE), weight: 1 }, { arbitrary: fc.constantFrom('EXPLAIN_TX' as const, 'EXPLAIN_SIGNATURE' as const, 'NONE' as const), weight: 1 }),
   path: fc.constantFrom('PER_ACTION' as const, 'SESSION' as const),
-  act_mode: fc.boolean(), imperative: fc.boolean(), prescheduled: fc.boolean(),
+  act_mode: fc.boolean(), imperative: fc.boolean(), prescheduled: fc.boolean(), pasted_text: rare(6),
   configured_chain_id: fc.constant(11155111),
   requested_chain_ids: fc.oneof({ arbitrary: fc.constant([11155111]), weight: 5 }, { arbitrary: fc.array(fc.constantFrom(11155111, 1, 31337), { maxLength: 3 }), weight: 1 }),
   recipient: fc.option(labelled(addr), { nil: null }),
