@@ -1,6 +1,7 @@
 /**
- * Component registry (walking skeleton). `config/components.json` says, per component, "stub" or "real", so each owner can
- * swap in their package with one line and the pipeline keeps running. Anything a stub produced is logged with `stub: true`.
+ * Component registry (walking skeleton). `createRegistry` wires per-component "stub" or "real" implementations.
+ * `config/components.json` is tested in `golden.test.ts`; `packages/ui/src/server.ts` builds its `ComponentConfig` directly.
+ * Anything a stub produced is logged with `stub: true`.
  */
 import type { AssertionSpec, IntentIR, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
 import type { ResolvedIntentLike } from '@acl/resolver-bridge';
