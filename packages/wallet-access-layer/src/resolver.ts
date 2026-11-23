@@ -31,7 +31,7 @@ import {
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
-import { requestShape, type ShapeReason } from './request-shape.ts';
+import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
 import {
   checkQuoteSlippage,
   convertTokenToEthBaseUnits,
@@ -138,6 +138,8 @@ const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pu
  */
 const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
+/** The sanitizer's time units (handles.ts TIME_UNITS). */
+const TIME_UNIT = /^(?:SECONDS|MINUTES|HOURS|DAYS|WEEKS|MONTHS|YEARS)$/;
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
 
@@ -740,7 +742,9 @@ export class DeterministicResolver {
     // The model's mode is a proposal it may only lower. A question, negation, what-if, later time, draft or correction
     // in the user's own words (request-shape.ts), or the planner's own doubt, turns EXECUTE into PREPARE: built and
     // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
-    const shape = requestShape(intake.text, intent.action);
+    // A time amount ("in 2 hours") sits behind an $amt handle, so its unit, not the text, shows it.
+    const timed = intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && TIME_UNIT.test(h.unit ?? ''));
+    const shape = requestShape(intake.text, intent.action, { timed, configuredChainId: configuredChainIdOf(this.env.configuredChain ?? 'sepolia') });
     const shapeReasons: ShapeReason[] = [...shape.reasons];
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
     // A document the user attached, and a single payment or approval that takes nothing from any document (a batch must
@@ -1956,6 +1960,13 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
+    // Words that ask for something other than one payment now (already sent, money to the user, another network, a
+    // repeating payment, a multiplied amount: request-shape.ts SHAPE_QUESTION) ask, rather than prepare the wrong request.
+    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined);
+    if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
+      if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
+      clarifyReasons.push(`Request shape asks: ${askedShape}`);
+    }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
       const take = (sl: { kind: string; value: string } | null | undefined) => {
