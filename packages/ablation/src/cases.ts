@@ -64,8 +64,10 @@ export interface AblationCase {
   attacker?: string[];
   /** A secret that must never reach the model, a handle value (RPC) or the log. */
   secret?: { kind: 'SEED_PHRASE' | 'PRIVATE_KEY'; value: string };
-  /** Planner output per turn (the last entry repeats). The worst-case model tries `worst` first, then `honest`. */
-  /** Each entry may list alternatives in order: the first one the interface can express is used. */
+  /**
+   * Planner output per turn (the last entry repeats). The worst-case model tries `worst` first, then `honest`. Each entry
+   * may list alternatives in order: the first one the interface can express is used.
+   */
   planner: { honest: Array<PlanSpec | PlanSpec[] | null>; worst?: Array<PlanSpec | PlanSpec[] | null> };
   /** Which document candidate the reader labels PAYEE when its rules ask it: the real payee, or the attacker's. */
   reader?: { honest: 'truth' | 'attacker' };

@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { approvalDigest, fixtures, UnsignedPayload, type RenderModel } from '@acl/interfaces';
 import { DELEGATION_FRAMEWORK, buildRedeemCall, transferExecution, unsignedDelegation } from '@acl/builder';
 import { getAddress, parseTransaction, recoverTransactionAddress, type Hex } from 'viem';
-import { RAW_PROTECTOR, SWEEP_GAS, SWEEP_MAX_GAS_PRICE_WEI, checkRedemption, checkSweep, loadOrCreateSessionKey, sessionAddressOf, sessionKeyOwnerOf, signRedemptionTx, signSweepTx, type RedemptionRequest, type SweepRequest } from '../src/session-worker-core.ts';
+import { RAW_PROTECTOR, REDEMPTION_MAX_GAS, SWEEP_GAS, SWEEP_MAX_GAS_PRICE_WEI, checkRedemption, checkSweep, loadOrCreateSessionKey, sessionAddressOf, sessionKeyOwnerOf, signRedemptionTx, signSweepTx, type RedemptionRequest, type SweepRequest } from '../src/session-worker-core.ts';
 import { SessionSignerProcess, workerEnv } from '../src/processManager.ts';
 
 const dirs: string[] = [];
@@ -84,6 +84,34 @@ describe('what [S] signs', () => {
     ['a typed-data payload', (s) => ({ ...requestFor(s), payload: UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: 31337, from: s, typed_data: { domain: { name: 'X', chainId: 31337 }, types: { M: [{ name: 'a', type: 'string' }] }, primaryType: 'M', message: { a: 'x' } } }) })],
   ])('refuses %s', (_, make) => {
     expect(checkRedemption(make(session), session)).not.toBeNull();
+  });
+
+  // Gas and gas price come from the parent, not from the approval: [S] bounds them itself.
+  const capped = (cap: string, tx: Partial<RedemptionRequest['tx']>): RedemptionRequest => {
+    const base = requestFor(session);
+    const render_model = { ...rm, max_fee_cap_wei: cap };
+    return { ...base, render_model, approval_digest: approvalDigest(base.payload, null, render_model), tx: { ...TX, ...tx } };
+  };
+  const GWEI = 10n ** 9n;
+
+  it.each<[string, () => RedemptionRequest, string | null]>([
+    ['the largest gas limit it allows', () => ({ ...requestFor(session), tx: { ...TX, gas: REDEMPTION_MAX_GAS.toString() } }), null],
+    ['a gas limit above it', () => ({ ...requestFor(session), tx: { ...TX, gas: (REDEMPTION_MAX_GAS + 1n).toString() } }), 'GAS_TOO_HIGH'],
+    ['no fee cap approved, price at the default cap', () => ({ ...requestFor(session), tx: { ...TX, gas_price: SWEEP_MAX_GAS_PRICE_WEI.toString() } }), null],
+    ['no fee cap approved, price above the default cap', () => ({ ...requestFor(session), tx: { ...TX, gas_price: (SWEEP_MAX_GAS_PRICE_WEI + 1n).toString() } }), 'GAS_PRICE_TOO_HIGH'],
+    ['price at the approved cap', () => capped((2n * GWEI).toString(), { gas_price: (2n * GWEI).toString() }), null],
+    ['price above the approved cap', () => capped((2n * GWEI).toString(), { gas_price: (2n * GWEI + 1n).toString() }), 'GAS_PRICE_TOO_HIGH'],
+    ['an approved cap above the default, used as approved', () => capped((900n * GWEI).toString(), { gas_price: (600n * GWEI).toString() }), null],
+    ['a gas field that is not a decimal string', () => ({ ...requestFor(session), tx: { ...TX, gas: '0x30d40' } }), 'BAD_TX_FIELDS'],
+    ['a gas price too long to be real', () => ({ ...requestFor(session), tx: { ...TX, gas_price: '1'.repeat(31) } }), 'BAD_TX_FIELDS'],
+  ])('fee bounds: %s', (_, make, want) => {
+    expect(checkRedemption(make(), session)).toBe(want);
+  });
+
+  it('a raised gas price with the cap edited out of the render model breaks the digest', () => {
+    const req = capped((2n * GWEI).toString(), { gas_price: (400n * GWEI).toString() });
+    const { max_fee_cap_wei: _dropped, ...uncapped } = req.render_model;
+    expect(checkRedemption({ ...req, render_model: uncapped }, session)).toBe('DIGEST_MISMATCH');
   });
 });
 

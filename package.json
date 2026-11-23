@@ -10,7 +10,7 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p packages/ui/tsconfig.app.json",
     "fuzz-ci": "vitest run --mode fuzz packages/harness/test/c4",
     "adversarial": "node test/adversarial/run.ts",
     "schemas": "node packages/interfaces/scripts/export-schemas.ts",
