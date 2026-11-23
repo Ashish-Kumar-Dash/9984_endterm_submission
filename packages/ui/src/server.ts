@@ -52,6 +52,7 @@ import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
 import { admissionGate } from './admission.ts';
+import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
@@ -744,6 +745,22 @@ function stopQueues(): void {
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let lastJobId: string | null = null;
+/** How many requests the page can still open. A long session no longer holds every request's documents in memory. */
+const MAX_JOBS = 200;
+/**
+ * Adds a job, dropping the oldest ones past MAX_JOBS. Kept regardless: the newest, a running one, one waiting for
+ * MetaMask, one that failed while MetaMask can still report it late (/api/signed), and the current step of an open queue.
+ */
+function addJob(id: string, job: Job): void {
+  jobs.set(id, job);
+  dropOldest(jobs, MAX_JOBS, (key, j) =>
+    key === id
+    || key === lastJobId
+    || j.running
+    || Boolean(j.wallet?.pending)
+    || (j.walletApproved !== undefined && !j.walletApproved.late && j.submission?.flow.state === 'FAILED')
+    || (j.queue !== undefined && queues.has(j.queue.q.id)));
+}
 
 /** Contracts whose reads the Audit panel names: the registry's tokens, the chain's price feeds, the ENS resolver. */
 const egressLabels = contractLabels({
@@ -870,7 +887,7 @@ function startRequest(
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
   const queue = opts?.queue ?? continueJob?.queue;
   const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}), ...(queue ? { queue } : {}) };
-  jobs.set(jobId, job);
+  addJob(jobId, job);
   lastJobId = jobId;
   turn += 1;
   const t = turn;
@@ -920,7 +937,7 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
 function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permission_id?: Hex } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
   const request_id = randomUUID();
   const job: Job = { o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
-  jobs.set(request_id, job);
+  addJob(request_id, job);
   turn += 1;
   runInBackground(job, request_id, 'submit', async () => {
     await refreshChainTime();
@@ -1786,7 +1803,7 @@ const bridgeSink: ProposalSink = {
     }
     const queued = sink.pending().find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
-      jobs.set(res.request_id, {
+      addJob(res.request_id, {
         o: orchestrator,
         logicalRequestId: res.request_id,
         eventOffset: 0,
