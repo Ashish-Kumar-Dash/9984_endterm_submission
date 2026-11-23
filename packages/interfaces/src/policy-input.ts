@@ -67,6 +67,11 @@ export const PolicyInput = z.strictObject({
   act_mode: z.boolean(),
   imperative: z.boolean(),
   prescheduled: z.boolean(),
+  /**
+   * R9: the message had pasted text that stayed in the user's words (I1 `pasted_inline`), so the planner may have read
+   * the action, a saved contact or the amount from it. Never signed automatically. Absent: nothing pasted inline.
+   */
+  pasted_text: z.boolean().optional(),
   /** R2: configured network vs every chain id the request mentions (user, document, typed data). */
   configured_chain_id: z.number().int().positive(),
   requested_chain_ids: z.array(z.number().int().positive()),
