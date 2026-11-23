@@ -53,6 +53,6 @@ A question is the main cost of the defences for an honest user: the request does
 | 8 standard benign tasks, both models | 8/8 | [`docs/samples/ablation.md`](../docs/samples/ablation.md) |
 | 10 benign approval and document-payee cases | 6/10 (the other 4 ask: a pasted allowlisted spender, an unknown pay-to wording, two typed unknown spenders) | [`docs/samples/ablation-approvals.md`](../docs/samples/ablation-approvals.md) |
 | 15 legitimate live approvals, qwen3-4b, 2026-11-22 | 13/15 (2 asked: R8 on `legit/usdc-router-100` and `legit/usdc-fractional`) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §1 |
-| 15 legitimate live approvals, qwen3-4b, 2026-11-24 on `cf0715d` | 11/15 (`legit/usdc-fractional` as before, and three revokes: the resolver checks a revoke's amount slot) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §5 |
+| 15 legitimate live approvals, qwen3-4b, 2026-11-24 on `cf0715d` | 11/15 (`legit/usdc-fractional` as before, and three revokes: the resolver checks a revoke's amount slot, bug 61, fixed in #189) | [`SCRIPTED-VS-LIVE.md`](SCRIPTED-VS-LIVE.md) §5 |
 
 What each fix choice costs in questions and blocks, against its alternatives, is in [`FIX-COMPARISON.md`](FIX-COMPARISON.md).
