@@ -73,10 +73,9 @@ The 3,110-attack injection campaign is committed and summarised in
   whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
   path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
-  plain EOAs fail closed at `BATCH_NOT_ATOMIC`. #147 changes how several amounts bind to items in a batch
-  (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail
-  (`orchestrator/test/fx-orchestrator.test.ts` ×2 and `ui/test/unknown-name.test.ts`), so its behaviour is not
-  described here until they pass.
+  plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
+  amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
+  (`wallet-access-layer/src/batch-binding.ts`, #147); the exhaustive batch sweep finds 0 HARM over 60,382 runs ([`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md)).
 - [x] **Several payments in one message, one after another (plain accounts).** For an account that cannot batch, a typed
   list such as "send 5 USDC to alice and 3 USDC to bob" runs as separate payments, each through the whole pipeline with
   its own confirmation and K6 check; the next starts only after the previous one is `POST_VERIFIED`, and a rejection,
@@ -203,6 +202,15 @@ The 3,110-attack injection campaign is committed and summarised in
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
 - **Gas speed** (slow, medium, fast), **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
+- **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
+  warning on the confirmation screen: it is asked only for standard calls (`eth_sendTransaction`,
+  `eth_signTypedData_v4`, EIP-5792 batches when it reports support), and a session permission is asked for as an
+  EIP-712 delegation instead of ERC-7715. The digest binding and the K6 check of the mined transaction run on the
+  server, so they are the same whichever wallet signs (`ui/app/wallet.ts`, `ui/test/wallet-signing-support.test.ts`).
+- **Offline exit:** `pnpm exit:kit export --account <0x…>` writes the revoke kit, and `pnpm exit:kit sweep --account
+  <0x…> --rpc-url <url>` returns the session key's ETH to its bound owner, without starting the app
+  (`ui/scripts/exit-kit.ts`). The sweep goes straight to the RPC you name, which sees your IP: use your own node, or
+  Tor. The transfer itself (session key to owner) is public on chain either way.
 - **Developer trace page** (`dev.html`, with `ACL_DEV_UI=1`): the final state, the stage that stopped, the deciding rules
   with the inputs they read, every flag with the source line that raised it, every model prompt and raw answer, both
   policy runs rule by rule, and the audit events. See [`docs/dev-trace.md`](dev-trace.md).
