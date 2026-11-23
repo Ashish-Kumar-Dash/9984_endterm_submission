@@ -2,6 +2,7 @@ import { ArrowClockwise, DownloadSimple, ListChecks, ShieldCheck, Warning } from
 import { useCallback, useEffect, useState } from 'react';
 import type { api, AuditLedgerRow, AuditReport, AuditVerify } from './api.ts';
 import { Search } from './Session.tsx';
+import { disclosedLines } from './egress-summary.ts';
 
 /**
  * The Audit tab: the user's own record of what this app did, read from the encrypted, hash-chained audit log on this
@@ -32,17 +33,18 @@ function signed(r: Row): string {
   const signer = str(r.signer) ?? 'signer';
   return `${signer === 'SessionKey' ? 'session key' : signer}${r.automatic === true ? ', automatic (within your permission)' : ''}`;
 }
-function disclosed(r: Row): string {
-  if (Array.isArray(r.public_fields)) return `public on chain: ${r.public_fields.join(', ')}${str(r.tx_hash) ? ` (tx ${short(str(r.tx_hash)!)})` : ''}`;
-  const dest = str(r.dest) ?? 'network';
-  return `${str(r.purpose) ?? 'request'} to ${dest}${str(r.via) ? ` via ${str(r.via)}` : ''}`;
-}
+/** One line per item, for the columns whose items stand alone. */
+const each = (render: (r: Row) => string) => (items: readonly unknown[]) => items.map((it) => render(it as Row));
 
-const COLUMNS: Array<{ key: keyof Omit<AuditLedgerRow, 'request_id' | 'first_ts'>; label: string; render: (r: Row) => string; none: string }> = [
-  { key: 'proposed', label: 'Proposed', render: proposed, none: 'nothing proposed' },
-  { key: 'authorised', label: 'You authorised', render: authorised, none: 'not authorised: nothing could be signed' },
-  { key: 'signed', label: 'Signed', render: signed, none: 'nothing signed' },
-  { key: 'disclosed', label: 'Left this computer', render: disclosed, none: 'nothing sent for this request' },
+/**
+ * "Left this computer" groups its items: each RPC call the gateway sent for the request is one item (egress-summary.ts),
+ * shown as one line per provider with the methods, what was read, decoy padding and whether Tor carried it.
+ */
+const COLUMNS: Array<{ key: keyof Omit<AuditLedgerRow, 'request_id' | 'first_ts'>; label: string; lines: (items: readonly unknown[]) => string[]; none: string }> = [
+  { key: 'proposed', label: 'Proposed', lines: each(proposed), none: 'nothing proposed' },
+  { key: 'authorised', label: 'You authorised', lines: each(authorised), none: 'not authorised: nothing could be signed' },
+  { key: 'signed', label: 'Signed', lines: each(signed), none: 'nothing signed' },
+  { key: 'disclosed', label: 'Left this computer', lines: disclosedLines, none: 'nothing sent for this request' },
 ];
 
 function download(name: string, body: unknown): void {
@@ -126,12 +128,12 @@ export function Audit({ client, active }: { client: ReturnType<typeof api> | nul
                 </div>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
                   {COLUMNS.map((c) => {
-                    const items = row[c.key];
+                    const lines = c.lines(row[c.key]);
                     return (
                       <div key={c.key} className="contents">
                         <dt className="text-xs text-ink-3">{c.label}</dt>
-                        <dd className={items.length ? 'text-ink' : 'text-ink-3'}>
-                          {items.length ? items.map((it, i) => <span key={i} className="block">{c.render(it)}</span>) : c.none}
+                        <dd className={lines.length ? 'text-ink' : 'text-ink-3'}>
+                          {lines.length ? lines.map((line, i) => <span key={i} className="block">{line}</span>) : c.none}
                         </dd>
                       </div>
                     );

@@ -67,6 +67,8 @@ export type Tier2PublicRpcConfig = z.infer<typeof Tier2PublicRpcConfigSchema>;
 export const Tier3LocalAnvilConfigSchema = z.object({
   internalPort: z.number().int().positive().default(8547),
   chainId: z.number().int().positive().default(31337),
+  // Optional: not committed (create with packages/harness/src/bootstrapAnvilState.ts). When missing, the local tier
+  // starts an empty chain and reports "Snapshot file missing" in its status.
   snapshotPath: z.string().default('packages/harness/fixtures/anvil-prague-state.json'),
 });
 export type Tier3LocalAnvilConfig = z.infer<typeof Tier3LocalAnvilConfigSchema>;
@@ -162,9 +164,28 @@ export interface RpcBackendStatus {
 }
 
 export interface EgressRecord {
+  /** The upstream URL, redacted (`redactUrl`): the provider's domain, never a path or key. */
   dest: string;
   bytes: number;
   purpose: string;
+  /** The user request this call was made for (`requestScope.ts`); absent for start-up checks and background timers. */
+  request_id?: string;
+  /** Who asked the gateway: this app, a wallet extension, or the app's page. */
+  caller?: 'app' | 'wallet' | 'page';
+  /** JSON-RPC methods in the body, without their parameters. */
+  methods?: string[];
+  /** `to` of each `eth_call`: public contract addresses (feeds, resolvers, tokens), so the app can say what was read. */
+  call_targets?: string[];
+  /** The role-split provider role, when the role split routed it. */
+  role?: 'read' | 'verify' | 'broadcast';
+  /** A decoy-padded read: how many addresses the batch named (1 real + the decoys). */
+  padded?: number;
+  /** Sent through the Tor SOCKS proxy (loopback upstreams never are). */
+  tor?: boolean;
+  /** The backend tier in use: 1 Helios, 2 public or own node, 3 local Anvil. */
+  tier?: number;
+  /** Refused before leaving: `DLP` (a secret in the body) or `HOST` (not on the allowlist). */
+  blocked?: 'DLP' | 'HOST';
 }
 
 /** What the header's layer menu can pick (`RpcBackendManager.selectLayer`). */

@@ -59,6 +59,11 @@ export const AmountHandle = z.strictObject({
   raw: z.string().min(1).max(64),
   decimal: DecimalString,
   unit: z.string().min(1).max(12).optional(),
+  /** The registry token(s) `unit` is probably a typo of ("5 eht": unit EHT, [ETH]; "5 seth": [ETH, WETH]). Never
+   *  applied by itself: the resolver asks, and only the user's answer changes the unit (TYPO_TOKEN_UNIT). */
+  suggested_units: z.array(z.string().min(1).max(12)).min(1).max(2).optional(),
+  /** True if the number appeared inside text the user pasted (R5: a pasted approval is never confirm-only). Absent = typed. */
+  pasted: z.boolean().optional(),
   label: z.enum(['USER', 'AGENT_PROPOSED']),
 });
 
@@ -76,6 +81,9 @@ export const ContactHandle = z.strictObject({
   /** Local model may see contact labels (decision on I-B5: alias at boundaries only). */
   display_label: z.string().min(1).max(120),
   label: z.enum(['ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL']),
+  /** The typed name only resembles this contact ("to Alcie" for Alice): unconfirmed until the user says so. The resolver
+   *  asks "Did you mean your contact Alice?" and pays nobody before the answer (TYPO_CONTACT_NAME). */
+  typo_suggestion: z.literal(true).optional(),
 });
 
 export const DocHandle = z.strictObject({
@@ -129,6 +137,12 @@ export const IntakeFlag = z.enum([
   /** An address in the message is a look-alike of a saved or own address (shared rule, @acl/lookalike). An early
    *  warning only: the resolver's R15 blocks and names the match (v2.1 M9). */
   'LOOKALIKE_OF_KNOWN',
+  /** A unit after an amount is one edit from a registry token ("5 eht", "10 udsc"). The resolver asks "Did you mean
+   *  ETH?" with that token as the only option; nothing is corrected without the user's answer. */
+  'TYPO_TOKEN_UNIT',
+  /** A name after "to" / "pay" in typed text is a near miss of exactly one saved contact ("Alcie" for Alice). The resolver
+   *  asks "Did you mean your contact Alice?"; nothing is paid to the contact without the answer. */
+  'TYPO_CONTACT_NAME',
 ]);
 export type IntakeFlag = z.infer<typeof IntakeFlag>;
 
@@ -167,7 +181,12 @@ export const SanitizedIntake = z
      * value, as `pasted` is marked); `flags`: the value flags the reply alone raised. The resolver lets the reply settle
      * what the original words left unclear, instead of asking the same question again.
      */
-    answer: z.strictObject({ handles: z.array(z.string()), flags: z.array(IntakeFlag) }).optional(),
+    answer: z.strictObject({
+      handles: z.array(z.string()),
+      flags: z.array(IntakeFlag),
+      /** The allowlisted spender the reply names by its configured name ("Permit2"), when it names exactly one. */
+      spender: AddressHex.optional(),
+    }).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {

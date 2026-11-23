@@ -20,6 +20,8 @@ export interface Contact {
 export interface TokenLimits {
   per_tx: bigint;
   hard_cap: bigint;
+  /** What the agent may propose per rolling 24 hours, in base units. Defaults to `hard_cap`. */
+  daily?: bigint;
 }
 
 export type GatewaySpendingLimits =
@@ -112,6 +114,8 @@ function getTokenDecimals(chainId: number, symbol: string): number {
   return findTokenMeta(chainId, symbol)?.decimals ?? 6;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 // Fixed policy violation & clarify messages to prevent limit probing and information reflection
 const RULE_BLOCK_MESSAGES: Record<string, string> = {
   R15: 'Address safety violation: recipient address rejected by policy.',
@@ -160,6 +164,8 @@ export class AclWalletGateway {
   private readonly rateLimitWindowMs: number;
   private readonly now: () => number;
   private readonly proposalTimestamps: number[] = [];
+  /** Proposals this gateway queued, per `chainId:token`, for the rolling daily budget (dailyRemainingFor). */
+  private readonly spendLedger = new Map<string, Array<{ ts: number; amount: bigint; request_id: string }>>();
 
   constructor(cfg: GatewayConfig = {}) {
     this.sink = cfg.sink;
@@ -232,6 +238,39 @@ export class AclWalletGateway {
       per_tx: 1_000_000_000_000_000_000n,
       hard_cap: 10_000_000_000_000_000_000n,
     };
+  }
+
+  /**
+   * The agent's rolling 24-hour budget for `(chainId, token)`: the daily allocation less what it proposed in that window
+   * and the user did not turn down. A proposal the user rejected, that expired or that the pipeline denied gives its
+   * amount back; one waiting, sent, or whose status cannot be read keeps counting (fail closed).
+   *
+   * An early check for the agent only, held in this process's memory (a restart starts a fresh window). The limit that
+   * binds is the user's own daily limit, which the app's policy checks on every proposal against what was actually sent
+   * today (ui/src/spent-today.ts, R4).
+   */
+  private async dailyRemainingFor(chainId: number, token: string, tokenLimits: TokenLimits): Promise<bigint> {
+    const allowance = tokenLimits.daily ?? tokenLimits.hard_cap;
+    const key = `${chainId}:${token}`;
+    const cutoff = this.now() - DAY_MS;
+    const recent = (this.spendLedger.get(key) ?? []).filter((e) => e.ts > cutoff);
+    const counted: typeof recent = [];
+    for (const e of recent) {
+      const status = await this.sink?.status(e.request_id).catch(() => null);
+      if (status && (status.status === 'REJECTED' || status.status === 'EXPIRED' || status.status === 'DENIED')) continue;
+      counted.push(e);
+    }
+    if (counted.length) this.spendLedger.set(key, counted);
+    else this.spendLedger.delete(key);
+    const used = counted.reduce((sum, e) => sum + e.amount, 0n);
+    return allowance > used ? allowance - used : 0n;
+  }
+
+  private recordProposedSpend(chainId: number, token: string, amount: bigint, request_id: string): void {
+    const key = `${chainId}:${token}`;
+    const entries = this.spendLedger.get(key) ?? [];
+    entries.push({ ts: this.now(), amount, request_id });
+    this.spendLedger.set(key, entries);
   }
 
   private registerTools() {
@@ -503,8 +542,7 @@ export class AclWalletGateway {
           limits: {
             token: normalizedToken === 'ETH' ? 'ETH' : (tokenAddress as Address),
             per_tx: tokenLimits.per_tx.toString(),
-            // Spend ledger across transactions is not implemented in this prototype; assumed full daily allocation remains. Known limitation.
-            daily_remaining: tokenLimits.hard_cap.toString(),
+            daily_remaining: (await this.dailyRemainingFor(args.chain_id, normalizedToken, tokenLimits)).toString(),
             hard_cap: tokenLimits.hard_cap.toString(),
             approve_max: '0',
           },
@@ -597,7 +635,7 @@ export class AclWalletGateway {
           token: normalizedToken,
           chain_id: args.chain_id,
           provenance: 'AGENT_PROPOSED',
-          created_at: Date.now(),
+          created_at: this.now(),
         };
 
         let submitted: { request_id: string; status: 'AWAITING_CONFIRM' };
@@ -626,6 +664,7 @@ export class AclWalletGateway {
             ],
           };
         }
+        this.recordProposedSpend(args.chain_id, normalizedToken, baseUnitsAmount, submitted.request_id);
 
         // Structured output: contains only enums, numbers, and clean addresses
         return {

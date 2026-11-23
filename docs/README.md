@@ -3,16 +3,30 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**Which code these docs describe.** `main` at `094dc39` with the open PRs #147 and #151–#159 merged. That state was
-checked on a local merge on 2026-11-21: typecheck passes; 6,161 tests pass and 3 fail, all 3 from #147. A sentence
-that depends on one of those PRs names it. #137 is not included: it conflicts with `main` and with #159, and documents
-a `packages/zk-auth` that does not exist on `main`.
+**Which code these docs describe.** `main` at `ac4559f` (2026-11-23), which adds #163–#167 and the follow-up docs
+commits to `3c6b04b`. Checked on that commit (Windows 11, Node 24.22.1, Foundry on the PATH): `pnpm typecheck` and the
+UI typecheck pass; `pnpm exec vitest run --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed (215 files); `pnpm
+adversarial` 5,295 passed, 5 skipped (88 files). #137 is not included: it documents a `packages/zk-auth` that does not
+exist on `main`.
 
-**How far each doc was checked (2026-11-20/21 audit).** *Verified* means traced to the code or re-run.
+**How far each doc was checked.** *Verified* means traced to the code or re-run.
 
-- **Verified:** `testing.md`; in the README, the environment-variable table, resource usage, directory map, test
-  results, the At-a-glance claims and the Tier 2 Merkle-proof paragraph; in `architecture.md`, everything except the
-  policy-rules table; in `features.md`, the session-permissions line (it corrects #148's "not wired").
+- **Verified (2026-11-23 audit):** every relative link, anchor, quoted repo path, `file:line` reference, `pnpm`
+  script name, commit hash and `ACL_*` variable in the 63 current docs (scripted; what is left is intentional: files the
+  user creates from a template, and request ids); in the README, the test results, the Tier 2 account-proofs paragraph
+  (it said on by default; the code default is off), the troubleshooting table, the campaign row counts (recomputed with
+  `summarise.ts`) and the known limits (#41–#45 added); `test/BUGS.md` (bugs 37–40 replayed clean, #41–#45 added);
+  `SUBMISSION_EVIDENCE.md`; `reproducing.md`; `security.md` and `PRIVACY.md` where they state what is still open;
+  `architecture.md` (Tier 2 proofs, data contracts, R4); `user-settings.md`, `session-permissions.md`,
+  `mcp-gateway.md`, `model-providers.md`, `INTERFACE_CHANGES.md`, `demo-script.md`, `dev-trace.md`; the Sepolia docs
+  and runbook (paths, compiler, the deploy script's broken import); and the test-folder docs (commands, flags, ports
+  and paths against the scripts).
+- **Verified (2026-11-22 audit):** in the README, the test results, the Tier 2 Merkle-proof paragraph (corrected: the
+  state root is agreed by two providers), the components and signing-authority table, "Leaving this app", the optional
+  tools table; `pnpm invariants:doc` and `pnpm schemas` regenerate byte for byte; no relative link in `docs/` is broken.
+- **Verified (2026-11-20/21 audit):** `testing.md`; in the README, the environment-variable table, resource usage,
+  directory map and the At-a-glance claims; in `architecture.md`, everything except the policy-rules table; in
+  `features.md`, the session-permissions line (it corrects #148's "not wired").
 - **Carried over, spot-checked:** the README start-up guide (§1–8: commands and ports exist; the rest is as of commit
   `0c22b1e`), the policy-rules table in `architecture.md` (copied from the README; only R9 re-read against
   `policy.ts`), `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md`, the docs #148 added
@@ -50,6 +64,7 @@ a `packages/zk-auth` that does not exist on `main`.
 | Doc | What it covers |
 |---|---|
 | [`testing.md`](testing.md) | How to run every kind of test, what needs Foundry/Anvil/a model, CI, adding a test |
+| [`reproducing.md`](reproducing.md) | What a reviewer can re-run, what each run should print, and which claims cannot be re-run |
 | [`security.md`](security.md) | Layer-by-layer attack table, the real-model on-chain campaign and its limits, what the model can never do |
 | [`PRIVACY.md`](PRIVACY.md) | The zk-API questions, who sees what by party, the unlinkability experiment |
 | [`phishing-sites.md`](phishing-sites.md) | R17 look-alike sites |

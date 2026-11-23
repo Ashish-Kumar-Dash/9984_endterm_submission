@@ -7,9 +7,11 @@ import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
 import { ANVIL_CHAIN_ID, RpcBackendManager, isLocalTier, redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
+import { isRequestId, REQUEST_ID_HEADER, runInEgressScope, scopeFields, type EgressScope } from './requestScope.ts';
 
 export * from './internal-port.ts';
 export * from './types.ts';
+export * from './requestScope.ts';
 export * from './circuitBreaker.ts';
 export * from './socksTransport.ts';
 export * from './roleSplitManager.ts';
@@ -24,6 +26,7 @@ export {
   findBinary,
   fetchFinalizedBeaconCheckpoint,
   isLocalTier,
+  upstreamIsUsersOwn,
   roleSplitFromEnv,
   providerRefused,
   withOwnNode,
@@ -162,7 +165,22 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
   const allowedBrowserOrigins = new Set([config.uiOrigin, config.metamaskOrigin]);
 
-  const server = http.createServer(async (req, res) => {
+  /**
+   * The scope every egress record of this call carries (requestScope.ts). The request id is taken only from the app:
+   * no Origin and the launch token (the same proof the checks below demand), so a page or extension cannot file its
+   * traffic under one of the user's requests.
+   */
+  const scopeOf = (req: http.IncomingMessage): EgressScope => {
+    const origin = req.headers.origin;
+    if (origin === undefined) {
+      const header = req.headers[REQUEST_ID_HEADER];
+      const id = sameSecret(req.headers[LAUNCH_TOKEN_HEADER], config.launchToken) && isRequestId(header) ? header : undefined;
+      return { caller: 'app', ...(id ? { request_id: id } : {}) };
+    }
+    return { caller: origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://') ? 'wallet' : 'page' };
+  };
+
+  const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
     // 1. DNS-Rebinding Guard: strict Host header check (§5.15, v2.1 M4). The bound port, so listenPort 0 works too.
     const addr = server.address() as AddressInfo | null;
     const boundPort = addr ? addr.port : config.listenPort;
@@ -235,12 +253,14 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // 4. Outbound DLP Scan (§5.14, I-B9)
     if (containsSecret(bodyStr, { knownAddresses: config.dlpKnownAddresses?.() ?? [] })) {
+      config.onEgressRecord({ dest: 'none', bytes: 0, purpose: 'DLP_BLOCKED', blocked: 'DLP', ...scopeFields() });
       res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
       return;
     }
     for (const secret of config.secretsToBlock) {
       if (secret.length >= 8 && bodyStr.toLowerCase().includes(secret.toLowerCase())) {
+        config.onEgressRecord({ dest: 'none', bytes: 0, purpose: 'DLP_BLOCKED', blocked: 'DLP', ...scopeFields() });
         res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: 'DLP_BLOCKED_SECRET_IN_EGRESS' }));
         return;
@@ -372,6 +392,8 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       dest: redactUrl(destUrl),
       bytes: Buffer.byteLength(bodyStr),
       purpose: requests.map((r: any) => r.method).join(','),
+      methods: Array.from(new Set(requests.map((r: any) => r?.method).filter((m: unknown): m is string => typeof m === 'string'))),
+      ...scopeFields(),
     });
 
     try {
@@ -387,6 +409,9 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       res.writeHead(502, { ...corsHeaders, 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: `UPSTREAM_UNREACHABLE: ${err.message}` }));
     }
+  };
+  const server = http.createServer((req, res) => {
+    void runInEgressScope(scopeOf(req), () => handle(req, res));
   });
 
   // Never bind 0.0.0.0 (§5.15)

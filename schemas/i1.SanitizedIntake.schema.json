@@ -128,6 +128,19 @@
                 "minLength": 1,
                 "maxLength": 12
               },
+              "suggested_units": {
+                "minItems": 1,
+                "maxItems": 2,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12
+                }
+              },
+              "pasted": {
+                "type": "boolean"
+              },
               "label": {
                 "type": "string",
                 "enum": [
@@ -199,6 +212,10 @@
                   "ADDRESS_BOOK",
                   "ADDRESS_BOOK_FROM_EXTERNAL"
                 ]
+              },
+              "typo_suggestion": {
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [
@@ -328,7 +345,9 @@
           "HEX32_PENDING",
           "CROSS_TURN_SECRET",
           "HANDLE_TOKEN_NEUTRALISED",
-          "LOOKALIKE_OF_KNOWN"
+          "LOOKALIKE_OF_KNOWN",
+          "TYPO_TOKEN_UNIT",
+          "TYPO_CONTACT_NAME"
         ]
       }
     },
@@ -363,9 +382,15 @@
               "HEX32_PENDING",
               "CROSS_TURN_SECRET",
               "HANDLE_TOKEN_NEUTRALISED",
-              "LOOKALIKE_OF_KNOWN"
+              "LOOKALIKE_OF_KNOWN",
+              "TYPO_TOKEN_UNIT",
+              "TYPO_CONTACT_NAME"
             ]
           }
+        },
+        "spender": {
+          "type": "string",
+          "pattern": "^0x[0-9a-fA-F]{40}$"
         }
       },
       "required": [

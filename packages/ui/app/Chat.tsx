@@ -1,7 +1,7 @@
 import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, ActOptions, FeeQuote, RenderField, Session, View } from './api.ts';
+import type { Action, ActOptions, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -82,7 +82,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           </motion.li>
         ) : (
           <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
-            <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+            {/* The next payment of a list was started by the app, not typed: no message bubble in the user's name. */}
+            {!t.queueStep && <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
               ) : (
@@ -102,7 +103,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
                   )}
                 </>
               )}
-            </motion.div>
+            </motion.div>}
+            {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
               <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
@@ -111,6 +113,32 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         ))}
       </ol>
       <div ref={end} />
+    </div>
+  );
+}
+
+const QUEUE_MARK: Record<QueueView['steps'][number]['status'], string> = { done: '✓', current: '→', pending: '·', skipped: '×' };
+
+/**
+ * "Payment 2 of 3": the user's list, run one payment at a time, each with its own confirmation. Says what comes next,
+ * and, once a payment was rejected or failed, that the rest will not start.
+ */
+function QueueBanner({ queue }: { queue: QueueView }) {
+  return (
+    <div className="flex max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+      <p className="font-medium">Payment {queue.index} of {queue.total} <span className="font-normal text-ink-3">· each one is checked and signed on its own</span></p>
+      <ol className="flex flex-col gap-0.5 text-[13px]">
+        {queue.steps.map((s, i) => (
+          <li key={i} className={`flex gap-2 ${s.status === 'current' ? 'text-ink' : 'text-ink-3'} ${s.status === 'skipped' ? 'line-through' : ''}`}>
+            <span aria-hidden className="w-3 shrink-0 text-center font-mono">{QUEUE_MARK[s.status]}</span>
+            <span className="break-words">{s.text}</span>
+            <span className="sr-only">({s.status})</span>
+          </li>
+        ))}
+      </ol>
+      {queue.stopped && queue.remaining > 0 && (
+        <p className="text-[13px] text-warn">The other {queue.remaining === 1 ? 'payment' : `${queue.remaining} payments`} in your list will not start. Ask again to send {queue.remaining === 1 ? 'it' : 'them'}.</p>
+      )}
     </div>
   );
 }
@@ -401,6 +429,7 @@ const FAILURES: Record<string, string> = {
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
   OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
   POLICY_REFUSED: 'The session signer refused this payment, so nothing was sent.',
+  FEE_CAP_EXCEEDED: 'Network fees are above the fee cap this approval allows, so nothing was sent. Try again when fees are lower.',
 };
 const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
@@ -545,7 +574,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   const taint = rm.confirmation === 'TAINT_EXPLICIT' && (!double || rm.fields.some((f) => f.untrusted));
   const [ack, setAck] = useState(false);
   const groups = digestGroups(pending.digest);
-  const ready = canSign && !unverifiedWallet && (!taint || ack) && !turn.running;
+  const ready = canSign && (!taint || ack) && !turn.running;
 
   return (
     <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
@@ -591,7 +620,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
           <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
             <p className="text-sm">You asked: “{double[0]!.text}”. Sign this one?</p>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack, confirm_twice: true })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
                 Yes, sign <span className="font-mono">{groups[0]}</span>
               </button>
               <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
@@ -609,7 +638,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
         {canSign && unverifiedWallet && (
           <p className="flex w-full gap-2 text-xs text-warn">
             <Warning size={14} className="mt-0.5 shrink-0" aria-hidden />
-            {unverifiedWallet} can connect, but signing is only verified with MetaMask in this build. Connect MetaMask to sign this request. The checks above are the same whichever wallet you use.
+            {unverifiedWallet} is not MetaMask, and signing with it has not been tested in this build. It is asked only for standard wallet calls; a session permission is asked for as an EIP-712 delegation, not ERC-7715. The checks above, and the check of the mined transaction against what you approved (K6), are the same whichever wallet you use.
           </p>
         )}
         {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}

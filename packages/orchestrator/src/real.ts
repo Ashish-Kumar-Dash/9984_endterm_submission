@@ -184,7 +184,7 @@ export interface RealOptions {
   /** Contracts [9] treats as known for `UNKNOWN_CONTRACT` (bundled registry, not simulation). */
   knownContracts: readonly string[];
   /** Reads the mined transaction for K6. */
-  getTransaction: (hash: Hex) => Promise<{ chainId: number; to: Address | null; value: bigint; input: Hex } | null>;
+  getTransaction: (hash: Hex) => Promise<{ chainId: number; from?: Address | null; to: Address | null; value: bigint; input: Hex; maxFeePerGas?: bigint | null; effectiveGasPrice?: bigint | null } | null>;
   /** Model profile id, e.g. 'qwen3-4b-2507'. Absent means the access layer's own default. */
   profile?: string;
   /**
@@ -439,14 +439,14 @@ export function createReal(opts: RealOptions): Components {
     });
   };
 
-  const postVerify: Components['postVerify'] = async (payload, txHash) => {
+  const postVerify: Components['postVerify'] = async (payload, txHash, maxFeeCapWei) => {
     if (!hasCalls(payload)) return false;
     const mined = await opts.getTransaction(txHash);
     if (!mined) return false;
     // A batch runs as the account itself (EIP-7702): the mined transaction must call the user's own address. The same
     // inner calls sent to any other contract would run with that contract, not the user, as the caller.
     if (payload.kind === 'BATCH' && mined.to?.toLowerCase() !== payload.from.toLowerCase()) return false;
-    return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls), undefined, payload.from as Address).k6Pass;
+    return verifyK6MinedTransaction(mined, payload.chain_id, toCallObjects(payload.calls), undefined, payload.from as Address, maxFeeCapWei).k6Pass;
   };
 
   const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
@@ -535,9 +535,10 @@ export function createReal(opts: RealOptions): Components {
       decoded_action: isContractCreation ? 'CONTRACT_CREATION' : payload.kind === 'TYPED_DATA' ? 'typed_data_signature' : (actionField?.canonical ?? action.toLowerCase()),
       decoded_fields: decodedFields,
       risk_flags: riskFlags,
-      cast_decode_match: true,
+      cast_decode_match: !typedDataK1Mismatch,
+      k1_decoder: 'ethers_fallback',
       atomic_capability: 'unsupported',
-      simulation_mode: 'local',
+      simulation_mode: 'skipped',
     };
 
     const res = await explainer.explainBundle(bundle);

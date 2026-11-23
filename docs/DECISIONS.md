@@ -136,7 +136,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - H1's schemas are stronger (self-checking verdicts: status = combineOutcomes(outcomes), ALLOW_AUTO only via R9;
   typed TX/BATCH/TYPED_DATA payload; postconditions; K1–K5 consistency). From AI1's I4/I5: `request_id` on every
   verdict (no replay onto another request) and `untrusted_strings` on the bundle ([4b] placeholders). Risk-flag
-  lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` remain until the
+  lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` (now `packages/wallet-access-layer/src/types.ts`) remain until the
   explainer reads I5 directly (AI1 follow-up).
 
 ## D-022 Look-alike rule: shared prefix + suffix ≥ 6, any split (amends v2.1 §5.6; AI2 sign-off pending)
@@ -302,6 +302,22 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - **Context.** Asking on all bidi controls broke benign RTL text (`0/6`), while `batchBindingProblem` checked uniqueness without checking completeness (`31` `PARTIAL` runs in exhaustive batch sweeps).
 - **Decision.** Strip all bidi controls in `sanitizer`, but ask only on direction overrides (`U+202D`, `U+202E`) (`04988ac`); require every amount–payee pair in a `BATCH` to be fulfilled (`3885f2e`).
 - **Consequences.** Benign RTL requests complete (`6/6`) and `PARTIAL` batch runs drop from `31` to `5`.
+
+## D-041 Decoy cohorts are kept per account, superseding D-039's per-session cohorts (2026-11-21)
+- **Context.** D-039 drew a new decoy cohort per session and reported read-node linkability of `0.000` ARI. That number
+  held only for a linker that does not intersect batches: intersecting an account's batches across sessions leaves its
+  real address, for 100% of users (`results/linkability.md`, condition E). `05f2907` (2026-11-20) changed the code to one
+  cohort of live senders per account, stored across runs; this entry records that and its measured price.
+- **Decision.** One fixed cohort per account (`DecoyPadder.getCohort`, stored in `~/.acl/decoy-cohorts-sepolia.json`);
+  `resetSessionCohort` (on account connect) re-reads the store instead of drawing a new cohort. A cohort that had to use
+  seed addresses (no block read yet) is not stored and is drawn again once live senders are known. ERC-20
+  `balanceOf`/`allowance` reads are padded too.
+- **Consequences.** Measured (`pnpm experiment:linkability`, E2/E2L): intersection leaves the real address for 0% of
+  users and a read node alone guesses it 0.0% of the time, but identical batches let it link all of an account's
+  sessions (F1 100%, ARI 1.000), so D-039's `0.000` no longer describes the gateway. With a large decoy pool, colluding
+  providers guess the real address 63.0% of the time, and the verify provider's `eth_estimateGas` names it in every
+  padded read. Decoys hide which account is yours from a read provider that sees no broadcast or gas estimate; they do
+  not hide that the sessions are one account's ([`PRIVACY.md`](PRIVACY.md) §2).
 
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).

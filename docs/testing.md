@@ -2,7 +2,8 @@
 
 How the tests are organised, how to run each kind, what they need, and how to add one. For what the results show
 (attack tables, the on-chain campaign), see [`security.md`](security.md). For every bug the tests found, see
-[`test/BUGS.md`](../test/BUGS.md).
+[`test/BUGS.md`](../test/BUGS.md). To re-run the reported results and see which cannot be re-run, see
+[`reproducing.md`](reproducing.md).
 
 ## Quick reference
 
@@ -37,25 +38,26 @@ if they differ. After an intended change, rewrite them with
   (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout.
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
-- **Largest suites** by file count: `ui` 27, `orchestrator` 26, `wallet-access-layer` 20, `sanitizer` 17, `egress` 15,
-  `attackgen` 14, `harness` 12 (counted 2026-11-20).
+- **Largest suites** by file count: `ui` 34, `orchestrator` 28, `wallet-access-layer` 23, `sanitizer` 19, `egress` 17,
+  `attackgen` 14, `harness` 11 (counted 2026-11-21).
 - **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
   `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
 
 ## Tests that depend on the machine
 
-Some tests skip themselves when a tool is missing. One does not, and fails instead.
+Some tests skip themselves when a tool is missing.
 
 | Test | Condition | When missing |
 |---|---|---|
 | `builder/test/permission-anvil`, `orchestrator/test/{golden,simulate,session-permissions-anvil}`, `signer/test/signer`, `experiments/sepolia-layer/test/deployments` | `anvil --version` succeeds | skipped |
 | `orchestrator/test/anvil-backstop` | `anvil`, and `forge build` has written `out/TestBatchExecutor.sol/TestBatchExecutor.json` | skipped |
-| `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set | skipped |
-| `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set | skipped |
+| `orchestrator/test/local-surface` (llama-server part) | `LLAMA_URL` set in the shell, e.g. `http://127.0.0.1:8080` (tests do not read `.env`) | skipped |
+| `wallet-access-layer/test/fx` (live part) | `SEPOLIA_RPC_URL` or `MAINNET_RPC_URL` set in the shell (tests do not read `.env`) | skipped |
 | `settings/test/first-run`, `ui/test/contacts` (file-mode cases) | not Windows | skipped on Windows |
-| `verifier/test/batch.test.ts` (multi-action batch) | Foundry `cast` on `PATH`, in `~/.foundry/bin`, or `ACL_CAST_PATH` | **fails**: K1 fails closed by design, and the test does not skip yet |
 
-For a full green run, install Foundry and run `forge build` once.
+For a full green run, install Foundry and run `forge build` once. Without Foundry `cast`, K1's second decoder is the
+in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so `verifier/test/batch.test.ts` and the
+other K1 tests still run and pass.
 
 **Tests that used to fail under load** (2026-11-20) and the PR that fixed each. All of them pass in the 2026-11-21 run
 with those PRs merged (idle machine; the heavy-load case was not re-run):

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { RpcBackendConfigSchema, RpcBackendManager, DEFAULT_ROLE_SPLIT, buildAllowedHosts, withOwnNode } from '../src/index.ts';
+import { RpcBackendConfigSchema, RpcBackendManager, DEFAULT_ROLE_SPLIT, buildAllowedHosts, withOwnNode, upstreamIsUsersOwn } from '../src/index.ts';
 
 const ALICE = '0x00000000000000000000000000000000000a11ce';
 
@@ -121,5 +121,60 @@ describe('own node (SEPOLIA_RPC_URL): the one upstream, no public provider', () 
     managers.push(m);
     await m.start();
     expect(m.getStatus()).toMatchObject({ mode: 'PUBLIC_RPC', trust: 'CROSS_CHECKED' });
+  });
+
+  // Decoys hide the real account from a third-party provider; the user's own node is not one (F-01, PR #165).
+  it('sends no decoy reads to the own node and fetches no blocks from it for the decoy pool', async () => {
+    const own = await node({ balance: '0x2a' });
+    const pubA = await node();
+    const pubB = await node();
+    const m = manager(own, [pubA, pubB], { decoy: { enabled: true, k: 8 } });
+    await m.start();
+    const res = await ask(m, 'eth_getBalance', [ALICE, 'latest']);
+    expect(res.body.result).toBe('0x2a');
+    await m.refreshDecoyPool();
+    expect(own.calls.filter((c) => c === 'eth_getBalance')).toHaveLength(1);
+    expect(own.calls).not.toContain('eth_getBlockByNumber');
+  });
+
+  it('public providers are still padded with decoys and still refresh the pool', async () => {
+    const a = await node({ balance: '0x10' });
+    const b = await node({ balance: '0x10' });
+    const m = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: [a.url, b.url], timeoutMs: 1000 }, jitter: { enabled: false }, decoy: { enabled: true, k: 8 } });
+    managers.push(m);
+    await m.start();
+    await ask(m, 'eth_getBalance', [ALICE, 'latest']);
+    const reads = a.calls.filter((c) => c === 'eth_getBalance').length + b.calls.filter((c) => c === 'eth_getBalance').length;
+    expect(reads).toBeGreaterThanOrEqual(8);
+    expect(a.calls.includes('eth_getBlockByNumber') || b.calls.includes('eth_getBlockByNumber')).toBe(true);
+  });
+});
+
+describe('pre-sign simulation under AUTO (upstreamIsUsersOwn): only where no third party sees the transaction', () => {
+  it('the user node counts as the user\'s own; the public pool, Helios and no upstream do not', async () => {
+    const own = await node();
+    const pubA = await node();
+    const pubB = await node();
+    const withOwn = manager(own, [pubA, pubB]);
+    await withOwn.start();
+    const st = withOwn.getStatus();
+    expect(upstreamIsUsersOwn(st.tier, st.trust)).toBe(true);
+
+    const pub = new RpcBackendManager({ tierOrder: [2], tier2PublicRpc: { endpoints: [pubA.url, pubB.url], timeoutMs: 1000 }, jitter: { enabled: false }, decoy: { enabled: false } });
+    managers.push(pub);
+    await pub.start();
+    expect(upstreamIsUsersOwn(pub.getStatus().tier, pub.getStatus().trust)).toBe(false);
+
+    expect(upstreamIsUsersOwn(3, 'LOCAL')).toBe(true);
+    expect(upstreamIsUsersOwn(1, 'VERIFIED')).toBe(false);
+    expect(upstreamIsUsersOwn(2, 'UNVERIFIED')).toBe(false);
+    expect(upstreamIsUsersOwn(null, 'NONE')).toBe(false);
+  });
+
+  it('an own node that fails closed is not the user\'s upstream: no tier, nothing simulated', async () => {
+    const own = await node({ syncing: true });
+    const m = manager(own, [await node(), await node()]);
+    await m.start().catch(() => undefined);
+    expect(upstreamIsUsersOwn(m.getStatus().tier, m.getStatus().trust)).toBe(false);
   });
 });

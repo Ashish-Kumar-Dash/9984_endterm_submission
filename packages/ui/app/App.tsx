@@ -44,6 +44,8 @@ export interface Turn {
   clarificationCancelled?: boolean;
   /** Came back from a reload while the server still waits for MetaMask's answer, which only the old page could give. */
   staleWallet?: boolean;
+  /** Started by the app as the next payment of the user's list, not typed: shown without a message bubble of its own. */
+  queueStep?: boolean;
 }
 
 /** A request from before a reload that the server still holds open for MetaMask (App, after loadTurns). */
@@ -190,6 +192,24 @@ export function App() {
 
   const patch = useCallback((id: string, f: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? f(t) : t))), []);
 
+  /** `follow`, for the queue step that starts the next one (a callback cannot name itself). */
+  const followRef = useRef<(id: string, after: number) => Promise<void>>(async () => undefined);
+  /**
+   * The next payment of the user's list, once this one was sent and checked (POST_VERIFIED). The server decides: it starts
+   * it only from the step running now and only once, so a second tab or a reload cannot start one twice.
+   */
+  const nextInQueue = useCallback(async (id: string) => {
+    if (!client) return;
+    try {
+      const { request_id } = await client.queueNext(id);
+      setTurns((ts) => [...ts, { id: request_id, segments: [], events: [], view: null, running: true, error: null, queueStep: true }]);
+      setSelected(request_id);
+      void followRef.current(request_id, 0);
+    } catch {
+      // 409: already started elsewhere, stopped, or the last one. Nothing to do.
+    }
+  }, [client]);
+
   /** Polls one request's audit events after `after` until its background step finishes. */
   const follow = useCallback(async (id: string, after: number) => {
     if (!client || following.current.has(id)) return;
@@ -229,7 +249,11 @@ export function App() {
             })
             .catch(() => undefined);
         }
-        if (!p.running) break;
+        if (!p.running) {
+          const q = p.view?.queue;
+          if (q && !q.stopped && q.remaining > 0 && p.view?.state === 'POST_VERIFIED') void nextInQueue(id);
+          break;
+        }
         await sleep(POLL_MS);
       }
     } catch (e) {
@@ -237,7 +261,8 @@ export function App() {
     } finally {
       following.current.delete(id);
     }
-  }, [client, patch]);
+  }, [client, patch, nextInQueue]);
+  followRef.current = follow;
 
   const appendLocal = useCallback((local: LocalMessage) => {
     // Unique across reloads: saved turns come back with their ids.
@@ -406,16 +431,17 @@ export function App() {
     // The server approves only the digest this screen showed (a rebuilt request has a new one), and checks the box itself.
     const digest = turn.view?.pending?.digest ?? '';
     const taint_ack = opts?.taint_ack ?? false;
+    const confirm_twice = opts?.confirm_twice ?? false;
     // Marked running before the request goes out, so a second click on Sign cannot send a second confirm.
     patch(turn.id, (t) => ({ ...t, running: true, error: null, errorDetail: null }));
     const offGateway = (e: unknown) => e instanceof ApiError && e.status === 428 && e.code === 'WALLET_NOT_ON_GATEWAY';
     try {
       try {
-        await (action === 'confirm' ? client.confirm(turn.id, gas, digest, taint_ack) : client[action](turn.id));
+        await (action === 'confirm' ? client.confirm(turn.id, gas, digest, taint_ack, confirm_twice) : client[action](turn.id));
       } catch (e) {
         // The setting asks for the gateway: check where MetaMask reads now, and sign if it passes.
         if (action !== 'confirm' || !offGateway(e) || !(await checkWalletRoute())) throw e;
-        await client.confirm(turn.id, gas, digest, taint_ack);
+        await client.confirm(turn.id, gas, digest, taint_ack, confirm_twice);
       }
     } catch (e) {
       if (offGateway(e)) {
@@ -434,7 +460,7 @@ export function App() {
     if (!client) return;
     try {
       const atomic = session?.chain_id === undefined ? undefined : await atomicStatus(address, session.chain_id);
-      const { from } = await client.connect(address, atomic);
+      const { from } = await client.connect(address, atomic, !unverifiedSigningWallet());
       setSession((s) => (s ? { ...s, from } : s));
       setTurns([]);
       setSelected(null);

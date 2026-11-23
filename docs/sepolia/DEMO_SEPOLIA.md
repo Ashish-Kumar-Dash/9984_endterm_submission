@@ -47,7 +47,7 @@ Before commencing the demonstration, verify each prerequisite item:
   - Role-split active: reads to Publicnode/Tenderly, verification to EthPandaOps, broadcasts and receipt lookups to 1RPC/Tatum.
   - MetaMask Sepolia RPC pointed to `http://127.0.0.1:8545`.
 - [ ] **Contracts & Registry**:
-  - `OutcomeAssertions` deployed at predicted CREATE2 address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` and verified on Etherscan.
+  - `OutcomeAssertions` has code at `SEPOLIA_CONFIG.outcomeAssertionsAddress` (`0x1495188052DeeF78c8772e438173419c7534bD21`, `packages/config/src/networks.ts`); the UI server batches only when it finds code there. Its bytecode is not verified against this source (README, Known limits item 2). `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` is the address predicted for the committed artifact in `experiments/sepolia-layer`, not the one in use.
   - Verified token registry validated via `pnpm --filter sepolia-layer sepolia:check-registry`.
 - [ ] **OS-Level Traffic Monitor**:
   - Mitmweb / Wireshark active on browser network traffic, confirming zero third-party telemetry egress.
@@ -68,7 +68,7 @@ sequenceDiagram
 
     User->>UI: Submit User Intent
     UI->>Agent: Parse & Enumerate Candidates
-    Agent->>Agent: Evaluate Policy Rules (R1–R16)
+    Agent->>Agent: Evaluate Policy Rules (R1–R18)
     Agent->>Assert: Construct Atomic Batch [Pre, Action, Post]
     Agent->>UI: Render Review Model + Public Disclosure Panel (§9.4)
     User->>UI: Explicit User Confirmation
@@ -205,7 +205,7 @@ sequenceDiagram
      - Target Allowlist: CoffeeShop contract address.
      - Selector Allowlist: `transfer(address,uint256)` only.
      - Lifetime: Block timestamp expiration at `current + 30 days`.
-   - **Standard MetaMask Execution**: Falls back to ERC-7710 EIP-712 typed data signing (`eth_signTypedData_v4`) with dual-engine digest verification (`viem` vs `ethers.TypedDataEncoder`).
+   - **MetaMask Execution**: The grant goes through ERC-7715 `wallet_requestExecutionPermissions`; MetaMask builds and signs the delegation itself, because it refuses `eth_signTypedData_v4` for a `Delegation` from a dApp when the delegator is its own account (`docs/INTERFACE_CHANGES.md`, `packages/builder/src/permission.ts`).
 
 3. **Public Disclosure Panel (§9.4)**:
    - *Note*: Caveat parameters (spending cap, merchant address, expiry) become public on Sepolia once the merchant redeems the delegation on-chain. Funding the session EOA gas links it publicly to the user.
@@ -213,7 +213,7 @@ sequenceDiagram
 4. **Autonomous Redemption & Revocation**:
    - Subsequent prompt: `"Pay today's coffee (8 USDC)"` -> executed under `ALLOW_AUTO` without a user confirmation popup.
    - Over-limit prompt: `"Pay 15 USDC to CoffeeShop"` -> reverts on-chain via caveat enforcer.
-   - Revocation: 1-click button triggers `DelegationManager.revokeDelegation()`.
+   - Revocation: 1-click button sends `DelegationManager.disableDelegation(delegation)` from the user's own account (`packages/builder/src/permission.ts`).
 
 ---
 
@@ -298,7 +298,7 @@ Every executed transaction displays a four-column audit ledger:
 | Dependency Failure | Diagnostic Symptom | Automated / Manual Fallback Script |
 | :--- | :--- | :--- |
 | **Helios Consensus Stalled** | Helios fails its start-up health check on port 8546, or is not installed (no Windows build) | Automatic: at start, each consensus endpoint is tried in turn (Lodestar, `sepolia.beaconcha.in`, publicnode). If none gives a healthy Helios, the gateway falls back to Tier 2 public RPCs, each state read and receipt cross-checked by a second provider (trust `CROSS_CHECKED`, not `VERIFIED`). Log: `All Helios upstreams failed; falling back to Tier 2.` Helios is health-checked only at start, so one that stalls later is not detected. |
-| **MetaMask Batch Call Rejection** | The wallet cannot send calls atomically (`wallet_getCapabilities` shows no atomic support) | No fallback: the request is refused with `BATCH_NOT_ATOMIC`. A batch is never split into separate transactions. Upgrade the account to a MetaMask smart account, or send the payments one at a time. |
+| **MetaMask Batch Call Rejection** | The wallet cannot send calls atomically (`wallet_getCapabilities` shows no atomic support) | Automatic for a plain typed list ("send 5 USDC to alice and 3 USDC to bob", no paste or document): the server runs it as single payments, one after another, each with its own MetaMask confirmation and K6 check (`packages/ui/src/transfer-queue.ts`). Anything else the planner reads as a batch is refused with `BATCH_NOT_ATOMIC`; the pipeline never splits a batch into separate transactions. For one atomic transaction, upgrade the account to a MetaMask smart account. |
 | **MetaMask ERC-7715 Missing** | `wallet_requestExecutionPermissions` returns Method Not Found (MetaMask older than 13.23.0, or the account is not a smart account) | No fallback: the grant fails with a wallet error. The EIP-712 typed-data path cannot be signed by MetaMask for this (docs/INTERFACE_CHANGES.md). Not yet run against a real MetaMask (README, known limitations). |
 | **Sepolia Mempool Congestion** | Transaction unmined for > 60 seconds | Manual: speed up or cancel the transaction in MetaMask. The app does not replace transactions. |
 

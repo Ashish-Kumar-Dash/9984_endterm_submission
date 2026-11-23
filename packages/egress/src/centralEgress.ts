@@ -11,6 +11,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
+import { scopeFields } from './requestScope.ts';
+import type { RpcRole } from './roleSplitManager.ts';
 import {
   createSocksAgent,
   type SocksProxyConfig,
@@ -69,6 +71,19 @@ export class CentralEgress {
     this.isolation = credentials;
   }
 
+  /**
+   * The SOCKS credentials for a request. With the role split, each role (read, verify, broadcast) gets its own: Tor
+   * (IsolateSOCKSAuth) then gives it circuits of its own, so the read provider and the broadcast provider see different
+   * exits. One credential for all roles put every provider on one exit at about the same time, and a read provider
+   * and a broadcast provider that compare logs could join the account's reads to its transactions by that IP. A new
+   * circuit session (`setCircuitIsolation`) changes all of them at once. Requests with no role keep the session's.
+   */
+  credentialsFor(role?: RpcRole): { username: string; password?: string } | undefined {
+    if (!role) return this.isolation;
+    const base = this.isolation ?? { username: 'acl' };
+    return { username: `${base.username}-${role}`, ...(base.password !== undefined ? { password: base.password } : {}) };
+  }
+
   updateProxyConfig(proxyConfig: SocksProxyConfig): void {
     this.proxyConfig = proxyConfig;
   }
@@ -93,6 +108,8 @@ export class CentralEgress {
       body?: string;
       timeoutMs?: number;
       sessionCredentials?: { username: string; password?: string };
+      /** The role-split role this request serves: it picks the role's own Tor circuit (`credentialsFor`). */
+      role?: RpcRole;
     } = {}
   ): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> {
     const timestamp = Date.now();
@@ -116,6 +133,8 @@ export class CentralEgress {
         dest: redacted,
         bytes: 0,
         purpose: 'EGRESS_DENIED',
+        blocked: 'HOST',
+        ...scopeFields(),
       });
       throw new EgressDeniedError(host);
     }
@@ -126,7 +145,7 @@ export class CentralEgress {
     // 2. Dispatch helper with optional SOCKS5 or direct Agent
     const executeRequest = (useProxy: boolean): Promise<{ status: number; body: string; headers: http.IncomingHttpHeaders }> => {
       const agent = useProxy && this.proxyConfig?.enabled
-        ? createSocksAgent(this.proxyConfig, options.sessionCredentials ?? this.isolation, isHttps)
+        ? createSocksAgent(this.proxyConfig, options.sessionCredentials ?? this.credentialsFor(options.role), isHttps)
         : undefined;
 
       return new Promise((resolve, reject) => {

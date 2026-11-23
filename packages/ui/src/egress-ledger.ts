@@ -1,0 +1,81 @@
+/**
+ * Per-request record of what left this computer, for the Audit panel's "Left this computer" column (problem statement:
+ * "show ... what information reached external services"). Each RPC call the gateway sends for a request becomes one
+ * `egress` audit event: where it went, which methods, what the `eth_call`s read, whether decoys padded it and whether
+ * Tor carried it. Never the parameters: no address, amount or name is stored here, only what kind of request it was.
+ *
+ * How a call is tied to a request: `@acl/egress` `requestScope.ts`. MetaMask's own calls through the gateway carry no
+ * request id; the server files them under the one request waiting for MetaMask, when there is exactly one.
+ */
+import { REQUEST_ID_HEADER, currentEgressScope, type EgressRecord } from '@acl/egress';
+
+export type EgressWhere = 'remote' | 'helios' | 'local' | 'blocked';
+
+/** What reading each known contract means, by lowercase address. Anything else is "a contract call". */
+export type ContractLabels = ReadonlyMap<string, string>;
+
+export function contractLabels(opts: { ensResolver?: string | null; feeds: readonly string[]; tokens: readonly string[] }): ContractLabels {
+  const m = new Map<string, string>();
+  for (const t of opts.tokens) m.set(t.toLowerCase(), 'token contract');
+  for (const f of opts.feeds) m.set(f.toLowerCase(), 'price feed');
+  if (opts.ensResolver) m.set(opts.ensResolver.toLowerCase(), 'ENS name lookup');
+  return m;
+}
+
+const LOOPBACK = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+/** Where a record's request went: a remote provider, Helios (which asks its upstream node), this computer, or nowhere. */
+export function whereOf(rec: EgressRecord): EgressWhere {
+  if (rec.blocked) return 'blocked';
+  if (!LOOPBACK.test(rec.dest)) return 'remote';
+  return rec.tier === 1 ? 'helios' : 'local';
+}
+
+/** The kind of call, from the egress layer's purpose string. */
+function kindOf(rec: EgressRecord): string {
+  if (rec.blocked === 'DLP') return 'blocked_secret';
+  if (rec.blocked === 'HOST') return 'blocked_host';
+  if (rec.purpose.startsWith('cross-check')) return 'cross-check';
+  if (rec.purpose.startsWith('fallback')) return 'fallback';
+  if (rec.purpose.startsWith('account-proof')) return 'proof';
+  return 'request';
+}
+
+/** The `egress` audit event's data for one record. */
+export function egressAuditData(rec: EgressRecord, labels: ContractLabels): Record<string, string | number | boolean | string[]> {
+  const where = whereOf(rec);
+  const reads = Array.from(new Set((rec.call_targets ?? []).map((a) => labels.get(a.toLowerCase()) ?? 'contract call')));
+  const methods = rec.methods ?? (rec.blocked ? [] : rec.purpose.replace(/^[a-z-]+:/, '').split(',').filter(Boolean));
+  return {
+    dest: rec.dest.replace(/^https?:\/\//, ''),
+    where,
+    kind: kindOf(rec),
+    caller: rec.caller ?? 'app',
+    methods,
+    ...(reads.length ? { reads } : {}),
+    ...(rec.role ? { role: rec.role } : {}),
+    ...(rec.padded ? { padded: rec.padded } : {}),
+    tor: rec.tor === true,
+    bytes: rec.bytes,
+  };
+}
+
+/** The request a record belongs to: its own scope, or for a wallet's call the one request waiting for the wallet. */
+export function requestFor(rec: EgressRecord, waitingForWallet: () => readonly string[]): string | null {
+  if (rec.request_id) return rec.request_id;
+  if (rec.caller !== 'wallet') return null;
+  const waiting = waitingForWallet();
+  return waiting.length === 1 ? waiting[0]! : null;
+}
+
+/**
+ * `fetch` for the server's RPC client, whose only destination is the gateway: adds the current request's id, so the
+ * gateway files the call's egress under it. The gateway forwards the JSON-RPC body alone, never this header.
+ */
+export function scopedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const id = currentEgressScope()?.request_id;
+  if (!id) return fetch(input, init);
+  const headers = new Headers(init?.headers);
+  headers.set(REQUEST_ID_HEADER, id);
+  return fetch(input, { ...init, headers });
+}

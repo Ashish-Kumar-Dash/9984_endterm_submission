@@ -24,6 +24,7 @@ import {
 import { valueFlags } from './flags.ts';
 import { extractHandles, HandleAllocator, pastedValues, pastedValuesAcross, type ContactEntry } from './handles.ts';
 import { findLookalike } from '@acl/lookalike';
+import { getAddress } from 'viem';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
@@ -46,6 +47,8 @@ export interface SanitizerContext {
   registry?: SecretRegistry;
   /** The user's number format, if set in settings: resolves "1.234" / "1,234", otherwise flagged AMBIGUOUS_NUMBER. */
   numberLocale?: Locale;
+  /** Allowlisted spenders by configured name ("Permit2" -> address): a clarification reply may name one (R5). */
+  allowlistedSpenders?: Readonly<Record<string, string>>;
 }
 
 /** A run of the message as the user produced it: typed, or pasted (from UI paste events, v2.1 M3). */
@@ -105,6 +108,8 @@ const HANDLE_SHAPED = /\$(?=(?:addr|ens|amt|hash|contact|doc)_\d)/gi;
 const PLACEHOLDER_SHAPED = /\[(PENDING_HEX32_\d+)\]/gi;
 
 const sha256Hex = (s: string) => bytesToHex(sha256(utf8ToBytes(s)));
+/** Words of a refusal in a clarification reply ("don't" splits into "don" and "t"). */
+const NEGATIONS = ['no', 'not', 'don', 'dont', 'never', 'nope', 'cancel', 'stop', 'nein', 'nicht', 'non'];
 
 /** A handle by what it stands for, not its id: the same value minted by another allocator has the same key. */
 function valueKey(h: Handle): string {
@@ -318,7 +323,11 @@ export class Sanitizer {
       // 5a. Pasted marking by value (v2.1 M3): addresses and ENS names that occur in a pasted segment, or that
       //     touch pasted text across segment boundaries (a pasted address edited in the composer stays pasted).
       pasted: new Set([...pastedSpans.flatMap((span) => [...pastedValues(span)]), ...pastedValuesAcross(input.segments ?? [])]),
+      pastedText: pastedSpans.map((span) => normaliseWorkingCopy(span).text),
       ...(this.#ctx.numberLocale ? { locale: this.#ctx.numberLocale } : {}),
+      // A near-miss name is suggested only when the user typed every word: never with pasted text in the message, and
+      // never when the whole-message heuristics set anything aside as pasted.
+      suggestContacts: pastedSpans.length === 0 && quarantine.length === 0 && split.blobs.length === 0,
     });
     for (const f of ext.flags) flags.add(f);
     // GAP-01: an early warning for address poisoning in chat. R15 at the resolver stays authoritative and names the match.
@@ -355,7 +364,7 @@ export class Sanitizer {
    * the reply with a throwaway allocator (the conversation's handle ids and the secret carry are not touched; the
    * whole message was already scanned for secrets). Its handles are matched to the message's by value.
    */
-  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[] } {
+  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
     const norm = normaliseWorkingCopy(reply.slice(0, MAX_INPUT_CHARS));
     const own = norm.text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, (_m, inner: string) => inner);
     const flags = new Set<IntakeFlag>(valueFlags(own));
@@ -368,6 +377,11 @@ export class Sanitizer {
     });
     for (const f of ext.flags) flags.add(f);
     const given = new Set(ext.handles.map(valueKey));
-    return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags] };
+    // Whole words only, compared exactly (case aside): "Permit 2" or "Perrnit2" names nothing.
+    // A refusal ("no", "not Permit2", "don't approve Permit2") names nothing.
+    const words = new Set(own.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    const refused = NEGATIONS.some((w) => words.has(w));
+    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
+    return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }

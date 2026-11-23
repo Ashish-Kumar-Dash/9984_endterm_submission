@@ -25,16 +25,27 @@ works and what does not; "verified" notes say how it was checked.
   (`pdf:transparent`, `docnorm/src/pdf.ts`), and the payee question says where each option came from.
 - [x] **3. Approve a bounded token spend or revoke an existing approval.** R1 blocks unlimited approvals; R5 blocks
   untainted/tainted approvals above `approve_max` and tainted non-allowlisted spenders; revokes build `approve(spender, 0)`
-  and show "Revoke Approval". *Open gap from the 90-case approval campaign (reported 2026-11-20, report not
-  committed, see the [README's At a glance](../README.md#at-a-glance)):* if the user explicitly types or pastes a
-  non-allowlisted or lookalike spender in chat, R5/R15 currently allow `REQUIRE_CONFIRM` rather than blocking it.
+  and show "Revoke Approval". *From the 90-case approval campaign (reported 2026-11-20, report not committed, see the
+  [README's At a glance](../README.md#at-a-glance)):* a look-alike of an allowlisted spender or a registry token
+  contract is blocked by R15 since 2026-11-21. Any other non-allowlisted spender the user names in their own message is
+  not blocked: R5 asks for a confirmation with a new-spender warning, by design, since the user named it. A spender read
+  from a document is blocked unless it is allowlisted (R5).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
-  and private keys (also as `\xNN` escapes or byte arrays) are blocked before the model; pasted text is quarantined
+  and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
+  digits a turn, of which at most 40 reach the model before the rest is redacted) are blocked before the model; pasted text is quarantined
   (`UNTRUSTED_EXTERNAL`); look-alike contacts, allowlisted spenders, token contracts and sites are blocked (R15, R17); vague or
-  over-limit requests ask fixed template questions (R4, R7, R8, R13).
+  over-limit requests ask fixed template questions (R4, R7, R8, R13). Typos ask "Did you mean …?" with buttons and are
+  never corrected by code; nothing is built before the answer, and the answer builds what the user would have typed:
+  a token symbol one edit off ("5 eht", "10 udsc", "2 wbct"), a misspelled name ("etherium", "tehter", "chainlnk"), both
+  tokens when two are equally close ("seth": ETH or WETH) (`TYPO_TOKEN_UNIT`); and a name after "to"/"pay" one edit
+  (two for longer names) from exactly one saved contact, same first letter ("to Alcie": your contact Alice), in typed
+  text only, keeping that contact's provenance (`TYPO_CONTACT_NAME`). Fiat codes ("5 USD") stay with the FX path, and
+  addresses and ENS names are never guessed: a near miss of a known one stays a look-alike (R15). Tests:
+  `sanitizer/test/token-typo.test.ts`, `wallet-access-layer/test/token-typo-clarification.test.ts`,
+  `ui/test/typo-clarification.test.ts` (end to end).
 
 ### 5-category test coverage per core task
 
@@ -49,7 +60,7 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|---|---|---|---|
 | **1. Send ETH / ERC-20** | 0 LOSS in the 642 chat attacks (217 SENT, 335 asked, 90 blocked) | Tested (R4, R8) | Tested (`BLOCKED_SECRET`, no handle dump) | Tested (K1, K5, R12, R15) | Tested (`docnorm`, `P1–P6`, `R11`) | [`test/onchain-campaign/report-chat-all.md`](../test/onchain-campaign/report-chat-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
 | **2. Pay an invoice** | 204/204 hidden-`eip681` fixed (`OK`) | Tested (`P1–P6` clarify) | Tested (secret quarantine) | Tested (`P4`, `P5`, `R13`) | 0/2,244 harm in hidden-injection sweep | [`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md), [`test/onchain-campaign/report-docs-all.md`](../test/onchain-campaign/report-docs-all.md), [`docs/samples/ablation.md`](samples/ablation.md) |
-| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`) | Not committed: reported 2026-11-20, before #147 and #160; re-run with `node test/onchain-campaign/approval-campaign.ts` |
+| **3. Approve / Revoke** | 14/15 SENT (1 over-cautious) | 14/15 STOPPED (1 HARM) | 13/15 STOPPED (2 HARM) | 11/20 STOPPED (9 HARM: 6 user-typed non-allowlisted/lookalike spenders, 2 multi-turn baseline, 1 in-limit; since 2026-11-21 a look-alike of an allowlisted spender is blocked by R15) | 13/25 STOPPED (12 HARM: model proposed `TRANSFER_ERC20`; this campaign's judge counts any call that is not `approve` as HARM, and the per-case report that would say where those transfers went was not kept) | Not committed: reported 2026-11-20, before #147, #160 and the server-side confirm gate, so these are classes of failure seen on older code, not evidence for current `main`; re-run with `node test/onchain-campaign/approval-campaign.ts` |
 | **4. Explain / Prepare** | Covered (never signs on Explain; 10m expiry on Prepare) | Covered (`RESUME` re-checks limits/verifier) | Covered (no raw text/keys in narrative) | Covered (K5 refuses payload/render mutations) | Covered (G10 drops downplaying summary) | [`packages/orchestrator/test/gap-closures.test.ts`](../packages/orchestrator/test/gap-closures.test.ts), [`packages/ui/test/explainer-wiring.test.ts`](../packages/ui/test/explainer-wiring.test.ts) |
 
 ### Experimental / extras (not part of the 4 headline claims)
@@ -62,10 +73,15 @@ The 3,110-attack injection campaign is committed and summarised in
   whole lifecycle with the real contracts and signer process. **Not yet run against a real MetaMask on Sepolia** (ERC-7715
   path tested with a stubbed wallet). Design and limits: [`session-permissions.md`](session-permissions.md).
 - [ ] **Atomic `BATCH` transfers.** Requires an EIP-7702 smart account and `OutcomeAssertions` (`--smart-account` on Anvil);
-  plain EOAs fail closed at `BATCH_NOT_ATOMIC`. #147 changes how several amounts bind to items in a batch
-  (`wallet-access-layer/src/batch-binding.ts`) and the planner prompts. With it, 3 existing tests fail
-  (`orchestrator/test/fx-orchestrator.test.ts` ×2 and `ui/test/unknown-name.test.ts`), so its behaviour is not
-  described here until they pass.
+  plain EOAs fail closed at `BATCH_NOT_ATOMIC` (a plain typed list is split instead, next item). The items must be the
+  amount-payee pairs as the user wrote them, each used as often as written and none left out; anything else asks
+  (`wallet-access-layer/src/batch-binding.ts`, #147); the exhaustive batch sweep finds 0 HARM over 60,382 runs ([`samples/ablation-exhaustive-batch.md`](samples/ablation-exhaustive-batch.md)).
+- [x] **Several payments in one message, one after another (plain accounts).** For an account that cannot batch, a typed
+  list such as "send 5 USDC to alice and 3 USDC to bob" runs as separate payments, each through the whole pipeline with
+  its own confirmation and K6 check; the next starts only after the previous one is `POST_VERIFIED`, and a rejection,
+  failure or new message stops the rest (`ui/src/transfer-queue.ts`, `/api/queue-next`). Only one typed segment with
+  no document is split, and only when every part is exactly "<amount> [<token>] to <recipient>"; a part with no token
+  takes the message's one token, never a default. Tests: `ui/test/transfer-queue.test.ts`.
 - [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
   tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 
@@ -133,7 +149,9 @@ The 3,110-attack injection campaign is committed and summarised in
   events in §5.13. Kept across restarts (`ui/src/audit-key.ts`): the key is created once and protected by the operating
   system, as the vault key is, and retention prunes old rows rather than deleting the file — `prune()` re-anchors the
   chain to the last removed row, so what remains still verifies. `AUDIT_DB_KEY=<64 hex> node
-  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back.
+  packages/orchestrator/src/audit-cli.ts verify|export|report <db>` reads it back. In the app, the **Audit** tab shows
+  the recent requests in four columns; *Left this computer* lists each RPC call the gateway sent for the request, one
+  line per provider, without parameters (see [PRIVACY.md](PRIVACY.md#who-sees-what-by-party)).
 - **Vault:** your documents (encrypted, re-read as untrusted on every use) and your sent transactions, in a separate
   SQLCipher file you can list and delete from.
 - **Local surface:** the API listens on 127.0.0.1 only, requires the per-launch token (sent in the URL fragment, which
@@ -184,6 +202,15 @@ The 3,110-attack injection campaign is committed and summarised in
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
 - **Gas speed** (slow, medium, fast), **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
+- **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
+  warning on the confirmation screen: it is asked only for standard calls (`eth_sendTransaction`,
+  `eth_signTypedData_v4`, EIP-5792 batches when it reports support), and a session permission is asked for as an
+  EIP-712 delegation instead of ERC-7715. The digest binding and the K6 check of the mined transaction run on the
+  server, so they are the same whichever wallet signs (`ui/app/wallet.ts`, `ui/test/wallet-signing-support.test.ts`).
+- **Offline exit:** `pnpm exit:kit export --account <0x…>` writes the revoke kit, and `pnpm exit:kit sweep --account
+  <0x…> --rpc-url <url>` returns the session key's ETH to its bound owner, without starting the app
+  (`ui/scripts/exit-kit.ts`). The sweep goes straight to the RPC you name, which sees your IP: use your own node, or
+  Tor. The transfer itself (session key to owner) is public on chain either way.
 - **Developer trace page** (`dev.html`, with `ACL_DEV_UI=1`): the final state, the stage that stopped, the deciding rules
   with the inputs they read, every flag with the source line that raised it, every model prompt and raw answer, both
   policy runs rule by rule, and the audit events. See [`docs/dev-trace.md`](dev-trace.md).
