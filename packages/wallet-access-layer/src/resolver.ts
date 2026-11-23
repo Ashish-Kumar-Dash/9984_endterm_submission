@@ -31,7 +31,7 @@ import {
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
-import { requestShape, type ShapeReason } from './request-shape.ts';
+import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
 import { takenBackHandles } from './corrections.ts';
 import {
   checkQuoteSlippage,
@@ -154,6 +154,8 @@ const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pu
  */
 const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
+/** The sanitizer's time units (handles.ts TIME_UNITS). */
+const TIME_UNIT = /^(?:SECONDS|MINUTES|HOURS|DAYS|WEEKS|MONTHS|YEARS)$/;
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
 
@@ -775,7 +777,9 @@ export class DeterministicResolver {
     // The model's mode is a proposal it may only lower. A question, negation, what-if, later time, draft or correction
     // in the user's own words (request-shape.ts), or the planner's own doubt, turns EXECUTE into PREPARE: built and
     // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
-    const shape = requestShape(intake.text, intent.action);
+    // A time amount ("in 2 hours") sits behind an $amt handle, so its unit, not the text, shows it.
+    const timed = intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && TIME_UNIT.test(h.unit ?? ''));
+    const shape = requestShape(intake.text, intent.action, { timed, configuredChainId: configuredChainIdOf(this.env.configuredChain ?? 'sepolia') });
     const shapeReasons: ShapeReason[] = [...shape.reasons];
     // Values the user's own words take back ("…, not to Acme", "…, sorry I meant Alice", "50, no wait, 5": corrections.ts)
     // count as not named below. Such a request is a correction, so it is prepared with the correction note, never sent.
@@ -855,7 +859,10 @@ export class DeterministicResolver {
     }
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
-    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
+    // A network the user's own words name ("on mainnet") counts like one the plan names: the plan's chain would be used
+    // instead, so a payment the user meant for another network would land on this one (bug 41).
+    const wordsNameOtherChain = shapeReasons.includes('OTHER_CHAIN') && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
+    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId) || wordsNameOtherChain) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
     const resolvedChain: ResolvedChain | null = chainInfo ?? null;
@@ -1963,7 +1970,9 @@ export class DeterministicResolver {
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
-          blockReasons.push(`Unsupported chain "${chainName}"`);
+          blockReasons.push(wordsNameOtherChain && (intentChain === null || chainInfo?.chainId === configuredChainId)
+            ? `Refused: your message names another network, and this app sends only on ${chainLabel(configuredChainId)}. Nothing was signed.`
+            : `Unsupported chain "${chainName}"`);
         } else if (flag === 'UNKNOWN_ACTION') {
           blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
         } else if (flag === 'NON_REGISTRY_TOKEN') {
@@ -2010,6 +2019,13 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
+    // Words that ask for something other than one payment now (already sent, money to the user, another network, a
+    // repeating payment, a multiplied amount: request-shape.ts SHAPE_QUESTION) ask, rather than prepare the wrong request.
+    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined);
+    if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
+      if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
+      clarifyReasons.push(`Request shape asks: ${askedShape}`);
+    }
     const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action, takenBack) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
     if (isMultiAmountSingleRecipient) {
       conflictFields.add('amount');
