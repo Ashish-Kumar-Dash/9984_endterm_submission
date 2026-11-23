@@ -30,7 +30,7 @@ import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
 import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
-import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
+import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy, type NormaliseResult } from './unicode.ts';
@@ -212,6 +212,7 @@ export class Sanitizer {
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
       ...detectExtendedKeys(work),
+      ...detectBase58Keys(work, this.#known),
       ...detectHex32(work, hexOpts),
       ...splitHex.findings,
       ...detectEncoded(work),
@@ -272,6 +273,8 @@ export class Sanitizer {
       } else if (f.kind === 'XPUB') {
         reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
         flags.add('XPUB_REDACTED');
+      } else if (f.kind === 'BASE58_KEY') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:base58]' });
       }
     }
     const redacted = applyReplacements(work, reps);
@@ -293,14 +296,20 @@ export class Sanitizer {
     //     whole-message signal), only less precisely.
     let beforeSplit = redacted;
     let unlocated = false;
+    // A pasted span that is not moved into a $doc stays in the user's words: the planner reads it as theirs (R9).
+    let pastedInline = false;
     for (const span of pastedSpans) {
       const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, '$1').trim();
       if (!seg) continue;
       const signals = pasteSignals(seg);
-      if (!signals.length) continue;
+      if (!signals.length) {
+        pastedInline = true;
+        continue;
+      }
       const at = beforeSplit.indexOf(seg);
       if (at < 0) {
         unlocated = true;
+        pastedInline = true;
         continue;
       }
       beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
@@ -356,6 +365,7 @@ export class Sanitizer {
       pending_questions: livePending,
       flags: [...flags],
       ...(answer ? { answer } : {}),
+      ...(pastedInline ? { pasted_inline: true as const } : {}),
     });
     return { intake, quarantine, audit };
   }
