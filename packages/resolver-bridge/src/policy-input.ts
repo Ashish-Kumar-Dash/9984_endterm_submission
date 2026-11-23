@@ -89,7 +89,7 @@ export interface PolicyContext {
 export const UNKNOWN_CHAIN_ID = Number.MAX_SAFE_INTEGER;
 
 /** Flags with their own PolicyInput field, or that only inform. Every other flag makes the request halt. */
-const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'LOOKALIKE_LINK_IN_DOC', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE',
+const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'LOOKALIKE_LINK_IN_DOC', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE', 'RECIPIENT_IS_CONTRACT', 'SPENDER_CONFIRMED',
   // Not an ambiguity: the request was lowered to PREPARE and still completes; R9 reads `imperative` instead.
   'NOT_A_COMMAND']);
 const CONFLICT_FLAGS: ReadonlySet<string> = new Set(['CONFLICTING_VALUES', 'INSUFFICIENT_BALANCE']);
@@ -251,6 +251,8 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     ...(r.vendor_contact_label ? { vendor_name_match: true } : {}),
     ...(flags.has('LOOKALIKE_LINK_IN_DOC') ? { lookalike_link: true } : {}),
     ...(r.doc_chain_label ? { doc_chain_mismatch: true } : {}),
+    ...(flags.has('RECIPIENT_IS_CONTRACT') ? { recipient_is_contract: true } : {}),
+    ...(flags.has('SPENDER_CONFIRMED') ? { spender_confirmed: true } : {}),
     contract_unknown,
     calldata_has_note_or_pii: ctx.calldata_has_note_or_pii,
     disclosure_beyond_policy: ctx.disclosure_beyond_policy,

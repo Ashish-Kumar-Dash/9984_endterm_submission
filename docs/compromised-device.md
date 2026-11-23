@@ -16,7 +16,7 @@ What we can do is make sure that:
 
 ## First: no way around the listener
 
-The checking RPC listener (`startCheckingRpcListener`, `packages/egress/src/index.ts`; `startRpcListener` in `packages/orchestrator/src/local-surface.ts` is a separate test/probe listener) is meant to be the only
+The checking RPC listener (`startCheckingRpcListener`, `packages/egress/src/index.ts`) is meant to be the only
 door to the chain. It checks Host, Origin and the launch token, and it refuses node-control methods (`anvil_*`, `evm_*`,
 `debug_*` and so on) from browser origins. But the service behind it listened on another `127.0.0.1` port with **no
 checks at all**. Any web page (by DNS rebinding, or a blind `text/plain` POST) or any local program could send to that
