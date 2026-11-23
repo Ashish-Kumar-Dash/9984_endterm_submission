@@ -589,8 +589,6 @@ The app never holds your account's key, so stopping it, or deleting the reposito
 9. **Approvals do not use up the daily limit** (#43, open). `spentToday` (`packages/orchestrator/src/history-store.ts`)
    counts transfers only, so each approval is checked against `approve_max` and an untouched daily remainder; approving
    several spenders in one day puts several times `approve_max` at risk (each new spender still asks).
-10. **The app's daily limit is a calendar day** (#44, open): local midnight resets it, so the full limit can be spent at
-    23:59 and again at 00:01. The MCP gateway's budget is a rolling 24 hours.
 11. **Three secret encodings reach the model** (#45, open): a private key in base36, a recovery phrase written as its
     BIP-39 word numbers, and a phrase cut to 3-letter word prefixes. Of the other 18 encodings tried, 15 were blocked and 3 contrived ones also passed
     (NATO-spelled hex, pig latin, words scattered through a sentence).
