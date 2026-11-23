@@ -10,7 +10,7 @@ export function loadRepoEnv(): void {
 /** Variables that older copies of .env.example set and this app never reads, with what to do instead. */
 const UNREAD: Record<string, string> = {
   UI_ORIGIN: 'use ACL_UI_ORIGIN',
-  METAMASK_EXTENSION_ORIGIN: 'not configurable',
+  METAMASK_EXTENSION_ORIGIN: 'use ACL_WALLET_ORIGINS',
   NETWORK_PROXY: 'set the Tor proxy in Settings',
   EGRESS_RPC_URL: 'use ACL_EGRESS_PORT',
   HELIOS_INTERNAL_RPC_URL: 'not configurable',
