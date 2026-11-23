@@ -32,10 +32,10 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   passed, 21 skipped): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
-  `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
+  `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
   `pnpm adversarial` passes all 88 files (2026-11-23 at `ac4559f`: 5,295 passed, 5 skipped); they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
-  of this count. This is the only place the README states the count.
+  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
+  CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
   the same file, byte for byte, to `results/ablation.md`).
@@ -78,7 +78,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Goal | Needs | Commands |
 |---|---|---|
-| Run the tests and the attack table | Node, pnpm (Foundry `cast` for the one K1 batch test) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (about 2.5 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
@@ -338,7 +338,7 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 |---|---|
 | Model file on disk | 2.33 GB (Q4_K_M GGUF) |
 | Model process memory, loaded | 3.1 GB (working set of the `llama-server` runner) |
-| GPU memory | none used here (CPU only). [TODO: UNVERIFIED - VRAM on a GPU run; the 2026-11-16 campaign GPU was an RTX 3050 laptop GPU] |
+| GPU memory | none used here (CPU only); not measured on a GPU run |
 | One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s (load 11.7 s, prompt 34.9 s, answer 18.6 s at 5.6 tokens/s) |
 | The same call, warm (prompt cached) | 17 s (6.4 tokens/s) |
 | One chat request end to end through the real server, CPU | about 28.5 s on average (sum of 1,426 s over the 50 tests in [`slice-50.md`](test/onchain-campaign/slice-50.md), recorded 2026-11-14) |
@@ -347,13 +347,14 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 | `pnpm typecheck` | 16 s |
 | `pnpm ablation` | 17.7 s (760 runs) |
 | `pnpm install` (cold store) | 3–4 min (team measurement, 12-core Windows laptop) |
-| `node_modules` on disk | [TODO: UNVERIFIED - not measured; `du` over OneDrive did not finish] |
+| `node_modules` on disk | not measured |
 | Full on-chain campaign | 11.5 h for 2,468 tests on an RTX 3050 laptop GPU (team measurement); the [50-test slice](test/onchain-campaign/slice-50.md) takes about 25 min on a CPU |
 
 ## Environment variables
 
 Put them in `.env` at the repo root (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
-`pnpm llama`, `pnpm anvil` and the app supervisor (`packages/ui/src/env.ts`). A variable set in the shell wins. Each
+`pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit` and the app supervisor, as their first import
+(`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins. Each
 variable below was traced to the code that reads it on 2026-11-20.
 
 **Model**: the server's model client (`wallet-access-layer/src/llm.ts`) and `pnpm llama` (`ui/scripts/llama.ts`).
@@ -437,8 +438,8 @@ warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the s
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
-| `scripts/` | `test-helios-live.ts` |
-| `config/components.json` | Component registry: per component `real` or `stub` (`orchestrator/src/registry.ts`) |
+| `scripts/` | `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
+| `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
