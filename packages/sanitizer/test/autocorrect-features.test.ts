@@ -113,3 +113,28 @@ describe('Autocorrect Feature 6: Mixed Currency / Dollar Notation', () => {
     expect((amt as any)?.mixed_currency).toBe(true);
   });
 });
+
+describe('Autocorrect: numbers that are not addresses or multipliers', () => {
+  it('a 40-digit amount in wei stays an amount', () => {
+    const r = sanitize('send 1000000000000000000000000000000000000000 wei to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+    expect(r.intake.flags).not.toContain('ADDRESS_MISSING_0X');
+    expect(r.intake.handles.filter((h) => h.kind === 'ADDRESS')).toHaveLength(1);
+    expect(r.intake.handles.find((h) => h.kind === 'AMOUNT')).toMatchObject({ unit: 'WEI' });
+  });
+
+  it('a long order number is not a cut-off address', () => {
+    const r = sanitize('my order id is 123456789012345678901234567890123456 thanks');
+    expect(r.intake.flags).not.toContain('TRUNCATED_HEX_ADDRESS');
+  });
+
+  it('a cut-off address with 0x is still caught', () => {
+    const r = sanitize('send 1 ETH to 0x123456789012345678901234567890123456');
+    expect(r.intake.flags).toContain('TRUNCATED_HEX_ADDRESS');
+  });
+
+  it('"5 m" with a space is not 5 million', () => {
+    const r = sanitize('send 5 m to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+    expect(r.intake.flags).not.toContain('MAGNITUDE_MULTIPLIER_EXPANDED');
+    expect(r.intake.handles.find((h) => h.kind === 'AMOUNT')).toMatchObject({ decimal: '5' });
+  });
+});
