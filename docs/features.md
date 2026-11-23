@@ -31,7 +31,13 @@ works and what does not; "verified" notes say how it was checked.
   not blocked: R5 asks for a confirmation with a new-spender warning, by design, since the user named it. A spender read
   from a document is blocked unless it is allowlisted (R5).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
-  `EXPLAIN_SIGNATURE` run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
+  `EXPLAIN_SIGNATURE` explain something that already exists (a transaction hash, or a pasted typed-data/Permit
+  payload): they run G10 checks on the summary and never build or sign (`orchestrator/test/gap-closures.test.ts`).
+  An action the user only describes ("explain sending 0.05 ETH to Alice", "simulate…", "estimate gas for…", "maybe
+  send…") is not an `EXPLAIN` action: it is prepared. The planner prompt asks for PREPARE, and if the model proposes
+  EXECUTE anyway, code lowers it (`requestShape`, reasons `EXPLAIN_WORDS` and `HEDGE`,
+  `packages/wallet-access-layer/src/request-shape.ts`). The screen shows what it would do, the decoded call and checks,
+  and nothing is signed unless the user presses **Sign this request**.
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
@@ -178,8 +184,8 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Egress gateway [13] and the Sepolia layer
 
-- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
-  extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
+- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI, MetaMask's
+  Chrome Web Store extension and any wallet listed in `ACL_WALLET_ORIGINS`; every other extension is refused), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
   every outbound body is scanned for seed phrases, extended private keys and keystores, also inside the encodings a
   model reads through (base64, hex, URL encoding, HTML entities, JSON/JS escapes, `\xNN` bytes, byte arrays, four-letter
   word prefixes; `packages/sanitizer/src/secrets/encoded.ts`), and for the keys of your account and session key. A raw
