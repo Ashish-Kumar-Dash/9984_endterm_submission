@@ -57,7 +57,7 @@ With the fixes for bugs 13 and 14, seeds 58, 65, 80 and 86 find nothing.
 
 Raw output: [`attackgen/sweep-2026-11-16/main-plus-58-68/`](attackgen/sweep-2026-11-16/main-plus-58-68/). With every fix merged, all six cases replay clean ([`cases/`](cases/replay.ts), [results](attackgen/sweep-2026-11-16/all-fixes-plus-new/results.txt)).
 
-## Seeds 301–600 (chat) and 151–300 (documents), main f2caa03 (2026-11-21)
+## Seeds 301–600 (chat) and 151–300 (documents), main, 2026-11-21 (the commit f2caa03 named in the folder is not in this repository; the sweep ran just before `43ef5d9`)
 
 | Seeds | Findings |
 |---|---|
