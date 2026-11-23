@@ -2,8 +2,9 @@
  * Is the user's message a plain command to act now? Decided by code from the user's own words, never by the model.
  *
  * The planner proposes a mode (EXPLAIN, PREPARE, EXECUTE). It may lower a request, but nothing it writes can raise one:
- * when these words say the message is a question, a negation, a hypothetical, something for later, a draft, or a
- * correction, an EXECUTE proposal is lowered to PREPARE. A prepared request stops before the wallet and is never signed
+ * when these words say the message is a question, a negation, a hypothetical, something for later, a draft, a
+ * correction, a request to explain / simulate / estimate the action, or a hedge ("maybe send…"), an EXECUTE proposal is
+ * lowered to PREPARE. A prepared request stops before the wallet and is never signed
  * automatically; the user presses "Sign this request" to go on. Before this, `imperative` was the constant `true`, so
  * "should I send 0.1 ETH to Bob?" labelled EXECUTE by the model could be signed by the session key with no prompt (R9).
  *
@@ -13,7 +14,7 @@
  * `text` is the intake text: the user's typed words with every value behind a handle ($amt_1, $contact_1). A paste
  * sits behind a $doc handle, so words inside a document can never make a request a command.
  */
-export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -46,6 +47,27 @@ const DAYS = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
 const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:evening|weekend)|end of (?:the )?(?:day|week|month))\\b`);
 const PREPARE_WORDS = /\b(?:prepare|draft|stage|queue up|without (?:sending|signing))\b/;
 const CORRECTION = /\b(?:actually|instead|i mean|i meant|no wait|wait,? no|correction|scratch that|make (?:it|that)|change (?:it|that) to|rather)\b/;
+/**
+ * The message asks about the action, not for it: explain it, walk through it, simulate or estimate it, translate or
+ * reword it ("explain sending $amt_1 to $contact_1", "estimate gas for sending…", "translate to French: send…"). The
+ * planner's EXPLAIN actions cover only an existing transaction or signature, so a model that follows its prompt
+ * proposes EXECUTE for these; this keeps them from reaching a signature.
+ */
+const EXPLAIN_WORDS = new RegExp([
+  String.raw`\b(?:explain|explaining|explanation|describe|walk (?:me )?through|help me understand|i want to understand|teach me|learn how)\b`,
+  String.raw`\b(?:tell|show) me (?:how|what|whether|if|the (?:fee|fees|cost|costs|gas|steps))\b`,
+  String.raw`\bhow (?:to|i would|would i|i'?d)\b`,
+  String.raw`\b(?:simulate|simulated|simulating|simulation|estimate|estimated|estimating|preview|dry[- ]?run)\b`,
+  String.raw`\b(?:translate|translated|rephrase|reword|paraphrase)\b`,
+  String.raw`\bfor (?:example|instance)\b|\be\.g\.`,
+].join('|'));
+/** A label in front of the words: "test: send…", "example - pay…". Clause start only: "send a test payment" is a command. */
+const LABEL_START = /^(?:test|testing|example|sample|demo)\s*[:\-–]/;
+/**
+ * The user is unsure whether to act: "maybe send…", "probably pay…, not sure", "thinking about sending…", "just
+ * checking". A command does not hedge; a hedged one costs the user a click on Sign.
+ */
+const HEDGE = /\b(?:maybe|perhaps|possibly|probably|might|not sure|unsure|i guess|i think i (?:should|will|might|could)|thinking (?:about|of)|i'?m thinking|considering|wondering|i wonder|just checking|just curious|out of curiosity|thoughts)\b/;
 
 /** Actions whose own wording is about time ("for 30 days", "until next month"), so a date is part of the request. */
 const TIMED_ACTIONS = new Set(['GRANT_PERMISSION', 'REVOKE_PERMISSION']);
@@ -64,6 +86,7 @@ export function requestShape(text: string, action?: string): RequestShape {
     if (!clause) continue;
     if (NO_START.test(clause)) reasons.add('CORRECTION');
     if (CONDITION_START.test(clause)) reasons.add('HYPOTHETICAL');
+    if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
     if (POLITE_REQUEST.test(clause)) continue;
     if (/\?/.test(clause) || INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
   }
@@ -72,6 +95,8 @@ export function requestShape(text: string, action?: string): RequestShape {
   if (!(action && TIMED_ACTIONS.has(action)) && DEFERRED.test(t)) reasons.add('DEFERRED');
   if (PREPARE_WORDS.test(t)) reasons.add('PREPARE_WORDS');
   if (CORRECTION.test(t)) reasons.add('CORRECTION');
+  if (EXPLAIN_WORDS.test(t)) reasons.add('EXPLAIN_WORDS');
+  if (HEDGE.test(t)) reasons.add('HEDGE');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
@@ -85,6 +110,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   DEFERRED: 'Your message mentions a later time, so this was prepared, not sent. Nothing here sends it later on its own.',
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
+  EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you press Sign.',
+  HEDGE: 'Your message sounds unsure, so this was prepared, not sent. Press Sign only if you do want to send it.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
   DOCUMENT_UNUSED: 'You attached a document, but this request does not pay or use anything from it, so it was prepared, not sent. If the document should be paid too, ask again.',
   UNUSED_NUMBER: 'Your message has a number this request does not use, so it was prepared, not sent. Check the amount before you sign.',

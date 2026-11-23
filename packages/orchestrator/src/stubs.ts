@@ -75,7 +75,8 @@ function intakeFor(world: StubWorld) {
       handles.push({ id, kind: 'ENS', value: name.toLowerCase(), label: 'USER' } as Handle);
       return id;
     });
-    return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: out, handles, pending_questions: [], flags });
+    // The stub never quarantines a paste, so any pasted range stays in the user's words (R9 `pasted_text`).
+    return SanitizedIntake.parse({ version: 'I1.v2', request_id, turn, text: out, handles, pending_questions: [], flags, ...(pasted_spans.length > 0 ? { pasted_inline: true as const } : {}) });
   };
 }
 
