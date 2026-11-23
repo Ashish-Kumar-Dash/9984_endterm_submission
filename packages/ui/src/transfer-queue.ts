@@ -26,13 +26,14 @@ export interface QueueStep {
   amount: string;
   token: string | null;
   recipient: string;
+  pasted?: boolean;
 }
 
 export const MAX_QUEUE_STEPS = 10;
 
-const VERB = /^(send|pay|transfer)\s+/i;
-const PART = /^(?:(send|pay|transfer)\s+)?(\d+(?:\.\d+)?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
-const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+then\s+|\s+and\s+|\s+then\s+)\s*/i;
+const VERB = /^(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+/i;
+const PART = /^(?:(send|pay|transfer|tip|wire|drop|forward|give|pass)\s+)?(\d+(?:[.,]\d+)?[kKmMbB]?)(?:\s+([A-Za-z][A-Za-z0-9]{1,9}))?\s+to\s+([^\s,;?]+)$/i;
+const SEPARATOR = /\s*(?:[;\n]+|,\s*(?:and\s+then|and|then)\s+|\s+(?:and\s+then|and|then)\s+|,\s+|(?<!\d),(?!\d))\s*/i;
 
 /** The single payments in `text`, or null when it is not a plain list of two or more. */
 export function splitTransfers(text: string): QueueStep[] | null {
@@ -48,8 +49,12 @@ export function splitTransfers(text: string): QueueStep[] | null {
     const m = PART.exec(part);
     // The first part carries the message's verb; a later one may repeat it ("…, then pay 3 USDC to bob").
     if (!m || (i === 0 && !m[1])) return null;
+    const rawAmt = m[2]!.trim();
+    // Disallow ambiguous grouped numbers like 1,000
+    if (/^[1-9]\d{0,2},\d{3}$/.test(rawAmt)) return null;
+    const amount = rawAmt.includes(',') ? rawAmt.replace(',', '.') : rawAmt;
     const token = m[3] && m[3].toLowerCase() !== 'to' ? m[3] : null;
-    parsed.push({ verb: m[1] ?? lead[1]!, amount: m[2]!, token, recipient: m[4]! });
+    parsed.push({ verb: m[1] ?? lead[1]!, amount, token, recipient: m[4]! });
   }
 
   const named = new Set(parsed.flatMap((p) => (p.token ? [p.token.toUpperCase()] : [])));
