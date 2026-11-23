@@ -4,7 +4,8 @@
  * document with exactly one visible payee and one labelled amount resolves; anything else asks the user.
  *
  *  P1 hidden-only values are never selectable; a hidden value that differs from the visible one is reported
- *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND
+ *  P2 payee uniqueness: >1 distinct visible payee -> CLARIFY listing all of them; 0 -> NONE_FOUND; a payee with no
+ *     pay-to wording on its line that is not a saved contact -> P2_PAYEE_UNLABELLED (R13 asks before paying it)
  *  P3 amounts: one value per role by keyword; conflicts and subtotal + tax != total -> CLARIFY
  *  P4 EIP-681 URIs corroborate or contradict (-> CLARIFY)
  *  P5 vendor name, or a contact's saved domain (or a look-alike of it), matches a saved contact with a different
@@ -38,8 +39,8 @@ export interface LlmLabels {
 
 type Corr = 'EIP681' | 'ARITHMETIC' | 'ADDRESS_BOOK_MATCH' | 'KEYWORD';
 
-const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address/i;
-const VENDOR_CUE = /\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
+const PAYEE_CUE = /pay\s*to|payee|send\s*to|remit|wallet|beneficiary|recipient|payment\s+address|deposit\s+address|send\s+payment\s+to|please\s+pay|zahlbar\s+an|empf(?:ä|ae)nger|pagar\s+a|payer\s+à|bénéficiaire/i;
+const VENDOR_CUE =/\b(?:from|vendor|seller|supplier|bill(?:ed)?\s+from|issued\s+by|merchant|company|payee)\b/i;
 const CUSTOMER_CUE = /\b(?:bill(?:ed)?\s+to|customer|client|ship\s+to|sold\s+to|invoice\s+to|attn|attention|cc|c\/o|referred\s+by)\b/i;
 const CUES = new RegExp(`${CUSTOMER_CUE.source}|${VENDOR_CUE.source}`, 'gi');
 export const VENDOR_MATCH_THRESHOLD = 0.92;
@@ -154,12 +155,20 @@ export function decide(
   // (dropping it on a text cue would let another address resolve silently) and never resolves on its own.
   const structuralToken = (c: Candidate) =>
     c.kind === 'ADDRESS' && (registryAddrs.has(c.normalized.toLowerCase()) || en.uriTokens.has(c.id));
+  // A pay-to cue on the address's own line, or on a short label line just above it that holds no value of its own
+  // ("Pay to:" then the address, a table header "Payee | Amount", <dt>Pay to</dt><dd>address</dd>).
+  const visibleBlocks = doc.blocks.filter((b) => b.visible);
+  const payeeCued = (o: Candidate) => {
+    const prev = visibleBlocks[visibleBlocks.findIndex((b) => b.block_id === o.block_id) - 1];
+    const label = prev !== undefined && prev.text.length <= 40 && !en.candidates.some((x) => x.block_id === prev.block_id && VALUE_KINDS.has(x.kind));
+    return PAYEE_CUE.test(block(o.block_id)?.text ?? '') || (label && PAYEE_CUE.test(prev.text));
+  };
   const payees = distinct([...byKind('ADDRESS'), ...byKind('ENS')].filter((c) => !c.flags.includes('USER_OWN_ADDRESS') && !structuralToken(c)));
   if (wants('PAYEE')) {
     if (payees.length === 1) {
       const c = payees[0]!;
       if (c.flags.includes('TOKEN_CONTRACT')) clarify('PAYEE', [c]);
-      else resolve('PAYEE', c, PAYEE_CUE.test(block(c.block_id)?.text ?? '') ? ['KEYWORD'] : []);
+      else resolve('PAYEE', c, sel.some((o) => key(o) === key(c) && payeeCued(o)) ? ['KEYWORD'] : []);
     } else if (payees.length > 1) {
       rules.add('P2_MULTI_PAYEE');
       clarify('PAYEE', payees);
@@ -432,6 +441,10 @@ export function decide(
   // §5.2b: content we cannot read may be the real invoice, so nothing this document says is resolved. T5 asks for a paste.
   const noTextLayer = docFlags.has('NO_TEXT_LAYER');
   if (noTextLayer) for (const k of Object.keys(resolved) as Role[]) delete resolved[k];
+
+  // Fail safe: a lone address is not a payee unless the document says so ("approve X", "Contract: X", in any language).
+  const payeeCorr = resolved.PAYEE?.corroboration;
+  if (payeeCorr && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
 
   const clarifyRole = noTextLayer ? undefined : CLARIFY_PRIORITY.find((r) => clarifies.has(r));
   const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';

@@ -22,6 +22,11 @@ describe('pasted marking (v2.1 M3)', () => {
     expect(handle(sanitize([typed(`send 1 ETH to ${ADDR}`)]), 'ADDRESS')).toMatchObject({ pasted: false });
   });
 
+  it('marks an amount pasted with the approval, and not a typed one', () => {
+    expect(handle(sanitize([pasted(`Approve ${ADDR} to spend 20 USDC`)]), 'AMOUNT')).toMatchObject({ pasted: true });
+    expect(handle(sanitize([typed('approve '), pasted(ADDR), typed(' for 20 USDC')]), 'AMOUNT')?.pasted).toBeUndefined();
+  });
+
   it('marks a pasted ENS name', () => {
     expect(handle(sanitize([typed('send 1 ETH to '), pasted('vitalik.eth')]), 'ENS')).toMatchObject({ value: 'vitalik.eth', pasted: true });
   });
