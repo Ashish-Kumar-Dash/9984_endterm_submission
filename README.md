@@ -22,7 +22,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
   ERC-20 tokens (the registry's USDC, WETH, USDT, DAI, LINK and UNI) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
   bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
-  request to sign later.
+  request to sign later. A payment the user only asks about ("explain / simulate / estimate sending…", "maybe
+  send…") is prepared and shown, never sent: code lowers it whatever mode the model picked (`requestShape`).
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
@@ -583,8 +584,9 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    now. It reads these as commands: past tense ("I already sent 10 USDC to Alice"), a repeating payment ("every week",
    "weekly"), a chain named in the words ("on mainnet": the plan's chain is used), "Alice should send me 10 USDC",
    "in 2 hours", "after lunch", "refrain from", "avoid sending", and multipliers ("2 USDC for each of the 5 coffees").
-   When it does catch one (a question, a negation, a correction), the request is prepared, not stopped: one press of
-   "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
+   It does catch questions, negations, what-ifs, later times, drafts, corrections, requests to explain / simulate /
+   estimate the action ("explain sending…", "dry run: send…") and hedges ("maybe send…"). When it catches one, the
+   request is prepared, not stopped: one press of "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
    least one HARM run, each needing a model that proposes the wrong thing and a user who approves it.
 8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
    "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
