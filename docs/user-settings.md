@@ -31,11 +31,12 @@ The session presets only auto-sign when R9 holds:
 When any of these fails, the request gets a normal wallet confirmation.
 
 The command check asks a question, rather than preparing, when the words ask for something other than one payment now:
-already sent ("I already sent 10 USDC to Alice"), money to the user ("Alice should send me 10 USDC"), a network other
-than the configured one ("on mainnet"), a repeating payment ("every week", "monthly") and a multiplied amount ("2 USDC
-for each of the 5 coffees", "3 x 4 USDC"). A question, a negation ("refrain from", "avoid sending"), a later time ("in
-2 hours", "after lunch") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from
-signing, not a stop (external audit, 2026-11-23, test/BUGS.md #41, that part open). The opposite error also exists: "send 10 USDC to
+a negation ("never send", "refrain from", "avoid sending", "cancel that"), already sent ("I already sent 10 USDC to
+Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment ("every week", "monthly") and a
+multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). A network other than the configured one named in
+the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). A question, a condition, a later time ("in 2 hours", "after
+lunch") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from signing, not a
+stop (external audit, 2026-11-23, test/BUGS.md #41, that part open). The opposite error also exists: "send 10 USDC to
 Alice, not to Acme" and "send 50 USDC to Alice, no wait, 5 USDC" never complete (nothing was signed across the whole
 sweep). Without a delegation, the session presets behave
 like `CONFIRM_ALL`.
