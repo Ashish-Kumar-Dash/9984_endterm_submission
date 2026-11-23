@@ -91,7 +91,7 @@ whether the audit log keeps the request text.
   `pnpm settings`), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly.
 - Changing the transcripts setting reopens the audit log and starts a new conversation.
 - "Sent in the last 24 hours" (and so `daily_remaining`) is counted from the transaction history in the vault (see
-  below): transfers sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
+  below): transfers and approvals sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
   restart of the server.
 
 ## Contacts
