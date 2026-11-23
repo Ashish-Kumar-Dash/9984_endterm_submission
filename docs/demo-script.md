@@ -13,8 +13,11 @@ corepack pnpm anvil:setup
 # Terminal 3: local model (llama-server on port 8080)
 corepack pnpm llama
 
-# Terminal 4: UI server + frontend
+# Terminal 4: API server on Anvil
 corepack pnpm app:anvil
+
+# Terminal 5: UI frontend (Vite on port 5173)
+corepack pnpm app:ui
 ```
 Open the printed URL (`http://127.0.0.1:5173/#token=...`).
 
@@ -22,6 +25,8 @@ Open the printed URL (`http://127.0.0.1:5173/#token=...`).
 ```bash
 # With SEPOLIA_RPC_URL set in .env and llama-server running:
 corepack pnpm app:server
+# In another terminal, start the UI frontend:
+corepack pnpm app:ui
 ```
 Connect MetaMask to Sepolia (`11155111`) in the browser.
 

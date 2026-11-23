@@ -78,7 +78,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Goal | Needs | Commands |
 |---|---|---|
-| Run the tests and the attack table | Node, pnpm (Foundry `cast` for the one K1 batch test) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Run the tests and the attack table | Node, pnpm (Foundry `cast` optional; K1 falls back to ethers v6) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (about 2.5 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
@@ -373,12 +373,12 @@ variable below was traced to the code that reads it on 2026-11-20.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
-| `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
-| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` is an older name for it |
+| `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`). Note: `packages/ui/src/server.ts` imports `ANVIL_CONFIG` before `loadRepoEnv()` runs, so `ANVIL_RPC_URL` in `.env` is ignored by the API server (set it in the shell instead) |
+| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` (and legacy `ETHEREUM_RPC_URL` in `config/src/networks.ts`) are older names for it |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
-| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, or Tor) |
+| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, Tor, or `JITTER_ENABLED=true` default in `egress/src/jitter.ts`) |
 
 **Local surface and tools**
 
@@ -436,8 +436,8 @@ warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the s
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
-| `scripts/` | `test-helios-live.ts` |
-| `config/components.json` | Component registry: per component `real` or `stub` (`orchestrator/src/registry.ts`) |
+| `scripts/` | `test-helios-live.ts`, `live-planner-check.ts` |
+| `config/components.json` | Component registry manifest (`orchestrator/src/registry.ts`); read by `golden.test.ts` (`server.ts` hardcodes its own `ComponentConfig`) |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
