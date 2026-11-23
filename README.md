@@ -578,14 +578,15 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
 6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
-7. **Wording the request-shape check does not catch** ([`test/BUGS.md`](test/BUGS.md) #41, open). `requestShape`
-   (`packages/wallet-access-layer/src/request-shape.ts`) decides from your words whether a message is a command to act
-   now. It reads these as commands: past tense ("I already sent 10 USDC to Alice"), a repeating payment ("every week",
-   "weekly"), a chain named in the words ("on mainnet": the plan's chain is used), "Alice should send me 10 USDC",
-   "in 2 hours", "after lunch", "refrain from", "avoid sending", and multipliers ("2 USDC for each of the 5 coffees").
-   When it does catch one (a question, a negation, a correction), the request is prepared, not stopped: one press of
-   "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
-   least one HARM run, each needing a model that proposes the wrong thing and a user who approves it.
+7. **A question, negation, later time or correction only prepares the request** ([`test/BUGS.md`](test/BUGS.md) #41,
+   partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`) decides from your words whether a
+   message is a command to act now. For a question ("should I send…?"), a negation ("never send…"), a later time
+   ("tomorrow", "in 2 hours", "after lunch") or a correction ("actually cancel that"), the request is prepared, not
+   stopped: one press of "Sign this request" signs it, so a user who signs whatever is prepared still pays. Wordings
+   that ask for something other than one payment now ask a question instead: already sent ("I already sent…"), money
+   to you ("Alice should send me…"), another network ("on mainnet" while the app is on Sepolia), a repeating payment
+   ("every week") and a multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). In `sweepCase`
+   (`packages/ablation`), those six cases went from 4 HARM runs each to 0. The four that only prepare still have 4–8.
 8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
    "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
 9. **Approvals do not use up the daily limit** (#43, open). `spentToday` (`packages/orchestrator/src/history-store.ts`)
