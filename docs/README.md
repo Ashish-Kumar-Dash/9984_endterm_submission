@@ -3,13 +3,24 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**Which code these docs describe.** `main` at `3c6b04b` (2026-11-22), which includes #147, #151–#158, #159 (merged
-as #161) and #160–#167. Checked on that commit: `pnpm typecheck` and the UI typecheck pass; `pnpm test` 6,438 passed,
-21 skipped, 0 failed (215 files); `pnpm adversarial` 5,291 passed, 9 skipped (88 files). #137 is not included: it
-documents a `packages/zk-auth` that does not exist on `main`.
+**Which code these docs describe.** `main` at `ac4559f` (2026-11-23), which adds #163–#167 and the follow-up docs
+commits to `3c6b04b`. Checked on that commit (Windows 11, Node 24.22.1, Foundry on the PATH): `pnpm typecheck` and the
+UI typecheck pass; `pnpm exec vitest run --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed (215 files); `pnpm
+adversarial` 5,295 passed, 5 skipped (88 files). #137 is not included: it documents a `packages/zk-auth` that does not
+exist on `main`.
 
 **How far each doc was checked.** *Verified* means traced to the code or re-run.
 
+- **Verified (2026-11-23 audit):** every relative link, anchor, quoted repo path, `file:line` reference, `pnpm`
+  script name, commit hash and `ACL_*` variable in the 63 current docs (scripted; what is left is intentional: files the
+  user creates from a template, and request ids); in the README, the test results, the Tier 2 account-proofs paragraph
+  (it said on by default; the code default is off), the troubleshooting table, the campaign row counts (recomputed with
+  `summarise.ts`) and the known limits (#41–#45 added); `test/BUGS.md` (bugs 37–40 replayed clean, #41–#45 added);
+  `SUBMISSION_EVIDENCE.md`; `reproducing.md`; `security.md` and `PRIVACY.md` where they state what is still open;
+  `architecture.md` (Tier 2 proofs, data contracts, R4); `user-settings.md`, `session-permissions.md`,
+  `mcp-gateway.md`, `model-providers.md`, `INTERFACE_CHANGES.md`, `demo-script.md`, `dev-trace.md`; the Sepolia docs
+  and runbook (paths, compiler, the deploy script's broken import); and the test-folder docs (commands, flags, ports
+  and paths against the scripts).
 - **Verified (2026-11-22 audit):** in the README, the test results, the Tier 2 Merkle-proof paragraph (corrected: the
   state root is agreed by two providers), the components and signing-authority table, "Leaving this app", the optional
   tools table; `pnpm invariants:doc` and `pnpm schemas` regenerate byte for byte; no relative link in `docs/` is broken.
@@ -53,6 +64,7 @@ documents a `packages/zk-auth` that does not exist on `main`.
 | Doc | What it covers |
 |---|---|
 | [`testing.md`](testing.md) | How to run every kind of test, what needs Foundry/Anvil/a model, CI, adding a test |
+| [`reproducing.md`](reproducing.md) | What a reviewer can re-run, what each run should print, and which claims cannot be re-run |
 | [`security.md`](security.md) | Layer-by-layer attack table, the real-model on-chain campaign and its limits, what the model can never do |
 | [`PRIVACY.md`](PRIVACY.md) | The zk-API questions, who sees what by party, the unlinkability experiment |
 | [`phishing-sites.md`](phishing-sites.md) | R17 look-alike sites |

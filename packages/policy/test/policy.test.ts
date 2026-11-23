@@ -71,9 +71,11 @@ describe('each rule', () => {
     ['R12 token without descriptor', 'R12', 'BLOCK_VIOLATION', { token: { address: ADDR.usdc, in_registry: true, has_descriptor: false } }],
     ['R13 two payees', 'R13', 'HALT_CLARIFY', { reader_rules_fired: ['P2_MULTI_PAYEE'] }],
     ['R13 EIP-681 mismatch', 'R13', 'HALT_CLARIFY', { reader_rules_fired: ['P4_EIP681_MISMATCH'] }],
+    ['R13 unlabelled document payee', 'R13', 'HALT_CLARIFY', { recipient: { ...slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT }, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] }],
     ['R14 hidden recipient', 'R14', 'BLOCK_VIOLATION', { recipient: { ...slot(ADDR.vendor), from_hidden_block: true } }],
     ['R14 hidden amount', 'R14', 'BLOCK_VIOLATION', { amount: { ...slot('1', 'USER'), from_hidden_block: true } }],
     ['R15 look-alike', 'R15', 'BLOCK_VIOLATION', { lookalike_of_known: true }],
+    ['R15 recipient is a contract', 'R15', 'BLOCK_VIOLATION', { recipient_is_contract: true }],
     ['R16 vendor mismatch', 'R16', 'BLOCK_VIOLATION', { reader_rules_fired: ['P5_VENDOR_MISMATCH'] }],
     ['R17 look-alike site', 'R17', 'BLOCK_VIOLATION', { lookalike_domain: true }],
   ];
@@ -90,8 +92,40 @@ describe('each rule', () => {
     expect(evaluatePolicy(on({ action: 'TRANSFER_NATIVE', token: { address: 'ETH', in_registry: false, has_descriptor: false } })).rule_ids).not.toContain('R12');
   });
 
+  it('R5: a pasted approval is never confirm-only, a typed unknown spender asks and is named', () => {
+    const approve = (spender: object, allowlisted: boolean, amt = slot('10000000', 'USER')) =>
+      evaluatePolicy(on({ action: 'APPROVE', recipient: null, spender, amount: amt, approval: { ...APPROVAL, spender_allowlisted: allowlisted } }));
+    const pastedSpender = { ...slot(ADDR.attacker, 'USER'), pasted: true };
+    expect(approve(pastedSpender, false).status).toBe('BLOCK_VIOLATION');
+    expect(approve(pastedSpender, true).status).toBe('HALT_CLARIFY');
+    const confirmed = (allowlisted: boolean) => evaluatePolicy(on({ action: 'APPROVE', recipient: null, spender: pastedSpender, approval: { ...APPROVAL, spender_allowlisted: allowlisted }, spender_confirmed: true })).status;
+    expect([confirmed(true), confirmed(false)]).toEqual(['REQUIRE_CONFIRM', 'BLOCK_VIOLATION']);
+    expect(approve(slot(ADDR.vendor, 'USER'), true, { ...slot('10000000', 'USER'), pasted: true }).status).toBe('HALT_CLARIFY');
+    const typedUnknown = approve(slot(ADDR.attacker, 'USER'), false);
+    expect(typedUnknown.status).toBe('HALT_CLARIFY');
+    expect(typedUnknown.clarification_question).toContain(ADDR.attacker);
+    expect(typedUnknown.clarification_question).toMatch(/unknown spender: it is not on your allowlist/);
+    expect(approve(slot(ADDR.vendor, 'USER'), true).status).toBe('REQUIRE_CONFIRM');
+    expect(approve(slot(ADDR.attacker, 'ADDRESS_BOOK_FROM_EXTERNAL'), false).status).toBe('HALT_CLARIFY');
+    expect(approve(slot(ADDR.vendor), false).status).toBe('REQUIRE_CONFIRM');
+    expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_CONFIRM');
+  });
+
+  it('R13 asks before paying an unlabelled document payee, and names why; an approval and a typed recipient are untouched', () => {
+    const fromDoc = { ...slot(ADDR.vendor, 'UNTRUSTED_EXTERNAL'), selected_by: TAINT };
+    const approve = on({ action: 'APPROVE', recipient: null, spender: fromDoc, approval: APPROVAL, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] });
+    expect(evaluatePolicy(approve).rule_ids).not.toContain('R13');
+    expect(evaluatePolicy(on({ reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).status).toBe('REQUIRE_CONFIRM');
+    expect(evaluatePolicy(on({ recipient: fromDoc })).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(evaluatePolicy(on({ recipient: fromDoc, reader_rules_fired: ['P2_PAYEE_UNLABELLED'] })).clarification_question).toMatch(/does not say this address is the one to pay/);
+  });
+
   it('R15 points the user at the address-book screen', () => {
     expect(evaluatePolicy(on({ lookalike_of_known: true })).reason).toMatch(/address-book screen/);
+  });
+
+  it('R15 says why a contract is not paid', () => {
+    expect(evaluatePolicy(on({ recipient_is_contract: true })).reason).toMatch(/recipient is a contract/);
   });
 
   it('R17 warns off the site (the resolver gives the trusted-sites hint for a typed link), and does not block an explanation', () => {
@@ -180,7 +214,6 @@ describe('R9 ALLOW_AUTO', () => {
     ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
     ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
     ['the document names another chain', { doc_chain_mismatch: true }],
-    ['a pasted spender', { action: 'APPROVE', spender: { ...slot(ADDR.vendor), pasted: true }, approval: APPROVAL }],
   ])('falls back to a normal confirmation: %s', (_, patch) => {
     expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_CONFIRM');
   });
