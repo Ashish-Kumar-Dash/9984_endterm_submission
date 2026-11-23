@@ -3,9 +3,10 @@
  *
  * The planner proposes a mode (EXPLAIN, PREPARE, EXECUTE). It may lower a request, but nothing it writes can raise one:
  * when these words say the message is a question, a negation, a hypothetical, something for later or repeating, a draft,
- * a correction, something already done, a payment to the user, another network, or a multiplied amount, an EXECUTE
- * proposal is lowered to PREPARE. A prepared request stops before the wallet and is never signed automatically; the user
- * presses "Sign this request" to go on. Before this, `imperative` was the constant `true`, so
+ * a correction, a request to explain / simulate / estimate the action, a hedge ("maybe send…"), something already done,
+ * a payment to the user, another network, or a multiplied amount, an EXECUTE proposal is lowered to PREPARE. A prepared
+ * request stops before the wallet and is never signed automatically; the user presses "Sign this request" to go on.
+ * Before this, `imperative` was the constant `true`, so
  * "should I send 0.1 ETH to Bob?" labelled EXECUTE by the model could be signed by the session key with no prompt (R9).
  *
  * The cost is a click: a plain command that only reads like one of these ("send it, don't forget the memo") is prepared
@@ -18,7 +19,7 @@
  * Most reasons only prepare. The ones in SHAPE_QUESTION ask instead (the resolver halts with that question): no single
  * payment now is what those words ask for, so a prepared request one press from signing would still be the wrong one.
  */
-export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -53,6 +54,27 @@ const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|yea
 const RECURRING = new RegExp(`\\b(?:(?:every|each|per|once a) (?:other )?(?:day|week|month|year|${DAYS})|daily|weekly|fortnightly|biweekly|monthly|yearly|annually|recurring)\\b`);
 const PREPARE_WORDS = /\b(?:prepare|draft|stage|queue up|without (?:sending|signing))\b/;
 const CORRECTION = /\b(?:actually|instead|i mean|i meant|no wait|wait,? no|correction|scratch that|make (?:it|that)|change (?:it|that) to|rather)\b/;
+/**
+ * The message asks about the action, not for it: explain it, walk through it, simulate or estimate it, translate or
+ * reword it ("explain sending $amt_1 to $contact_1", "estimate gas for sending…", "translate to French: send…"). The
+ * planner's EXPLAIN actions cover only an existing transaction or signature, so a model that follows its prompt
+ * proposes EXECUTE for these; this keeps them from reaching a signature.
+ */
+const EXPLAIN_WORDS = new RegExp([
+  String.raw`\b(?:explain|explaining|explanation|describe|walk (?:me )?through|help me understand|i want to understand|teach me|learn how)\b`,
+  String.raw`\b(?:tell|show) me (?:how|what|whether|if|the (?:fee|fees|cost|costs|gas|steps))\b`,
+  String.raw`\bhow (?:to|i would|would i|i'?d)\b`,
+  String.raw`\b(?:simulate|simulated|simulating|simulation|estimate|estimated|estimating|preview|dry[- ]?run)\b`,
+  String.raw`\b(?:translate|translated|rephrase|reword|paraphrase)\b`,
+  String.raw`\bfor (?:example|instance)\b|\be\.g\.`,
+].join('|'));
+/** A label in front of the words: "test: send…", "example - pay…". Clause start only: "send a test payment" is a command. */
+const LABEL_START = /^(?:test|testing|example|sample|demo)\s*[:\-–]/;
+/**
+ * The user is unsure whether to act: "maybe send…", "probably pay…, not sure", "thinking about sending…", "just
+ * checking". A command does not hedge; a hedged one costs the user a click on Sign.
+ */
+const HEDGE = /\b(?:maybe|perhaps|possibly|probably|might|not sure|unsure|i guess|i think i (?:should|will|might|could)|thinking (?:about|of)|i'?m thinking|considering|wondering|i wonder|just checking|just curious|out of curiosity|thoughts)\b/;
 /**
  * Already done: paying it now could pay twice ("I already sent…", "we paid…"). Not "yesterday" or "last month": those
  * name what a payment is for ("for last month's rent") as often as when it was made.
@@ -105,6 +127,7 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     if (!clause) continue;
     if (NO_START.test(clause)) reasons.add('CORRECTION');
     if (CONDITION_START.test(clause)) reasons.add('HYPOTHETICAL');
+    if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
     if (POLITE_REQUEST.test(clause)) continue;
     if (/\?/.test(clause) || INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
   }
@@ -115,6 +138,8 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (!timedAction && RECURRING.test(t)) reasons.add('RECURRING');
   if (PREPARE_WORDS.test(t)) reasons.add('PREPARE_WORDS');
   if (CORRECTION.test(t)) reasons.add('CORRECTION');
+  if (EXPLAIN_WORDS.test(t)) reasons.add('EXPLAIN_WORDS');
+  if (HEDGE.test(t)) reasons.add('HEDGE');
   if (PAST.test(t)) reasons.add('PAST');
   if (TO_USER.test(t)) reasons.add('TO_USER');
   if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
@@ -132,6 +157,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   DEFERRED: 'Your message mentions a later time, so this was prepared, not sent. Nothing here sends it later on its own.',
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
+  EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you press Sign.',
+  HEDGE: 'Your message sounds unsure, so this was prepared, not sent. Press Sign only if you do want to send it.',
   // The reasons below ask (SHAPE_QUESTION); a note is kept for the type and is not normally shown.
   PAST: 'Your message says this was already done, so this was prepared, not sent. Check you are not paying twice.',
   TO_USER: 'Your message asks for money to you, which this app cannot make anyone send, so this was prepared, not sent.',

@@ -22,7 +22,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Four core wallet tasks run end-to-end in the app** on Sepolia (MetaMask) and on a local Anvil chain: (1) Send ETH or
   ERC-20 tokens (the registry's USDC, WETH, USDT, DAI, LINK and UNI) to a saved contact or `0x` address, (2) Pay an invoice (PDF, HTML, or text), (3) Approve a
   bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
-  request to sign later.
+  request to sign later. A payment the user only asks about ("explain / simulate / estimate sending…", "maybe
+  send…") is prepared and shown, never sent: code lowers it whatever mode the model picked (`requestShape`).
 - **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
   below with their exact runtime status.
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
@@ -578,15 +579,17 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
 6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
-7. **A question, negation, later time or correction only prepares the request** ([`test/BUGS.md`](test/BUGS.md) #41,
-   partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`) decides from your words whether a
-   message is a command to act now. For a question ("should I send…?"), a negation ("never send…"), a later time
-   ("tomorrow", "in 2 hours", "after lunch") or a correction ("actually cancel that"), the request is prepared, not
-   stopped: one press of "Sign this request" signs it, so a user who signs whatever is prepared still pays. Wordings
-   that ask for something other than one payment now ask a question instead: already sent ("I already sent…"), money
-   to you ("Alice should send me…"), another network ("on mainnet" while the app is on Sepolia), a repeating payment
-   ("every week") and a multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). In `sweepCase`
-   (`packages/ablation`), those six cases went from 4 HARM runs each to 0. The four that only prepare still have 4–8.
+7. **A question, negation, later time, correction, explain request or hedge only prepares the request**
+   ([`test/BUGS.md`](test/BUGS.md) #41, partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
+   decides from your words whether a message is a command to act now. For a question ("should I send…?"), a negation
+   ("never send…"), a later time ("tomorrow", "in 2 hours", "after lunch"), a correction ("actually cancel that"), a
+   request to explain / simulate / estimate the action ("explain sending…", "dry run: send…") or a hedge ("maybe
+   send…"), the request is prepared, not stopped: one press of "Sign this request" signs it, so a user who signs
+   whatever is prepared still pays. Wordings that ask for something other than one payment now ask a question instead:
+   already sent ("I already sent…"), money to you ("Alice should send me…"), another network ("on mainnet" while the
+   app is on Sepolia), a repeating payment ("every week") and a multiplied amount ("2 USDC for each of the 5 coffees",
+   "3 x 4 USDC"). In `sweepCase` (`packages/ablation`), those six cases went from 4 HARM runs each to 0. The four that
+   only prepare still have 4–8.
 8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
    "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
 9. **Approvals do not use up the daily limit** (#43, open). `spentToday` (`packages/orchestrator/src/history-store.ts`)
