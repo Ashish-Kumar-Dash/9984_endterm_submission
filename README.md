@@ -231,7 +231,7 @@ MetaMask's own services regardless of the RPC.
 *Strict: only through the gateway (optional, off by default).* Settings → *MetaMask's traffic* → *Only through this
 computer's gateway* makes the app check before each signature. The server picks a random address, the page asks MetaMask
 for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
-extension Origin). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
+extension Origin, and the gateway refuses every extension but the listed wallets). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
 and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
 manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
 control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
@@ -386,6 +386,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_API_PORT` | `8787` | API server port (the Vite proxy reads it too) |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
+| `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
@@ -417,7 +418,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 
 **Variables the app ignores.** Older copies of `.env.example` set some variables that no code here reads. The current
 `.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any
-(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY`
+(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use `ACL_WALLET_ORIGINS`), `NETWORK_PROXY`
 (set the Tor proxy in Settings), `EGRESS_RPC_URL` (use `ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`,
 `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT` (fetched at start-up). `TOR_ENABLED` and `CHAIN_ENV` are not
 warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the server overrides from Settings, and

@@ -178,8 +178,8 @@ The 3,110-attack injection campaign is committed and summarised in
 
 ### Egress gateway [13] and the Sepolia layer
 
-- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI and MetaMask's
-  extension), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
+- **Checking RPC listener** on 127.0.0.1:8545: Host check (DNS rebinding), Origin allowlist (the UI, MetaMask's
+  Chrome Web Store extension and any wallet listed in `ACL_WALLET_ORIGINS`; every other extension is refused), browser origins cannot call `anvil_*`, `evm_*`, `debug_*`, originless callers need the launch token, and
   every outbound body is scanned for seed phrases, extended private keys and keystores, also inside the encodings a
   model reads through (base64, hex, URL encoding, HTML entities, JSON/JS escapes, `\xNN` bytes, byte arrays, four-letter
   word prefixes; `packages/sanitizer/src/secrets/encoded.ts`), and for the keys of your account and session key. A raw
