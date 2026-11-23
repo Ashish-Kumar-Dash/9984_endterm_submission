@@ -12,15 +12,19 @@ The security tables count what a defence stops. This page counts what it costs: 
 | ERC-20 transfer | 1 | 62,191 | 81,361 | 19,170 |
 | ERC-20 transfer | 3 | 62,192 | 96,594 | 34,402 |
 | ERC-20 transfer, **Sepolia config** (6 registry tokens x 5 allowlisted spenders) | 30 | 62,193 | 314,842 | **252,649** |
+| ERC-20 transfer, Sepolia config **after #187** (the moved token x 5 spenders) | 5 | 62,191 | 111,831 | **49,640** |
 | ETH transfer | 0 | 61,325 | 71,473 | 10,148 |
+| ETH transfer, Sepolia config (still every pair after #187) | 30 | 61,326 | 315,091 | 253,765 |
 
-**Why it grows.** The builder watches every pair of registry token and known spender (`packages/builder/src/builder.ts`, `compileAndBuildAction`), and each pair costs `assertPre` and `assertPost` one `allowance` call each: about 7.6k gas per pair, more when the token contract is new to the transaction. With the shipped Sepolia lists, that is 30 pairs on every transfer, so a transfer costs about 5 times as much gas as without the backstop.
+**Why it grows.** Each watched pair costs `assertPre` and `assertPost` one `allowance` call each: about 7.6k gas per pair, more when the token contract is new to the transaction. Before #187 the builder watched every registry token x known spender on every transfer: 30 pairs with the Sepolia lists, so a transfer cost about 5 times as much gas as without the backstop.
 
 **What is not counted.** The numbers are gas used inside the EVM. A real batch also pays the transaction's base cost and the calldata of the assertion spec (64 bytes per watched pair), so the real extra is a little higher. Approvals and revokes watch no pairs (`watchedAllowances: []`).
 
 **What it buys.** The assertions are the last check after the transaction runs: a token that moves more than it should, or an allowance that changes, reverts the whole batch (the 12 tests in `OutcomeAssertions.t.sol`, the Halmos checks in [`BUGS.md`](BUGS.md) bug 24). They run only on a smart account that supports atomic batches; a plain account gets pre-sign simulation only.
 
-**Option, not measured:** watch only the pairs where the user has an allowance today (read before building). That turns 30 pairs into usually 0–2, at the cost of one RPC read per pair before signing, and it misses an allowance created earlier in the same batch.
+**The fix (#187).** An ERC-20 transfer runs only the moved token's code, and registry tokens have no transfer hooks, so only that token's allowances can change. It now watches that token x the known spenders (`watchedAllowancesFor`): 5 pairs on Sepolia, +49.6k gas instead of +252.6k (-80%), with no allowance left unwatched that the transfer could change. An ETH transfer still watches every pair, because the recipient's code runs as the user (a recipient with a Permit2 allowance could pull another token). So an ETH transfer on Sepolia still costs +253.8k gas (table above).
+
+**Option, not built:** watch only the pairs where the user has an allowance today (one RPC read per pair before signing). It would cut ETH transfers too, but it misses an allowance created earlier in the same batch.
 
 ## 2. Time per request of the defence layers
 

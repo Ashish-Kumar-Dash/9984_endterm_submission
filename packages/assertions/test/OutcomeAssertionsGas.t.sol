@@ -94,15 +94,22 @@ contract OutcomeAssertionsGasTest {
     function test_gas_erc20_3watched() public { erc20Pair(3, 1); }
     /// The Sepolia config: 6 registry tokens x 5 allowlisted spenders = 30 watched allowances on every transfer.
     function test_gas_erc20_sepolia_30watched() public { erc20Pair(30, 6); }
+    /// After #187: an ERC-20 transfer watches only the moved token x the 5 spenders.
+    function test_gas_erc20_sepolia_5watched() public { erc20Pair(5, 1); }
 
-    function test_gas_native() public {
-        OutcomeAssertions.AssertionSpec memory s = spec(address(0), 1 ether, 0, 1);
+    function test_gas_native() public { nativePair(0, 1); }
+    /// ETH still watches every pair (the recipient's code runs as the user): 30 with the Sepolia lists.
+    function test_gas_native_sepolia_30watched() public { nativePair(30, 6); }
+
+    function nativePair(uint256 watched, uint256 nTokens) internal {
+        OutcomeAssertions.AssertionSpec memory s = spec(address(0), 1 ether, watched, nTokens);
         uint256 g0 = gasleft();
         plain.nativeTransfer(PLAIN_RECIPIENT, 1 ether);
         uint256 base = g0 - gasleft();
         g0 = gasleft();
         asserted.executeNativeTransfer(s, RECIPIENT, 1 ether);
         uint256 withAssertions = g0 - gasleft();
+        log("native watched allowances", watched);
         log("  native plain transfer gas", base);
         log("  native with assertions gas", withAssertions);
         log("  native overhead gas", withAssertions - base);
