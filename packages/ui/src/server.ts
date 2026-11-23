@@ -1436,11 +1436,14 @@ async function handler(path: string, body: string): Promise<Reply> {
     // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
     // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // Several payments in one typed message, for an account that cannot batch (transfer-queue.ts). Typed text only,
-      // no document: each payment then runs exactly as if the user had typed it alone, starting with the first.
-      const only = input.segments.length === 1 ? input.segments[0]! : undefined;
-      const steps = only && !only.pasted && docIds.length === 0 && batchAccount === null ? splitTransfers(only.text) : null;
-      if (steps) {
+      // Several payments in one message, for an account that cannot batch (transfer-queue.ts), with no document. Each
+      // payment runs through the whole pipeline on its own, starting with the first; if any of the message was pasted,
+      // every step is marked pasted (provenance is never upgraded by the split).
+      const fullText = input.segments.map((s) => s.text).join('');
+      const anyPasted = input.segments.some((s) => s.pasted);
+      const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
+      if (rawSteps) {
+        const steps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
         return withAdmission(() => {
           // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
           stopQueues();
@@ -1448,7 +1451,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           queues.set(q.id, q);
           return {
             status: 200,
-            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 } }) },
           };
         });
       }
@@ -1492,7 +1495,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         if (index === at.q.steps.length - 1) queues.delete(at.q.id);
         return {
           status: 200,
-          body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
+          body: { request_id: startRequest(o, [{ text: step.text, pasted: Boolean(step.pasted) }], [], [], [], false, { queue: { q: at.q, index } }) },
         };
       },
       { stateOk: stepIsCurrent },
