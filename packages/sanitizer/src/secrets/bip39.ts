@@ -154,6 +154,42 @@ export function expandWordPrefixes(text: string): Array<{ text: string; expanded
   return out;
 }
 
+/**
+ * Per Latin list: the first three letters of every word. Three letters do not name a word ("abs" starts four), but a
+ * phrase cut to them is still recoverable: a few candidates per word, and the checksum and a balance lookup settle
+ * the rest (bug 45). The checksum cannot be used here, since among that many candidates some always pass it.
+ */
+const THREE_LEN = 3;
+const THREE_PREFIXES: ReadonlyMap<WordList, ReadonlySet<string>> = new Map(
+  WORDLISTS.filter((l) => l.latin).map((list) => [list, new Set([...list.index.keys()].map((k) => [...k].slice(0, THREE_LEN).join('')))] as const),
+);
+/** Fewest tokens of a phrase written in three-letter prefixes: the shortest phrase. */
+const THREE_MIN = BIP39_THRESHOLDS.lengths.at(-1)!;
+
+/**
+ * Spans of 12 or more tokens in a row (list numbering ignored) that are all exactly three letters and all prefixes of
+ * words of one list: "alp dea scr ast ide …". Blocked on shape alone; prose almost never has twelve three-letter
+ * words in a row.
+ */
+export function findThreeLetterPhrases(text: string): Array<{ start: number; end: number }> {
+  const toks = tokenize(text);
+  const out: Array<{ start: number; end: number }> = [];
+  for (const [list, prefixes] of THREE_PREFIXES) {
+    let run: Tok[] = [];
+    const flush = () => {
+      if (run.length >= THREE_MIN) out.push({ start: run[0]!.start, end: run.at(-1)!.end });
+      run = [];
+    };
+    for (const tok of toks) {
+      const key = keyFor(tok.text, list.latin);
+      if ([...key].length === THREE_LEN && prefixes.has(key)) run.push(tok);
+      else flush();
+    }
+    flush();
+  }
+  return out;
+}
+
 /** A token on the working text. start < 0 marks a token carried over from an earlier turn. */
 interface Tok {
   text: string;
