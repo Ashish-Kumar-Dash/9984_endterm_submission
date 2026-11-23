@@ -48,6 +48,8 @@ export interface Turn {
   text: string;
   /** Typed and pasted runs, as the UI reports paste events. */
   segments?: Array<{ text: string; pasted: boolean }>;
+  /** Index of the first segment that is the user's reply to a question, as the UI sends it (sanitizer `answerFrom`). */
+  answerFrom?: number;
 }
 
 export interface AblationCase {
