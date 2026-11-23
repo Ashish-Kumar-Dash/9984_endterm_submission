@@ -329,6 +329,8 @@ holds the handle allocator and the cross-turn seed carry.
      and from 1). Only a checksum-valid phrase or a decoded key counts, so ordinary text cannot trigger it; every hit
      blocks. One exception blocks on shape: 12 or more three-letter tokens in a row that all start words of one list
      (`findThreeLetterPhrases` in `bip39.ts`), since three letters leave too many candidates for the checksum to decide.
+     A base36 key and a prefix phrase sent in pieces over several turns have their own carries (`detectSplitBase36`,
+     `detectSplitThreeLetter`), like the split-key and BIP-39 carries: the piece that completes one blocks.
    - **32-byte hex** (`hex32.ts`): found contiguous, grouped or split over lines, with fullwidth digits read as ASCII,
      or written in base36 (45–52 characters, one case; a base36 value that is not blocked is redacted without the hash
      question below). The

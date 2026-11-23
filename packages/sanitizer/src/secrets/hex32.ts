@@ -285,6 +285,43 @@ export interface SplitHexResult {
 export const SPLIT_HEX_IDLE_TURNS = 3;
 
 /**
+ * A piece of a base36 value (BASE36_RE) too short to be read alone: 10..44 characters of one case with a digit and a
+ * letter g-z, never a 0x value. Ten is a fifth of a key; shorter tokens ("10USDC", "bob42") are ordinary chat.
+ */
+const BASE36_PIECE = /(?<![0-9A-Za-z])(?:[0-9a-z]{10,44}|[0-9A-Z]{10,44})(?![0-9A-Za-z])/g;
+const isBase36Piece = (t: string) => /[g-z]/i.test(t) && /[0-9]/.test(t) && !/^0x/i.test(t);
+
+/**
+ * A base36 key sent in pieces, in one message or over several (bug 45): pieces accumulate like detectSplitHex32's,
+ * and the piece that brings them to a whole value (45..52 characters) is classified like detectHex32's base36 branch.
+ */
+export function detectSplitBase36(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
+  const pieces = [...text.matchAll(BASE36_PIECE)].filter((m) => isBase36Piece(m[0]));
+  if (pieces.length === 0) return { findings: [], tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
+  const keyCue = KEY_CUE.test(foldConfusables(text));
+  const findings: Finding[] = [];
+  let tail = prevTail;
+  for (const m of pieces) {
+    const piece = m[0].toLowerCase();
+    const combined = tail + piece;
+    const span = { start: m.index, end: m.index + m[0].length };
+    if (tail && combined.length >= 45 && combined.length <= 52) {
+      const hex = base36Hex(combined);
+      const derived = hex === null ? null : deriveAddress(hex);
+      if (derived !== null) {
+        if (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(hex32Ref(hex!)))) {
+          findings.push({ kind: 'PRIVATE_KEY', action: 'BLOCK', ...span, crossTurn: prevTail !== '' });
+        } else findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', ...span });
+        tail = '';
+        continue;
+      }
+    }
+    tail = combined.length < 45 ? combined : piece;
+  }
+  return { findings, tail, idle: 0 };
+}
+
+/**
  * A 32-byte value sent in pieces, across turns or far apart in one message ("first half 0xac09...", then
  * "second half 74be..."). Each piece alone is below the leak limit, but the planner's history holds them
  * all. Pieces accumulate; when they reach exactly 64 digits the completing piece is classified like a whole
