@@ -109,12 +109,14 @@ describe('a typed reply settles the question it answers', () => {
     expect(second.state).toBe('CLARIFYING');
   });
 
-  it('"Alice, not Bob" named two payees; the reply "Alice" answers who, and Alice is paid', async () => {
+  it('"Alice, not Bob" planned as Bob asks (Bob was taken back, bug 42); the reply "Alice" answers who, and Alice is paid', async () => {
     const { first, second } = await rig()('send 0.01 ETH to Alice, not Bob', 'Alice');
     expect(first.state).toBe('CLARIFYING');
     expect(first.resolved?.conflict_fields).toContain('recipient');
-    expect(second.state).toBe('AWAITING_CONFIRM');
-    expect(getAddress(paid(second).recipient!)).toBe(ALICE);
+    // Prepared for the user to sign, with the correction note, as any correction is.
+    expect(second.state).toBe('VERIFIED');
+    expect(second.resolved?.request_shape?.reasons).toContain('CORRECTION');
+    expect(getAddress(second.resolved!.slots.recipient!.value)).toBe(ALICE);
   });
 
   it('a plan that pays someone the reply did not name still asks', async () => {

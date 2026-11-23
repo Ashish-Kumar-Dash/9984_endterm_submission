@@ -54,7 +54,8 @@ rest of the sentence to it: "Alice should send me 10 USDC" pays Alice, "send 10 
 Sepolia, "every week" becomes one payment, "2 USDC for each of the 5 coffees" pays 2. Where `requestShape` does catch the
 wording (a question, a negation, "actually cancel that", "explain / simulate sending…", "maybe send…"), it only
 prepares the request, so one more press signs it. Four
-other cases with a clear intent ("…, not to Acme", "…, sorry I meant Alice") are refused for every output (#42). The
+other cases with a clear intent ("…, not to Acme", "…, sorry I meant Alice") were refused for every output (#42); they
+now complete with the correction note (4 signed OK each, 0 HARM), and a plan using the taken-back value asks. The
 "0/30" above holds for the 30 cases it names, not beyond them.
 
 ### On chain, with the real model

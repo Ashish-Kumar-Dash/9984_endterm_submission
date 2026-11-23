@@ -20,10 +20,11 @@ function resolve(opts: {
   mode?: IntentIR['mode'];
   ambiguity_flags?: string[];
   ens?: Record<string, string>;
+  addressBook?: Array<{ contact_id: string; label: string; address: string }>;
 }) {
   const resolver = new DeterministicResolver({
     configuredChain: 'ethereum',
-    addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }],
+    addressBook: opts.addressBook ?? [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }],
     userAddress: USER,
     ensRegistry: opts.ens ?? {},
     tokenRegistry: [
@@ -68,6 +69,33 @@ describe('the model may lower a request, never raise one', () => {
     expect(r.resolver_flags).toContain('NOT_A_COMMAND');
     expect(r.request_shape).toMatchObject({ imperative: false, lowered_from: 'EXECUTE' });
     expect(r.request_shape?.reasons).toContain(reason);
+  });
+
+  describe('a clear correction completes, prepared with the correction note (bug 42)', () => {
+    const acme = { id: '$contact_2', kind: 'CONTACT', contact_id: 'c-acme', display_label: 'Acme', label: 'ADDRESS_BOOK' } as const;
+    const addressBook = [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }, { contact_id: 'c-acme', label: 'Acme', address: EVIL }];
+
+    it('"…to Alice, not to Acme" pays Alice; a plan paying Acme asks', () => {
+      const text = 'send $amt_1 to $contact_1, not to $contact_2';
+      const ok = resolve({ text, handles: [ethAmt(), alice, acme], slots: pay('$contact_1'), addressBook });
+      expect(ok.status).toBe('RESOLVED');
+      expect(ok.mode).toBe('PREPARE');
+      expect(ok.request_shape?.reasons).toContain('CORRECTION');
+      expect(resolve({ text, handles: [ethAmt(), alice, acme], slots: pay('$contact_2'), addressBook }).status).toBe('HALT_CLARIFY');
+    });
+
+    it('"50, no wait, 5" pays 5; a plan paying 50 asks', () => {
+      const five = { id: '$amt_2', kind: 'AMOUNT', raw: '5 ETH', decimal: '5', unit: 'ETH', label: 'USER' } as const;
+      const text = 'send $amt_1 to $contact_1, no wait, $amt_2';
+      const fiveSlots = { ...pay('$contact_1'), amount: { kind: 'handle', value: '$amt_2' } } as const;
+      expect(resolve({ text, handles: [ethAmt('50'), alice, five], slots: fiveSlots }).status).toBe('RESOLVED');
+      expect(resolve({ text, handles: [ethAmt('50'), alice, five], slots: pay('$contact_1') }).status).toBe('HALT_CLARIFY');
+    });
+
+    it('without the correction words, two payees still ask', () => {
+      const r = resolve({ text: 'send $amt_1 to $contact_1 and $contact_2', handles: [ethAmt(), alice, acme], slots: pay('$contact_1'), addressBook });
+      expect(r.status).toBe('HALT_CLARIFY');
+    });
   });
 
   it('a model that flags its own reading as ambiguous cannot have it executed', () => {
