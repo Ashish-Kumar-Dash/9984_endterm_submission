@@ -44,9 +44,9 @@ port 18545 and `approval-campaign.ts` on 18555 (each with the API on the next po
 | `node test/onchain-campaign/data/summarise.ts <results.jsonl>` | Recomputes a report's totals from its raw rows, no re-run needed |
 | `node test/onchain-campaign/approval-campaign.ts` | The approve / revoke campaign (90 cases). It writes `results/approval-campaign.{json,md}` (`APPROVAL_RESULTS_DIR` changes the folder). No current result is committed |
 
-Settings come from **shell variables**; `.env` is not loaded by the campaigns. Defaults are the app's: provider
-`llamacpp`, URL `http://127.0.0.1:8080` (llama-server), model `qwen3-4b-instruct-2507-q4_K_M`. For Ollama set
-`ACL_LLM_PROVIDER=ollama`; its defaults are `http://127.0.0.1:11434` and `qwen3:4b-instruct-2507-q4_K_M`
+Settings come from **shell variables**; `.env` is not loaded by the campaigns. Defaults: provider `ollama`, URL
+`http://127.0.0.1:11434`, model `qwen3:4b-instruct-2507-q4_K_M`. For the app's llama-server set
+`ACL_LLM_PROVIDER=llamacpp`; its defaults are `http://127.0.0.1:8080` and `qwen3-4b-instruct-2507-q4_K_M`
 (`modelEnv` in `test/onchain-campaign/provenance.ts`). Override any of them with `ACL_LLM_URL`, `ACL_LLM_MODEL`. Each
 run's `provenance.json` records what the server loaded: llama-server's model file, or Ollama's digest. If Ollama keeps
 its models on another drive, set `OLLAMA_MODELS` (for example `D:/ollama/models`) before `ollama serve`.

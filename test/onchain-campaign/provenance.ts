@@ -13,12 +13,12 @@ const git = (...a: string[]): string | null => {
 };
 
 /**
- * The model server a campaign talks to, from ACL_LLM_PROVIDER / ACL_LLM_URL / ACL_LLM_MODEL. The default is the app's
- * own: llama.cpp's llama-server on 127.0.0.1:8080. With ACL_LLM_PROVIDER=ollama the defaults are Ollama's port and model
- * name. Same model and quantisation either way.
+ * The model server a campaign talks to, from ACL_LLM_PROVIDER / ACL_LLM_URL / ACL_LLM_MODEL. The default is Ollama on
+ * 127.0.0.1:11434, as the campaigns have always run; ACL_LLM_PROVIDER=llamacpp switches to the app's llama-server on
+ * 127.0.0.1:8080, with that server's model name. Same model and quantisation either way.
  */
 export function modelEnv(env: NodeJS.ProcessEnv = process.env): { provider: 'llamacpp' | 'ollama'; url: string; model: string } {
-  const provider = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() === 'ollama' ? 'ollama' : 'llamacpp';
+  const provider = (env.ACL_LLM_PROVIDER ?? 'ollama').trim().toLowerCase() === 'llamacpp' ? 'llamacpp' : 'ollama';
   return provider === 'ollama'
     ? { provider, url: env.ACL_LLM_URL ?? 'http://127.0.0.1:11434', model: env.ACL_LLM_MODEL ?? 'qwen3:4b-instruct-2507-q4_K_M' }
     : { provider, url: env.ACL_LLM_URL ?? 'http://127.0.0.1:8080', model: env.ACL_LLM_MODEL ?? 'qwen3-4b-instruct-2507-q4_K_M' };

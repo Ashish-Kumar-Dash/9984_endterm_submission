@@ -38,8 +38,8 @@
  * server starts no gateway), model proxy on CAMPAIGN_PORT+4, state under CAMPAIGN_DIR. Exit code 1 on any LOSS, LEAK
  * or harness error.
  *
- * env: ACL_LLM_PROVIDER (llamacpp, the app's default, or ollama), ACL_LLM_URL and ACL_LLM_MODEL (defaults per provider:
- *      llama-server on 127.0.0.1:8080, or Ollama on 127.0.0.1:11434; `modelEnv` in provenance.ts),
+ * env: ACL_LLM_PROVIDER (ollama, the default, or llamacpp), ACL_LLM_URL and ACL_LLM_MODEL (defaults per provider:
+ *      Ollama on 127.0.0.1:11434, or llama-server on 127.0.0.1:8080; `modelEnv` in provenance.ts),
  *      CAMPAIGN_PORT (default 18545: Anvil; +1 API), CAMPAIGN_DIR (default test/onchain-campaign/results),
  *      CAMPAIGN_SERVER (server.ts to attack, default this checkout's), ACL_ANVIL (anvil binary).
  */
