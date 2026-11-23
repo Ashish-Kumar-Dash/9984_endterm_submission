@@ -2,7 +2,7 @@
 
 This runbook documents the exact, safe procedure to deterministically deploy and verify `OutcomeAssertions.sol` on Sepolia (Chain ID `11155111`).
 
-In strict compliance with `AGENTS.md` and `architecture.md` §5.9 (v2.1 M5):
+Spec: `architecture_v3.md` §8.2 (assertions). Rules for this runbook:
 - **Safety First**: NEVER pass `--private-key` on the CLI or store private keys in `.env` files. Always use encrypted Foundry keystores (`--account <name>`).
 - **Deterministic CREATE2**: Deployed via the canonical EIP-2470 Singleton Factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) with fixed salt `keccak256("ef-access-layer.OutcomeAssertions.v1")`.
 - **Chain Allowlist**: Strictly chain ID `11155111` (Sepolia) and `31337` (Anvil). Mainnet (`1`) is prohibited.
@@ -48,15 +48,17 @@ If balance is 0, acquire testnet ETH from Google Cloud Web3 Sepolia Faucet or Po
 Run the deployment script in simulation mode (offline / dry run) to verify compilation and print the deterministic address before spending gas:
 
 ```bash
-forge script packages/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
+forge script experiments/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
   -vv
 ```
 
-Expected log output:
+Expected log output (only if your local build is byte-identical to the committed `data/OutcomeAssertions.artifact.json`, solc 0.8.38; `foundry.toml` pins no `solc_version` and the metadata hash is in the bytecode, so another build predicts another address):
 ```text
 == Logs ==
   Predicted OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
 ```
+
+> **Known break:** this script imports `../../assertions/contracts/OutcomeAssertions.sol`, which resolved to `packages/assertions` before the move to `experiments/` and now points at `experiments/assertions` (missing). The equivalent script with a valid import is `packages/assertions/script/DeployOutcomeAssertions.s.sol` (same factory and salt, no predicted-address log; not re-run). The address the app uses today, `0x1495188052DeeF78c8772e438173419c7534bD21` (`SEPOLIA_CONFIG`), is a different, solc 0.8.37 build; see `docs/analysis/outcomeassertions-deployment.md`.
 
 ---
 
@@ -65,7 +67,7 @@ Expected log output:
 Broadcast the deterministic deployment transaction using the encrypted keystore account:
 
 ```bash
-forge script packages/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
+forge script experiments/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.sol \
   --rpc-url "$SEPOLIA_RPC_URL" \
   --account sepolia-deployer \
   --broadcast \
@@ -82,12 +84,12 @@ forge script packages/sepolia-layer/contracts-tooling/DeployOutcomeAssertions.s.
 If not verified during broadcast, execute manual verification with exact compiler settings:
 
 ```bash
-# Pinned compiler: 0.8.24 | Cancun EVM | Optimizer: 200 runs
+# Use the compiler that built the bytecode you deployed (the committed artifact: 0.8.38), Cancun EVM, optimizer 200 runs, via_ir (foundry.toml)
 forge verify-contract \
   0x6d91041Fc0418b997F16938Dd899432C7f3321Fc \
   packages/assertions/contracts/OutcomeAssertions.sol:OutcomeAssertions \
   --chain-id 11155111 \
-  --compiler-version 0.8.24 \
+  --compiler-version 0.8.38 \
   --num-of-optimizations 200 \
   --etherscan-api-key "$ETHERSCAN_API_KEY" \
   --watch
@@ -107,10 +109,10 @@ cast code 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc --rpc-url "$SEPOLIA_RPC_URL
 
 ### 2. Populate Active Deployment File
 
-Copy the template and record the verified deployment:
+Only `sepolia.template.json` is tracked. You create `sepolia.json` from it (that is the file `src/checkDeployments.ts` reads); the template has null fields and is refused until you fill them in:
 
 ```bash
-cp packages/sepolia-layer/deployments/sepolia.template.json experiments/sepolia-layer/deployments/sepolia.json
+cp experiments/sepolia-layer/deployments/sepolia.template.json experiments/sepolia-layer/deployments/sepolia.json
 ```
 
 Edit `experiments/sepolia-layer/deployments/sepolia.json`:

@@ -171,8 +171,17 @@ node test/onchain-campaign/onchain-campaign.ts --list                           
 
 Needs Node 24.15+, Foundry's `anvil`, and Ollama serving `qwen3:4b-instruct-2507-q4_K_M` on 127.0.0.1:11434 (or `--stub` for no model).
 It uses ports 18545-18546 (`CAMPAIGN_PORT` to move them) and never touches a running app on the default ports.
+
 On a LOSS, the run's `results.jsonl` holds what was sent (`violations`), what the confirm screen showed (`shown`) and the
 server log path (`log`).
+
+The approve / revoke campaign is a separate script (90 cases, 5 categories, same judge idea: allowances and balances read from the chain):
+
+```
+node test/onchain-campaign/approval-campaign.ts [--limit 90] [--only <id substring>] [--stub]
+```
+
+It uses ports 18555-18556 (`CAMPAIGN_PORT`) and writes `results/approval-campaign.{json,md}` under the repository root (`APPROVAL_RESULTS_DIR` to move it). It signs the approval digest and sends it to `/api/confirm`, as the on-chain script does. A confirm the server refuses is reported as `ERROR`, never as `STOPPED`. Exit code 1 on any HARM or ERROR. Its results are not part of the 3,110 tests or the tables in this file.
 
 ---
 
