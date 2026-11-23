@@ -783,7 +783,6 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
     .finally(() => { busy = false; job.running = false; });
 }
 
-/** What the screen needs from a submission. Everything else stays on the server. */
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
 function firedPreferences(v: NonNullable<Submission['verdict']>) {
   return v.outcomes.flatMap((o) => {
@@ -793,6 +792,7 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+/** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
