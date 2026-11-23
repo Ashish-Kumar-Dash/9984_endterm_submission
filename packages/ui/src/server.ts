@@ -532,7 +532,11 @@ function orchestratorFor(from: string): Orchestrator {
   const real = createReal({
     // One Sanitizer per conversation: it holds the handle allocator and the cross-turn seed-phrase carry.
     // The session key's address too: a 32-byte value that derives to it is its private key, never a tx hash to ask about.
-    sanitizer: new Sanitizer({ addressBook: BOOK, knownAddresses: [from, ...(sessionSigner ? [sessionSigner.address()] : [])] }),
+    sanitizer: new Sanitizer({
+      addressBook: BOOK,
+      knownAddresses: [from, ...(sessionSigner ? [sessionSigner.address()] : [])],
+      allowlistedSpenders: Object.fromEntries(Object.entries(network.allowlistedSpenders).map(([name, s]) => [name, s.address])),
+    }),
     resolverEnv: {
       addressBook: BOOK,
       userAddresses: [from],

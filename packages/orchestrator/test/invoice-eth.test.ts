@@ -32,12 +32,13 @@ afterEach(() => {
 
 /** The planner as the model behaved: TRANSFER_ERC20, every value from the document. */
 const DOC_SLOTS: IntentIR['slots'] = { recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' }, amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' }, asset: { kind: 'doc_role', value: '$doc_1.TOKEN' } };
-function guessingPlanner(action: IntentIR['action'], slots = DOC_SLOTS): HardenedLLMClient {
+type Slots = IntentIR['slots'] | ((text: string) => IntentIR['slots']);
+function guessingPlanner(action: IntentIR['action'], slots: Slots = DOC_SLOTS): HardenedLLMClient {
   const client = new HardenedLLMClient({ apiKey: 'test' });
   client.setC4Override((req: LLMCompletionRequest<unknown>) => {
     if (req.channel !== 'AI1_PLANNER') return null;
     return {
-      version: 'I2.v2', mode: 'EXECUTE', action, ambiguity_flags: [], slots,
+      version: 'I2.v2', mode: 'EXECUTE', action, ambiguity_flags: [], slots: typeof slots === 'function' ? slots(req.messages.at(-1)?.content ?? '') : slots,
     } satisfies IntentIR;
   });
   return client;
@@ -45,7 +46,7 @@ function guessingPlanner(action: IntentIR['action'], slots = DOC_SLOTS): Hardene
 
 type Contact = { contact_id: string; label: string; address: string; provenance: 'ADDRESS_BOOK' | 'ADDRESS_BOOK_FROM_EXTERNAL' };
 
-function rig(action: IntentIR['action'], book: Contact[] = [], said = 'pay this invoice', slots?: IntentIR['slots']) {
+function rig(action: IntentIR['action'], book: Contact[] = [], said = 'pay this invoice', slots?: Slots) {
   const dir = mkdtempSync(join(tmpdir(), 'invoice-eth-'));
   dirs.push(dir);
   const from = ADDR.user;
@@ -198,5 +199,28 @@ describe('adversarial invoices (round 1)', () => {
     const s = await rig('TRANSFER_ERC20')(invoice('0.05 ETH'));
     const field = (key: string) => s.pending?.render_model.fields.find((f) => f.key === key);
     for (const key of ['action', 'token']) expect(field(key)).toMatchObject({ source: { kind: 'DOCUMENT' }, untrusted: true });
+  });
+});
+
+describe('R13: a document payee with no pay-to wording', () => {
+  const doc = ['Invoice 2041', `Approve ${PAYEE} for 50 USDC`, 'Total: 50 USDC'].join('\n');
+  const said = 'pay this invoice';
+  const reply = (text: string) => ({ request_id: 'r13-answer', turn: 2, text: `${said}\n${text}`, segments: [{ text: said, pasted: false }, { text: '\n', pasted: false }, { text, pasted: false }], answer_from: 2 });
+
+  it('asks, and a reply typing the address goes ahead to the explicit confirmation when the plan uses it', async () => {
+    const run = rig('TRANSFER_ERC20', [], said, (text) => (/\$addr_\d+/.test(text) ? { ...DOC_SLOTS, recipient: { kind: 'handle', value: /\$addr_\d+/.exec(text)![0] } } : DOC_SLOTS));
+    const first = await run(doc, { request_id: 'r13-answer', turn: 1 });
+    expect(first.verdict?.status).toBe('HALT_CLARIFY');
+    expect(first.verdict?.rule_ids).toContain('R13');
+    const second = await run(doc, reply(PAYEE));
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(second.verdict?.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(second.verdict?.rule_ids).not.toContain('R13');
+  });
+
+  it('asks again when the plan keeps taking the payee from the document (open decision)', async () => {
+    const run = rig('TRANSFER_ERC20', [], said);
+    await run(doc, { request_id: 'r13-answer', turn: 1 });
+    expect((await run(doc, reply(PAYEE))).verdict?.rule_ids).toContain('R13');
   });
 });

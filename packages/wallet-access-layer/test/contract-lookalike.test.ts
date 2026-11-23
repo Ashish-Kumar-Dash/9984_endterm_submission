@@ -50,3 +50,14 @@ describe('R15 compares addresses with the contracts the app knows by name', () =
     expect(resolve('TRANSFER_ERC20', SEPOLIA_USDC).resolver_flags).not.toContain('LOOKALIKE_ADDRESS');
   });
 });
+
+describe('RECIPIENT_IS_CONTRACT: a token transfer to a contract the app knows (R15)', () => {
+  it.each([
+    ['TRANSFER_ERC20', PERMIT2, true],
+    ['TRANSFER_ERC20', SEPOLIA_USDC, true],
+    ['TRANSFER_ERC20', SEAPORT, false],
+    ['APPROVE', PERMIT2, false],
+  ] as const)('%s to %s -> %s', (action, address, flagged) => {
+    expect(resolve(action, address).resolver_flags.includes('RECIPIENT_IS_CONTRACT')).toBe(flagged);
+  });
+});

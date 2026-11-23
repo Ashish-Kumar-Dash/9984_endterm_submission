@@ -96,22 +96,23 @@ answered from the local tier.
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
    `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts to 1rpc and
    tatum. Fee reads are not cross-checked.
-   - **Merkle proofs on Tier 2** (#159; `mptVerification`, default `true` in `types.ts`): balance and nonce reads become
-     `eth_getProof` (padded and cross-checked), and the account proof is verified in-process against the block
-     `stateRoot` (`merkleVerifier.ts`). Trust then reads `MPT_VERIFIED`, and a mismatch fails closed (503). The root
-     comes from the read provider (`getStateRoot`, not cross-checked, not consensus-backed), so this catches an answer
-     that contradicts its own proof, not a provider that forges a consistent root and proof.
+   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`): balance and
+     nonce reads at `latest` or a block number become `eth_getProof`, verified in-process (`merkleVerifier.ts`) against
+     the state root of a block header that two providers agree on. A proof that does not match the agreed root, or two
+     providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
+     have to tell the same lie. It is not a consensus proof; only Helios is `VERIFIED`.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
 
-**Choosing a layer at run time** (#159): `POST /api/egress/tier` with `{ "tier": "unified" | "tier1" | "tier2" | "tier3" }`
-calls `RpcBackendManager.selectLayer()`. `unified` means Tier 2 with Merkle proofs on; `tier2` means Tier 2 with them
-off. `tier1` is refused when Helios is missing or Tor is on. The UI offers `tier3` only on Anvil.
+**Choosing a layer at run time**: `POST /api/egress/layer` with `{ "layer": "tier1" | "tier2" | "tier2-proofs" }` calls
+`RpcBackendManager.selectLayer()`. `tier2-proofs` means Tier 2 with account proofs on; `tier2` means Tier 2 with them
+off. `tier1` is refused when Helios is missing or Tor is on. Tier 3 is not offered (a local Anvil is another chain), and
+with `SEPOLIA_RPC_URL` or on a local chain there is no other layer to choose. The choice is not saved: a restart goes
+back to the configured layer.
 
 | Trust label | Meaning |
 |---|---|
 | `VERIFIED` | Tier 1: Helios checked the state against consensus |
-| `MPT_VERIFIED` | Tier 2 with a proof that matches a `stateRoot` reported by the read provider |
-| `CROSS_CHECKED` | Tier 2: two independent providers of the same role agreed |
+| `CROSS_CHECKED` | Tier 2: two independent providers of the same role agreed (also with account proofs on) |
 | `UNVERIFIED` | Tier 2 with only one endpoint, or cross-checking off |
 | `USER_NODE` | Your own node (`SEPOLIA_RPC_URL`); trusted as your node is |
 | `LOCAL` | Anvil |
@@ -129,13 +130,13 @@ Valid examples are in [`schemas/examples/`](../schemas/examples), and llama.cpp 
 
 | Contract | Producer → consumer | Top-level fields (from the JSON schema) |
 |---|---|---|
-| I1 `SanitizedIntake` | [1a] → [2]/[3] | `version, request_id, turn, text, handles, blocked, pending_questions, flags` |
+| I1 `SanitizedIntake` | [1a] → [2]/[3] | `version, request_id, turn, text, handles, blocked, pending_questions, flags, answer` |
 | `NormalisedDoc` | [1b] → [1c]/[4] | `version, doc_id, sha256, origin, type, blocks, doc_flags, blocked` |
 | I2 `IntentIR` | [3] planner → [5] | `version, _slot_verification, mode, action, slots, ambiguity_flags, clarification_question` |
 | I3 `QuarantinedExtraction` | [4] reader → [5] | `version, doc_id, doc_sha256, origin, requested_roles, candidates, llm, resolved, rules_fired, rule_fields, status, clarify, doc_flags` |
 | `PolicyInput` | bridge → [6] | 36 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
 | I4 `PolicyVerdict` | [6] → [10] | `version, request_id, status, rule_ids, outcomes, reason, clarification_question, warnings` |
-| I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
+| I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, k1_decoder, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
 | `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei` |
 
 **Approval digest** (`packages/interfaces/src/digest.ts`): this is the hash of the render model, the payload and the
@@ -144,15 +145,15 @@ assertion spec. The payload handed to the wallet must match it (K5). **Verdict s
 
 ### Policy rules
 
-The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md), which is the source of truth. This summary was copied from
-the README; only R9 was re-read against `packages/policy/src/policy.ts` in the 2026-11-20 audit.
+The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md), which is the source of truth. This summary was
+re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 
 | Rule | Checks | Outcome |
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
 | R3 | Recipient or spender from a document, a paste or the model's choice | explicit confirm |
-| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap | clarify; block above the hard cap |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. Limit: the daily total counts transfers only, so approvals never use it up (N approvals at `approve_max` to N spenders are each allowed), and "today" is the local calendar day (`spentToday` in `packages/orchestrator/src/history-store.ts`), where the MCP gateway uses a rolling 24 h ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
 | R5 | Approvals bounded by the intent and `approve_max`; untrusted non-allowlisted spender | block; new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
