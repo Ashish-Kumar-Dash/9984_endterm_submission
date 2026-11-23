@@ -6,8 +6,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 ### 1. Add `pasted` to sensitive slots
 
-- **Status.** Implemented on `main` (`pasted` and `limits.token` in `packages/interfaces/src/policy-input.ts`), together
-  with `limits.token` for per-token limits (see [`user-settings.md`](user-settings.md)). Kept here until H1 accepts it.
+- **Status.** Accepted and implemented on `main` (`pasted` and `limits.token` in `packages/interfaces/src/policy-input.ts`).
 
 - **Problem.** §5.7 R9 and v2.1 M3 say a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
   from transaction history is the main address-poisoning path. `PolicyInput` has no field for this, so the policy engine
@@ -48,8 +47,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 ### 3. User preferences (R18) (a `PolicyInput` change, listed here with the other proposals)
 
-- **Status.** Implemented on `main` (see [`user-settings.md`](user-settings.md#your-preferences-r18)).
-  Kept here until H1 accepts it.
+- **Status.** Accepted and implemented on `main` (see [`user-settings.md`](user-settings.md#your-preferences-r18)).
 - **Problem.** The Settings panel had a "Your preferences" box, but a fixed regex in the browser read it, it understood
   one sentence shape ("ask twice above 1 ETH"), and it only delayed the Sign button. "Never pay Alice" was ignored, and
   nothing stopped a transaction on the server, an agent proposal, or a session-key path.
