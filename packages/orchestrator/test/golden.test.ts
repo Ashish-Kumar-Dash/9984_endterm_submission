@@ -165,6 +165,16 @@ describe('golden 5: pasted short address', () => {
     const { orchestrator } = setup(SESSION);
     const s = await go(orchestrator, text, [span]);
     expect(s.resolved?.slots.recipient?.pasted).toBe(true);
+    // A pasted recipient needs the explicit "I checked the recipient" box (R3), as one read from a document does.
+    expect(s.verdict?.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('a whole pasted request to a saved contact never auto-signs either (R9 pasted_text)', async () => {
+    // Nothing in it is an address: the contact is never marked pasted, so only the message-level mark stops it.
+    const pastedAll = 'Send 0.05 ETH to Alice';
+    const { orchestrator } = setup(SESSION);
+    const s = await go(orchestrator, pastedAll, [[0, pastedAll.length]]);
     expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
     expect(s.state).toBe('AWAITING_CONFIRM');
   });
