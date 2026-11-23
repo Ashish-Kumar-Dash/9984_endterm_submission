@@ -272,6 +272,8 @@ export const ResolverFlag = z.enum([
   'PERMISSION_DETAIL_UNCORROBORATED',
   /** GRANT_PERMISSION named a delegate. The delegate is always the app's session key, supplied by code. */
   'PERMISSION_DELEGATE_FIXED',
+  /** A near miss of a known chain name was detected ("spolia" for sepolia). */
+  'TYPO_CHAIN_NAME',
   /**
    * The user's words do not read as a command to act now (request-shape.ts), or the model flagged its own reading as
    * unsure: an EXECUTE proposal was lowered to PREPARE. Informational: the request still completes, the user signs it.

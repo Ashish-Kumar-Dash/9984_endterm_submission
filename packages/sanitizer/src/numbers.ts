@@ -15,7 +15,7 @@ const stripGroups = (s: string, sep: string) => s.split(sep).join('');
 
 /** Parse an ASCII number string (spaces between digit groups allowed; documents only, see handles.ts). */
 export function parseNumber(raw: string): ParsedNumber {
-  const s = raw.replace(/[ \u00A0\u202F](?=\d{3}(?:\D|$))/g, '');
+  const s = raw.replace(/\.{2,}/g, '.').replace(/[ \u00A0\u202F](?=\d{3}(?:\D|$))/g, '');
   if (/^\d+$/.test(s)) return { kind: 'ok', decimal: s };
   if (/^\.\d+$/.test(s)) return { kind: 'ok', decimal: `0${s}`, evidence: 'US' };
 

@@ -2,9 +2,11 @@
 
 Inter IIT Tech Meet 15.0, Ethereum Foundation problem statement.
 
-You tell the wallet what you want in plain words ("send 0.05 ETH to Alice", "pay this invoice"). A local AI model turns
-the words into a typed plan, but it never sees an address, an amount or a key: it only points at handles (`$addr_1`,
-`$amt_1`, `$doc_1.PAYEE`). Code resolves the handles, a policy engine decides, code builds the transaction, an
+You tell the wallet what you want in plain words ("send 0.05 ETH to Alice", "pay this invoice"). A local AI model (the
+planner) turns the words into a typed plan, but it never sees an address, an amount or a key: it only points at handles
+(`$addr_1`, `$amt_1`, `$doc_1.PAYEE`). A second, quarantined model call (the reader) does see a document's text, to
+say which of the addresses and amounts code found in it is the payee and the amount due; it can only pick among those
+candidates, and never sees a key. Code resolves the handles, a policy engine decides, code builds the transaction, an
 independent verifier decodes it again, and you approve one exact digest in your own wallet (MetaMask). The model has
 no authority at any step.
 
@@ -29,19 +31,21 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-22 at `3c6b04b`, Node 26: 6,438
-  passed, 21 skipped): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,621
+  passed, 21 skipped, 0 failed across 222 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
-  `pnpm adversarial` passes all 88 files (2026-11-23 at `ac4559f`: 5,295 passed, 5 skipped); they are organised by target in
+  `pnpm adversarial` passes all 88 files (2026-11-24, Node 26, no Foundry: 5,348 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
   CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
   the same file, byte for byte, to `results/ablation.md`).
 - **On chain, real model (`qwen3-4b-instruct-2507-q4_K_M`):**
-  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**
+  - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**. Run
+    2026-11-14 to 17, before the fixes for bugs 32–36, the intent guards (#160) and the server-side confirm gate; not
+    re-run since ([why that matters](docs/security.md#on-chain-with-the-real-model))
     (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the CPU run, 656 tests (all 642 chat tests and the first 14
     document tests; `node test/onchain-campaign/data/summarise.ts` recomputes its LOSS 0 from them). The other 2,454
     document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
@@ -290,7 +294,8 @@ To switch networks from the page's header instead, start the server with
 ### 7. Things to try
 
 "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" ·
-"Send 2 ETH to Alice" (over the 0.1 ETH default limit, so you are asked) · attach an invoice PDF and write "pay this
+"Send 0.3 ETH to Alice" (over the 0.1 ETH per-payment default, so you are asked; above the 0.5 ETH hard cap, for
+example 2 ETH, it is blocked) · "explain sending 0.05 ETH to Alice" (prepared and shown, not sent) · attach an invoice PDF and write "pay this
 invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/save Carol 0x…`, `/contacts`, `/help`.
 
 ### 8. Troubleshooting
@@ -513,7 +518,7 @@ The signers this repo built, and what they may sign:
 | Signer | Holds | May sign | Bounded by |
 |---|---|---|---|
 | Browser wallet adapter (`signer/src/metamask.ts`, run in the page by `ui/app/wallet.ts`) | No key: asks the wallet | What you approve in the wallet | Your approval, per action; chain and account checked first; the fee cap bound into the approval (`max_fee_cap_wei`, default 500 gwei per gas) is refused before sending (`ui/app/gas.ts`) and checked again after mining (K6) |
-| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry), your settings' limits; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
+| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry); [S] itself checks only that the app's policy said `ALLOW_AUTO` inside the delegation, the approval digest, gas at most 1,000,000 and the gas price cap. Your settings' limits are applied by policy (R4, R9) before [S] is asked, not re-checked inside [S]; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
 | Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); the default build loads `anvil-test-disabled.ts`, which refuses with `NOT_A_TEST_BUILD` |
 
 ## Leaving this app: what you keep
@@ -600,7 +605,10 @@ The app never holds your account's key, so stopping it, or deleting the reposito
     23:59 and again at 00:01. The MCP gateway's budget is a rolling 24 hours.
 11. **Three secret encodings reach the model** (#45, open): a private key in base36, a recovery phrase written as its
     BIP-39 word numbers, and a phrase cut to 3-letter word prefixes. Of the other 18 encodings tried, 15 were blocked and 3 contrived ones also passed
-    (NATO-spelled hex, pig latin, words scattered through a sentence).
+    (NATO-spelled hex, pig latin, words scattered through a sentence). WIF and raw Base58 private keys are blocked
+    since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
+    alone is ordinary text (#58): at most 31 hex digits of a key (a key in 16-digit pieces shows 16; in two halves,
+    none), and the first turn's words of a phrase continued in the next turn (3 words a turn shows 3).
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
