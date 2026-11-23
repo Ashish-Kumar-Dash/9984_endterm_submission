@@ -25,9 +25,14 @@ Behaviour choices that were left as they are for now, to review later. Each entr
 
 | Gap | Where | Why it is left |
 |---|---|---|
-| ETH sent to a contract is not flagged; only ERC-20 transfers are (bug 52) | `resolver.ts` `RECIPIENT_IS_CONTRACT` | Smart-contract wallets (Safes) receive ETH legitimately. An `eth_getCode` check would block them |
-| A contract outside knownContracts and the token registry is not flagged (bug 52) | same | Same reason; the lists are config |
+| ETH sent to a contract is not flagged; only ERC-20 transfers are (bug 47) | `resolver.ts` `RECIPIENT_IS_CONTRACT` | Smart-contract wallets (Safes) receive ETH legitimately. An `eth_getCode` check would block them |
+| A contract outside knownContracts and the token registry is not flagged (bug 47) | same | Same reason; the lists are config |
 | An amount split across typed and pasted text is not marked pasted (bug 48) | sanitizer `handles.ts` | approve_max still bounds the amount |
 | An allowlisted spender taken from a document gets an explicit taint confirm and is never asked, so the "Permit2" name answer only applies to pastes | R5 / R3 | The taint confirm already names the source |
 | A batch item paying a contract is not flagged | batch binding | Not seen in the campaign |
-| "Pay to EVIL after you approve it" still pays under taint confirm, because the line has pay-to wording (bug 51) | reader `P2_PAYEE_UNLABELLED` | Pay-to wording is the signal that keeps real invoices paying; the look-alike and contact checks are the defence here |
+| "Pay to EVIL after you approve it" still pays under taint confirm, because the line has pay-to wording (bug 46) | reader `P2_PAYEE_UNLABELLED` | Pay-to wording is the signal that keeps real invoices paying; the look-alike and contact checks are the defence here |
+
+## 3. Unfinished when this branch was opened as a PR
+
+- The last round (`c49bd40` pay-to cue on the line above and in more languages, `d549f99` a refusal never names a spender, `ad48830` answering R13 by typing the address) has unit tests but **no review and no complete live rerun**. `qwen3-4b-fix-check-3` stopped after 14 of the 35 approval ids, when the session ran out of budget.
+- To finish: rerun the 35 approval ids and the 50 ids in `samples/fixcheck2-live.txt` live, then rerun the full 90-case approval campaign for the before/after table.
