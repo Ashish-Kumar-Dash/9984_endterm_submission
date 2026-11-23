@@ -39,6 +39,19 @@ function reply(res: ServerResponse, status: number, body: unknown, headers: Reco
   res.end(typeof body === 'string' ? body : JSON.stringify(body));
 }
 
+/**
+ * A request handler that cannot reject unhandled. These servers run inside the app, and Node ends the process on an
+ * unhandled rejection: a page closed mid-upload, or a handler that throws, must end that one request only.
+ */
+function guarded(handle: (req: IncomingMessage, res: ServerResponse) => Promise<void>) {
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    handle(req, res).catch(() => {
+      if (res.headersSent || req.socket.destroyed) res.destroy();
+      else reply(res, 500, { error: 'internal' });
+    });
+  };
+}
+
 /** The request body, or null if it is over the limit (the response is already sent). */
 async function readBody(req: IncomingMessage, res: ServerResponse, limit = MAX_BODY_BYTES): Promise<string | null> {
   const tooLarge = () => {
@@ -96,7 +109,7 @@ export interface ApiOptions {
 /** The orchestrator API. Every failure is the same 403, so a probing page learns nothing about which check failed. */
 export async function startApiServer(opts: ApiOptions): Promise<Listener> {
   let bound = 0;
-  const server = createServer(async (req, res) => {
+  const server = createServer(guarded(async (req, res) => {
     const uiOrigin = opts.uiOrigin ?? `http://127.0.0.1:${bound}`;
     if (req.method !== 'POST') return reply(res, 405, { error: 'method_not_allowed' });
     if (!hostAllowed(req.headers.host, bound) || req.headers.origin !== uiOrigin || !tokenMatches(req.headers[TOKEN_HEADER], opts.token)) return reply(res, 403, { error: 'forbidden' });
@@ -110,7 +123,7 @@ export async function startApiServer(opts: ApiOptions): Promise<Listener> {
       // Details belong in the server's own log, never in a response.
       reply(res, 500, { error: 'internal' });
     }
-  });
+  }));
   const listener = await listen(server, opts.port);
   bound = listener.port;
   return listener;
@@ -150,7 +163,7 @@ function rpcMethods(body: string): string[] | null {
 export async function startRpcListener(opts: RpcListenerOptions): Promise<Listener> {
   let bound = 0;
   const allowed = new Set([opts.uiOrigin, ...(opts.extensionOrigin ? [opts.extensionOrigin] : [])]);
-  const server = createServer(async (req, res) => {
+  const server = createServer(guarded(async (req, res) => {
     const origin = req.headers.origin;
     const originOk = origin !== undefined && allowed.has(origin);
     const cors: Record<string, string> = originOk ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {};
@@ -172,7 +185,7 @@ export async function startRpcListener(opts: RpcListenerOptions): Promise<Listen
     } catch {
       reply(res, 502, { error: 'upstream_unavailable' }, cors);
     }
-  });
+  }));
   const listener = await listen(server, opts.port);
   bound = listener.port;
   return listener;
