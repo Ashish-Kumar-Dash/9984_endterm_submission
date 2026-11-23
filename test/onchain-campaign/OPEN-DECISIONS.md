@@ -5,7 +5,7 @@ Behaviour choices that were left as they are for now, to review later. Each entr
 ## 1. An approve to a typed, non-allowlisted spender cannot go ahead (bug 50)
 
 **Today:**
-- "Approve 0xfB69… for 50 USDC", typed by the user for a spender that is not on the network's allowlist, gets HALT_CLARIFY from R5 (`cabb617`). The question names the address as an unknown spender.
+- "Approve 0xfB69… for 50 USDC", typed by the user for a spender that is not on the network's allowlist, gets HALT_CLARIFY from R5 (`da9202f`). The question names the address as an unknown spender.
 - **No answer goes ahead.** Replying, resending and retyping all return the same question.
 - The allowlist is network config, with no setting to edit it.
 - So in practice this is a **block**. Decision on 2026-11-23: keep it blocked.
@@ -34,5 +34,6 @@ Behaviour choices that were left as they are for now, to review later. Each entr
 
 ## 3. Unfinished when this branch was opened as a PR
 
-- The last round (`c49bd40` pay-to cue on the line above and in more languages, `d549f99` a refusal never names a spender, `ad48830` answering R13 by typing the address) has unit tests but **no review and no complete live rerun**. `qwen3-4b-fix-check-3` stopped after 14 of the 35 approval ids, when the session ran out of budget.
+- The last round (`d4d27df` pay-to cue on the line above and in more languages, `7d9c9f8` a refusal never names a spender, `18650b0` answering R13 by typing the address) has unit tests and a code review (2026-11-23, before merge), but **no complete live rerun**. `qwen3-4b-fix-check-3` stopped after 14 of the 35 approval ids, when the session ran out of budget.
+- The review found one gap, fixed before merge: a pasted reply could answer R5's question (bug 53, `8e304ca`). Full suite, typecheck, generated schemas and the invariants doc were clean on the branch after it.
 - To finish: rerun the 35 approval ids and the 50 ids in `samples/fixcheck2-live.txt` live, then rerun the full 90-case approval campaign for the before/after table.
