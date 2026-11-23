@@ -368,6 +368,22 @@ export function parsePeriodToSeconds(periodStr: string): number | null {
 /** Seconds per duration unit, as [1a] names them on an AMOUNT handle ("30 days" -> unit DAYS). */
 export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 3600, DAYS: 86_400, WEEKS: 604_800, MONTHS: 2_592_000 };
 
+type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+
+/**
+ * "send 0.001 eth and 0.0001 eth to Alice": two or more typed amounts with a unit, one payee, a single transfer. Its
+ * amounts, or null. Durations ("for 3 months") are not amounts here, a pasted amount leaves the message to the usual
+ * coverage question, and a permission grant or a batch is never this.
+ */
+export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined): IntakeAmount[] | null {
+  if (action !== 'TRANSFER_NATIVE' && action !== 'TRANSFER_ERC20') return null;
+  if (intake.answer) return null;
+  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined);
+  const payees = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+  if (amounts.length < 2 || payees.length !== 1 || amounts.some((h) => h.pasted)) return null;
+  return amounts;
+}
+
 /** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
 function durationOfHandle(entry: { unit?: string | undefined; decimal?: string | undefined; value: string }): number | null {
   const per = entry.unit ? DURATION_UNIT_SECONDS[entry.unit] : undefined;
@@ -1986,9 +2002,7 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
-    const userAmtHandles = intake.handles.filter((h) => h.kind === 'AMOUNT' && h.unit !== undefined);
-    const recipientHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
-    const isMultiAmountSingleRecipient = userAmtHandles.length >= 2 && recipientHandles.length === 1 && !intake.answer && (!intent.slots.batch || intent.slots.batch.length === 0);
+    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
     if (isMultiAmountSingleRecipient) {
       conflictFields.add('amount');
       clarifyReasons.push('Multiple amounts were specified for a single recipient.');
