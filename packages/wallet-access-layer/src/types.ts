@@ -312,15 +312,6 @@ export type DomainLookalikeDetails = z.infer<typeof DomainLookalikeDetails>;
 export const ResolvedIntentStatus = z.enum(['RESOLVED', 'HALT_CLARIFY', 'BLOCK_VIOLATION']);
 export type ResolvedIntentStatus = z.infer<typeof ResolvedIntentStatus>;
 
-/**
- * ResolvedIntent ([5] Resolver internal pipeline output).
- * NOTE: This is an INTERNAL access-layer intermediate structure bridging [5] Resolver
- * and [6] Policy Engine. The contract interfaces in architecture_v2 §6 are strictly I1–I5.
- * The statuses here ('RESOLVED', 'HALT_CLARIFY', 'BLOCK_VIOLATION') serve as internal pipeline
- * stand-ins prior to [6] PolicyVerdict (I4).
- * Every non-RESOLVED status carries the rule ids (fired_reader_rules, resolver_flags) that triggered it.
- * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
- */
 /** What a CONFLICTING_VALUES flag is about. Fixed names: policy turns them into fixed question text. */
 export const CONFLICT_FIELDS = ['token', 'token_action', 'recipient', 'fx', 'amount_unit', 'amount_document', 'amount', 'limit', 'period', 'expiry', 'action', 'batch'] as const;
 export const ConflictField = z.enum(CONFLICT_FIELDS);
@@ -342,6 +333,15 @@ export const PendingClarificationInfo = z.strictObject({
 });
 export type PendingClarificationInfo = z.infer<typeof PendingClarificationInfo>;
 
+/**
+ * ResolvedIntent ([5] Resolver internal pipeline output).
+ * NOTE: This is an INTERNAL access-layer intermediate structure bridging [5] Resolver
+ * and [6] Policy Engine. The contract interfaces in architecture_v2 §6 are strictly I1–I5.
+ * The statuses here ('RESOLVED', 'HALT_CLARIFY', 'BLOCK_VIOLATION') serve as internal pipeline
+ * stand-ins prior to [6] PolicyVerdict (I4).
+ * Every non-RESOLVED status carries the rule ids (fired_reader_rules, resolver_flags) that triggered it.
+ * Each resolved slot carries provenance, selected_by, pasted, corroboration[], and source span.
+ */
 export const ResolvedIntent = z.strictObject({
   request_id: z.string(),
   turn: z.number().int().nonnegative(),

@@ -86,8 +86,8 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 | Workflow | Trigger | Steps |
 |---|---|---|
-| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
-| `golden.yml` | PRs touching `orchestrator`, `policy`, `resolver-bridge` (#157), `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
+| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck` (the packages and the UI app, `packages/ui/tsconfig.app.json`), `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
+| `golden.yml` | every push to `main`; PRs touching `packages/`, `config/`, `foundry.toml` or the lockfile | With Foundry: `forge test` (the `OutcomeAssertions` contract tests, which also build `out/`), then `pnpm vitest run packages/orchestrator/test/golden packages/orchestrator/test/anvil-backstop.test.ts packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
 | `sqlcipher.yml` | changes under `orchestrator` | `pnpm vitest run packages/orchestrator/test/audit` on an OS matrix |
 
 ## Property tests and fuzzing
@@ -171,7 +171,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Symptom | Fix |
 |---|---|
 | Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
-| `verifier/test/batch.test.ts` fails with K1 `FAIL` | Install Foundry or set `ACL_CAST_PATH` |
+| `verifier/test/batch.test.ts` fails with K1 `FAIL` | A `cast` was found but failed (timeout or unexpected output): run `cast --version`, or check `ACL_CAST_PATH`. With no `cast` at all, K1 uses the ethers decoder and passes |
 | Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
 | `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
 | `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |
