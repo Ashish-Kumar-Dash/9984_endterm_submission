@@ -58,6 +58,9 @@ describe('the model may lower a request, never raise one', () => {
     ["don't send $amt_1 to $contact_1", 'NEGATION'],
     ['send $amt_1 to $contact_1 tomorrow', 'DEFERRED'],
     ['send $amt_1 to $contact_1, actually make it more', 'CORRECTION'],
+    ['explain sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
+    ['simulate sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
+    ['maybe send $amt_1 to $contact_1', 'HEDGE'],
   ])('"%s" proposed as EXECUTE is prepared, not sent (%s)', (text, reason) => {
     const r = resolve({ text, handles: [ethAmt(), alice], slots: pay('$contact_1') });
     expect(r.status).toBe('RESOLVED'); // nothing refused: the user can still sign it

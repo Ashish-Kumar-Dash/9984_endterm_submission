@@ -31,6 +31,11 @@ const ALLOWED_CHAINS: ReadonlySet<number> = new Set([31337, 11155111]);
 const isSigning = (pi: PolicyInput) => pi.mode === 'PREPARE' || pi.mode === 'EXECUTE';
 const sensitive = (pi: PolicyInput) => SLOTS.flatMap((name) => (pi[name] ? [{ name, slot: pi[name] }] : []));
 const tainted = (x: { label: string; selected_by: unknown }) => x.label === 'UNTRUSTED_EXTERNAL' || x.label === 'AGENT_PROPOSED' || x.selected_by !== null;
+/**
+ * R3/R4: a value the user pasted (not typed) also needs the explicit "I checked it" confirmation, like one read from a
+ * document: the confirm screen already marks it untrusted. Kept apart from `tainted` because R5 has its own pasted rule.
+ */
+const pastedOrTainted = (x: { label: string; selected_by: unknown; pasted?: boolean | undefined }) => tainted(x) || x.pasted === true;
 
 const r1: Rule = (pi) =>
   NON_PROPOSABLE.has(pi.action) || (pi.approval !== null && (pi.approval.kind !== 'APPROVE' || pi.approval.unlimited))
@@ -42,7 +47,10 @@ const r2: Rule = (pi) =>
     ? [fire('R2', 'BLOCK_VIOLATION', 'The request names an unsupported network or a different network than configured.')]
     : [];
 
-const r3: Rule = (pi) => sensitive(pi).map(({ name, slot }) => fire('R3', tainted(slot) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
+// A pasted spender the user then gave back by typing its name or address (R5, `spender_confirmed`) is confirmed already.
+const r3: Rule = (pi) =>
+  sensitive(pi).map(({ name, slot }) =>
+    fire('R3', tainted(slot) || (slot.pasted && !(name === 'spender' && pi.spender_confirmed)) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM', name));
 
 /** Limits apply to the token they were set for. A limit in another unit cannot bound this amount, so it blocks. */
 const limitsMatchToken = (pi: PolicyInput) => pi.token !== null && pi.limits.token.toLowerCase() === pi.token.address.toLowerCase();
@@ -57,7 +65,7 @@ const r4: Rule = (pi) => {
   const req = requiresFor(pi.action);
   if (!pi.amount) return req?.amount ? [fire('R4', 'HALT_CLARIFY', 'Missing amount for value-moving action.')] : [];
   const a = BigInt(pi.amount.value);
-  const out = [fire('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
+  const out = [fire('R4', pastedOrTainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
   if (!limitsMatchToken(pi)) {
     out.push(fire('R4', 'BLOCK_VIOLATION', 'The limits are set for a different token.'));
     return out;
@@ -119,7 +127,11 @@ const r8: Rule = (pi) => {
   return pi.ambiguity_flags.length || pi.conflict_flags.length || missingPayload ? [fire('R8', 'HALT_CLARIFY')] : [];
 };
 
-/** A pasted address is never eligible for ALLOW_AUTO: pasting from history is the main address-poisoning path (v2.1 M3). */
+/**
+ * A pasted address is never eligible for ALLOW_AUTO: pasting from history is the main address-poisoning path (v2.1 M3).
+ * Nor is any request whose message had pasted text left in the user's words (`pasted_text`): a short pasted "send 0.05
+ * ETH to Alice" names a saved contact (never marked pasted) and an amount, and would otherwise pass every slot check.
+ */
 const r9: Rule = (pi) => {
   if (pi.path !== 'SESSION') return [];
   const slots = sensitive(pi);
@@ -139,6 +151,7 @@ const r9: Rule = (pi) => {
       (!req.permission || pi.permission_change !== null)
     )) &&
     (pi.approval === null || pi.approval.spender_seen_before) &&
+    !pi.pasted_text &&
     (pi.prescheduled || (pi.act_mode && pi.imperative));
   return [fire('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM')];
 };

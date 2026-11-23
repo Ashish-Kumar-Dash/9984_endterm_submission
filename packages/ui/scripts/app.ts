@@ -8,17 +8,16 @@
  * open page keeps working. It also owns Anvil: started for Anvil, stopped for Sepolia, because both need 127.0.0.1:8545
  * (Anvil, or the checking gateway [13] MetaMask uses). Run the UI as usual with `pnpm app:ui`.
  */
+import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { ANVIL_CONFIG } from '@acl/config';
 import { loadSettings, settingsPath } from '@acl/settings';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
-import { loadRepoEnv } from '../src/env.ts';
 import { networkForExit, type Network } from '../src/network-switch.ts';
 import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
 import { ensureTor } from './tor.ts';
 
-loadRepoEnv();
 
 /**
  * Tor only when the user chose it (Settings → How transactions are sent → Through Tor), checked before each start so a

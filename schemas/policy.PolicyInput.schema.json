@@ -58,6 +58,9 @@
     "prescheduled": {
       "type": "boolean"
     },
+    "pasted_text": {
+      "type": "boolean"
+    },
     "configured_chain_id": {
       "type": "integer",
       "exclusiveMinimum": 0,
