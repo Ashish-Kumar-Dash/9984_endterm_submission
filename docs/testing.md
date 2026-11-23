@@ -147,6 +147,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
 | `node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts` | Exhaustive planner/reader enumeration ([samples](samples/ablation-exhaustive.md)) | — |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md)) | — |
+| `node packages/ablation/scripts/live-gaps.ts` | The live approval campaign's HARM shapes, swept by the exhaustive adversary ([`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md)) | — |
 | `node test/api-probe/probe.ts` | 37 hostile requests against the local API and the checking RPC gateway (`startCheckingRpcListener`) | — |
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
 | `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
