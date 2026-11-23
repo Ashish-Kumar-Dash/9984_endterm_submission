@@ -460,7 +460,7 @@ export function App() {
     if (!client) return;
     try {
       const atomic = session?.chain_id === undefined ? undefined : await atomicStatus(address, session.chain_id);
-      const { from } = await client.connect(address, atomic);
+      const { from } = await client.connect(address, atomic, !unverifiedSigningWallet());
       setSession((s) => (s ? { ...s, from } : s));
       setTurns([]);
       setSelected(null);
