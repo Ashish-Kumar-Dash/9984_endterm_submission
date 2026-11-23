@@ -102,11 +102,6 @@ const RECEIPT_POLL_MAX_MS = 2_000;
 /** Sepolia blocks are 12 s and a busy block can be skipped, so 30 s was too short to call a transaction lost. */
 const RECEIPT_TIMEOUT_MS = 180_000;
 
-/**
- * How a decoded field reads on the screen. The canonical value is never touched; only `display` gets human units:
- * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
- * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
- */
 /** Placeholders [1a] leaves where it removed something from the user's text (sanitize.ts). */
 const REDACTION_MARK = /\[(?:PENDING_HEX32_\d+|REDACTED:[a-z0-9-]+)\]/i;
 
@@ -149,6 +144,11 @@ function batchItemWords(canonical: string, display: string, item: ReturnType<typ
   return a.kind === 'approve' ? `Allow ${party} to spend ${amount}` : `Send ${amount} to ${party}`;
 }
 
+/**
+ * How a decoded field reads on the screen. The canonical value is never touched; only `display` gets human units:
+ * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
+ * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
+ */
 function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
   if (key.startsWith('item_')) return batchItemWords(canonical, display, batchSlotFor(key, resolved));
   // Session permissions: every value here is a decoded field from [9], put in words by code.
