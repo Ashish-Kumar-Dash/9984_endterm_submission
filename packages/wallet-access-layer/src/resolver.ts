@@ -57,6 +57,20 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   anvil: { chainId: 31337, name: 'anvil' },
 };
 
+export const CHAIN_TYPOS: Readonly<Record<string, string>> = {
+  spolia: 'sepolia',
+  sepola: 'sepolia',
+  sepoila: 'sepolia',
+  mainet: 'mainnet',
+  etherium: 'ethereum',
+  arbtirum: 'arbitrum',
+  arb: 'arbitrum',
+  optmism: 'optimism',
+  op: 'optimism',
+  bas: 'base',
+  anvl: 'anvil',
+};
+
 export const configuredChainIdOf = (name: string): number => BUNDLED_CHAINS[name.toLowerCase()]?.chainId ?? 11155111;
 
 /** The first network other than the active one that a document names (what P6_CHAIN fired on), if any. */
@@ -100,6 +114,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  TYPO_CHAIN_NAME: 'CLARIFY',
   RECIPIENT_IS_CONTRACT: 'INFO', // policy R15 blocks it
   SPENDER_CONFIRMED: 'INFO', // lifts R5's question about a pasted allowlisted spender
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
@@ -182,6 +197,7 @@ export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'LOOKALIKE_PUNCTUATION',
   'BAD_CHECKSUM_ADDRESS',
   'ENS_INVALID',
+  'TRUNCATED_HEX_ADDRESS',
   'BIDI_REMOVED',
 ]);
 
@@ -214,7 +230,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       if (settled(flag, [...amountSlots, ...partySlots])) continue;
     } else if (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') {
       if (settled(flag, amountSlots)) continue;
-    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') {
+    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') {
       if (settled(flag, partySlots)) continue;
     }
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
@@ -228,7 +244,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       return true;
     }
     if (
-      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') &&
+      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') &&
       hasPartySlot
     ) {
       return true;
@@ -353,6 +369,22 @@ export function parsePeriodToSeconds(periodStr: string): number | null {
 
 /** Seconds per duration unit, as [1a] names them on an AMOUNT handle ("30 days" -> unit DAYS). */
 export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 3600, DAYS: 86_400, WEEKS: 604_800, MONTHS: 2_592_000 };
+
+type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+
+/**
+ * "send 0.001 eth and 0.0001 eth to Alice": two or more typed amounts with a unit, one payee, a single transfer. Its
+ * amounts, or null. Durations ("for 3 months") are not amounts here, a pasted amount leaves the message to the usual
+ * coverage question, and a permission grant or a batch is never this.
+ */
+export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined): IntakeAmount[] | null {
+  if (action !== 'TRANSFER_NATIVE' && action !== 'TRANSFER_ERC20') return null;
+  if (intake.answer) return null;
+  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined);
+  const payees = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+  if (amounts.length < 2 || payees.length !== 1 || amounts.some((h) => h.pasted)) return null;
+  return amounts;
+}
 
 /** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
 function durationOfHandle(entry: { unit?: string | undefined; decimal?: string | undefined; value: string }): number | null {
@@ -541,6 +573,7 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
+  [/^AMBIGUOUS_.*AMOUNT/, 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.'],
 ];
 
 /**
@@ -616,6 +649,7 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  if (conflictFields.has('amount')) return 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
     if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
@@ -771,6 +805,12 @@ export class DeterministicResolver {
     // before the answer, even when the planner already used that contact (TYPO_CONTACT_NAME).
     if (intake.handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion) && intent.mode !== 'EXPLAIN') conflict('recipient');
 
+    // A missing 0x prefix on a typed address: ask user to confirm the checksummed address (ADDRESS_MISSING_0X)
+    if (intake.handles.some((h) => h.kind === 'ADDRESS' && h.missing_0x_prefix) && intent.mode !== 'EXPLAIN') conflict('recipient');
+
+    // A truncated address (36-39 chars): cannot be paid, halt to ask user for full address (TRUNCATED_HEX_ADDRESS)
+    if (intake.flags.includes('TRUNCATED_HEX_ADDRESS') && intent.mode !== 'EXPLAIN') conflict('recipient');
+
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
     const domainLookalike = detectDomainLookalike(intake, this.env.attachedDocText, this.env.trustedDomains);
@@ -805,7 +845,13 @@ export class DeterministicResolver {
     const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
     const configuredChainId = configuredChainIdOf(configured);
 
-    const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    let intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    if (intentChain && CHAIN_TYPOS[intentChain]) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+      intentChain = CHAIN_TYPOS[intentChain]!;
+    } else if (/\bon\s+(?:spolia|sepola|sepoila|mainet|etherium|arbtirum|arb|optmism|op|bas|anvl)\b/i.test(intake.text)) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+    }
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
     // A network the user's own words name ("on mainnet") counts like one the plan names: the plan's chain would be used
@@ -1972,6 +2018,11 @@ export class DeterministicResolver {
       if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);
     }
+    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
+    if (isMultiAmountSingleRecipient) {
+      conflictFields.add('amount');
+      clarifyReasons.push('Multiple amounts were specified for a single recipient.');
+    }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
       const take = (sl: { kind: string; value: string } | null | undefined) => {
@@ -2003,10 +2054,11 @@ export class DeterministicResolver {
 
       const asked: string[] = [];
       const numbers: string[] = [];
+
       for (const h of intake.handles) {
         if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
         const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
-        if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        if (!isMultiAmountSingleRecipient && consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
         if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
         if (h.unit === undefined) numbers.push(h.raw);
@@ -2017,7 +2069,9 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+      } else if (isMultiAmountSingleRecipient) {
+        coverageQuestion = 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;
