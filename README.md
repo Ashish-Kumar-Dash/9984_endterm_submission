@@ -588,8 +588,11 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    estimate the action ("explain sending…", "dry run: send…") and hedges ("maybe send…"). When it catches one, the
    request is prepared, not stopped: one press of "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
    least one HARM run, each needing a model that proposes the wrong thing and a user who approves it.
-8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
-   "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
+8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
+   not to Acme", "… sorry I meant Alice", "50 USDC, no wait, 5 USDC", "actually make it 5" and "… but ignore that, send
+   3 USDC to Alice" now complete: the taken-back value no longer counts as a second payee or an unused amount
+   (`packages/wallet-access-layer/src/corrections.ts`), the request is prepared with the correction note, and a plan
+   that uses the taken-back value asks. Other ways of correcting oneself still ask.
 9. **Approvals do not use up the daily limit** (#43, open). `spentToday` (`packages/orchestrator/src/history-store.ts`)
    counts transfers only, so each approval is checked against `approve_max` and an untouched daily remainder; approving
    several spenders in one day puts several times `approve_max` at risk (each new spender still asks).
