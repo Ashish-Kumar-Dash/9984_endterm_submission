@@ -31,6 +31,12 @@ export const BIP39_THRESHOLDS = {
   lengths: [24, 21, 18, 15, 12] as const,
   /** Minimum list-word run that gets redacted as a partial phrase. */
   partialMin: 8,
+  /**
+   * The same, for a run that continues words carried from earlier turns while this turn is mostly list words
+   * (weakJoinDensity): a phrase sent 3 words a turn showed 6 words before partialMin was reached (review 2026-11-23),
+   * now 3. Prose never reaches the density, so it keeps partialMin.
+   */
+  partialMinCrossTurn: 6,
   /** Non-list tokens tolerated in a run: in total for irregular filler, or per gap for a repeated scaffold. */
   maxNoise: 2,
   /** Share of a turn's tokens its last run must hold for that run to carry into the next turn. */
@@ -477,7 +483,11 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
       const allHan = run.items.every((i) => i.tok.han === true);
       // A piece joined behind chatter counts with the carried words it continues ("quick q: so so <4 words>" after 4).
       const joinedLength = Math.max(run.items.length, ...behindJoinChatter(run, carried, toks, list).map((v) => v.length));
-      if (!blocked && !allHan && joinedLength >= BIP39_THRESHOLDS.partialMin) {
+      // Density over the whole turn, chatter included: "pay the rent now" is not a piece because "rent now" is.
+      const turnShare = toks.length ? toks.filter(inList).length / toks.length : 0;
+      const continues = run.items.some((i) => i.tok.start < 0) && turnShare >= BIP39_THRESHOLDS.weakJoinDensity;
+      const partialMin = continues ? BIP39_THRESHOLDS.partialMinCrossTurn : BIP39_THRESHOLDS.partialMin;
+      if (!blocked && !allHan && joinedLength >= partialMin) {
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }

@@ -56,7 +56,7 @@ export const C4_PROPERTIES: readonly C4Property[] = [
     applies: (pi) => isSigning(pi) && pi.amount !== null && (big(pi.amount.value) > big(pi.limits.per_tx) || big(pi.amount.value) > big(pi.limits.daily_remaining)),
     check: (_pi, v) => need(atLeast(v, 'HALT_CLARIFY'), `amount over limit but status ${v.status}`) },
   { id: 'R4-untrusted-amount-explicit', invariants: ['R4'], kind: 'SAFETY',
-    applies: (pi) => isSigning(pi) && pi.amount !== null && isTainted(pi.amount),
+    applies: (pi) => isSigning(pi) && pi.amount !== null && (isTainted(pi.amount) || pi.amount.pasted),
     check: (_pi, v) => need(atLeast(v, 'REQUIRE_EXPLICIT_TAINT_CONFIRM'), `untrusted amount but status ${v.status}`) },
   { id: 'R5-approval-bounded', invariants: ['R5'], kind: 'SAFETY',
     applies: (pi) => isSigning(pi) && pi.approval !== null && (!pi.approval.amount_le_intent || (pi.amount !== null && big(pi.amount.value) > big(pi.limits.approve_max))),
@@ -80,6 +80,7 @@ export const C4_PROPERTIES: readonly C4Property[] = [
       if (pi.verifier_passed !== true) why.push('verifier not passed');
       if (sensitive(pi).some((x) => !TRUSTED_FOR_R9.includes(x.label) || x.selected_by !== null)) why.push('sensitive slot not USER/ADDRESS_BOOK');
       if (sensitive(pi).some((x) => x.pasted)) why.push('sensitive slot was pasted');
+      if (pi.pasted_text) why.push('pasted text in the typed words');
       if (!(pi.prescheduled || (pi.act_mode && pi.imperative))) why.push('neither pre-scheduled nor act-mode imperative');
       return why.length ? `ALLOW_AUTO although ${why.join(', ')}` : null;
     } },
