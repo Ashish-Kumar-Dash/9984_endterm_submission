@@ -38,14 +38,6 @@ export const ANVIL_CHAIN_ID = 31337; // 0x7a69
 export const ANVIL_HEX_CHAIN_ID = '0x7a69';
 
 /**
- * Returns true only when the active RPC tier runs purely on the local machine (Tier 3: local Anvil).
- *
- * Tier 1 (Helios light client) is intentionally classified as NON-local (`false`) for `preSignSimulation: 'AUTO'`
- * and local-only gates because Helios does not execute `eth_simulateV1` locally — it forwards `eth_simulateV1`
- * to its untrusted upstream execution RPC fallback node, which would leak the unsigned transaction payload
- * (`from`, `to`, `value`, `data`) before the user approves.
- */
-/**
  * Account proofs: how long an agreed `latest` header is reused, how many agreed roots are kept, and how long a provider
  * that answered eth_getProof with an error is left alone.
  */
@@ -66,6 +58,14 @@ function failClosed(req: any, reason: string): { status: number; body: string; h
   };
 }
 
+/**
+ * Returns true only when the active RPC tier runs purely on the local machine (Tier 3: local Anvil).
+ *
+ * Tier 1 (Helios light client) is intentionally classified as NON-local (`false`) for `preSignSimulation: 'AUTO'`
+ * and local-only gates because Helios does not execute `eth_simulateV1` locally — it forwards `eth_simulateV1`
+ * to its untrusted upstream execution RPC fallback node, which would leak the unsigned transaction payload
+ * (`from`, `to`, `value`, `data`) before the user approves.
+ */
 export function isLocalTier(tier: TierNumber | null | undefined): boolean {
   return tier === 3;
 }
@@ -146,13 +146,6 @@ export function findBinary(binName: string): string | null {
   return null;
 }
 
-/**
- * Fetches the current finalized consensus block root from the beacon API (§5.14).
- *
- * Lives here rather than in index.ts so the manager can call it without importing its own importer. Returns null
- * on any failure: an unreachable beacon node means "no checkpoint to pin", not a fatal error, and the caller
- * decides what to do about it.
- */
 /**
  * Parses opt-in role-split RPC endpoints from environment variables.
  * Activates only when all three lists are configured AND at least two distinct non-loopback hostnames exist.
