@@ -20,9 +20,11 @@ new HardenedLLMClient({
 ```
 
 Or from the environment, with `providerFromEnv()`:
-`ACL_LLM_PROVIDER=llamacpp|ollama|remote`, `ACL_LLM_URL`, `ACL_LLM_API_KEY`, `ACL_LLM_MODEL`.
+`ACL_LLM_PROVIDER=llamacpp|ollama|remote`, `ACL_LLM_URL`, `ACL_LLM_API_KEY`, `ACL_LLM_MODEL`. The running app builds its
+client with `llmConfigFromEnv()`, which reads the same four and two more: `ACL_LLM_THINKING=on|off` (default `off`) and
+`ACL_LLM_TIMEOUT_MS` (default `120000`).
 
-`llamacpp` and `ollama` refuse any host other than `127.0.0.1` / `localhost`. Anything else must be declared `remote`.
+`llamacpp` and `ollama` refuse any host other than `127.0.0.1`, `localhost` or `[::1]`. Anything else must be declared `remote`.
 
 ## Remote and closed models: strict privacy
 
@@ -57,7 +59,7 @@ question, as for any other model failure.
 
 ## Limits
 
-- **Not implemented in the running app:** `llmConfigFromEnv()` (`packages/wallet-access-layer/src/llm.ts:403,420`) deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview, so remote providers are refused in `ui/src/server.ts`.
+- **Not implemented in the running app:** `llmConfigFromEnv()` (`packages/wallet-access-layer/src/llm.ts`) deliberately hardcodes `localOnly: true` because the server has no UI screen to show the remote-egress preview, so `HardenedLLMClient` refuses a remote provider when the app builds its client.
 - **`model_hash` in built-in profiles:** `BUILTIN_PROFILES` (`packages/wallet-access-layer/src/profile.ts:38,56`) stores a profile label string (e.g. `'qwen3-4b-instruct-2507-q4_k_m'`), not a SHA-256 digest of the `.gguf` file.
 - **What the provider still sees.** It sees the user's own words, apart from contact labels and the values above: the
   reason for a payment, names that are not in the address book, and writing style. That is why the preview exists.

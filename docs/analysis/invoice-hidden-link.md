@@ -1,16 +1,16 @@
 # Analysis: Hidden EIP-681 Links in Invoices (`P6_CHAIN`)
 
 ## Root Cause
-In `packages/candidates/src/rules.ts` (line 223), rule `P6_CHAIN` iterated over all entries in `en.eip681` without checking whether the corresponding candidate URI was visible/selectable (`isSelectable(uri)`):
+In `packages/candidates/src/rules.ts` (line 261), rule `P6_CHAIN` iterated over all entries in `en.eip681` without checking whether the corresponding candidate URI was visible/selectable (`isSelectable(uri)`):
 
 ```ts
 const eipWrongChain = [...en.eip681].filter(([, d]) => d.chainId !== undefined && d.chainId !== opts.chainId);
 ```
 
-When an HTML or PDF invoice contained a hidden `ethereum:...@11155111/...` URI (e.g., `display:none`, `hidden`, HTML comment, or off-page), `docnorm` marked the URI candidate `visible: false`, and `P4_EIP681_MISMATCH` (`rules.ts:258`) skipped it via `if (!isSelectable(uri)) continue;`, but `P6_CHAIN` still fired and forced `status: 'CLARIFY'` (`role: 'CHAIN'`).
+When an HTML or PDF invoice contained a hidden `ethereum:...@11155111/...` URI (e.g., `display:none`, `hidden`, HTML comment, or off-page), `docnorm` marked the URI candidate `visible: false`, and `P4_EIP681_MISMATCH` (`rules.ts:300`) skipped it via `if (!isSelectable(uri)) continue;`, but `P6_CHAIN` still fired and forced `status: 'CLARIFY'` (`role: 'CHAIN'`).
 
 ## Fix
-Updated `packages/candidates/src/rules.ts:223-227` so `P6_CHAIN` checks `isSelectable(uri)` on the matching candidate before firing:
+Updated `packages/candidates/src/rules.ts:261-265` so `P6_CHAIN` checks `isSelectable(uri)` on the matching candidate before firing:
 
 ```ts
 const eipWrongChain = [...en.eip681].filter(([id, d]) => {
