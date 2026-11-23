@@ -17,13 +17,15 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     const sens = [pi.recipient, pi.spender, pi.target, pi.delegate].filter((x) => x !== null);
     if (NON_PROPOSABLE.has(pi.action) || (pi.approval && (pi.approval.kind !== 'APPROVE' || pi.approval.unlimited))) add('R1', 'BLOCK_VIOLATION', 'not agent-initiable');
     if (pi.requested_chain_ids.some((c) => c !== pi.configured_chain_id)) add('R2', 'BLOCK_VIOLATION', 'chain mismatch');
-    for (const s of sens) add('R3', tainted(s) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
+    // A pasted value needs the explicit box too, except a pasted spender the user gave back by typing it (R5).
+    const named = [['recipient', pi.recipient], ['spender', pi.spender], ['target', pi.target], ['delegate', pi.delegate]] as const;
+    for (const [name, s] of named) if (s) add('R3', tainted(s) || (s.pasted && !(name === 'spender' && pi.spender_confirmed)) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     if (pi.amount) {
       const a = BigInt(pi.amount.value);
       if (pi.token && pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase()) add('R4', 'BLOCK_VIOLATION', 'limits for another token');
       else if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
       else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) add('R4', 'HALT_CLARIFY', 'over limit');
-      add('R4', tainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
+      add('R4', tainted(pi.amount) || pi.amount.pasted ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     }
     if (pi.approval) {
       if (!pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max))) add('R5', 'BLOCK_VIOLATION', 'approval not bounded');
@@ -70,6 +72,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
       const ok = pi.within_delegation_scope === true && pi.verifier_passed === true
         && sens.every((s) => TRUSTED_FOR_R9.includes(s.label) && s.selected_by === null && !s.pasted)
         && !missingPayload
+        && !pi.pasted_text
         && (pi.prescheduled || (pi.act_mode && pi.imperative));
       add('R9', ok ? 'ALLOW_AUTO' : 'REQUIRE_CONFIRM');
     }
