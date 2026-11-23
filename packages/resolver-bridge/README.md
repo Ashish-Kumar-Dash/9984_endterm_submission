@@ -36,15 +36,11 @@ The bridge can never loosen what the resolver found.
 
 ## A pasted address never auto-signs
 
-`PolicyInput` has no `pasted` field yet, but #7's output does. So a pasted recipient or spender leaves the session path and gets a
-wallet confirmation, which is what R9 and v2.1 M3 require. `TODO(decision)`: replace this with the real field if H1 accepts the
-proposal in #9.
+`PolicyInput` carries `pasted: z.boolean()` on sensitive slots (`packages/interfaces/src/policy-input.ts`), so a pasted recipient or spender leaves the session path and gets a wallet confirmation, as required by R9 and v2.1 M3.
 
-## Assumes #7 is merged
+## Consumes `@acl/wallet-access-layer`
 
-`ResolvedIntentLike` describes #7's `ResolvedIntent` by shape, so this works whatever name #7 lands under; switch to importing the
-real type once it is in. `test/fixtures/resolved-intents.json` is real output from #7's resolver (commit `ca3fd52`), so regenerate
-it if that output changes.
+`ResolvedIntentLike` describes the resolver's `ResolvedIntent` by shape. `test/fixtures/resolved-intents.json` is real output from the resolver (commit `ca3fd52`), so regenerate it if that output changes.
 
 ## Not in here
 
