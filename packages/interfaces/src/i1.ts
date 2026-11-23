@@ -184,7 +184,8 @@ export const SanitizedIntake = z
     answer: z.strictObject({
       handles: z.array(z.string()),
       flags: z.array(IntakeFlag),
-      /** The allowlisted spender the reply names by its configured name ("Permit2"), when it names exactly one. */
+      /** The allowlisted spender the reply's typed words give back, by its configured name ("Permit2") or its address,
+       *  when they give exactly one. Pasted reply text never sets it (R5). */
       spender: AddressHex.optional(),
     }).optional(),
   })
