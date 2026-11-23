@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DeterministicResolver, HandleTable, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+import { DeterministicResolver, HandleTable, SHAPE_QUESTION, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 // Gaps the 2026-11-20 intent review found and probed (each RESOLVED with no flag before this):
 //  1. "should I send…?" / "don't send…" proposed as EXECUTE went on as EXECUTE (imperative was the constant true).
@@ -65,6 +65,26 @@ describe('the model may lower a request, never raise one', () => {
     expect(r.resolver_flags).toContain('NOT_A_COMMAND');
     expect(r.request_shape).toMatchObject({ imperative: false, lowered_from: 'EXECUTE' });
     expect(r.request_shape?.reasons).toContain(reason);
+  });
+
+  it('"in 2 hours" behind a time handle is never executed now (bug 41)', () => {
+    const hours = { id: '$amt_2', kind: 'AMOUNT', raw: '2 hours', decimal: '2', unit: 'HOURS', label: 'USER' } as const;
+    const r = resolve({ text: 'send $amt_1 to $contact_1 in $amt_2', handles: [ethAmt(), alice, hours], slots: pay('$contact_1') });
+    expect(r.mode).not.toBe('EXECUTE');
+    expect(r.request_shape?.reasons).toContain('DEFERRED');
+  });
+
+  it.each([
+    ['I already sent $amt_1 to $contact_1', 'PAST'],
+    ['$contact_1 should send me $amt_1', 'TO_USER'],
+    ['send $amt_1 to $contact_1 on sepolia', 'OTHER_CHAIN'], // this resolver is configured for ethereum
+    ['send $amt_1 to $contact_1 every week', 'RECURRING'],
+    ['send $contact_1 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
+  ] as const)('"%s" asks instead of preparing a payment (%s, bug 41)', (text, reason) => {
+    const five = { id: '$amt_2', kind: 'AMOUNT', raw: '5', decimal: '5', label: 'USER' } as const;
+    const r = resolve({ text, handles: [ethAmt(), alice, five], slots: pay('$contact_1') });
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.clarification_question).toBe(SHAPE_QUESTION[reason]);
   });
 
   it('a model that flags its own reading as ambiguous cannot have it executed', () => {
