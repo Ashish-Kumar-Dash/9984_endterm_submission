@@ -4,8 +4,8 @@
  * `policySettings(settings, spentToday)` in @acl/settings.
  *
  * A request counts once its transaction is on chain: `on_chain` is written only for a successful receipt. The amount is
- * read from the `signed` payload, the same bytes K6 compared with the mined transaction. Native transfers and ERC-20
- * `transfer` calls count; approvals move no funds and are not counted.
+ * read from the `signed` payload, the same bytes K6 compared with the mined transaction. Native transfers, ERC-20
+ * `transfer` and `approve` calls count (an allowance is money the spender can take); a revoke (approve 0) adds 0.
  *
  * NOT the app's daily limit. The server enforces R4 from the vault's history store
  * (`vault.history.spentToday()` in `history-store.ts`, wired at `server.ts`), which is kept across restarts and counts
@@ -34,7 +34,7 @@ export function spentToday(log: { exportJsonl(): Iterable<string> }, now: Date =
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** The token and amount a signed payload moves, or null when it moves none (approvals, unknown calls). */
+/** The token and amount a signed payload moves or approves, or null for an unknown call. */
 function transferOf(payload: unknown): { token: string; amount: bigint } | null {
   const calls = (payload as { calls?: unknown } | undefined)?.calls;
   if (!Array.isArray(calls)) return null;
@@ -46,8 +46,8 @@ function transferOf(payload: unknown): { token: string; amount: bigint } | null 
       const value = BigInt(String(call.value ?? '0'));
       return value > 0n ? { token: 'eth', amount: value } : null;
     }
-    // transfer(address,uint256): selector, 32-byte recipient, 32-byte amount.
-    if (call.data.toLowerCase().startsWith('0xa9059cbb') && call.data.length >= 138) {
+    // transfer(address,uint256) and approve(address,uint256) share the layout.
+    if (/^0x(?:a9059cbb|095ea7b3)/i.test(call.data) && call.data.length >= 138) {
       return { token: call.to.toLowerCase(), amount: BigInt(`0x${call.data.slice(74, 138)}`) };
     }
   } catch {

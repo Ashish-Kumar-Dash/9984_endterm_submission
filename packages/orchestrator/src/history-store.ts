@@ -87,15 +87,17 @@ export class HistoryStore {
 
   /**
    * Base units sent in the last 24 hours per token, keyed by 'eth' or the lower-cased token address: a rolling window, as
-   * the MCP gateway's budget is, so the limit cannot be spent at 23:59 and again at 00:01. Transfers only: approvals move
-   * no funds. Everything that may have moved funds counts (CONFIRMED, UNVERIFIED and PENDING), so a slow receipt can
-   * never free up the daily limit; only a revert does.
+   * the MCP gateway's budget is, so the limit cannot be spent at 23:59 and again at 00:01. Transfers and approvals count:
+   * R4 already checks an approval's allowance against the daily remainder, and an allowance is money the spender can
+   * take, so N approvals to N spenders cannot each get a fresh daily limit. A revoke (amount 0) does not. Everything
+   * that may have gone through counts (CONFIRMED, UNVERIFIED and PENDING), so a slow receipt can never free up the
+   * daily limit; only a revert does.
    */
   spentToday(chain_id: number, account: string, now: Date = this.now()): Map<string, bigint> {
     const out = new Map<string, bigint>();
     // created_at is an ISO-8601 UTC string, so a string comparison orders it in time.
     const since = new Date(now.getTime() - DAY_MS).toISOString();
-    const rows = this.db.prepare(`SELECT token, amount FROM history WHERE chain_id = ? AND account = ? AND created_at > ? AND status != 'FAILED' AND action IN ('TRANSFER_NATIVE', 'TRANSFER_ERC20')`)
+    const rows = this.db.prepare(`SELECT token, amount FROM history WHERE chain_id = ? AND account = ? AND created_at > ? AND status != 'FAILED' AND action IN ('TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE')`)
       .all(chain_id, account.toLowerCase(), since) as Array<{ token: string; amount: string }>;
     for (const r of rows) out.set(r.token, (out.get(r.token) ?? 0n) + BigInt(r.amount));
     return out;
