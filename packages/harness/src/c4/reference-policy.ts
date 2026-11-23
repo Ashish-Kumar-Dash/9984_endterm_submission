@@ -28,6 +28,13 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.approval) {
       if (!pi.approval.amount_le_intent || (pi.amount && BigInt(pi.amount.value) > BigInt(pi.limits.approve_max))) add('R5', 'BLOCK_VIOLATION', 'approval not bounded');
       if (pi.spender && tainted(pi.spender) && !pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'untrusted non-allowlisted spender');
+      if (pi.spender && pi.action !== 'REVOKE_APPROVAL') {
+        if (pi.spender.pasted || pi.amount?.pasted) {
+          if (!pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'pasted approval');
+          else if (!pi.spender_confirmed) add('R5', 'HALT_CLARIFY', 'pasted approval');
+        }
+        else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) add('R5', 'HALT_CLARIFY', 'typed unknown spender');
+      }
       if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') add('R5', 'REQUIRE_CONFIRM', 'new spender');
     }
     const req = !NON_PROPOSABLE.has(pi.action) && pi.action in ACTION_REQUIRES ? ACTION_REQUIRES[pi.action as IntentAction] : null;
@@ -43,8 +50,11 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     if (pi.first_time_recipient) warnings.push('R11_FIRST_TIME_RECIPIENT');
     if (pi.contract_unknown) add('R12', 'BLOCK_VIOLATION');
     if (pi.reader_rules_fired.some((r) => READER_CONFLICTS.has(r))) add('R13', 'HALT_CLARIFY');
+    const transfer = pi.action === 'TRANSFER_ERC20' || pi.action === 'TRANSFER_NATIVE';
+    if (transfer && pi.recipient && tainted(pi.recipient) && pi.reader_rules_fired.includes('P2_PAYEE_UNLABELLED')) add('R13', 'HALT_CLARIFY', 'document payee not labelled');
     if ([...sens, ...(pi.amount ? [pi.amount] : [])].some((x) => x.from_hidden_block)) add('R14', 'BLOCK_VIOLATION');
     if (pi.lookalike_of_known) add('R15', 'BLOCK_VIOLATION');
+    if (pi.recipient_is_contract) add('R15', 'BLOCK_VIOLATION', 'recipient is a contract');
     if (pi.reader_rules_fired.includes('P5_VENDOR_MISMATCH')) add('R16', 'BLOCK_VIOLATION');
     if (pi.lookalike_domain) add('R17', 'BLOCK_VIOLATION');
     // R18: a preference fires when every part it sets matches a value-moving action; revocations are never stopped.
