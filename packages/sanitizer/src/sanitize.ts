@@ -30,7 +30,7 @@ import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
 import { detectBip39 } from './secrets/bip39.ts';
 import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
-import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
+import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy, type NormaliseResult } from './unicode.ts';
@@ -212,6 +212,7 @@ export class Sanitizer {
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
       ...detectExtendedKeys(work),
+      ...detectBase58Keys(work, this.#known),
       ...detectHex32(work, hexOpts),
       ...splitHex.findings,
       ...detectEncoded(work),
@@ -272,6 +273,8 @@ export class Sanitizer {
       } else if (f.kind === 'XPUB') {
         reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
         flags.add('XPUB_REDACTED');
+      } else if (f.kind === 'BASE58_KEY') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:base58]' });
       }
     }
     const redacted = applyReplacements(work, reps);
