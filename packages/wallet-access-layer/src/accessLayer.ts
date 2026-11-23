@@ -38,6 +38,7 @@ import {
   configuredChainIdOf,
   DURATION_UNIT_SECONDS,
   DeterministicResolver,
+  multiAmountTransfer,
   namedVendor,
   type ClarifiedGrantSlots,
   type ResolverEnvironment,
@@ -398,7 +399,7 @@ export async function runAccessLayer(
     if (d) docsInPlay.add(d.doc_id);
   }
   const isNonDocSlot = (slot: string, role?: ClarificationRole) =>
-    slot === 'limit' || slot === 'period' || slot === 'expiry' || slot === 'amount' || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
+    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'amount' && docs.length === 0) || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
   const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
     if (newAnswers.some((n) => n.slot === a.slot)) return false;
     if (isNonDocSlot(a.slot, a.role)) return true;
@@ -817,9 +818,8 @@ function typoPending(
     return { pending: { slot: 'asset', role: 'TOKEN', options }, optionValues: Object.fromEntries(typo.suggested_units.map((s) => [`asset:${s}`, s])) };
   }
 
-  const amtHandles = intake.handles.filter((h): h is AmountHandleOf => h.kind === 'AMOUNT' && h.unit !== undefined);
-  const recipientHandles = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
-  if (amtHandles.length >= 2 && recipientHandles.length === 1 && !intake.answer && resolved.status === 'HALT_CLARIFY') {
+  const amtHandles = multiAmountTransfer(intake, resolved.action);
+  if (amtHandles && resolved.status === 'HALT_CLARIFY' && resolved.conflict_fields?.includes('amount')) {
     const units = new Set(amtHandles.map((h) => (h.unit ?? 'ETH').toUpperCase()));
     if (units.size === 1) {
       const unit = [...units][0]!;
