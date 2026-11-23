@@ -324,9 +324,14 @@ holds the handle allocator and the cross-turn seed carry.
      8 or more list words without a valid window is redacted as partial (`[REDACTED:bip39-partial]`); Chinese phrases
      without spaces are split. A **cross-turn carry** of trailing list words means a phrase sent in pieces blocks on the
      piece that completes it.
-   - **Encoded** (`encoded.ts`): base64 and base64url (including short pieces), letters spaced out, leetspeak. Only a
-     checksum-valid phrase or a decoded key counts, so ordinary text cannot trigger it; every hit blocks.
-   - **32-byte hex** (`hex32.ts`): found contiguous, grouped or split over lines, with fullwidth digits read as ASCII. The
+   - **Encoded** (`encoded.ts`): base64 and base64url (including short pieces), letters spaced out, leetspeak, and a
+     phrase written as its BIP-39 word numbers (`#1019 #2029 …`, or plain numbers next to a seed word; counted from 0
+     and from 1). Only a checksum-valid phrase or a decoded key counts, so ordinary text cannot trigger it; every hit
+     blocks. One exception blocks on shape: 12 or more three-letter tokens in a row that all start words of one list
+     (`findThreeLetterPhrases` in `bip39.ts`), since three letters leave too many candidates for the checksum to decide.
+   - **32-byte hex** (`hex32.ts`): found contiguous, grouped or split over lines, with fullwidth digits read as ASCII,
+     or written in base36 (45–52 characters, one case; a base36 value that is not blocked is redacted without the hash
+     question below). The
      value is derived as a secp256k1 key locally; if that matches the user's own or a known address, or the message calls it
      a key ("private key", `PRIVATE_KEY=`) → block. Else a strong hash cue ("tx hash", "txid", "transaction hash") or a
      prior "yes, it is a hash" → a public `$hash` handle. An invalid scalar cannot be a key → hash. Otherwise →
