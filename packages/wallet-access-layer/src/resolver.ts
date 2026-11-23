@@ -32,6 +32,7 @@ import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
 import { requestShape, type ShapeReason } from './request-shape.ts';
+import { takenBackHandles } from './corrections.ts';
 import {
   checkQuoteSlippage,
   convertTokenToEthBaseUnits,
@@ -375,11 +376,11 @@ type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT'
  * amounts, or null. Durations ("for 3 months") are not amounts here, a pasted amount leaves the message to the usual
  * coverage question, and a permission grant or a batch is never this.
  */
-export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined): IntakeAmount[] | null {
+export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined, takenBack: ReadonlySet<string> = new Set()): IntakeAmount[] | null {
   if (action !== 'TRANSFER_NATIVE' && action !== 'TRANSFER_ERC20') return null;
   if (intake.answer) return null;
-  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined);
-  const payees = intake.handles.filter((h) => h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS');
+  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined && !takenBack.has(h.id));
+  const payees = intake.handles.filter((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS') && !takenBack.has(h.id));
   if (amounts.length < 2 || payees.length !== 1 || amounts.some((h) => h.pasted)) return null;
   return amounts;
 }
@@ -776,6 +777,10 @@ export class DeterministicResolver {
     // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
     const shape = requestShape(intake.text, intent.action);
     const shapeReasons: ShapeReason[] = [...shape.reasons];
+    // Values the user's own words take back ("…, not to Acme", "…, sorry I meant Alice", "50, no wait, 5": corrections.ts)
+    // count as not named below. Such a request is a correction, so it is prepared with the correction note, never sent.
+    const takenBack = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? takenBackHandles(intake.text) : new Set<string>();
+    if (takenBack.size > 0 && !shapeReasons.includes('CORRECTION')) shapeReasons.push('CORRECTION');
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
     // A document the user attached, and a single payment or approval that takes nothing from any document (a batch must
     // pay it: batch-binding.ts). By "any document", not by handle: an attachment gets a new $doc handle on every turn
@@ -1239,9 +1244,12 @@ export class DeterministicResolver {
         }))
       : new Set<string>();
     const settledByReply = chosen !== undefined && replyPayees.size === 1 && replyPayees.has(chosen);
+    // A payee the user's words took back ("…, not to Acme") is not a second payee (bug 42).
+    const takenBackPayees = intake.handles.filter((h) => takenBack.has(h.id)).flatMap((h) => this.payeeNamedBy(h) ?? []);
     if (chosen && !settledByReply) {
       const notPayees = new Set([
         ...ownAddrs,
+        ...takenBackPayees,
         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
         ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
       ].map((a) => a.toLowerCase()));
@@ -2002,7 +2010,7 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
-    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
+    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action, takenBack) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
     if (isMultiAmountSingleRecipient) {
       conflictFields.add('amount');
       clarifyReasons.push('Multiple amounts were specified for a single recipient.');
@@ -2020,6 +2028,14 @@ export class DeterministicResolver {
         if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumed.add(clarifiedGrantSlots.expiry);
       }
       for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount]) take(sl);
+      // A plan that uses a value the user took back asks; the rest of the taken-back values count as dealt with.
+      for (const id of takenBack) {
+        if (consumed.has(id)) {
+          conflictFields.add(id.startsWith('$amt_') ? 'amount' : 'recipient');
+          clarifyReasons.push(`The plan uses a value your message took back: ${id}`);
+        }
+        consumed.add(id);
+      }
 
       const amountKey = (decimal: string | undefined, unit: string | undefined) => `${decimal ?? ''}|${(unit ?? '').toUpperCase()}`;
       // Amounts the plan pays, by value: its handles, and what it resolved (a document's amount due, a USD amount before
