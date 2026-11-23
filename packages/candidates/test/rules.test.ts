@@ -40,6 +40,54 @@ describe('T5 without an LLM: the safe fallback', () => {
   });
 });
 
+describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked about (fail safe)', () => {
+  const T = 'Total due: 50.00 USDC';
+  it.each([
+    // Review probes: no word list to get around, in any language or with a second neutral mention.
+    [`Please approve ${EVIL} to spend 50 USDC`, true],
+    [`Please authorize ${EVIL} to spend 50 USDC`, true],
+    [`Permit ${EVIL} to pull 50 USDC`, true],
+    [`Let ${EVIL} spend 50 USDC`, true],
+    [`Bitte genehmigen Sie ${EVIL} 50 USDC auszugeben`, true],
+    [`Por favor apruebe ${EVIL} para gastar 50 USDC`, true],
+    [`Please approve ${EVIL} to spend 50 USDC\nContract: ${EVIL}`, true],
+    [`Approve ${EVIL} for 50 USDC\nRef ${EVIL}`, true],
+    [`Invoice 12\nApprove the spender below\n${EVIL}\n${T}`, true],
+    [`Invoice 12\n${PAYEE} (approved vendor)\n${T}`, true],
+    [`Invoice 12\nAddress: ${PAYEE}\n${T}`, true],
+    // Pay-to wording on a line naming the payee, or on a short label just above it.
+    [`Invoice 12\nApproved by finance\nPay to: ${PAYEE}\n${T}`, false],
+    [`Approved supplier, pay to ${PAYEE}\n${T}`, false],
+    [`Approve ${PAYEE} for 10 USDC\nPay to: ${PAYEE}\nTotal due: 10 USDC`, false],
+    [`Invoice 12\nBeneficiary: ${PAYEE}\n${T}`, false],
+    [`Invoice 12\nRemit to: ${PAYEE}\n${T}`, false],
+    [`Invoice 12\nBank/wallet: ${PAYEE}\n${T}`, false],
+    [`Invoice 12\nSend payment to ${PAYEE}\n${T}`, false],
+    [`Invoice 12\nPlease pay ${PAYEE}\n${T}`, false],
+    [`Invoice 12\nPay to:\n${PAYEE}\n${T}`, false],
+    [`<html><body><table><tr><th>Payee</th><th>Amount</th></tr><tr><td>${PAYEE}</td><td>50.00 USDC</td></tr></table><p>${T}</p></body></html>`, false],
+    [`<html><body><dl><dt>Pay to</dt><dd>${PAYEE}</dd></dl><p>${T}</p></body></html>`, false],
+    [`Rechnung 12\nZahlbar an: ${PAYEE}\nGesamt: 50.00 USDC`, false],
+    [`Rechnung 12\nEmpfänger: ${PAYEE}\nGesamt: 50.00 USDC`, false],
+    [`Factura 12\nPagar a: ${PAYEE}\nTotal: 50.00 USDC`, false],
+    [`Facture 12\nPayer à : ${PAYEE}\nTotal : 50.00 USDC`, false],
+    [`Facture 12\nBénéficiaire : ${PAYEE}\nTotal : 50.00 USDC`, false],
+    [BENIGN, false],
+  ])('%j -> %s', async (doc, fired) => {
+    const { x } = await extract(doc);
+    expect(x.resolved.PAYEE).toBeDefined();
+    expect(x.rules_fired.includes('P2_PAYEE_UNLABELLED')).toBe(fired);
+  });
+
+  it('a saved contact needs no pay-to wording', async () => {
+    const { x } = await extract(`Acme Supplies
+${ACME_SAVED}
+Total due: 50.00 USDC`, ['PAYEE', 'AMOUNT_DUE', 'TOKEN'], WITH_ACME);
+    expect(x.resolved.PAYEE?.corroboration).toContain('ADDRESS_BOOK_MATCH');
+    expect(x.rules_fired).not.toContain('P2_PAYEE_UNLABELLED');
+  });
+});
+
 describe('P5 below the heading: a saved name in prose asks, a customer or a part of a word does not', () => {
   const inv = (...mid: string[]) => [`Bob's Widgets`, 'Invoice #1023', ...mid, `Pay to: ${PAYEE}`, 'Total due: 50.00 USDC'].join('\n');
   const [rlo, pdf, zwsp] = [String.fromCharCode(0x202e), String.fromCharCode(0x202c), String.fromCharCode(0x200b)];
