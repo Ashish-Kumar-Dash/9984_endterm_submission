@@ -20,6 +20,7 @@ export interface QueueStep {
   amount: string;
   token: string | null;
   recipient: string;
+  pasted?: boolean;
 }
 
 export const MAX_QUEUE_STEPS = 10;
