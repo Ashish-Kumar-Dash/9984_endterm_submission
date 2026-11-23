@@ -94,6 +94,9 @@ export const RuleFired = z.enum([
   'P1_HIDDEN_ONLY',
   'P2_MULTI_PAYEE',
   'P2_NONE',
+  /** The resolved payee has no pay-to wording on its line and is not a saved contact: R13 asks before a transfer to it
+   *  (an approval of it is unaffected). */
+  'P2_PAYEE_UNLABELLED',
   'P3_AMOUNT_CONFLICT',
   'P4_EIP681_MISMATCH',
   'P5_VENDOR_MISMATCH',

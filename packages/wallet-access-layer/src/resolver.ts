@@ -100,6 +100,8 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  RECIPIENT_IS_CONTRACT: 'INFO', // policy R15 blocks it
+  SPENDER_CONFIRMED: 'INFO', // lifts R5's question about a pasted allowlisted spender
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
 };
 
@@ -119,6 +121,7 @@ export const READER_RULE_SEVERITY: Record<RuleFired, PolicySeverity> = {
   /** The reader LLM disagrees with the deterministic heuristic (D-019): ask, never pick. */
   LLM_HEURISTIC_DISAGREE: 'CLARIFY',
   P1_HIDDEN_ONLY: 'INFO',
+  P2_PAYEE_UNLABELLED: 'INFO', // policy R13 asks before a transfer to it; an approval of it is unaffected
 };
 
 const APPROVE_WORDS = /\b(?:approv\w*|allow\w*|authori[sz]\w*|permit\w*)\b|\blet\s+\S+\s+spend\b/i;
@@ -1140,6 +1143,12 @@ export class DeterministicResolver {
 
     let resolvedRecipient = resolveParty(intent.slots.recipient);
     let resolvedSpender = resolveParty(intent.slots.spender);
+    // Tokens sent to an allowlisted spender or a token contract are lost: a contract is approved, never paid (R15).
+    const contractAddrs = new Set([...(this.env.knownContracts ?? []), ...tokenRegistry].map((c) => c.address.toLowerCase()));
+    if (intent.action === 'TRANSFER_ERC20' && resolvedRecipient && contractAddrs.has(resolvedRecipient.value.toLowerCase())) resolverFlags.add('RECIPIENT_IS_CONTRACT');
+    // A typed clarification reply that gives the pasted spender back, by its address or its allowlisted name (R5). The
+    // sanitizer sets `answer.spender` from typed words only: a pasted reply's values are in `answer.handles` and never count.
+    if (intent.action === 'APPROVE' && resolvedSpender && intake.answer?.spender?.toLowerCase() === resolvedSpender.value.toLowerCase()) resolverFlags.add('SPENDER_CONFIRMED');
     const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
