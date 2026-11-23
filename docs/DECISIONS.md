@@ -136,7 +136,7 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
 - H1's schemas are stronger (self-checking verdicts: status = combineOutcomes(outcomes), ALLOW_AUTO only via R9;
   typed TX/BATCH/TYPED_DATA payload; postconditions; K1–K5 consistency). From AI1's I4/I5: `request_id` on every
   verdict (no replay onto another request) and `untrusted_strings` on the bundle ([4b] placeholders). Risk-flag
-  lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` remain until the
+  lists were already identical (14). AI1's internal copies in `wallet-access-layer/types.ts` (now `packages/wallet-access-layer/src/types.ts`) remain until the
   explainer reads I5 directly (AI1 follow-up).
 
 ## D-022 Look-alike rule: shared prefix + suffix ≥ 6, any split (amends v2.1 §5.6; AI2 sign-off pending)

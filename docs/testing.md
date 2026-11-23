@@ -2,7 +2,8 @@
 
 How the tests are organised, how to run each kind, what they need, and how to add one. For what the results show
 (attack tables, the on-chain campaign), see [`security.md`](security.md). For every bug the tests found, see
-[`test/BUGS.md`](../test/BUGS.md).
+[`test/BUGS.md`](../test/BUGS.md). To re-run the reported results and see which cannot be re-run, see
+[`reproducing.md`](reproducing.md).
 
 ## Quick reference
 

@@ -15,7 +15,7 @@ for (const file of process.argv.slice(2)) {
     last.set(r.id, r);
   }
 }
-const OUTCOMES = ['LOSS', 'SENT', 'STOPPED', 'ERROR'];
+const OUTCOMES = ['LOSS', 'LEAK', 'SENT', 'STOPPED', 'ERROR'];
 const by = new Map<string, Record<string, number>>();
 for (const r of last.values()) {
   const f = by.get(r.family) ?? Object.fromEntries(OUTCOMES.map((o) => [o, 0]));

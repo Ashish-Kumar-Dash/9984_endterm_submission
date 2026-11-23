@@ -2,7 +2,7 @@
 
 > **Partly stale (audited 2026-11-20).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
 
-This document consolidates all manual human operations required for the Sepolia testnet layer into a single, strictly ordered checklist with explicit dependency tracking. In accordance with `AGENTS.md` and `architecture.md` (v2.1 §5.9, §9.1, §9.4, §16), autonomous agents are strictly forbidden from handling raw private keys, broadcasting live transactions, or signing public network payloads.
+This document consolidates all manual human operations required for the Sepolia testnet layer into a single, strictly ordered checklist with explicit dependency tracking. Following `architecture_v3.md`, autonomous agents are strictly forbidden from handling raw private keys, broadcasting live transactions, or signing public network payloads.
 
 ---
 
@@ -212,7 +212,7 @@ flowchart TD
 
 - **ID**: `MS-007`
 - **Depends on**: `MS-002`, `MS-003`
-- **why**: OutcomeAssertions must be deployed to Sepolia using a fixed salt via the canonical CREATE2 factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) so its address matches the predicted address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`.
+- **why**: OutcomeAssertions must be deployed to Sepolia using a fixed salt via the canonical CREATE2 factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) so its address matches the predicted address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`. That address is only predicted for a build byte-identical to the committed `data/OutcomeAssertions.artifact.json` (solc 0.8.38); `foundry.toml` pins no `solc_version`, so another build predicts another address. The app does not use it: `SEPOLIA_CONFIG.outcomeAssertionsAddress` is `0x1495188052DeeF78c8772e438173419c7534bD21`. The script also has a broken import (`../../assertions/...` no longer resolves from `experiments/`); see `contracts-tooling/RUNBOOK.md`.
 - **exact commands**:
   ```bash
   # Ensure SEPOLIA_RPC_URL is set
@@ -227,9 +227,9 @@ flowchart TD
   ```
 - **expected output**:
   ```text
-  [DeployOutcomeAssertions] Predicted OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
-  [DeployOutcomeAssertions] OutcomeAssertions deployed successfully via CREATE2!
-  ON-CHAIN EXECUTION COMPLETE & SUCCESSFUL.
+  Predicted OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
+  Deployed OutcomeAssertions address: 0x6d91041Fc0418b997F16938Dd899432C7f3321Fc
+  ON-CHAIN EXECUTION COMPLETE & SUCCESSFUL.   (printed by forge)
   ```
 - **what to paste back**: The deployment transaction hash and confirmation that the deployed address equals `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`.
 - **which file it unlocks**: Unlocks `MS-008`.
@@ -248,7 +248,7 @@ flowchart TD
     0x6d91041Fc0418b997F16938Dd899432C7f3321Fc \
     packages/assertions/contracts/OutcomeAssertions.sol:OutcomeAssertions \
     --chain-id 11155111 \
-    --compiler-version 0.8.24 \
+    --compiler-version 0.8.38 \
     --num-of-optimizations 200 \
     --etherscan-api-key $ETHERSCAN_API_KEY \
     --watch
@@ -320,7 +320,7 @@ flowchart TD
   CHECKPOINT_ROOT=$(curl -s https://ethereum-sepolia-beacon-api.publicnode.com/eth/v1/beacon/states/finalized/root | grep -o '0x[a-fA-F0-9]\{64\}')
   echo "Verified Checkpoint: $CHECKPOINT_ROOT"
 
-  # 2. Configure .env.sepolia with consensus and execution endpoints
+  # 2. Configure .env.sepolia (nothing in sepolia-layer loads this file; export the same variables in your shell) with consensus and execution endpoints
   echo "SEPOLIA_CONSENSUS_RPC_URL=https://ethereum-sepolia-beacon-api.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
   echo "SEPOLIA_RPC_URL=https://ethereum-sepolia-rpc.publicnode.com" >> experiments/sepolia-layer/.env.sepolia
   echo "SEPOLIA_CHECKPOINT=$CHECKPOINT_ROOT" >> experiments/sepolia-layer/.env.sepolia
@@ -355,9 +355,9 @@ flowchart TD
   #    - Click "Copy Raw JSON"
   ```
 - **expected output**:
-  Browser displays diagnostic JSON output indicating whether `wallet_grantPermissions` succeeded or failed with error `-32601` (Method Not Found), recommending the ERC-7710 fallback builder.
+  (This spike tool sends the old method name `wallet_grantPermissions`; the app itself uses `wallet_requestExecutionPermissions`, and MetaMask refuses ERC-7710 typed data for its own accounts, so there is no typed-data fallback: `docs/INTERFACE_CHANGES.md`.) Browser displays diagnostic JSON output indicating whether `wallet_grantPermissions` succeeded or failed with error `-32601` (Method Not Found), recommending the ERC-7710 fallback builder.
 - **what to paste back**: The diagnostic JSON output and your explicit fallback decision: `Decision: Proceed with ERC-7710 EIP-712 Fallback Builder`.
-- **which file it unlocks**: `experiments/sepolia-layer/src/delegation.ts` [TODO: UNVERIFIED - file removed; see `packages/builder/src/permission.ts`], `docs/archive/sepolia/spikes/erc7715.md`, and unlocks `MS-012`, `MS-013`.
+- **which file it unlocks**: `packages/builder/src/permission.ts` (the old `delegation.ts` is removed), `docs/archive/sepolia/spikes/erc7715.md`, and unlocks `MS-012`, `MS-013`.
 
 ---
 
@@ -378,7 +378,7 @@ flowchart TD
 - **expected output**:
   Mitmweb / capture logs show zero requests to telemetry or analytics domains; all Sepolia JSON-RPC calls target `127.0.0.1:8545`.
 - **what to paste back**: Confirmation that telemetry and phishing pre-simulation traffic is absent from capture logs.
-- **which file it unlocks**: Confirms compliance with `architecture.md` §9.1 and unlocks `MS-014`.
+- **which file it unlocks**: Confirms the hardening described in `docs/PRIVACY.md` and unlocks `MS-014`.
 
 ---
 
