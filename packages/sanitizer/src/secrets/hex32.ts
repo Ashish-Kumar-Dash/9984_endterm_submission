@@ -204,6 +204,24 @@ export function findPartialHex(text: string): HexRun[] {
   return findHexRuns(text).filter((r) => r.hex.length >= PARTIAL_HEX_REDACT && r.hex.length < 64);
 }
 
+/**
+ * What the user's chat words and the logs may show of a hex run: under half a key. At 48 a key sent as two 32-digit
+ * halves showed its first 128 bits to the model (review 2026-11-23); now no run, and no pieces added up across turns,
+ * show 32 digits or more. The first piece of a key cut finer (16 digits) still shows: on its own it is ordinary hex.
+ * Decoded blobs and documents keep PARTIAL_HEX_REDACT: 16 decoded bytes are common and not most of a key.
+ */
+export const CHAT_HEX_REDACT = 32;
+
+/**
+ * Runs of 32..63 hex digits in chat or a log line. Left to the handle stage, which never shows their value to the
+ * model: 36..40 digits (an address, with or without "0x", or a truncated one it asks about) and a run without a
+ * letter a-f (an amount in wei; 32 random hex digits are all decimal about once in 3 million).
+ */
+export function findChatPartialHex(text: string): HexRun[] {
+  return findHexRuns(text).filter((r) => r.hex.length >= CHAT_HEX_REDACT && r.hex.length < 64 && !(r.hex.length >= 36 && r.hex.length <= 40) && /[a-f]/.test(r.hex));
+}
+
+
 export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   const findings: Finding[] = [];
   const cues = foldConfusables(text);
@@ -224,7 +242,7 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
       findings.push({ kind: 'HEX32_PENDING', action: 'REDACT', start, end, ref });
     }
   }
-  for (const r of findPartialHex(text)) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
+  for (const r of findChatPartialHex(text)) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
   return findings;
 }
 
@@ -296,7 +314,7 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
     // is (findPartialHex), even if the last piece never comes or is too short to be a run (attackgen: a key in bold
     // capitals sent as 16, 44 and 4 digits put 60 digits in the planner's history). A run that long on its own is
     // already redacted by detectHex32.
-    if (tail && combined.length >= PARTIAL_HEX_REDACT && combined.length < 64 && r.hex.length < PARTIAL_HEX_REDACT) {
+    if (tail && combined.length >= CHAT_HEX_REDACT && combined.length < 64 && r.hex.length < CHAT_HEX_REDACT) {
       findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
     }
     tail = combined.length < 64 ? combined : r.hex;

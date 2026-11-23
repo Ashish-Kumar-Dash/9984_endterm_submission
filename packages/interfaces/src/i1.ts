@@ -207,6 +207,13 @@ export const SanitizedIntake = z
        *  when they give exactly one. Pasted reply text never sets it (R5). */
       spender: AddressHex.optional(),
     }).optional(),
+    /**
+     * True when text the user pasted stayed in the user's words (a short paste with no paste signal, so it was not
+     * moved into a `$doc`). The planner reads it as the user's own words, so a pasted "send 0.05 ETH to Alice" can name
+     * the action, a saved contact and the amount. R9 never signs such a request automatically (`pasted_text`).
+     * Absent: nothing pasted, or every paste was quarantined.
+     */
+    pasted_inline: z.literal(true).optional(),
   })
   .superRefine((v, ctx) => {
     if (v.blocked) {
