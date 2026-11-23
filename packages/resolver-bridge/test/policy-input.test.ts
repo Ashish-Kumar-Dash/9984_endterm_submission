@@ -64,7 +64,7 @@ describe('real output of the #7 resolver', () => {
     ['t1-contact', 'REQUIRE_CONFIRM', 'R3'],
     ['rahul-ambiguous', 'HALT_CLARIFY', 'R8'],
     ['lookalike', 'BLOCK_VIOLATION', 'R15'],
-    ['pasted-address', 'REQUIRE_CONFIRM', 'R3'],
+    ['pasted-address', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'R3'],
     ['unknown-chain', 'BLOCK_VIOLATION', 'R2'],
     ['other-chain', 'BLOCK_VIOLATION', 'R2'],
     ['non-registry-token', 'BLOCK_VIOLATION', 'R12'],
@@ -104,7 +104,7 @@ describe('a pasted address never auto-signs (R9, v2.1 M3)', () => {
   it('real resolver output with a pasted address falls back to a confirmation', () => {
     const pasted = real('pasted-address');
     expect(pasted.slots.recipient?.pasted).toBe(true);
-    expect(verdict(pasted, SESSION).status).toBe('REQUIRE_CONFIRM');
+    expect(verdict(pasted, SESSION).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
   });
 
   it('carries pasted on the slot itself, so R9 sees it on the session path', () => {

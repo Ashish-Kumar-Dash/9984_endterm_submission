@@ -38,6 +38,7 @@ import {
   configuredChainIdOf,
   DURATION_UNIT_SECONDS,
   DeterministicResolver,
+  multiAmountTransfer,
   namedVendor,
   type ClarifiedGrantSlots,
   type ResolverEnvironment,
@@ -279,6 +280,12 @@ export async function runAccessLayer(
   const nameAnswer = [answeredOptionValues.get('recipient'), ...earlier.filter((a) => a.slot === 'recipient').map((a) => a.normalized)]
     .find((v) => v?.startsWith(CONTACT_TYPO));
   if (nameAnswer !== undefined) currentIntake = applyContactTypoAnswer(currentIntake, nameAnswer.slice(CONTACT_TYPO.length));
+  const addrAnswer = [answeredOptionValues.get('recipient'), ...earlier.filter((a) => a.slot === 'recipient').map((a) => a.normalized)]
+    .find((v) => v?.startsWith(ADDR_TYPO));
+  if (addrAnswer !== undefined) currentIntake = applyMissing0xAnswer(currentIntake, addrAnswer.slice(ADDR_TYPO.length));
+  const amountAnswer = [answeredOptionValues.get('amount'), ...earlier.filter((a) => a.slot === 'amount').map((a) => a.normalized)]
+    .find((v) => v?.startsWith(MULTI_AMOUNT_PREFIX));
+  if (amountAnswer !== undefined) currentIntake = applyMultiAmountAnswer(currentIntake, amountAnswer.slice(MULTI_AMOUNT_PREFIX.length), table);
 
   // 2. IntentCompiler [3] (Planner) - forward configuredChain and profile
   const compiler = new IntentCompiler(options?.plannerClient, table, { configuredChain, profile });
@@ -392,7 +399,7 @@ export async function runAccessLayer(
     if (d) docsInPlay.add(d.doc_id);
   }
   const isNonDocSlot = (slot: string, role?: ClarificationRole) =>
-    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
+    slot === 'limit' || slot === 'period' || slot === 'expiry' || (slot === 'amount' && docs.length === 0) || (slot === 'asset' && role === 'TOKEN' && docs.length === 0);
   const replayed = table.getAnsweredClarifications(currentIntake.request_id).filter((a) => {
     if (newAnswers.some((n) => n.slot === a.slot)) return false;
     if (isNonDocSlot(a.slot, a.role)) return true;
@@ -776,8 +783,11 @@ export async function runAccessLayer(
 
 type AmountHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
 type ContactHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'CONTACT' }>;
+type AddressHandleOf = Extract<SanitizedIntake['handles'][number], { kind: 'ADDRESS' }>;
 /** Option value of "yes, that contact": never a contact id itself, so the P5 contact binding below does not run on it. */
 const CONTACT_TYPO = 'typo-contact:';
+const ADDR_TYPO = 'addr:';
+const MULTI_AMOUNT_PREFIX = 'multi-amount:';
 
 /** The typo question to ask, with its buttons: a contact first (who is paid), then a token. */
 function typoPending(
@@ -794,12 +804,108 @@ function typoPending(
       optionValues: { [id]: id },
     };
   }
+  const missing0x = intake.handles.find((h): h is AddressHandleOf => h.kind === 'ADDRESS' && h.missing_0x_prefix === true);
+  if (missing0x && resolved.conflict_fields?.includes('recipient')) {
+    const id = `${ADDR_TYPO}${missing0x.value}`;
+    return {
+      pending: { slot: 'recipient', role: 'PAYEE', options: [{ candidate_id: id, label: `${missing0x.value} (Added 0x prefix)`, kind: 'ADDRESS' }] },
+      optionValues: { [id]: id },
+    };
+  }
   const typo = intake.handles.find((h): h is AmountHandleOf => h.kind === 'AMOUNT' && h.suggested_units !== undefined);
   if (typo?.suggested_units && resolved.conflict_fields?.includes('amount_unit')) {
     const options = typo.suggested_units.map((symbol) => ({ candidate_id: `asset:${symbol}`, label: `${typo.decimal} ${symbol}`, kind: 'TOKEN_SYMBOL' }));
     return { pending: { slot: 'asset', role: 'TOKEN', options }, optionValues: Object.fromEntries(typo.suggested_units.map((s) => [`asset:${s}`, s])) };
   }
+
+  const amtHandles = multiAmountTransfer(intake, resolved.action);
+  if (amtHandles && resolved.status === 'HALT_CLARIFY' && resolved.conflict_fields?.includes('amount')) {
+    const units = new Set(amtHandles.map((h) => (h.unit ?? 'ETH').toUpperCase()));
+    if (units.size === 1) {
+      const unit = [...units][0]!;
+      const decimalsCount = Math.max(...amtHandles.map((h) => (h.decimal.split('.')[1]?.length ?? 0)));
+      const factor = 10n ** BigInt(decimalsCount);
+      let sumScaled = 0n;
+      for (const h of amtHandles) {
+        const [whole = '0', frac = ''] = h.decimal.split('.');
+        const paddedFrac = frac.padEnd(decimalsCount, '0');
+        const scaled = BigInt(whole) * factor + BigInt(paddedFrac);
+        sumScaled += scaled;
+      }
+      const sumWhole = sumScaled / factor;
+      const rem = sumScaled % factor;
+      const sumFrac = rem > 0n ? rem.toString().padStart(decimalsCount, '0').replace(/0+$/, '') : '';
+      const sumDecimal = sumFrac.length > 0 ? `${sumWhole}.${sumFrac}` : `${sumWhole}`;
+
+      const options: PendingClarificationInfo['options'] = [];
+      const optionValues: Record<string, string> = {};
+
+      const sumId = `amount:sum:${sumDecimal}`;
+      const sumLabel = `${sumDecimal} ${unit} (Sum of all amounts)`;
+      options.push({ candidate_id: sumId, label: sumLabel, kind: 'AMOUNT' });
+      optionValues[sumId] = `${MULTI_AMOUNT_PREFIX}${sumDecimal}:${unit}`;
+
+      const seen = new Set<string>();
+      let optIdx = 1;
+      for (const h of amtHandles) {
+        if (seen.has(h.decimal)) continue;
+        seen.add(h.decimal);
+        const optId = `amount:opt:${h.decimal}`;
+        const optLabel = `${h.decimal} ${unit} (Option ${optIdx++})`;
+        options.push({ candidate_id: optId, label: optLabel, kind: 'AMOUNT' });
+        optionValues[optId] = `${MULTI_AMOUNT_PREFIX}${h.decimal}:${unit}`;
+      }
+
+      return {
+        pending: { slot: 'amount', role: 'AMOUNT_DUE', options },
+        optionValues,
+      };
+    }
+  }
   return undefined;
+}
+
+function applyMultiAmountAnswer(intake: SanitizedIntake, payload: string, table: HandleTable): SanitizedIntake {
+  const [decimal, unit = 'ETH'] = payload.split(':');
+  if (!decimal) return intake;
+
+  const amtHandles = intake.handles.filter((h): h is AmountHandleOf => h.kind === 'AMOUNT');
+  if (amtHandles.length === 0) return intake;
+
+  const primary = amtHandles[0]!;
+  const updatedPrimary: AmountHandleOf = {
+    ...primary,
+    decimal,
+    unit,
+    raw: `${decimal} ${unit}`,
+    suggested_units: undefined,
+  };
+
+  const primaryEntry = table.getEntry(primary.id);
+  if (primaryEntry) {
+    table.setEntry({
+      ...primaryEntry,
+      decimal,
+      unit,
+      value: decimal,
+    });
+  }
+
+  const dropIds = new Set(amtHandles.slice(1).map((h) => h.id));
+  const newHandles = intake.handles
+    .filter((h) => !dropIds.has(h.id))
+    .map((h) => (h.id === primary.id ? updatedPrimary : h));
+
+  let text = intake.text;
+  for (const id of dropIds) {
+    text = text.replace(new RegExp(`(?:\\s*,?\\s*(?:and|then|\\+)?\\s*)?${id.replace('$', '\\$')}`, 'gi'), '');
+  }
+
+  return {
+    ...intake,
+    text: text.trim(),
+    handles: newHandles,
+  };
 }
 
 /** The user chose `symbol` for a typo'd unit: those amounts now carry it, as if typed, and the flag goes when none is left. */
@@ -830,6 +936,19 @@ function applyContactTypoAnswer(intake: SanitizedIntake, contactId: string): San
   });
   const typosLeft = handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion === true);
   return { ...intake, handles, flags: typosLeft ? intake.flags : intake.flags.filter((f) => f !== 'TYPO_CONTACT_NAME') };
+}
+
+function applyMissing0xAnswer(intake: SanitizedIntake, address: string): SanitizedIntake {
+  const hit = (h: SanitizedIntake['handles'][number]): h is AddressHandleOf =>
+    h.kind === 'ADDRESS' && h.missing_0x_prefix === true && h.value.toLowerCase() === address.toLowerCase();
+  if (!intake.handles.some(hit)) return intake;
+  const handles = intake.handles.map((h) => {
+    if (!hit(h)) return h;
+    const { missing_0x_prefix: _dropped, ...rest } = h;
+    return rest;
+  });
+  const left = handles.some((h) => h.kind === 'ADDRESS' && (h as AddressHandleOf).missing_0x_prefix === true);
+  return { ...intake, handles, flags: left ? intake.flags : intake.flags.filter((f) => f !== 'ADDRESS_MISSING_0X') };
 }
 
 function buildGrantPendingClarification(
