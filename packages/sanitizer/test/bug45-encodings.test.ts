@@ -49,6 +49,33 @@ describe('bug 45: phrase as word numbers', () => {
   });
 });
 
+/** Sends `turns` on one sanitizer, returns each turn's intake. */
+const turns = (...texts: string[]) => {
+  const s = makeSanitizer();
+  return texts.map((t, i) => run(s, t, i + 1).intake);
+};
+
+describe('bug 45: sent in pieces', () => {
+  const p3 = cut3(mnemonic12()).split(' ');
+
+  it('blocks the base36 piece that completes a known key, after chatter turns too', () => {
+    expect(turns(`first part ${base36.slice(0, 25)}`, `rest ${base36.slice(25)}`)[1]!.blocked?.kind).toBe('PRIVATE_KEY');
+    expect(turns(base36.slice(0, 15), 'wait', base36.slice(15, 32), base36.slice(32)).map((t) => t.blocked?.kind)).toEqual([undefined, undefined, undefined, 'PRIVATE_KEY']);
+  });
+
+  it('blocks the prefix piece that completes a phrase, in 2 or 3 pieces with chatter', () => {
+    expect(turns(`words ${p3.slice(0, 6).join(' ')}`, `more ${p3.slice(6).join(' ')}`)[1]!.blocked?.kind).toBe('BIP39');
+    const r = turns(p3.slice(0, 4).join(' '), 'hold on', `next: ${p3.slice(4, 8).join(' ')}`, `${p3.slice(8).join(' ')} thx`);
+    expect(r.map((t) => t.blocked?.kind)).toEqual([undefined, undefined, undefined, 'BIP39']);
+  });
+
+  it('leaves ordinary turns alone', () => {
+    const r = turns('can you pay the man', 'for his old car too?', 'send 5 USDC to Alice', 'order inv2024abc9 and ref9x8y7z6w5v');
+    expect(r.every((t) => t.blocked === undefined)).toBe(true);
+    expect(r.map((t) => t.text).join(' ')).not.toContain('[REDACTED');
+  });
+});
+
 describe('bug 45: phrase cut to three-letter prefixes', () => {
   it('blocks 12 or 24 prefixes, numbered or not', () => {
     expect(intake(`my phrase ${cut3(mnemonic12())}`).blocked?.kind).toBe('BIP39');

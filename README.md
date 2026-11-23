@@ -592,9 +592,9 @@ The app never holds your account's key, so stopping it, or deleting the reposito
 10. **The app's daily limit is a calendar day** (#44, open): local midnight resets it, so the full limit can be spent at
     23:59 and again at 00:01. The MCP gateway's budget is a rolling 24 hours.
 11. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
-    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), and 15
-    already were. Still passing: NATO-spelled hex, pig latin, words scattered through a sentence, and a base36 key or a
-    3-letter prefix phrase split across turns.
+    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
+    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
+    scattered through a sentence.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
