@@ -737,7 +737,7 @@ from the payload: unlimited and non-zero approvals, `setApprovalForAll`, permit 
 delegations, unknown verifying contracts, chain mismatch, long deadlines, multicalls, unknown contracts, native value to a
 contract.
 
-**Fallback:** without `cast`, K1's second decoder falls back to the in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle), so ERC-20 calldata is still decoded twice. `ACL_CAST_PATH` or `~/.foundry/bin` locate `cast`.
+**Fallback:** without `cast`, K1's second decoder is the in-process ethers v6 decoder (`decodeWithCastSubprocessDetailed`, `k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed. `ACL_CAST_PATH` or `~/.foundry/bin` locate it.
 
 ### 8.4 [11] Signers (`signer`)
 
@@ -767,7 +767,7 @@ One `SignerAdapter` interface; no adapter holds a key.
   (`checkRedemption`, `src/session-worker-core.ts`); it takes the parent's policy snapshot (`ALLOW_AUTO`, within the
   delegation) as given, and the scope itself is bounded on chain by the caveats. Its one other signature returns its
   ETH to the account its key file is named for (`checkSweep`: 21,000 gas, gas price at most 500 gwei). The adapter
-  refuses a gas price above the approval's fee cap before asking [S]. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
+  refuses a gas price above the approval's fee cap before asking [S], and [S] checks it again itself: gas at most 1,000,000 (`REDEMPTION_MAX_GAS`), gas price at most the render model's `max_fee_cap_wei`, which the digest binds (500 gwei when it has none), so a compromised parent cannot spend the session balance as fee. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
 - `signAndVerify` runs K6 on anything sent and treats a K6 hook that throws as a failed check.
 
 ## 9. Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP
@@ -832,7 +832,7 @@ One `SignerAdapter` interface; no adapter holds a key.
 **Checking RPC listener** (`egress/src/index.ts`, `startCheckingRpcListener`, on 127.0.0.1:8545):
 
 - **Host:** only `127.0.0.1:<port>` or `localhost:<port>`.
-- **Origin:** intended: the UI or the MetaMask extension (currently `egress/src/index.ts` also accepts any `chrome-extension://` or `moz-extension://` origin); a request without an Origin must carry the launch token.
+- **Origin:** the UI, MetaMask's extension, or an origin in `ACL_WALLET_ORIGINS`; a request without an Origin must carry the launch token.
 - **Methods:** a browser origin cannot call `anvil_*`, `evm_*` or `debug_*`.
 - **DLP:** every outbound body is scanned with the sanitiser's detectors plus a list of registered secrets, and a hit is
   refused.

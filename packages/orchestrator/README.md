@@ -133,9 +133,9 @@ before doing any work.
 |---|---|---|
 | Purpose | The UI's API | The only exposed RPC port; Helios/Anvil stay on internal ports, and MetaMask's network RPC points here |
 | `Host` | `127.0.0.1:<port>` or `localhost:<port>` | Same |
-| `Origin` | Must equal the UI origin | Intended: UI or MetaMask extension origin (currently `egress/src/index.ts` also accepts any `chrome-extension://` or `moz-extension://` origin); if absent, needs the launch token |
+| `Origin` | Must equal the UI origin | UI, MetaMask's extension, or an origin in `ACL_WALLET_ORIGINS`; if absent, needs the launch token |
 | Token | Random 256-bit per launch, in the `x-ef-token` header, delivered through the launch URL fragment | Only when `Origin` is absent |
-| CORS | None | Only for allowed origins (currently UI and any `chrome-extension://` / `moz-extension://` origin) |
+| CORS | None | Only for allowed origins (UI and listed wallet extension origins) |
 | Blocked | Everything but `POST` | `anvil_*`, `evm_*`, `debug_*` and other node-control methods from browser origins, including inside batches |
 
 ### C7 fixtures (`fixtures/c7/`, §11.3)

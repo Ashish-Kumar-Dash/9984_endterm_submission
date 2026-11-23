@@ -734,6 +734,7 @@
           "P1_HIDDEN_ONLY",
           "P2_MULTI_PAYEE",
           "P2_NONE",
+          "P2_PAYEE_UNLABELLED",
           "P3_AMOUNT_CONFLICT",
           "P4_EIP681_MISMATCH",
           "P5_VENDOR_MISMATCH",
@@ -746,6 +747,12 @@
       }
     },
     "lookalike_of_known": {
+      "type": "boolean"
+    },
+    "recipient_is_contract": {
+      "type": "boolean"
+    },
+    "spender_confirmed": {
       "type": "boolean"
     },
     "lookalike_domain": {

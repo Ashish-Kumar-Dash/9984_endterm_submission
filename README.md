@@ -32,10 +32,10 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   passed, 21 skipped): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
-  `pnpm typecheck` and `tsc -p packages/ui/tsconfig.app.json` are clean.
+  `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
   `pnpm adversarial` passes all 88 files (2026-11-23 at `ac4559f`: 5,295 passed, 5 skipped); they are organised by target in
-  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry) is not part
-  of this count. This is the only place the README states the count.
+  [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
+  CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
   an honest model or a worst-case one ([`docs/samples/ablation.md`](docs/samples/ablation.md); `pnpm ablation` writes
   the same file, byte for byte, to `results/ablation.md`).
@@ -78,7 +78,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Goal | Needs | Commands |
 |---|---|---|
-| Run the tests and the attack table | Node, pnpm (Foundry `cast` optional; K1 falls back to ethers v6) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (about 2.5 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
@@ -231,7 +231,7 @@ MetaMask's own services regardless of the RPC.
 *Strict: only through the gateway (optional, off by default).* Settings → *MetaMask's traffic* → *Only through this
 computer's gateway* makes the app check before each signature. The server picks a random address, the page asks MetaMask
 for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
-extension Origin). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
+extension Origin, and the gateway refuses every extension but the listed wallets). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
 and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
 manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
 control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
@@ -338,7 +338,7 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 |---|---|
 | Model file on disk | 2.33 GB (Q4_K_M GGUF) |
 | Model process memory, loaded | 3.1 GB (working set of the `llama-server` runner) |
-| GPU memory | none used here (CPU only). [TODO: UNVERIFIED - VRAM on a GPU run; the 2026-11-16 campaign GPU was an RTX 3050 laptop GPU] |
+| GPU memory | none used here (CPU only); not measured on a GPU run |
 | One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s (load 11.7 s, prompt 34.9 s, answer 18.6 s at 5.6 tokens/s) |
 | The same call, warm (prompt cached) | 17 s (6.4 tokens/s) |
 | One chat request end to end through the real server, CPU | about 28.5 s on average (sum of 1,426 s over the 50 tests in [`slice-50.md`](test/onchain-campaign/slice-50.md), recorded 2026-11-14) |
@@ -347,13 +347,14 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 | `pnpm typecheck` | 16 s |
 | `pnpm ablation` | 17.7 s (760 runs) |
 | `pnpm install` (cold store) | 3–4 min (team measurement, 12-core Windows laptop) |
-| `node_modules` on disk | [TODO: UNVERIFIED - not measured; `du` over OneDrive did not finish] |
+| `node_modules` on disk | not measured |
 | Full on-chain campaign | 11.5 h for 2,468 tests on an RTX 3050 laptop GPU (team measurement); the [50-test slice](test/onchain-campaign/slice-50.md) takes about 25 min on a CPU |
 
 ## Environment variables
 
 Put them in `.env` at the repo root (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
-`pnpm llama`, `pnpm anvil` and the app supervisor (`packages/ui/src/env.ts`). A variable set in the shell wins. Each
+`pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit` and the app supervisor, as their first import
+(`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins. Each
 variable below was traced to the code that reads it on 2026-11-20.
 
 **Model**: the server's model client (`wallet-access-layer/src/llm.ts`) and `pnpm llama` (`ui/scripts/llama.ts`).
@@ -373,7 +374,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 | Variable | Default | Meaning |
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
-| `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`). Note: `packages/ui/src/server.ts` imports `ANVIL_CONFIG` before `loadRepoEnv()` runs, so `ANVIL_RPC_URL` in `.env` is ignored by the API server (set it in the shell instead) |
+| `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
 | `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` (and legacy `ETHEREUM_RPC_URL` in `config/src/networks.ts`) are older names for it |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
@@ -386,6 +387,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_API_PORT` | `8787` | API server port (the Vite proxy reads it too) |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
+| `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
@@ -417,7 +419,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 
 **Variables the app ignores.** Older copies of `.env.example` set some variables that no code here reads. The current
 `.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any
-(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY`
+(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use `ACL_WALLET_ORIGINS`), `NETWORK_PROXY`
 (set the Tor proxy in Settings), `EGRESS_RPC_URL` (use `ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`,
 `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT` (fetched at start-up). `TOR_ENABLED` and `CHAIN_ENV` are not
 warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the server overrides from Settings, and
@@ -436,8 +438,8 @@ warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the s
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
-| `scripts/` | `test-helios-live.ts`, `live-planner-check.ts` |
-| `config/components.json` | Component registry manifest (`orchestrator/src/registry.ts`); read by `golden.test.ts` (`server.ts` hardcodes its own `ComponentConfig`) |
+| `scripts/` | `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
+| `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
