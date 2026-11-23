@@ -1421,16 +1421,18 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!continueJob) {
       // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
       stopQueues();
-      // Several payments in one typed message, for an account that cannot batch (transfer-queue.ts). Typed text only,
-      // no document: each payment then runs exactly as if the user had typed it alone, starting with the first.
-      const only = input.segments.length === 1 ? input.segments[0]! : undefined;
-      const steps = only && !only.pasted && docIds.length === 0 && batchAccount === null ? splitTransfers(only.text) : null;
-      if (steps) {
+      // Several payments in one message, for an account that cannot batch (transfer-queue.ts).
+      // Runs each payment through the whole pipeline on its own, preserving untrusted/pasted provenance.
+      const fullText = input.segments.map((s) => s.text).join('');
+      const anyPasted = input.segments.some((s) => s.pasted);
+      const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
+      if (rawSteps) {
+        const steps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
         const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
         queues.set(q.id, q);
         return withAdmission(() => ({
           status: 200,
-          body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+          body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: Boolean(steps[0]!.pasted) }], [], attachments, [], false, { queue: { q, index: 0 } }) },
         }));
       }
     }
@@ -1460,7 +1462,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (index === at.q.steps.length - 1) queues.delete(at.q.id);
     return withAdmission(() => ({
       status: 200,
-      body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
+      body: { request_id: startRequest(o, [{ text: step.text, pasted: Boolean(step.pasted) }], [], [], [], false, { queue: { q: at.q, index } }) },
     }));
   }
 

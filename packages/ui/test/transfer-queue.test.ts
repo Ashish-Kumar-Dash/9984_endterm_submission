@@ -72,6 +72,14 @@ describe('splitTransfers: a typed list of payments, run one after another', () =
       'send 100k USDC to bob',
     ]);
   });
+
+  it('correctly splits multi-recipient list with addresses and names', () => {
+    expect(texts('send 0.0001 eth to 0xFa8c8b13Bd05aFf986e315e6706eDcE4c5F8A95e and 0.0001 eth to Bob and 0.0001 eth to 0xa3b50753200F50A397C04154a36f55962a8160B7')).toEqual([
+      'send 0.0001 eth to 0xFa8c8b13Bd05aFf986e315e6706eDcE4c5F8A95e',
+      'send 0.0001 eth to Bob',
+      'send 0.0001 eth to 0xa3b50753200F50A397C04154a36f55962a8160B7',
+    ]);
+  });
 });
 
 describe('queueView', () => {
