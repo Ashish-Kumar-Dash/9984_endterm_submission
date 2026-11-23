@@ -7,14 +7,13 @@
  * anvil on PATH. Foundry's installer adds ~/.foundry/bin to PATH only for new shells, so a shell opened before the
  * install (or one that never loaded the profile) still works.
  */
+import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { loadRepoEnv } from '../src/env.ts';
 import { vaultPath } from '../src/vault-key.ts';
 
-loadRepoEnv();
 
 export function anvilBinary(): string {
   if (process.env.ACL_ANVIL) return process.env.ACL_ANVIL;
