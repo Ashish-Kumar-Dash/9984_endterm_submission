@@ -81,11 +81,13 @@ export async function simulateAndVerify(
   // 1. K1 Calldata / TypedData Verification
   let k1Pass = false;
   let castDecodeMatch = true;
+  let k1Decoder: 'cast' | 'ethers_fallback' = 'cast';
 
   if (payload.kind === 'TYPED_DATA') {
     const k1 = verifyK1TypedDataDigest(payload.typed_data);
     k1Pass = k1.k1Pass;
     castDecodeMatch = true;
+    k1Decoder = 'ethers_fallback';
   } else if (isBatch && input.batchItems && input.batchItems.length > 0) {
     const isTriads = payload.calls.length === input.batchItems.length * 3;
     let allK1 = true;
@@ -112,6 +114,7 @@ export async function simulateAndVerify(
       );
       if (!k1.k1Pass) allK1 = false;
       if (!k1.castDecodeMatch) allCast = false;
+      if (k1.decoder === 'ethers_fallback') k1Decoder = 'ethers_fallback';
     }
     k1Pass = allK1;
     castDecodeMatch = allCast;
@@ -135,6 +138,7 @@ export async function simulateAndVerify(
     );
     k1Pass = k1.k1Pass;
     castDecodeMatch = k1.castDecodeMatch;
+    k1Decoder = k1.decoder;
   }
 
   // 2. K2 State Diff Verification & 3. K3 Event Invariant Verification
@@ -263,9 +267,10 @@ export async function simulateAndVerify(
     assertion_spec: input.assertionSpec,
     public_disclosure: input.publicDisclosure || [],
     cast_decode_match: castDecodeMatch,
+    k1_decoder: k1Decoder,
     atomic_capability: input.atomicCapability,
     risk_flags: riskFlags,
-    simulation_mode: 'local' as const,
+    simulation_mode: simulationRan ? ('local' as const) : ('skipped' as const),
     checks,
     verified,
   };
