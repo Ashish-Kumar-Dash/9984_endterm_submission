@@ -86,8 +86,8 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 | Workflow | Trigger | Steps |
 |---|---|---|
-| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
-| `golden.yml` | PRs touching `orchestrator`, `policy`, `resolver-bridge` (#157), `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
+| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck` (the packages and the UI app, `packages/ui/tsconfig.app.json`), `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
+| `golden.yml` | every push to `main`; PRs touching `packages/`, `config/`, `foundry.toml` or the lockfile | With Foundry: `forge test` (the `OutcomeAssertions` contract tests, which also build `out/`), then `pnpm vitest run packages/orchestrator/test/golden packages/orchestrator/test/anvil-backstop.test.ts packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
 | `sqlcipher.yml` | changes under `orchestrator` | `pnpm vitest run packages/orchestrator/test/audit` on an OS matrix |
 
 ## Property tests and fuzzing
@@ -147,7 +147,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
 | `node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts` | Exhaustive planner/reader enumeration ([samples](samples/ablation-exhaustive.md)) | — |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md)) | — |
-| `node test/api-probe/probe.ts` | 22 hostile requests against the local API and RPC listener | — |
+| `node test/api-probe/probe.ts` | 37 hostile requests against the local API and the checking RPC gateway (`startCheckingRpcListener`) | — |
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
 | `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
 | `pnpm experiment:linkability` | Unlinkability benchmark → `results/linkability.md` ([`PRIVACY.md`](PRIVACY.md)) | — |
@@ -171,7 +171,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Symptom | Fix |
 |---|---|
 | Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
-| K1 uses `ethers_fallback` instead of `cast` | Install Foundry or set `ACL_CAST_PATH` (`verifier/test/batch.test.ts` still passes via ethers v6 fallback) |
+| `verifier/test/batch.test.ts` fails with K1 `FAIL` | A `cast` was found but failed (timeout or unexpected output): run `cast --version`, or check `ACL_CAST_PATH`. With no `cast` at all, K1 uses the ethers decoder and passes |
 | Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
 | `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
 | `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |
