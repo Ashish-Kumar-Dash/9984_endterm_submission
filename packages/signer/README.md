@@ -54,14 +54,10 @@ node ...                              # @acl/signer/anvil-test cannot be constru
 A bundler without that condition, such as the product UI build, picks `anvil-test-disabled.ts`, so the real file and the public
 mnemonic never reach the bundle. The main entry does not export it.
 
-## Open items
+## Status & open items
 
-- **BC2:** the real signer process behind `SignerProcessClient`, and the fields of `PolicySnapshot`. The session path handles single
-  redemption transactions for now.
-- **BC2:** `AnvilTestSigner` refuses batches until MetaMask's delegator is deployed on the local chain (Sec. 5.9, v2.1 M5).
-- **BC1:** the K6 check passed to `signAndVerify`. `MetaMaskAdapter.callsStatus` gives the mined hashes for batches.
-- **Not tested:** a real MetaMask. The adapter runs against a fake EIP-1193 wallet; what MetaMask reports for atomic support on each
-  chain is a Sec. 18.3 spike.
+- **Built:** `SessionSignerProcess` (`processManager.ts`) implements `SignerProcessClient` with `PolicySnapshot` (`adapter.ts`), `AnvilTestSigner` supports `BATCH` (`execute`), and `MetaMaskAdapter.callsStatus` reads batch receipts. The session path handles single redemption transactions.
+- **Not tested:** a real MetaMask. The adapter runs against a fake EIP-1193 wallet; what MetaMask reports for atomic support on each chain is a Sec. 18.3 spike.
 
 ## Tests
 
