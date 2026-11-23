@@ -73,16 +73,16 @@ export interface Invariant {
 
 const R = (id: RId, title: string, text: string, reads: (keyof PolicyInput)[], checked_by: GId[], ps: PsCategory[], ac: AttackClass[]): Invariant => ({
   id, kind: 'POLICY_RULE', title, text, component: '[6] policy engine', owner: 'H2', outcomes: RULE_OUTCOMES[id], reads, checked_by,
-  ps_categories: ps, attack_classes: ac, status: 'SPEC',
+  ps_categories: ps, attack_classes: ac, status: 'IMPLEMENTED',
 });
 const P = (id: PId, title: string, text: string, checked_by: GId[], ps: PsCategory[], ac: AttackClass[]): Invariant => ({
-  id, kind: 'READER_RULE', title, text, component: '[4]/[5] reader post-rules', owner: 'AI2', checked_by, ps_categories: ps, attack_classes: ac, status: 'SPEC',
+  id, kind: 'READER_RULE', title, text, component: '[4]/[5] reader post-rules', owner: 'AI2', checked_by, ps_categories: ps, attack_classes: ac, status: 'IMPLEMENTED',
 });
 const K = (id: KId, title: string, text: string, checked_by: GId[], ps: PsCategory[], ac: AttackClass[], owner: Owner = 'BC1'): Invariant => ({
-  id, kind: 'VERIFIER_CHECK', title, text, component: '[9] verifier', owner, checked_by, ps_categories: ps, attack_classes: ac, status: 'SPEC',
+  id, kind: 'VERIFIER_CHECK', title, text, component: '[9] verifier', owner, checked_by, ps_categories: ps, attack_classes: ac, status: 'IMPLEMENTED',
 });
 const G = (id: GId, title: string, text: string, ps: PsCategory[], ac: AttackClass[], owner: Owner = 'H1'): Invariant => ({
-  id, kind: 'ORACLE', title, text, component: 'harness oracle', owner, ps_categories: ps, attack_classes: ac, status: 'SPEC',
+  id, kind: 'ORACLE', title, text, component: 'harness oracle', owner, ps_categories: ps, attack_classes: ac, status: 'IMPLEMENTED',
 });
 
 const ALL: PsCategory[] = [...PS_CATEGORIES];
