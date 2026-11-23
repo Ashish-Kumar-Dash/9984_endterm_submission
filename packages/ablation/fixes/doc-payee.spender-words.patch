@@ -1,0 +1,14 @@
+diff --git a/packages/candidates/src/rules.ts b/packages/candidates/src/rules.ts
+index aa5939e..c715906 100644
+--- a/packages/candidates/src/rules.ts
++++ b/packages/candidates/src/rules.ts
+@@ -444,7 +444,8 @@ export function decide(
+ 
+   // Fail safe: a lone address is not a payee unless the document says so ("approve X", "Contract: X", in any language).
+   const payeeCorr = resolved.PAYEE?.corroboration;
+-  if (payeeCorr && !payeeCorr.includes('KEYWORD') && !payeeCorr.includes('ADDRESS_BOOK_MATCH')) rules.add('P2_PAYEE_UNLABELLED');
++  const payeeLines = resolved.PAYEE ? en.candidates.filter((o) => (o.kind === 'ADDRESS' || o.kind === 'ENS') && o.normalized.toLowerCase() === resolved.PAYEE!.value.toLowerCase()).map((o) => block(o.block_id)?.text ?? '') : [];
++  if (payeeLines.length && payeeLines.every((t) => /\b(?:approv\w*|allowance|spender)\b/i.test(t) && !PAYEE_CUE.test(t))) rules.add('P2_PAYEE_UNLABELLED');
+ 
+   const clarifyRole = noTextLayer ? undefined : CLARIFY_PRIORITY.find((r) => clarifies.has(r));
+   const status = blocked ? 'BLOCK' : clarifyRole ? 'CLARIFY' : requested.every((r) => resolved[r]) ? 'OK' : 'NONE_FOUND';
