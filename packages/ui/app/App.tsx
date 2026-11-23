@@ -1006,7 +1006,7 @@ function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
             <li key={t.symbol} className="flex justify-between"><span>{t.symbol}</span><span>{t.amount === null ? 'n/a' : amount(t.amount, t.decimals)}</span></li>
           ))}
         </ul>
-        <p className="mb-1 font-medium text-ink-2">Left today</p>
+        <p className="mb-1 font-medium text-ink-2">Left in the last 24 h</p>
         <ul className="space-y-2">
           {wallet.today.map((l) => {
             const daily = BigInt(l.daily);
