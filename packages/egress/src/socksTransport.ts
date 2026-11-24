@@ -14,7 +14,6 @@ import net from 'node:net';
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
-import { createTransport } from 'viem';
 import { redactUrl } from './rpcBackendManager.ts';
 
 export class ProxyUnreachableError extends Error {
@@ -27,13 +26,6 @@ export class ProxyUnreachableError extends Error {
   }
 }
 
-export class DirectFallbackBlockedError extends Error {
-  constructor() {
-    super('FAIL-CLOSED: Silent fallback to direct connection is strictly prohibited in proxy mode.');
-    this.name = 'DirectFallbackBlockedError';
-  }
-}
-
 export interface SocksProxyConfig {
   enabled: boolean;
   proxyUrl: string; // e.g. "socks5h://127.0.0.1:9050"
@@ -41,14 +33,6 @@ export interface SocksProxyConfig {
   circuitIsolation?: boolean;
   fallbackOnUnreachable?: boolean;
 }
-
-export const DEFAULT_SOCKS_PROXY_CONFIG: SocksProxyConfig = {
-  enabled: process.env.TOR_ENABLED === 'true',
-  proxyUrl: process.env.NETWORK_PROXY || 'socks5h://127.0.0.1:9050',
-  timeoutMs: 3000,
-  circuitIsolation: true,
-  fallbackOnUnreachable: false,
-};
 
 /**
  * Creates a raw TCP socket through SOCKS5 proxy with remote DNS resolution (socks5h).
@@ -210,104 +194,4 @@ export function createSocksAgent(
   };
 
   return agent;
-}
-
-/**
- * Supported Viem Custom Transport with Tor SOCKS5 and Fail-Closed enforcement (§PHASE 2B.1).
- */
-export function createTorTransport(params: {
-  rpcUrl: string;
-  proxyConfig?: Partial<SocksProxyConfig>;
-  sessionCredentials?: { username: string; password?: string };
-}) {
-  const { rpcUrl, sessionCredentials } = params;
-  const proxyConfig: SocksProxyConfig = {
-    ...DEFAULT_SOCKS_PROXY_CONFIG,
-    ...params.proxyConfig,
-  };
-
-  return ({ chain }: { chain?: any } = {}) =>
-    createTransport({
-      key: 'tor-socks5-rpc',
-      name: 'Tor SOCKS5 Transport',
-      type: 'http',
-      async request({ method, params }: any) {
-        if (proxyConfig.enabled) {
-          try {
-            const parsed = new URL(rpcUrl);
-            const isHttps = parsed.protocol === 'https:';
-            const clientModule = isHttps ? https : http;
-            const agent = createSocksAgent(proxyConfig, sessionCredentials, isHttps);
-
-            return await new Promise((resolve, reject) => {
-              const body = JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params });
-
-              const req = clientModule.request(
-                {
-                  protocol: parsed.protocol,
-                  hostname: parsed.hostname,
-                  port: parsed.port || (isHttps ? 443 : 80),
-                  path: parsed.pathname + parsed.search,
-                  method: 'POST',
-                  headers: {
-                    'content-type': 'application/json',
-                    'content-length': Buffer.byteLength(body),
-                  },
-                  agent,
-                  timeout: proxyConfig.timeoutMs || 5000,
-                },
-                (res) => {
-                  const chunks: Buffer[] = [];
-                  res.on('data', (c) => chunks.push(c));
-                  res.on('end', () => {
-                    try {
-                      const data = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
-                      if (data.error) {
-                        reject(new Error(data.error.message || 'RPC Error'));
-                      } else {
-                        resolve(data.result);
-                      }
-                    } catch (e: any) {
-                      reject(new Error(`Failed to parse RPC response: ${e.message}`));
-                    }
-                  });
-                }
-              );
-
-              req.on('error', (err) => {
-                reject(new ProxyUnreachableError(err.message, proxyConfig.proxyUrl));
-              });
-
-              req.on('timeout', () => {
-                req.destroy();
-                reject(new ProxyUnreachableError('Request timed out over Tor transport', proxyConfig.proxyUrl));
-              });
-
-              req.write(body);
-              req.end();
-            });
-          } catch (err: any) {
-            if (proxyConfig.fallbackOnUnreachable) {
-              console.warn(
-                `[Tor Transport] SOCKS5 proxy at ${redactUrl(proxyConfig.proxyUrl)} unreachable (${err.message}). ` +
-                `Falling back to direct connection so transaction can proceed.`
-              );
-              // Gracefully fall through to direct fetch below!
-            } else {
-              throw err;
-            }
-          }
-        }
-
-        // Direct fetch (fallback or proxy disabled)
-        const res = await fetch(rpcUrl, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method, params }),
-        });
-        const data = (await res.json()) as any;
-        if (data.error) throw new Error(data.error.message || 'RPC Error');
-        return data.result;
-      },
-    });
 }

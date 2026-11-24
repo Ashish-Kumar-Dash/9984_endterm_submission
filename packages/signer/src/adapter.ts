@@ -47,7 +47,8 @@ export type SignOutcome =
   | { status: 'REJECTED' }
   /**
    * The wallet cannot run the batch atomically, so nothing was sent. Dropping the assertions here would change what was
-   * approved: the orchestrator must rebuild in simulation-only mode, re-verify, ask again, and record the fallback (§5.9).
+   * approved, so the orchestrator ends the request as FAILED (pipeline.ts `confirm`); the §5.9 fallback (rebuild
+   * simulation-only, re-verify, ask again) is not built.
    */
   | { status: 'ATOMIC_UNSUPPORTED'; capability: 'unsupported' };
 
@@ -76,26 +77,6 @@ export class SignerError extends Error {
 export interface SignerAdapter {
   readonly kind: 'MetaMask' | 'SessionKey' | 'AnvilTestSigner';
   sign(request: SignRequest): Promise<SignOutcome>;
-}
-
-/** K6 post-verification (BC1): after mining, do the security fields equal the verified payload? */
-export type PostVerify = (payload: UnsignedPayload, outcome: SignOutcome) => Promise<boolean>;
-
-/**
- * @internal Test-only convenience wrapper (runtime orchestrator uses `confirm()` + `settle()`).
- * Signs, then runs K6 on anything sent to the chain. `post_verified` is null when there is no transaction to check.
- * A K6 hook that throws counts as a failed check.
- */
-export async function signAndVerify(adapter: SignerAdapter, request: SignRequest, k6: PostVerify): Promise<{ outcome: SignOutcome; post_verified: boolean | null }> {
-  const outcome = await adapter.sign(request);
-  if (outcome.status !== 'SUBMITTED') return { outcome, post_verified: null };
-  let post_verified = false;
-  try {
-    post_verified = await k6(request.payload, outcome);
-  } catch {
-    // Fails closed.
-  }
-  return { outcome, post_verified };
 }
 
 export const isHash = (x: unknown): x is Hex => typeof x === 'string' && /^0x[0-9a-fA-F]{64}$/.test(x);

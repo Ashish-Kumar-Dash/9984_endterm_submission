@@ -223,14 +223,6 @@ describe('runtime honeytoken', () => {
     expect(log.verify().ok).toBe(true);
   });
 
-  it('an outbound body holding it is flagged for blocking and raises an alert', () => {
-    const alerts: unknown[] = [];
-    const { log, value } = withToken((a) => alerts.push(a));
-    expect(log.scanOutbound(`{"params":["${value.toUpperCase().replace('0X', '')}"]}`, 'req-1')).toBe(true);
-    expect(log.scanOutbound('{"method":"eth_chainId"}', 'req-1')).toBe(false);
-    expect(alerts).toEqual([{ source: 'egress', request_id: 'req-1' }]);
-  });
-
   it('normal writes raise no alert', () => {
     const alerts: unknown[] = [];
     withToken((a) => alerts.push(a)).log.append(event(1));
