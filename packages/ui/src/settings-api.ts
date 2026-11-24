@@ -38,7 +38,7 @@ export const NOT_AVAILABLE = {
 };
 
 /** Why `daily_remaining` may be higher than the user expects. Shown in the panel. */
-export const SPENT_TODAY_NOTE = 'Counted from what this account sent today with this app (pending included, failed not), from the encrypted history on this computer. It survives restarts; sends made outside this app are not counted.';
+export const SPENT_TODAY_NOTE = 'Counted from what this account sent in the last 24 hours with this app (pending included, failed not), from the encrypted history on this computer. It survives restarts; sends made outside this app are not counted.';
 
 type State = { kind: 'ok'; settings: UserSettings; saved: boolean } | { kind: 'invalid'; error: string };
 
