@@ -1,0 +1,12 @@
+diff --git a/packages/policy/src/policy.ts b/packages/policy/src/policy.ts
+index 1c31f3a..4081d8a 100644
+--- a/packages/policy/src/policy.ts
++++ b/packages/policy/src/policy.ts
+@@ -90,7 +90,6 @@ const r5: Rule = (pi) => {
+       if (!pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
+       else if (!pi.spender_confirmed) out.push(fire('R5', 'HALT_CLARIFY', 'The approval was pasted.'));
+     }
+-    else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
+   }
+   // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
+   if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
