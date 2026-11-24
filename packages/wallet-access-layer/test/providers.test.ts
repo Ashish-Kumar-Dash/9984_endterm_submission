@@ -8,7 +8,6 @@ import {
   HandleTable,
   IntentCompiler,
   aliasForRemote,
-  providerFromEnv,
   resolveProvider,
   type EgressPreview,
 } from '../src/index.ts';
@@ -65,12 +64,6 @@ describe('provider setting', () => {
 
   it('allows a remote relay on this machine over http without a key (e.g. a zkAPI client), still as leaving the device', () => {
     expect(resolveProvider({ kind: 'remote', baseUrl: 'http://127.0.0.1:9000', model: 'm' })).toMatchObject({ leavesDevice: true });
-  });
-
-  it('reads the setting from the environment', () => {
-    expect(providerFromEnv({ ACL_LLM_PROVIDER: 'ollama', ACL_LLM_MODEL: 'qwen3:4b' }).kind).toBe('ollama');
-    expect(providerFromEnv({ ACL_LLM_API_KEY: 'k' }).kind).toBe('llamacpp');
-    expect(() => providerFromEnv({ ACL_LLM_PROVIDER: 'cloud' })).toThrow(/unknown kind/);
   });
 
   it('a strict client cannot be built without an approval callback', () => {

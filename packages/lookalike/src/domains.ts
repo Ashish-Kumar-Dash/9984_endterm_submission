@@ -346,11 +346,3 @@ export function domainLookalikeMessage(match: Pick<DomainLookalikeMatch, 'known'
 /** Doc flag the reader sets for a look-alike link, carrying the bundled domain it imitates (never the untrusted host). */
 export const DOMAIN_DOC_FLAG = 'LOOKALIKE_DOMAIN';
 export const domainDocFlag = (m: Pick<DomainLookalikeMatch, 'known' | 'reason'>): string => `${DOMAIN_DOC_FLAG}:${m.known.domain}:${m.reason}`;
-/** Reads a doc flag back. Only bundled or caller-known domains and known reasons are accepted. */
-export function parseDomainDocFlag(flag: string, known: readonly KnownDomain[] = KNOWN_DAPP_DOMAINS): Pick<DomainLookalikeMatch, 'known' | 'reason'> | null {
-  const [tag, domain, reason] = flag.split(':');
-  if (tag !== DOMAIN_DOC_FLAG) return null;
-  const k = known.find((x) => x.domain === domain);
-  if (!k || !(DOMAIN_LOOKALIKE_REASONS as readonly string[]).includes(reason ?? '')) return null;
-  return { known: k, reason: reason as DomainLookalikeReason };
-}

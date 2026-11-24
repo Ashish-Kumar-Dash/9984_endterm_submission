@@ -20,7 +20,7 @@ import { z } from 'zod';
 
 export type Reply = { status: number; body: unknown };
 
-/** llama-server's binary: ACL_LLAMA_SERVER, else winget's install folder, else llama-server on PATH (pnpm llama, pnpm doctor). */
+/** llama-server's binary: ACL_LLAMA_SERVER, else winget's install folder, else llama-server on PATH (pnpm llama, pnpm run doctor). */
 export function llamaServerBinary(env: Readonly<Record<string, string | undefined>> = process.env): string {
   if (env.ACL_LLAMA_SERVER) return env.ACL_LLAMA_SERVER;
   if (process.platform === 'win32' && env.LOCALAPPDATA) {

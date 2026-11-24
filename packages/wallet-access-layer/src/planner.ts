@@ -13,8 +13,6 @@ import { DURATION_UNIT_SECONDS } from './resolver.ts';
 /** The planner's output grammar (D-020), built once. */
 const INTENT_GRAMMAR = intentGrammarSchema();
 
-export const PLANNER_SYSTEM_PROMPT = loadPrompt('planner');
-
 export interface IntentCompilerOptions {
   configuredChain?: string;
   enableScratchpad?: boolean;
