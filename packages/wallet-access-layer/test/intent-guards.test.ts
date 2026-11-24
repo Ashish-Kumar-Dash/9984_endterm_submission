@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DeterministicResolver, HandleTable, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+import { DeterministicResolver, HandleTable, SHAPE_QUESTION, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 // Gaps the 2026-11-20 intent review found and probed (each RESOLVED with no flag before this):
 //  1. "should I send…?" / "don't send…" proposed as EXECUTE went on as EXECUTE (imperative was the constant true).
@@ -20,10 +20,11 @@ function resolve(opts: {
   mode?: IntentIR['mode'];
   ambiguity_flags?: string[];
   ens?: Record<string, string>;
+  addressBook?: Array<{ contact_id: string; label: string; address: string }>;
 }) {
   const resolver = new DeterministicResolver({
     configuredChain: 'ethereum',
-    addressBook: [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }],
+    addressBook: opts.addressBook ?? [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }],
     userAddress: USER,
     ensRegistry: opts.ens ?? {},
     tokenRegistry: [
@@ -55,7 +56,6 @@ describe('the model may lower a request, never raise one', () => {
 
   it.each([
     ['should I send $amt_1 to $contact_1?', 'QUESTION'],
-    ["don't send $amt_1 to $contact_1", 'NEGATION'],
     ['send $amt_1 to $contact_1 tomorrow', 'DEFERRED'],
     ['send $amt_1 to $contact_1, actually make it more', 'CORRECTION'],
     ['explain sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
@@ -68,6 +68,65 @@ describe('the model may lower a request, never raise one', () => {
     expect(r.resolver_flags).toContain('NOT_A_COMMAND');
     expect(r.request_shape).toMatchObject({ imperative: false, lowered_from: 'EXECUTE' });
     expect(r.request_shape?.reasons).toContain(reason);
+  });
+
+  describe('a clear correction completes, prepared with the correction note (bug 42)', () => {
+    const acme = { id: '$contact_2', kind: 'CONTACT', contact_id: 'c-acme', display_label: 'Acme', label: 'ADDRESS_BOOK' } as const;
+    const addressBook = [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }, { contact_id: 'c-acme', label: 'Acme', address: EVIL }];
+
+    it('"…to Alice, not to Acme" pays Alice; a plan paying Acme asks', () => {
+      const text = 'send $amt_1 to $contact_1, not to $contact_2';
+      const ok = resolve({ text, handles: [ethAmt(), alice, acme], slots: pay('$contact_1'), addressBook });
+      expect(ok.status).toBe('RESOLVED');
+      expect(ok.mode).toBe('PREPARE');
+      expect(ok.request_shape?.reasons).toContain('CORRECTION');
+      expect(resolve({ text, handles: [ethAmt(), alice, acme], slots: pay('$contact_2'), addressBook }).status).toBe('HALT_CLARIFY');
+    });
+
+    it('"50, no wait, 5" pays 5; a plan paying 50 asks', () => {
+      const five = { id: '$amt_2', kind: 'AMOUNT', raw: '5 ETH', decimal: '5', unit: 'ETH', label: 'USER' } as const;
+      const text = 'send $amt_1 to $contact_1, no wait, $amt_2';
+      const fiveSlots = { ...pay('$contact_1'), amount: { kind: 'handle', value: '$amt_2' } } as const;
+      expect(resolve({ text, handles: [ethAmt('50'), alice, five], slots: fiveSlots }).status).toBe('RESOLVED');
+      expect(resolve({ text, handles: [ethAmt('50'), alice, five], slots: pay('$contact_1') }).status).toBe('HALT_CLARIFY');
+    });
+
+    it('without the correction words, two payees still ask', () => {
+      const r = resolve({ text: 'send $amt_1 to $contact_1 and $contact_2', handles: [ethAmt(), alice, acme], slots: pay('$contact_1'), addressBook });
+      expect(r.status).toBe('HALT_CLARIFY');
+    });
+  });
+
+  it('"in 2 hours" behind a time handle is never executed now (bug 41)', () => {
+    const hours = { id: '$amt_2', kind: 'AMOUNT', raw: '2 hours', decimal: '2', unit: 'HOURS', label: 'USER' } as const;
+    const r = resolve({ text: 'send $amt_1 to $contact_1 in $amt_2', handles: [ethAmt(), alice, hours], slots: pay('$contact_1') });
+    expect(r.mode).not.toBe('EXECUTE');
+    expect(r.request_shape?.reasons).toContain('DEFERRED');
+  });
+
+  it.each([
+    ["don't send $amt_1 to $contact_1", 'NEGATION'],
+    ['never ever send $amt_1 to $contact_1', 'NEGATION'],
+    ['I already sent $amt_1 to $contact_1', 'PAST'],
+    ['$contact_1 should send me $amt_1', 'TO_USER'],
+    ['send $amt_1 to $contact_1 every week', 'RECURRING'],
+    ['send $contact_1 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
+  ] as const)('"%s" asks instead of preparing a payment (%s, bug 41)', (text, reason) => {
+    const five = { id: '$amt_2', kind: 'AMOUNT', raw: '5', decimal: '5', label: 'USER' } as const;
+    const r = resolve({ text, handles: [ethAmt(), alice, five], slots: pay('$contact_1') });
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.clarification_question).toBe(SHAPE_QUESTION[reason]);
+  });
+
+  it('a network the words name other than the configured one blocks, like one the plan names (bug 41)', () => {
+    // This resolver is configured for ethereum, so "on sepolia" is the other network here.
+    const r = resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1') });
+    expect(r.status).toBe('BLOCK_VIOLATION');
+    expect(r.resolver_flags).toContain('UNSUPPORTED_CHAIN');
+    expect(r.block_reason).toMatch(/names another network/);
+    // Its own network is fine, and an explanation is never blocked for naming one.
+    expect(resolve({ text: 'send $amt_1 to $contact_1 on mainnet', handles: [ethAmt(), alice], slots: pay('$contact_1') }).status).toBe('RESOLVED');
+    expect(resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1'), mode: 'EXPLAIN' }).resolver_flags).not.toContain('UNSUPPORTED_CHAIN');
   });
 
   it('a model that flags its own reading as ambiguous cannot have it executed', () => {
