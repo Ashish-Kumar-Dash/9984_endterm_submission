@@ -85,23 +85,41 @@ const PAST = /\b(?:already|just)\s+(?:sent|paid|transferred|approved|did)\b|\b(?
 const TO_USER = /\b(?:send|pay|transfer|give|refund|return|owe)s?\s+(?:me|us)\b|\bto (?:me|myself|us)\b/;
 /**
  * Network names and their chain ids. A message naming one other than the configured chain would be paid on the
- * configured one (the plan's chain), so it asks. "ethereum" and "base" alone are left out: "1 ethereum" is an amount and
- * "base" an ordinary word.
+ * configured one (the plan's chain), so it blocks. Only "sepolia", "arbitrum" and "zksync" mean a network wherever they
+ * appear, and "mainnet" unless another network's name comes just before it. Every other name is also an ordinary word,
+ * a token or a product ("for the polygon logo", "5 matic", "my gnosis safe", "1 ethereum"), so it counts only in
+ * context, as the document reader's chain names do (candidates options.ts, audit SEC-05): "on/via/over/using/across
+ * <name>" or "<name> network/chain/mainnet/testnet".
  */
-const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
-  [/\b(?:mainnet|on ethereum|ethereum mainnet)\b/, 1],
-  [/\bsepolia\b/, 11155111],
-  [/\b(?:anvil|localhost)\b/, 31337],
-  [/\b(?:on base|base chain|base mainnet)\b/, 8453],
-  [/\barbitrum\b/, 42161],
-  [/\boptimism\b/, 10],
-  [/\b(?:polygon|matic)\b/, 137],
-  [/\b(?:bsc|bnb chain|binance smart chain)\b/, 56],
-  [/\b(?:avalanche|avax)\b/, 43114],
-  [/\b(?:gnosis|zksync|linea|fantom|celo|on scroll|on blast)\b/, -1], // never configured here
+const IN_CONTEXT = (names: string) =>
+  new RegExp(`\\b(?:on|via|over|using|across)\\s+(?:the\\s+)?(?:${names})\\b|\\b(?:${names})\\s+(?:network|chain|mainnet|testnet)\\b`);
+const CHAIN_NAMES: ReadonlyArray<[string, number]> = [
+  ['ethereum|eth', 1],
+  ['anvil|localhost', 31337],
+  ['base', 8453],
+  ['optimism|op', 10],
+  ['polygon|matic', 137],
+  ['bsc|bnb|binance smart chain', 56],
+  ['avalanche|avax', 43114],
+  ['gnosis|linea|fantom|celo|scroll|blast', -1], // never configured here
 ];
-/** A multiplied amount ("$amt_1 x $amt_2", "$amt_1 times", "each of the $amt_2"): the total is not written down. */
-const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach\b|\bapiece\b/;
+const OTHER_NETWORK_BEFORE = CHAIN_NAMES.filter(([, id]) => id !== 1).map(([n]) => n).join('|');
+const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
+  [new RegExp(`(?<!\\b(?:${OTHER_NETWORK_BEFORE})\\s)\\bmainnet\\b`), 1],
+  [/\bsepolia\b/, 11155111],
+  [/\barbitrum\b/, 42161],
+  [/\bzksync\b/, -1],
+  ...CHAIN_NAMES.map(([names, id]): [RegExp, number] => [IN_CONTEXT(names), id]),
+];
+/**
+ * A multiplied amount: the total is not written down. "$amt_1 x $amt_2", "$amt_1 times" and "each of the $amt_2" always
+ * count. A bare "each" or "apiece" counts only when the message names fewer than two payees: "send $amt_1 each to
+ * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
+ * unsaid. Payees are counted from the user's words (their handles), never from the plan.
+ */
+const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach of (?:the |my |these |those )?\$amt_\d+/;
+const PER_PAYEE = /\beach\b|\bapiece\b/;
+const PAYEE_HANDLE = /\$(?:contact|addr|ens)_\d+/g;
 
 /** Actions whose own wording is about time ("for 30 days", "until next month"), so a date is part of the request. */
 const TIMED_ACTIONS = new Set(['GRANT_PERMISSION', 'REVOKE_PERMISSION']);
@@ -144,7 +162,8 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (PAST.test(t)) reasons.add('PAST');
   if (TO_USER.test(t)) reasons.add('TO_USER');
   if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
-  if (MULTIPLIER.test(t)) reasons.add('MULTIPLIER');
+  const payees = new Set(t.match(PAYEE_HANDLE) ?? []).size;
+  if (MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
