@@ -1,0 +1,26 @@
+diff --git a/packages/policy/src/policy.ts b/packages/policy/src/policy.ts
+index 1c31f3a..271ceac 100644
+--- a/packages/policy/src/policy.ts
++++ b/packages/policy/src/policy.ts
+@@ -90,7 +90,7 @@ const r5: Rule = (pi) => {
+       if (!pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
+       else if (!pi.spender_confirmed) out.push(fire('R5', 'HALT_CLARIFY', 'The approval was pasted.'));
+     }
+-    else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
++    else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(pi.spender_confirmed ? fire('R5', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'Unknown spender, typed twice: not on your allowlist.') : fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
+   }
+   // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
+   if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));
+diff --git a/packages/sanitizer/src/sanitize.ts b/packages/sanitizer/src/sanitize.ts
+index e7a1c0a..2dcb69d 100644
+--- a/packages/sanitizer/src/sanitize.ts
++++ b/packages/sanitizer/src/sanitize.ts
+@@ -390,6 +390,8 @@ export class Sanitizer {
+     const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {})
+       .filter(([name, a]) => words.has(name.toLowerCase()) || typedAddrs.has(a.toLowerCase()))
+       .map(([, a]) => getAddress(a)));
++    // Option (a): a typed reply giving back the full address of a spender this message names.
++    if (!refused && named.size === 0) for (const h of handles) if (h.kind === 'ADDRESS' && typedAddrs.has(h.value.toLowerCase())) named.add(getAddress(h.value));
+     return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
+   }
+ }
