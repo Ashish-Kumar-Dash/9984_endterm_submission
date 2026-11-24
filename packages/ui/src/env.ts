@@ -16,6 +16,9 @@ const UNREAD: Record<string, string> = {
   HELIOS_INTERNAL_RPC_URL: 'not configurable',
   SEPOLIA_CONSENSUS_RPC_URL: 'not configurable',
   SEPOLIA_CHECKPOINT: 'fetched at start-up',
+  TOR_ENABLED: 'choose Tor in Settings',
+  ETHEREUM_RPC_URL: 'use SEPOLIA_RPC_URL',
+  JITTER_ENABLED: 'turn on Timing jitter in Settings',
 };
 
 /** One warning line when `env` sets any of them, else null: setting one has no effect, so say so. */

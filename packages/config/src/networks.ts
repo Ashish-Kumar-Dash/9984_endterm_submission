@@ -115,7 +115,9 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   networkId: 'sepolia',
   name: 'Ethereum Sepolia Testnet',
   chainId: 11155111,
-  rpcUrl: process.env.EGRESS_RPC_URL || 'http://127.0.0.1:8545',
+  // The gateway's default listener. The UI server sets its own (ACL_EGRESS_PORT); `pnpm demo:sepolia` takes
+  // EGRESS_RPC_URL (runOrchestratedDemo.ts). Not read here, so loading this module reads no RPC setting.
+  rpcUrl: 'http://127.0.0.1:8545',
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
   // Where `forge script packages/assertions/script/DeployOutcomeAssertions.s.sol` puts the current bytecode (CREATE2,
