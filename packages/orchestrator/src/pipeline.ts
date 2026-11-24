@@ -249,7 +249,13 @@ export function plainAssertions(spec: AssertionSpec): string[] {
       lines.push("Your account's code does not change.");
     }
   }
-  if (spec.postconditions.some((p) => p.kind === 'ALLOWANCE_UNCHANGED')) lines.push('No token approval you have given changes.');
+  const unchanged = spec.postconditions.filter((p) => p.kind === 'ALLOWANCE_UNCHANGED');
+  if (unchanged.length) {
+    // With ETH sent every registry token is watched; an ERC-20 transfer watches only the token it moves.
+    const ethSent = spec.postconditions.some((p) => (p.kind === 'BALANCE_DELTA_EQ' || p.kind === 'BALANCE_DELTA_GTE') && p.asset === 'ETH');
+    const tokens = new Set(unchanged.map((p) => p.token.toLowerCase())).size;
+    lines.push(ethSent ? 'No token approval you have given changes.' : `No approval you have given for the token${tokens > 1 ? 's' : ''} sent changes.`);
+  }
   return lines;
 }
 

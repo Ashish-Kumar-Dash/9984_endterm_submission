@@ -38,14 +38,26 @@ export interface BuilderInput {
   atomicSupported: boolean;
 }
 
+/**
+ * The (token, spender) allowances the assertions check are unchanged by one action (I-E2: from intent + registry, never
+ * from simulation). An approve or revoke checks its own allowance instead. An ERC-20 transfer runs only the moved token's
+ * code, and registry tokens have no transfer hooks, so only that token's allowances can change: it watches that token x
+ * the known spenders. An ETH transfer runs the recipient's code with the user as the caller (a recipient holding a
+ * Permit2 allowance could pull other tokens), so it watches every registry token x known spender. Each pair costs about
+ * 7.6k gas; the Sepolia lists (6 tokens x 5 spenders) made every ERC-20 transfer watch 30.
+ */
+export function watchedAllowancesFor(
+  action: BuilderInput['action'],
+  token: Address,
+  registryTokens: readonly Address[],
+  knownSpenders: readonly Address[],
+): Array<{ token: Address; spender: Address }> {
+  if (action === 'APPROVE' || action === 'REVOKE_APPROVAL') return [];
+  const tokens = action === 'TRANSFER_ERC20' ? [token] : registryTokens;
+  return tokens.flatMap((t) => knownSpenders.map((spender) => ({ token: t, spender })));
+}
+
 export function compileAndBuildAction(input: BuilderInput) {
-  // 1. Enumerate (registryTokens x knownSpenders) from intent + registry (I-E2: never from simulation)
-  const watchedAllowances: Array<{ token: Address; spender: Address }> = [];
-  for (const token of input.registryTokens) {
-    for (const spender of input.knownSpenders) {
-      watchedAllowances.push({ token, spender });
-    }
-  }
 
   const isApproveOrRevoke =
     input.action === 'APPROVE' || input.action === 'REVOKE_APPROVAL';
@@ -60,7 +72,7 @@ export function compileAndBuildAction(input: BuilderInput) {
     expectedAmount: effectiveAmount,
     ethGasBudgetWei: input.action === 'TRANSFER_NATIVE' ? input.ethGasBudgetWei : 0n,
     expectedUserCodeHash: input.expectedUserCodeHash,
-    watchedAllowances: isApproveOrRevoke ? [] : watchedAllowances,
+    watchedAllowances: watchedAllowancesFor(input.action, input.tokenAddress, input.registryTokens, input.knownSpenders),
   };
 
   // 2. Construct core action call (Model never writes calldata - §3.4, §5.8)
@@ -151,12 +163,6 @@ export interface BatchBuilderInput {
 }
 
 export function compileAndBuildBatch(input: BatchBuilderInput) {
-  const watchedAllowances: Array<{ token: Address; spender: Address }> = [];
-  for (const token of input.registryTokens) {
-    for (const spender of input.knownSpenders) {
-      watchedAllowances.push({ token, spender });
-    }
-  }
 
   const calls: CallObject[] = [];
   const specs: any[] = [];
@@ -175,7 +181,7 @@ export function compileAndBuildBatch(input: BatchBuilderInput) {
       expectedAmount: effectiveAmount,
       ethGasBudgetWei: item.action === 'TRANSFER_NATIVE' ? input.ethGasBudgetWei : 0n,
       expectedUserCodeHash: input.expectedUserCodeHash,
-      watchedAllowances: isApproveOrRevoke ? [] : watchedAllowances,
+      watchedAllowances: watchedAllowancesFor(item.action, item.tokenAddress, input.registryTokens, input.knownSpenders),
     };
     specs.push(assertionSpec);
 
