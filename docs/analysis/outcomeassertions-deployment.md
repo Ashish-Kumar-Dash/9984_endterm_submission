@@ -11,3 +11,11 @@
 
 ## Interpretation
 The contract deployed at `0x1495188052DeeF78c8772e438173419c7534bD21` on Sepolia has live code (`3,416` bytes) and was compiled with Solc `0.8.37`, whereas the current local `OutcomeAssertions.sol` compiled with Solc `0.8.38` produces `3,425` bytes and differs starting at hex char 15 (9 bytes difference in bytecode, not just the metadata tail). Per Hard Rule 5, `packages/assertions/contracts/*.sol` was not edited.
+
+## Update 2026-11-24: the compiler is not the only difference
+
+`forge inspect --use 0.8.37 OutcomeAssertions deployedBytecode` on today's source gives `6,852` hex chars (`3,426` bytes),
+still not the `3,416` bytes on chain. So the deployed code was built from the source before the `UnknownTaskKind` revert
+(7a23384), not only with an older compiler, and no compiler pin can make it verify. `foundry.toml` now pins
+`solc_version = "0.8.38"` so local builds agree with each other; the deployed contract needs a redeploy from the pinned
+build, then `SEPOLIA_CONFIG.outcomeAssertionsAddress` updated to the new CREATE2 address.

@@ -8,4 +8,6 @@ via_ir = true
 optimizer = true
 optimizer_runs = 200
 evm_version = "cancun"
+# Pinned so every build, and the CREATE2 address it predicts, is the same on every machine.
+solc_version = "0.8.38"
 

@@ -13,12 +13,23 @@
  * Only speed changes. The planner runs at temperature 0 with a fixed seed on either device; policy, builder and
  * verifier are code and do not depend on where the model ran.
  */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 
 export type Reply = { status: number; body: unknown };
+
+/** llama-server's binary: ACL_LLAMA_SERVER, else winget's install folder, else llama-server on PATH (pnpm llama, pnpm doctor). */
+export function llamaServerBinary(env: Readonly<Record<string, string | undefined>> = process.env): string {
+  if (env.ACL_LLAMA_SERVER) return env.ACL_LLAMA_SERVER;
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    const pkgs = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
+    const dir = existsSync(pkgs) ? readdirSync(pkgs).find((d) => d.startsWith('ggml.llamacpp_')) : undefined;
+    if (dir && existsSync(join(pkgs, dir, 'llama-server.exe'))) return join(pkgs, dir, 'llama-server.exe');
+  }
+  return 'llama-server';
+}
 
 export const choicePath = (env: Readonly<Record<string, string | undefined>> = process.env): string =>
   env.ACL_MODEL_COMPUTE || join(homedir(), '.acl', 'model-compute.json');
