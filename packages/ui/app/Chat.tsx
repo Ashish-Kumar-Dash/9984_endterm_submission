@@ -238,7 +238,13 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
       if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
-      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}</Note>;
+      return (
+        <Note tone="bad" more={<MoreInfo turn={turn} />}>
+          {DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
+          {/* R15/R17: name the contact or site it resembles, so the user can tell which one to check. */}
+          {(v.lookalike ?? []).map((m) => <span key={m} className="mt-1 block">{m}</span>)}
+        </Note>
+      );
     }
     case 'VERIFIED':
       return (

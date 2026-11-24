@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Vault, type Submission } from '@acl/orchestrator';
-import { entriesFor, entryFor, historyRoutes, transferOf, type ReceiptCheck } from '../src/history.ts';
+import { entriesFor, entryFor, historyRoutes, knownCounterparties, transferOf, type ReceiptCheck } from '../src/history.ts';
 
 const ME = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
 const CAROL = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
@@ -56,6 +56,16 @@ describe('history entries', () => {
     expect((await entryFor(approved(), not, ctx(async () => 'reverted')))!.status).toBe('FAILED');
     expect((await entryFor(approved(), not, ctx(async () => 'success')))!.status).toBe('UNVERIFIED');
     expect((await entryFor(approved(), not, ctx(async () => null)))!.status).toBe('PENDING');
+  });
+
+  it('only a CONFIRMED send makes its counterparty known (R11, R15): UNVERIFIED, PENDING and FAILED do not', async () => {
+    const entries = await Promise.all((['CONFIRMED', 'UNVERIFIED', 'PENDING', 'FAILED'] as const).map(async (status, i) => {
+      const e = (await entryFor(approved(), done(), ctx()))!;
+      return { ...e, request_id: `r${i}`, counterparty: `0x${String(i + 1).repeat(40)}`, status, created_at: 0 };
+    }));
+    expect(knownCounterparties(entries, ['TRANSFER_ERC20'])).toEqual([{ label: 'Carol', address: `0x${'1'.repeat(40)}` }]);
+    // Filtered by action too: these are token transfers, so none is a past spender (R5).
+    expect(knownCounterparties(entries, ['APPROVE'])).toEqual([]);
   });
 
   it('a typed address keeps no contact name', async () => {

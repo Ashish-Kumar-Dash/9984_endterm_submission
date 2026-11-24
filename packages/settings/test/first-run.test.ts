@@ -39,7 +39,7 @@ const tmp = () => {
 
 describe('first-run step', () => {
   it('pressing Enter everywhere gives the safe defaults', async () => {
-    const io = scripted(['', '', '', '', '', '', '', '']);
+    const io = scripted(['', '', '', '', '', '', '']);
     const s = await runFirstRun(io, TOKENS);
     expect(s.permission).toBe('CONFIRM_ALL');
     expect(s.privacy).toEqual({ model: 'LOCAL_ONLY', broadcast: 'DIRECT', transcripts: 'OFF' });
@@ -47,29 +47,29 @@ describe('first-run step', () => {
       { token: 'ETH', symbol: 'ETH', decimals: 18, per_tx: '100000000000000000', daily: '500000000000000000', hard_cap: '500000000000000000', approve_max: '100000000000000000' },
       { token: ADDR.usdc, symbol: 'USDC', decimals: 6, per_tx: '100000000', daily: '500000000', hard_cap: '500000000', approve_max: '100000000' },
     ]);
-    expect(io.asked).toHaveLength(8);
+    expect(io.asked).toHaveLength(7);
   });
 
   it('confirm above a limit asks for the auto-sign amount per token', async () => {
-    const io = scripted(['2', '1', '2', '0.05', '50', '200', '5', '2', 'y', '', 'yes']);
+    const io = scripted(['2', '1', '2', '0.05', '50', '200', '5', 'y', '', 'yes']);
     const s = await runFirstRun(io, TOKENS);
     expect(s.permission).toBe('CONFIRM_ABOVE_LIMIT');
     expect(s.limits.map((l) => [l.per_tx, l.daily, l.auto_sign_max])).toEqual([
       ['1000000000000000000', '2000000000000000000', '50000000000000000'],
       ['50000000', '200000000', '5000000'],
     ]);
-    expect(s.privacy).toEqual({ model: 'REMOTE_WITH_PREVIEW', broadcast: 'TOR', transcripts: 'ON' });
+    expect(s.privacy).toEqual({ model: 'LOCAL_ONLY', broadcast: 'TOR', transcripts: 'ON' });
     expect(s.tor_proxy).toBe(DEFAULT_TOR_PROXY);
   });
 
   it('warns that automatic signing needs a delegation and never covers pasted addresses', async () => {
-    const io = scripted(['3', '', '', '', '', '', '', '']);
+    const io = scripted(['3', '', '', '', '', '', '']);
     expect((await runFirstRun(io, TOKENS)).permission).toBe('SESSION_AUTO');
     expect(io.shown.join('\n')).toMatch(/session delegation.*Pasted addresses/s);
   });
 
   it('asks again after an answer it cannot use', async () => {
-    const io = scripted(['9', '1', '1e18', '-1', '0.1', '0.01', '0.5', '', '', '', 'maybe', 'n', '']);
+    const io = scripted(['9', '1', '1e18', '-1', '0.1', '0.01', '0.5', '', '', 'maybe', 'n', '']);
     const s = await runFirstRun(io, TOKENS);
     expect(s.limits[0]?.per_tx).toBe('100000000000000000');
     // A daily limit below the per-transaction limit is refused, not silently raised.
@@ -82,14 +82,14 @@ describe('first-run step', () => {
   });
 
   it('refuses an auto-sign amount above the per-transaction limit', async () => {
-    const io = scripted(['2', '0.1', '0.5', '1', '0.1', '', '', '', '', '', '']);
+    const io = scripted(['2', '0.1', '0.5', '1', '0.1', '', '', '', '', '']);
     const s = await runFirstRun(io, TOKENS);
     expect(s.limits[0]?.auto_sign_max).toBe('100000000000000000');
     expect(io.shown.some((t) => /above 0\.1/.test(t))).toBe(true);
   });
 
   it('ends with a plain summary of what was chosen', async () => {
-    const io = scripted(['', '', '', '', '', '', '', '']);
+    const io = scripted(['', '', '', '', '', '', '']);
     const s = await runFirstRun(io, TOKENS);
     const text = summary(s);
     expect(text).toContain('Confirm every transaction');
@@ -97,6 +97,15 @@ describe('first-run step', () => {
     expect(text).toContain('100 USDC per transaction');
     expect(text).toContain('this computer only');
     expect(io.shown.at(-1)).toBe(text);
+  });
+
+  it('never offers a remote model: the app has none, so the step does not ask', async () => {
+    const io = scripted(['', '', '', '', '', '', '']);
+    const s = await runFirstRun(io, TOKENS);
+    expect(s.privacy.model).toBe('LOCAL_ONLY');
+    expect(io.asked.some((q) => /model/i.test(q))).toBe(false);
+    // A file written by the older step that asked still reads as local-only, which is what the app does.
+    expect(summary({ ...s, privacy: { ...s.privacy, model: 'REMOTE_WITH_PREVIEW' } })).toContain('Model: this computer only (the file allows a remote provider, but the app has none).');
   });
 });
 
@@ -117,7 +126,7 @@ describe('amount parsing', () => {
 describe('settings file', () => {
   it('runs the step once, then reads the file', async () => {
     const path = tmp();
-    const first = await ensureSettings(path, scripted(['', '', '', '', '', '', '', '']), TOKENS);
+    const first = await ensureSettings(path, scripted(['', '', '', '', '', '', '']), TOKENS);
     expect(loadSettings(path)).toEqual(first);
     // A second start asks nothing.
     expect(await ensureSettings(path, scripted([]), TOKENS)).toEqual(first);
@@ -125,13 +134,13 @@ describe('settings file', () => {
 
   it.skipIf(process.platform === 'win32')('is readable by the owner only', async () => {
     const path = tmp();
-    await ensureSettings(path, scripted(['', '', '', '', '', '', '', '']), TOKENS);
+    await ensureSettings(path, scripted(['', '', '', '', '', '', '']), TOKENS);
     expect(statSync(path).mode & 0o077).toBe(0);
   });
 
   it('a file that does not validate is an error, not a silent reset to defaults', async () => {
     const path = tmp();
-    await ensureSettings(path, scripted(['', '', '', '', '', '', '', '']), TOKENS);
+    await ensureSettings(path, scripted(['', '', '', '', '', '', '']), TOKENS);
     const edited = JSON.parse(readFileSync(path, 'utf8')) as { permission: string };
     writeFileSync(path, JSON.stringify({ ...edited, permission: 'AUTO_EVERYTHING' }));
     await expect(ensureSettings(path, scripted([]), TOKENS)).rejects.toThrow();
