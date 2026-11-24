@@ -88,7 +88,7 @@ whether the audit log keeps the request text.
 - Shown but disabled, marked "Not available yet": a remote model (`REMOTE_WITH_PREVIEW`; the app's model client is local-only), and the two automatic-signing presets (`CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO`) when no session delegation is live (once a delegation is live, they are enabled). Tor broadcast (`TOR`) is enabled and routes non-local RPC traffic through local SOCKS5 (`socks5h://127.0.0.1:9050`, fail-closed). The API refuses unavailable presets even when posted directly. If the file already holds one of them (set with `pnpm settings`), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly if Tor is unreachable.
 - Changing the transcripts setting reopens the audit log and starts a new conversation.
 - "Sent in the last 24 hours" (and so `daily_remaining`) is counted from the transaction history in the vault (see
-  below): transfers sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
+  below): transfers and approvals sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
   restart of the server.
 
 ## Contacts
