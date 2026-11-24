@@ -2,7 +2,7 @@
 
 **Owner:** H2
 
-[6] policy engine R1–R16 (TypeScript, pure functions). Rule spec owned by H1: `@acl/interfaces` invariants + the C4 kit in `@acl/harness` (§5.7).
+[6] policy engine R1–R18 (TypeScript, pure functions). Rule spec owned by H1: `@acl/interfaces` invariants + the C4 kit in `@acl/harness` (§5.7).
 
 - **Produces:** I4 PolicyVerdict
 - **Consumes:** PolicyInput (resolved slots, D-011)
