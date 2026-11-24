@@ -139,6 +139,24 @@ export interface HexRun {
   hex: string;
   /** Shaped like an address ("0x" + 40 digits): only the first piece of a split value, never a later one. */
   address?: true;
+  /** Written in base36 (BASE36_RE); `hex` is the decoded value. */
+  base36?: true;
+}
+
+/**
+ * A 32-byte value written in base36 ("1w7zbb50wy31…", 0-9 and a-z, one case): the same number as 64 hex digits in
+ * 49 or 50 characters, decoded with one BigInt call. Hex readers never saw it, so a known account's key reached the
+ * model whole (bug 45). It needs a letter g-z (else it is hex or a decimal number, read elsewhere) and a digit (50
+ * random base36 characters always have both; a word does not), and must fit in 32 bytes. Mixed case is base58/base64.
+ */
+const BASE36_RE = /(?<![0-9A-Za-z])(?:[0-9a-z]{45,52}|[0-9A-Z]{45,52})(?![0-9A-Za-z])/g;
+const MAX_32_BYTES = (1n << 256n) - 1n;
+
+function base36Hex(token: string): string | null {
+  if (!/[g-z]/i.test(token) || !/[0-9]/.test(token)) return null;
+  let n = 0n;
+  for (const c of token.toLowerCase()) n = n * 36n + BigInt(parseInt(c, 36));
+  return n <= MAX_32_BYTES ? n.toString(16).padStart(64, '0') : null;
 }
 
 /**
@@ -164,6 +182,11 @@ function scanHexRuns(text: string): HexRun[] {
   const { view, map } = hexReadingView(text);
   const out: HexRun[] = [];
   const taken = (s: number, e: number) => out.some((m) => s < m.end && e > m.start);
+  // First, so the contiguous hex pieces inside a base36 token are not read as runs of their own.
+  for (const m of text.matchAll(BASE36_RE)) {
+    const hex = base36Hex(m[0]);
+    if (hex) out.push({ start: m.index, end: m.index + m[0].length, hex, base36: true });
+  }
   for (const m of view.matchAll(GROUPED_HEX)) {
     const groups = m[0].replace(/^0[xX]/, '').split(/[^0-9a-fA-F]+/).filter(Boolean);
     const hex = groups.join('');
@@ -227,12 +250,17 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   const cues = foldConfusables(text);
   const keyCue = KEY_CUE.test(cues);
   const messageHasCue = HASH_CUE.test(cues) && !keyCue;
-  for (const { start, end, hex } of findHex32(text)) {
+  for (const { start, end, hex, base36 } of findHexRuns(text).filter((r) => r.hex.length === 64)) {
     const derived = deriveAddress(hex);
     const ref = hex32Ref(hex);
     // A key of a known account, or any valid key the message itself calls a key, never leaves.
     if (derived !== null && (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(ref)))) {
       findings.push({ kind: 'PRIVATE_KEY', action: 'BLOCK', start, end });
+      continue;
+    }
+    // Nobody writes a tx hash in base36, so there is no hash question to ask: a possible key is just redacted.
+    if (base36) {
+      if (derived !== null) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start, end });
       continue;
     }
     const urlCue = URL_TX_CUE.test(text.slice(Math.max(0, start - 6), start));
@@ -273,6 +301,43 @@ export interface SplitHexResult {
 
 /** Turns without hex ("wait", "ok") between two pieces that keep the tail alive, as the BIP-39 carry does. */
 export const SPLIT_HEX_IDLE_TURNS = 3;
+
+/**
+ * A piece of a base36 value (BASE36_RE) too short to be read alone: 10..44 characters of one case with a digit and a
+ * letter g-z, never a 0x value. Ten is a fifth of a key; shorter tokens ("10USDC", "bob42") are ordinary chat.
+ */
+const BASE36_PIECE = /(?<![0-9A-Za-z])(?:[0-9a-z]{10,44}|[0-9A-Z]{10,44})(?![0-9A-Za-z])/g;
+const isBase36Piece = (t: string) => /[g-z]/i.test(t) && /[0-9]/.test(t) && !/^0x/i.test(t);
+
+/**
+ * A base36 key sent in pieces, in one message or over several (bug 45): pieces accumulate like detectSplitHex32's,
+ * and the piece that brings them to a whole value (45..52 characters) is classified like detectHex32's base36 branch.
+ */
+export function detectSplitBase36(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
+  const pieces = [...text.matchAll(BASE36_PIECE)].filter((m) => isBase36Piece(m[0]));
+  if (pieces.length === 0) return { findings: [], tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
+  const keyCue = KEY_CUE.test(foldConfusables(text));
+  const findings: Finding[] = [];
+  let tail = prevTail;
+  for (const m of pieces) {
+    const piece = m[0].toLowerCase();
+    const combined = tail + piece;
+    const span = { start: m.index, end: m.index + m[0].length };
+    if (tail && combined.length >= 45 && combined.length <= 52) {
+      const hex = base36Hex(combined);
+      const derived = hex === null ? null : deriveAddress(hex);
+      if (derived !== null) {
+        if (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(hex32Ref(hex!)))) {
+          findings.push({ kind: 'PRIVATE_KEY', action: 'BLOCK', ...span, crossTurn: prevTail !== '' });
+        } else findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', ...span });
+        tail = '';
+        continue;
+      }
+    }
+    tail = combined.length < 45 ? combined : piece;
+  }
+  return { findings, tail, idle: 0 };
+}
 
 /**
  * A 32-byte value sent in pieces, across turns or far apart in one message ("first half 0xac09...", then
