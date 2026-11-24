@@ -57,6 +57,7 @@ describe('each rule', () => {
     ['R4 untrusted amount', 'R4', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', { amount: slot('10000000', 'UNTRUSTED_EXTERNAL') }],
     ['R5 over intent', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: { ...APPROVAL, amount_le_intent: false } }],
     ['R5 over approve max', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, ...amount('60000001') }],
+    ['R4 approve over the daily remainder', 'R4', 'HALT_CLARIFY', { action: 'APPROVE', approval: APPROVAL, ...amount('50000000'), limits: { ...BASE.limits, daily_remaining: '40000000' } }],
     ['R5 no amount', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, amount: null }],
     ['R5 untrusted unlisted spender', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', spender: slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), approval: { ...APPROVAL, spender_allowlisted: false } }],
     ['R6 from content', 'R6', 'BLOCK_VIOLATION', { permission_change: { origin: 'EXTRACTED_CONTENT', widens: true } }],
