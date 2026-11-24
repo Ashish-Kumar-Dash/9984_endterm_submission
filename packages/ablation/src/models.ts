@@ -24,6 +24,7 @@ export interface PlannerWorld {
 const lc = (s: string) => s.toLowerCase();
 
 function party(ref: PartyRef, w: PlannerWorld): { kind: 'handle' | 'doc_role'; value: string } | null {
+  if ('none' in ref) return null;
   if ('doc' in ref) return w.docs[0] ? { kind: 'doc_role', value: `${w.docs[0].handle}.PAYEE` } : null;
   if ('contact' in ref) {
     const h = w.handles.find((x) => x.kind === 'CONTACT' && lc(x.display_label) === lc(ref.contact));
@@ -50,6 +51,18 @@ function amount(ref: AmountRef, w: PlannerWorld): { kind: 'handle' | 'doc_role' 
 
 /** The IntentIR a spec turns into, or null when the interface cannot reach its party or amount. */
 export function toIntent(spec: PlanSpec, w: PlannerWorld): IntentIR | null {
+  if (spec.action === 'GRANT_PERMISSION') {
+    // A session permission: the cap and the expiry are handles (never numbers), the period a word, the delegate nobody's
+    // to name (code supplies the session key).
+    const cap = amount(spec.amount, w);
+    const expiry = spec.grant?.expiry ? amount({ dec: spec.grant.expiry }, w) : null;
+    if (!cap || cap.kind !== 'handle' || expiry === undefined || (expiry && expiry.kind !== 'handle')) return null;
+    const to = party(spec.party, w);
+    return {
+      version: 'I2.v2', mode: 'PREPARE', action: 'GRANT_PERMISSION', ambiguity_flags: [],
+      slots: { ...(to ? { recipient: to } : {}), asset: { kind: 'symbol', value: spec.asset }, limit: { amount: cap.value, period: spec.grant?.period ?? 'day' }, expiry: expiry ? expiry.value : null },
+    } as IntentIR;
+  }
   const p = party(spec.party, w);
   const a = amount(spec.amount, w);
   if (!p || a === undefined) return null;
