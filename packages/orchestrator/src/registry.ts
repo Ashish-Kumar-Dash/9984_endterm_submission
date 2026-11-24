@@ -13,6 +13,8 @@ export type Resolved = ResolvedIntentLike & {
   /** What code read from the user's words about acting now; `lowered_from` when EXECUTE was lowered to PREPARE. */
   request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined } | undefined;
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
+  /** R17: the real site a link imitates, as a fixed sentence (`domainLookalikeMessage` in @acl/lookalike). */
+  domain_lookalike_details?: { message: string } | undefined;
   clarification_question?: string | null | undefined;
   pending_clarification?: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';

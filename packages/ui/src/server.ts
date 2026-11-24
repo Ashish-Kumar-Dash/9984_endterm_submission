@@ -56,7 +56,8 @@ import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
-import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
+import { lookalikeNotes } from './lookalike-notes.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
@@ -487,14 +488,11 @@ const config: ComponentConfig = {
 };
 
 /**
- * Counterparties this account reached before, from the vault's own history: what this app sent, never incoming
- * transfers (address-poisoning dust would otherwise vouch for the attacker). Mined only (CONFIRMED or UNVERIFIED):
- * a pending or failed send never made anyone known. Read on every request, so a payment counts from the next one.
+ * Counterparties this account reached before, from the vault's own history (`knownCounterparties`: CONFIRMED sends
+ * only). Read on every request, so a payment counts from the next one.
  */
 function sentBefore(from: string, actions: readonly string[]): Array<{ label: string; address: string }> {
-  return vault.history.list(network.chainId, from, 500)
-    .filter((e) => actions.includes(e.action) && (e.status === 'CONFIRMED' || e.status === 'UNVERIFIED'))
-    .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
+  return knownCounterparties(vault.history.list(network.chainId, from, 500), actions);
 }
 
 /** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
@@ -823,6 +821,9 @@ function view(job: Job) {
     // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
     prepared_because: because ? SHAPE_NOTE[because] : null,
+    // R15/R17: which saved contact or known site this resembles, in the resolver's fixed sentence (contact labels are
+    // the user's own; a document's host is never in it). Only when the matching rule fired.
+    lookalike: lookalikeNotes(s),
     verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,

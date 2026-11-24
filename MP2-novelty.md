@@ -371,9 +371,9 @@ like Permit2. The rule's own comment records the resulting chance false-flag rat
 One implementation, `@acl/lookalike`, is called by both the document reader (`isLookalike`, flag `LOOKALIKE_OF_KNOWN`)
 and the resolver's check behind R15 (`findLookalike`), so the two views of "this address resembles one you know" cannot
 drift apart. R15's message gives the only way forward: save the address through the address book, never by clicking
-it. It does not name the resembled contact: the resolver builds such a message (`lookalikeMessage`, in
-`lookalike_details`), but the pipeline does not pass it on, and `PolicyInput.lookalike_of_known` is a boolean
-(`docs/INTERFACE_CHANGES.md`).
+it. The chat also names the resembled contact: the resolver builds a fixed sentence (`lookalikeMessage`, in
+`lookalike_details`; for R17 `domainLookalikeMessage`), and the server shows it under the refusal when R15 or R17
+blocked (`packages/ui/src/lookalike-notes.ts`). Policy itself still gets a boolean (`PolicyInput.lookalike_of_known`).
 
 Proof: `packages/lookalike/test/lookalike.test.ts` (27 tests).
 

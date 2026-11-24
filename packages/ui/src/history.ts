@@ -130,6 +130,19 @@ export async function entriesFor(approved: Submission, done: Submission, ctx: { 
   });
 }
 
+/**
+ * Counterparties this account reached before (R11 repeat payee, R15 address poisoning, R5 known spender): what this app
+ * sent, never incoming transfers (address-poisoning dust would otherwise vouch for the attacker). CONFIRMED only: K6
+ * matched the mined transaction to what the user approved. An UNVERIFIED send (mined, but K6 failed or never ran) still
+ * counts toward the daily limit (`spentToday`), but does not make its counterparty known, so the next payment there is
+ * warned about as a first one. PENDING and FAILED never moved funds to anyone.
+ */
+export function knownCounterparties(entries: ReadonlyArray<Pick<HistoryEntry, 'action' | 'status' | 'counterparty' | 'counterparty_label'>>, actions: readonly string[]): Array<{ label: string; address: string }> {
+  return entries
+    .filter((e) => actions.includes(e.action) && e.status === 'CONFIRMED')
+    .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
+}
+
 /** What the page sees of an entry. */
 const listed = (e: HistoryEntry) => ({
   request_id: e.request_id, created_at: e.created_at, action: e.action, amount_display: e.amount_display,
