@@ -7,7 +7,8 @@ wins: please fix the doc.
 commits to `3c6b04b`. Checked on that commit (Windows 11, Node 24.22.1, Foundry on the PATH): `pnpm typecheck` and the
 UI typecheck pass; `pnpm exec vitest run --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed (215 files); `pnpm
 adversarial` 5,295 passed, 5 skipped (88 files). #137 is not included: it documents a `packages/zk-auth` that does not
-exist on `main`.
+exist on `main`. Rechecked on 2026-11-24 after #171–#189 (Windows 11, Node 26, no Foundry): both typechecks pass, `pnpm
+test` 6,738 passed, 21 skipped, 0 failed (230 files), `pnpm adversarial` 5,370 passed, 9 skipped (89 files).
 
 **How far each doc was checked.** *Verified* means traced to the code or re-run.
 
