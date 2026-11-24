@@ -33,8 +33,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,795
-  passed, 21 skipped, 0 failed across 233 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,823
+  passed, 21 skipped, 0 failed across 235 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.

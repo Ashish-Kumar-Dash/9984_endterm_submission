@@ -98,7 +98,7 @@ Authority legend:
   - `digest`: `0x6aca08030d221eb7a957cede1b7d0df2011dfd45e0bc969685019dccb58ba2d4`
   - `confirmation`: `"NORMAL"`
   - `assertions_plain`: `["Simulation-only: no on-chain assertion on this transaction."]`
-  - `public_disclosure`: `["your address", "recipient", "amount", "time", "gas"]`
+  - `public_disclosure`: `["your address", "recipient", "amount", "time", "gas"]` (as captured; since 2026-11-24 the list depends on the action, and for this payment reads "your address, the recipient, the amount of ETH, when it was sent, the fee you paid": `publicDisclosureFor` in `packages/orchestrator/src/public-disclosure.ts`)
 - **Audit events:**
   - `seq 9` `verified`: `PREPARED` → `VERIFIED` (`status: REQUIRE_CONFIRM`, `rule_ids: ["R3", "R4"]`, `digest: 0x6aca08030d221eb7a957cede1b7d0df2011dfd45e0bc969685019dccb58ba2d4`)
   - `seq 10` `state.transition`: `VERIFIED` → `AWAITING_CONFIRM`

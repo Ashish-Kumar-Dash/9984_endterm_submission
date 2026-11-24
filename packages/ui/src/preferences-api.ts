@@ -38,7 +38,10 @@ export interface PreferencesApiOptions {
   isBusy: () => boolean;
   /** Absent: no model is running, so nothing new can be compiled. */
   model?: CompileModel | undefined;
-  /** True when the text holds a key or seed phrase; such text never reaches the model or the file. */
+  /**
+   * True when the text holds a key, a seed phrase or anything shaped like part of one (the server wires
+   * `holdsKeyMaterial` from @acl/sanitizer); such text never reaches the model or the file.
+   */
   containsSecret: (text: string) => boolean;
   now?: () => Date;
 }

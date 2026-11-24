@@ -102,11 +102,10 @@ stored rule.
 
    The model sees contact names, never contact addresses. It cannot write an address, a number or a name. It does see
    the sentence as typed, with any address or amount written in it: the handle pass that the planner's text goes
-   through is not applied here. A seed phrase, an extended private key, a keystore or the connected account's own
-   private key in the sentence is refused before any model call (`containsSecret`, `packages/sanitizer/src/redact.ts`).
-   That check is narrower than the chat's sanitiser: a 64-hex value that is not the connected account's key looks like
-   a transaction hash and is not refused, so another account's key typed here would reach the local model and, if the
-   rule is turned on, the stored sentence.
+   through is not applied here. Any key material in the sentence is refused before any model call
+   (`holdsKeyMaterial`, `packages/sanitizer/src/redact.ts`): a seed phrase or part of one, an extended key, a keystore,
+   a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
+   or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
    ETH to Shivam 2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
