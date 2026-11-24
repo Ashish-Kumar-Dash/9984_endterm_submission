@@ -171,6 +171,11 @@ const THREE_PREFIXES: ReadonlyMap<WordList, ReadonlySet<string>> = new Map(
 );
 /** Fewest tokens of a phrase written in three-letter prefixes: the shortest phrase. */
 const THREE_MIN = BIP39_THRESHOLDS.lengths.at(-1)!;
+/**
+ * Fewest prefixes in a row for a turn's piece to carry or to join a carried phrase. One- and two-word replies ("yes",
+ * "now", "ok add") are three letters often enough that twelve of them in a session blocked the twelfth as a phrase.
+ */
+const THREE_PIECE_MIN = 3;
 
 /** Runs of consecutive tokens that are each exactly three letters and a prefix of a word of `list` (token indexes). */
 function threeRuns(toks: readonly Tok[], list: WordList, prefixes: ReadonlySet<string>): Array<{ from: number; to: number }> {
@@ -196,7 +201,7 @@ export const NO_THREE_LETTER_CARRY: ThreeLetterCarry = { counts: new Map(), idle
  * piece is under THREE_MIN, so findThreeLetterPhrases never sees one. As the BIP-39 carry does, a turn's trailing run
  * (up to boundaryNoise chatter tokens after it) carries, a run at the start of the next turn (up to boundaryNoise
  * chatter tokens before it) adds to it, and the piece that brings it to THREE_MIN blocks. Turns without any prefix
- * keep the carry for carryIdleTurns.
+ * keep the carry for carryIdleTurns. A piece shorter than THREE_PIECE_MIN neither carries nor joins.
  */
 export function detectSplitThreeLetter(text: string, carry: ThreeLetterCarry): { findings: Finding[]; carry: ThreeLetterCarry } {
   const { boundaryNoise, carryIdleTurns } = BIP39_THRESHOLDS;
@@ -210,15 +215,16 @@ export function detectSplitThreeLetter(text: string, carry: ThreeLetterCarry): {
     seen = true;
     const before = carry.counts.get(list.name) ?? 0;
     const first = runs[0]!;
-    const joins = before > 0 && first.from <= boundaryNoise;
     const firstLen = first.to - first.from + 1;
+    const joins = before > 0 && first.from <= boundaryNoise && firstLen >= THREE_PIECE_MIN;
     // A run of THREE_MIN on its own is already blocked by findThreeLetterPhrases.
     if (joins && firstLen < THREE_MIN && before + firstLen >= THREE_MIN) {
       findings.push({ kind: 'BIP39', action: 'BLOCK', start: toks[first.from]!.start, end: toks[first.to]!.end, crossTurn: true });
       continue;
     }
     const last = runs.at(-1)!;
-    if (toks.length - 1 - last.to <= boundaryNoise) counts.set(list.name, (joins && last === first ? before : 0) + last.to - last.from + 1);
+    const lastLen = last.to - last.from + 1;
+    if (lastLen >= THREE_PIECE_MIN && toks.length - 1 - last.to <= boundaryNoise) counts.set(list.name, (joins && last === first ? before : 0) + lastLen);
   }
   if (!seen) return { findings, carry: carry.idle < carryIdleTurns ? { counts: carry.counts, idle: carry.idle + 1 } : NO_THREE_LETTER_CARRY };
   return { findings, carry: { counts, idle: 0 } };

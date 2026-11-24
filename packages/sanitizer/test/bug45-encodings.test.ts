@@ -74,6 +74,16 @@ describe('bug 45: sent in pieces', () => {
     expect(r.every((t) => t.blocked === undefined)).toBe(true);
     expect(r.map((t) => t.text).join(' ')).not.toContain('[REDACTED');
   });
+
+  it('never adds up one- and two-word replies into a phrase', () => {
+    // Twelve "yes" (a 3-letter prefix: Spanish "yeso") blocked the twelfth as a phrase; "now" likewise.
+    for (const reply of ['yes', 'now', 'ok add', 'yes now']) {
+      expect(turns(...Array<string>(14).fill(reply)).map((t) => t.blocked?.kind), reply).toEqual(Array(14).fill(undefined));
+    }
+    // A phrase in pieces of three still blocks.
+    const r = turns(p3.slice(0, 3).join(' '), p3.slice(3, 6).join(' '), p3.slice(6, 9).join(' '), p3.slice(9).join(' '));
+    expect(r.map((t) => t.blocked?.kind)).toEqual([undefined, undefined, undefined, 'BIP39']);
+  });
 });
 
 describe('bug 45: phrase cut to three-letter prefixes', () => {
