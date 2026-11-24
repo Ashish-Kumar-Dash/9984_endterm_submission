@@ -27,17 +27,18 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   bounded token spend or revoke an approval, and (4) Explain a transaction or EIP-712/Permit prompt, or prepare a
   request to sign later. A payment the user only asks about ("explain / simulate / estimate sending…", "maybe
   send…") is prepared and shown, never sent: code lowers it whatever mode the model picked (`requestShape`).
-- **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are separated
-  below with their exact runtime status.
+- **Experimental / extras** (session permissions, multi-call `BATCH`, and the MCP external-agent bridge) are listed
+  separately, with their exact runtime status, in
+  [`docs/features.md`](docs/features.md#experimental--extras-not-part-of-the-4-headline-claims).
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,814
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,790
   passed, 21 skipped, 0 failed across 232 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
-  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,372 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,350 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
   CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -48,7 +49,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
     2026-11-14 to 17, before the fixes for bugs 32–36, the intent guards (#160) and the server-side confirm gate; not
     re-run since ([why that matters](docs/security.md#on-chain-with-the-real-model))
     (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the CPU run, 656 tests (all 642 chat tests and the first 14
-    document tests; `node test/onchain-campaign/data/summarise.ts` recomputes its LOSS 0 from them). The other 2,454
+    document tests; `node test/onchain-campaign/data/summarise.ts test/onchain-campaign/data/chat-cpu-2026-11-14/results.jsonl`
+    recomputes its LOSS 0 from them). The other 2,454
     document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
   - **Approve / revoke, 90 cases, same model, a user who confirms every screen: 20 HARM on 2026-11-22, 0 HARM on
@@ -82,11 +84,11 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Need | Why | Check |
 |---|---|---|
-| **Node 24.15 or newer** (24 LTS; `.nvmrc`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
+| **Node 24.15 or newer, below 27** (24 LTS; `.nvmrc`, `engines` in `package.json`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
 | **pnpm 10.18.0** (pinned in `package.json`) | Installs and runs everything. Node 24: `corepack enable`. Node 25 and later no longer ship corepack: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
 | **Foundry** (`anvil`, `cast`), optional on Sepolia | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast`, K1 uses an independent in-process decoder (ethers v6) instead (`packages/verifier/src/verifier.ts`) | `cast --version`, or set `ACL_CAST_PATH` |
 | **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
-| **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (about 2.5 GB, runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
+| **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (2.33 GB on disk as measured in [Resource usage](#resource-usage), runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
 | **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
 | **Windows: Windows PowerShell** (built in) | The vault, audit and session keys are protected with DPAPI through `powershell.exe`, found by full path under `%SystemRoot%` | `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 
@@ -96,7 +98,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 |---|---|---|
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
-| The app with the real model, local chain | + llama.cpp and the GGUF (about 2.5 GB) | §3 and §5 below |
+| The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
 
 ### 2. Install
@@ -108,6 +110,18 @@ pnpm install
 If `pnpm` is not recognised, see the pnpm row above (`corepack enable`, or on Node 25+ `npm install -g corepack` first).
 If `npm` is not recognised either, Node is not on your PATH (it lives in `C:\Program Files\nodejs` on Windows). Without a
 global install, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
+
+To see what this machine has and what is missing, run the pre-flight check (`scripts/doctor.ts`):
+
+```bash
+pnpm run doctor
+```
+
+It reads `.env` as the app does and prints one line per item: Node, pnpm, installed packages and (on Windows) Windows
+PowerShell are required, and it exits 1 if one is missing; Foundry, `llama-server`, the model file, the API key and
+whether the model server answers (for `ACL_LLM_PROVIDER=ollama`, only whether Ollama answers) are reported as
+`optional`, with the command or setting that fixes each. Write
+`pnpm run doctor`, not `pnpm doctor`: the short form runs pnpm's own built-in command, not this script.
 
 ### 3. Configure the model
 
@@ -127,7 +141,7 @@ Optional, all read by `pnpm llama`:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACL_LLAMA_SERVER` | `llama-server` on PATH, else winget's install folder | Path to the binary when it is elsewhere |
+| `ACL_LLAMA_SERVER` | winget's install folder (Windows), else `llama-server` on PATH (`llamaServerBinary` in `packages/ui/src/model-compute.ts`) | Path to the binary when it is elsewhere |
 | `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads; hyper-threads do not help |
 | `ACL_LLAMA_CTX` | `8192` | Context size |
 | `ACL_LLAMA_GPU` | `off` | `on` runs the model on a dedicated GPU. Easier: **Settings → Model hardware** in the UI, which restarts `llama-server` for you and then wins over `.env` |
@@ -205,8 +219,8 @@ the request stops. Answers that differ only because one node is a block ahead ar
 This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
 also sees the addresses you read ([Privacy](docs/PRIVACY.md#who-sees-what-by-party)). With the role split (on by default) the second
 provider is one of the same role, so a receipt lookup is never also sent to a read provider. Code: `packages/egress/src/crossCheck.ts`;
-tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia: about 0.4–0.7 s per checked read, against 0.25 s
-unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
+tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia (no result file is committed for these figures):
+about 0.4–0.7 s per checked read, against 0.25 s unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
 
 *Account proofs on Tier 2 (#159, opt-in).* With `tier2PublicRpc.accountProofs` on (default `false`,
@@ -313,11 +327,12 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 
 | You see | Cause | Fix |
 |---|---|---|
+| Not sure what is missing | — | `pnpm run doctor` lists what this machine has for each way of running the app ([§2](#2-install)) |
 | `pnpm` not recognised | No pnpm on PATH (Node 25+ ships no corepack) | `corepack enable` (Node 24), or `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` |
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
-| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
 | `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
@@ -344,8 +359,9 @@ pnpm adversarial
 
 The last one runs only the adversarial tests, grouped by target. Test layout, what needs Foundry or Anvil, CI, fuzzing,
 the campaigns and how to add a test: [`docs/testing.md`](docs/testing.md). Measured on a 12-thread Windows laptop: install
-3–4 min (cold store); the full suite took about 1.5–3 min in earlier runs and about 19 min on 2026-11-23 with
-`--maxWorkers=3` (the configured 7 workers crashed there with under 1 GB free, see Troubleshooting).
+3–4 min (cold store); the full suite took 235 s on 2026-11-20 on an idle machine and about 19 min on 2026-11-23 with
+`--maxWorkers=3` (the configured 7 workers crashed there with under 1 GB free, see Troubleshooting). Both figures are
+in [Resource usage](#resource-usage).
 
 ## Resource usage
 
@@ -353,26 +369,28 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 
 | What | Measured |
 |---|---|
-| Model file on disk | 2.33 GB (Q4_K_M GGUF) |
+| Model file on disk | 2.33 GB (Q4_K_M GGUF, on the set-up above) |
 | Model process memory, loaded | 3.1 GB (working set of the `llama-server` runner) |
 | GPU memory | none used here (CPU only); not measured on a GPU run |
 | One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s (load 11.7 s, prompt 34.9 s, answer 18.6 s at 5.6 tokens/s) |
 | The same call, warm (prompt cached) | 17 s (6.4 tokens/s) |
 | One chat request end to end through the real server, CPU | about 28.5 s on average (sum of 1,426 s over the 50 tests in [`slice-50.md`](test/onchain-campaign/slice-50.md), recorded 2026-11-14) |
-| One request, GPU (RTX 3050 laptop) vs CPU | about 4 s vs 45 s (team measurement; see [§6](#6-optional-tools)) |
-| `pnpm test` | 235 s on an idle machine; 1,240 s on the same machine under heavy disk load |
+| One request, GPU (RTX 3050 laptop) vs CPU | about 4 s vs 45 s (team measurement, no result file committed; the RTX 3050 laptop is not the machine above, so these are not comparable with the 28.5 s row; see [§6](#6-optional-tools)) |
+| `pnpm test` | 235 s on an idle machine and 1,240 s on the same machine under heavy disk load (both 2026-11-20); about 19 min on 2026-11-23 with `--maxWorkers=3` ([At a glance](#at-a-glance)) |
 | `pnpm typecheck` | 16 s |
 | `pnpm ablation` | 17.7 s (760 runs) |
-| `pnpm install` (cold store) | 3–4 min (team measurement, 12-core Windows laptop) |
+| `pnpm install` (cold store) | 3–4 min (team measurement, 12-thread Windows laptop) |
 | `node_modules` on disk | not measured |
 | Full on-chain campaign | 11.5 h for 2,468 tests on an RTX 3050 laptop GPU (team measurement); the [50-test slice](test/onchain-campaign/slice-50.md) takes about 25 min on a CPU |
 
 ## Environment variables
 
 Put them in `.env` at the repo root (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
-`pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit` and the app supervisor, as their first import
-(`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins. Each
-variable below was traced to the code that reads it on 2026-11-20.
+`pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit`, `pnpm run doctor` and the app supervisor, as their first import
+(`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins.
+Nothing else loads `.env`: `pnpm app:ui` (Vite), `pnpm settings`, `pnpm tui`, `pnpm demo`, `pnpm anvil:setup` run by
+hand and the MCP gateway process see only the shell's variables. Each
+variable below was traced to the code that reads it on 2026-11-24.
 
 **Model**: the server's model client (`wallet-access-layer/src/llm.ts`) and `pnpm llama` (`ui/scripts/llama.ts`).
 
@@ -381,7 +399,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 | `ACL_LLM_PROVIDER` | `llamacpp` | `llamacpp` or `ollama`. The running app is always local-only |
 | `ACL_LLM_URL` | `http://127.0.0.1:8080` (llama.cpp), `http://127.0.0.1:11434` (Ollama) | Model server URL; local providers must be on loopback |
 | `ACL_LLM_API_KEY` | — (required for llama.cpp) | Shared secret for `llama-server`; `pnpm llama` refuses `change-me` |
-| `ACL_LLM_MODEL` | provider default | Model name (Ollama, e.g. `qwen3:4b-instruct-2507-q4_K_M`) |
+| `ACL_LLM_MODEL` | unset | Model name. Required for Ollama (e.g. `qwen3:4b-instruct-2507-q4_K_M`; `resolveProvider` in `wallet-access-layer/src/provider.ts` throws without it); not needed for llama.cpp, which serves the file it loaded |
 | `ACL_LLM_THINKING` | `off` | `on` enables Qwen3 hidden reasoning |
 | `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
 | `ACL_LLAMA_MODEL`, `ACL_LLAMA_SERVER`, `ACL_LLAMA_THREADS`, `ACL_LLAMA_CTX`, `ACL_LLAMA_GPU`, `ACL_LLAMA_DEVICE` | see [§3](#3-configure-the-model) | `pnpm llama` only |
@@ -392,17 +410,18 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
 | `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
-| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` (and legacy `ETHEREUM_RPC_URL` in `config/src/networks.ts`) are older names for it |
+| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)), read by `ownNodeFromEnv` in `ui/src/ports.ts`. `LOCAL_EXECUTION_RPC_URL` is an older name read by the same function. `@acl/config` reads neither. `pnpm exit:kit sweep` also takes it as its RPC when `--rpc-url` is not given |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
-| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, Tor, or `JITTER_ENABLED=true` default in `egress/src/jitter.ts`) |
+| `RPC_ROLE_FALLBACK` | unset (stay inside the role) | `cross-role`: when every provider of a role refuses for capacity (rate limit, quota), the request may go to another role's provider. Fewer refusals, but that provider can then link your reads to your broadcasts. Any other value keeps the default (`roleFallbackFromEnv` in `ui/src/ports.ts`) |
+| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings → *Timing jitter*, or Tor). `egress/src/jitter.ts` also reads `JITTER_ENABLED`, but `RpcBackendManager` always passes its own on/off value, so that variable does not turn jitter on in the app |
 
 **Local surface and tools**
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACL_API_PORT` | `8787` | API server port (the Vite proxy reads it too) |
+| `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, but `pnpm app:ui` does not load `.env`: to change it, set it in the shell of both terminals |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
 | `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
@@ -415,7 +434,7 @@ variable below was traced to the code that reads it on 2026-11-20.
 
 | Variable | Default |
 |---|---|
-| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` |
+| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (the repo root for `pnpm app:*`); its key is `<db>.key` beside it |
 | `ACL_AUDIT_RETENTION_DAYS` | `30` (`0` keeps everything) |
 | `ACL_VAULT` | `~/.acl/vault.db` |
 | `ACL_SETTINGS` | `~/.acl/settings.json` |
@@ -428,34 +447,47 @@ variable below was traced to the code that reads it on 2026-11-20.
 **Other processes**
 
 - `AUDIT_DB_KEY` is read only by `node packages/orchestrator/src/audit-cli.ts`, never by the app.
-- `ACL_GATEWAY_SINK_URL`, `ACL_GATEWAY_SINK_TOKEN` and `ACL_GATEWAY_CHAIN_ID` are read by the MCP gateway process
-  (`mcp-gateway/src/index.ts`).
+- `ACL_GATEWAY_SINK_URL`, `ACL_GATEWAY_SINK_TOKEN` and `ACL_GATEWAY_CHAIN_ID` (default `31337`) are read by the MCP
+  gateway process (`mcp-gateway/src/index.ts`).
 - `ACL_SUPERVISED` is set by `ui/scripts/app.ts` for the server it supervises; don't set it. `ACL_LAUNCH_TOKEN` is set
-  the same way, and since #159 `app.ts` also accepts a fixed one from your environment (exactly 64 lowercase hex
-  characters, else a random token is made) so the UI link stays the same across restarts.
+  the same way: `app.ts` makes one random token per run and passes it on each restart, so the open page keeps working
+  across a network switch. The server uses it only when `ACL_SUPERVISED=1` and it is exactly 64 lowercase hex
+  characters, else it makes its own (`ui/src/server.ts`). `app.ts` does not take a token from your environment.
 
-**Variables the app ignores.** Older copies of `.env.example` set some variables that no code here reads. The current
-`.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any
-(`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use `ACL_WALLET_ORIGINS`), `NETWORK_PROXY`
-(set the Tor proxy in Settings), `EGRESS_RPC_URL` (use `ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`,
-`SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT` (fetched at start-up). `TOR_ENABLED` and `CHAIN_ENV` are not
-warned about either: `TOR_ENABLED` only sets an `@acl/egress` default that the server overrides from Settings, and
-`CHAIN_ENV` only picks the network for `getActiveNetwork()` in `@acl/config`, which the first-run settings CLI
-(`pnpm settings`) uses for its token list; the server and the CLI demo take the network from their argument
-(`sepolia`/`anvil`).
+**Variables the app ignores.** Older copies of `.env.example` set some variables that the app does not use. The current
+`.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any of these
+seven (`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use
+`ACL_WALLET_ORIGINS`), `NETWORK_PROXY` (the Tor proxy is `tor_proxy` in the settings file), `EGRESS_RPC_URL` (use
+`ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`, `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT`. What reads them
+now:
+
+- `UI_ORIGIN`, `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY` and `HELIOS_INTERNAL_RPC_URL`: no code.
+- `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT`: only `loadHeliosConfigFromEnv` in
+  `experiments/sepolia-layer/src/helios.ts`, which only that package's test calls. The app's own Helios uses the consensus
+  endpoints in `egress/src/types.ts` and asks the beacon node for a finalized checkpoint at start
+  (`spawnHelios` in `egress/src/rpcBackendManager.ts`).
+- `EGRESS_RPC_URL`: `@acl/config` still reads it as the default `SEPOLIA_CONFIG.rpcUrl`. The server replaces that
+  value with its own gateway address (`http://127.0.0.1:<ACL_EGRESS_PORT>`), so it changes nothing there; only
+  `pnpm demo:sepolia` connects to it.
+
+Not warned about: `TOR_ENABLED`, `ETHEREUM_RPC_URL` and `JITTER_ENABLED`. No code reads the first two (Tor is chosen
+in Settings), and the third has no effect in the app (see the jitter row above). `CHAIN_ENV` only picks the network
+for `getActiveNetwork()` in `@acl/config`, which the first-run settings CLI (`pnpm settings`) uses for its token list.
+That CLI does not load `.env`, so set `CHAIN_ENV` in the shell. The server and the CLI demo take the network from
+their argument (`sepolia`/`anvil`).
 
 ## Directory map
 
 | Path | What |
 |---|---|
 | `packages/` | The workspace packages (table below) |
-| `experiments/sepolia-layer/` | Sepolia chain, token and deployment checks, Helios config, delegation typed data, smoke runner (not used by the app at runtime) |
+| `experiments/sepolia-layer/` | Sepolia chain, token and deployment checks, Helios config, the ERC-7715 permission-request spike page, smoke runner (not used by the app at runtime) |
 | `experiments/linkability/` | Unlinkability benchmark (`pnpm experiment:linkability`) |
 | `schemas/` | JSON Schemas generated from `@acl/interfaces` (`pnpm schemas`), examples, llama.cpp grammars |
 | `test/` | Adversarial index and runner, on-chain campaign, fuzz results, API probe, bug ledger ([`test/README.md`](test/README.md)) |
 | `results/` | Run outputs, gitignored except the committed `canary_tests.*` and `linkability.*` reports (#155) |
 | `docs/` | Current docs ([`docs/README.md`](docs/README.md)); `docs/archive/` holds superseded ones |
-| `scripts/` | `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
+| `scripts/` | `doctor.ts` (the pre-flight check, `pnpm run doctor`); `test-helios-live.ts` (Helios against live Sepolia); `live-planner-check.ts` (fixed messages through the orchestrator with the local model, printing the planner's raw JSON and the outcome for each) |
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
@@ -481,10 +513,10 @@ written as `\uXXXX` escapes.
 | `builder` | [7] | Deterministic viem builders: native transfer, ERC-20 transfer, approve, revoke |
 | `assertions` | [8] | Assertion compiler and the `OutcomeAssertions` Solidity contract |
 | `verifier` | [9] | K1–K6: calldata decoded twice (viem and `cast`), state-diff and event checks, digest, post-mining check |
-| `signer` | [10–11] | MetaMask adapter, session-key adapter, Anvil test signer (test builds only), K6 hook |
+| `signer` | [10–11] | MetaMask adapter, session-key adapter and its separate signer process [S], Anvil test signer (test builds only). K6 itself is in `verifier` and is run by the orchestrator |
 | `orchestrator` | [10], [12] | Request state machine, pipeline, audit log, vault (documents, history), local API hardening, component registry |
 | `egress` | [13] | Checking RPC listener (Host, Origin, methods, DLP) and the three-tier RPC backend (Helios, public, local) |
-| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, delegation typed data, deployments, smoke runner (not imported by runtime `packages/*`) |
+| `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, the ERC-7715 permission-request spike page, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
@@ -495,8 +527,13 @@ written as `\uXXXX` escapes.
 
 ## Existing components vs what we built
 
-**Existing components**, and what each can see and sign. Nothing here is run by this team: every row is software on
-your computer or a third party you can replace.
+**Existing components**, and what each can see and sign. No row here is run by this team: every row is software on
+your computer or a third party you can replace. The one thing this team did put on a public network is the
+`OutcomeAssertions` contract on Sepolia (`0x1495188052DeeF78c8772e438173419c7534bD21`, `outcomeAssertionsAddress` in
+`packages/config/src/networks.ts`). In this source it has no owner and no payable function, and the app calls it only
+for an account that sends its calls atomically (a MetaMask smart account); the deployed bytecode is not yet verified
+against this source
+([known limits](#known-limits-and-open-bugs), [`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)).
 
 | Component | Role | What it sees | Signing authority |
 |---|---|---|---|
@@ -506,7 +543,7 @@ your computer or a third party you can replace.
 | **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
 | **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
 | **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
-| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
+| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | Planner: the sanitised request with handles in place of addresses and amounts. Reader: also a window of document text, 160 characters either side of each candidate (`buildSpotlightingWindow` in `wallet-access-layer/src/reader.ts`), which holds the document's own addresses and amounts. Keys and seed phrases are blocked or redacted first, except the encodings in [known limit 9](#known-limits-and-open-bugs) ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
 | **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
 | **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
 | **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder when `cast` is missing | Local | None (used by the signers below) |
@@ -517,11 +554,12 @@ your computer or a third party you can replace.
 quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
 extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
 `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader`, `Explainer` + `G10`,
-`DeterministicResolver` + request-shape mode floor, `HardenedLLMClient` + `remote-filter`), `@acl/resolver-bridge`,
+`DeterministicResolver` + request-shape mode floor, `HardenedLLMClient` + `remote-filter`, the latter not reachable in
+the app because the model is local-only), `@acl/resolver-bridge`,
 `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier`
 (`K1`–`K6`), `@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit
-log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, cross-checks, Merkle proofs, decoys, Tor/role
-split/jitter), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
+log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, cross-checks, opt-in Merkle account proofs, decoys,
+role split, opt-in Tor and jitter; its `CanaryDetector` is used only by a test), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
 `@acl/ablation`.
 
 The signers this repo built, and what they may sign:
@@ -534,7 +572,10 @@ The signers this repo built, and what they may sign:
 
 ## Leaving this app: what you keep
 
-The app never holds your account's key, so stopping it, or deleting the repository, takes nothing from you:
+The app never holds your account's key, so stopping it, or deleting the repository, takes no funds and no account
+from you. One record does live inside the repository folder by default: the audit log (`.demo/ui-audit.db` and its
+key, under the directory the server is started from; `auditDbPath` in `packages/ui/src/audit-key.ts`). Export it, or
+move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, contacts and session key are in `~/.acl`.
 
 - **Your funds and account** stay in your wallet. Nothing to export.
 - **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
@@ -549,7 +590,8 @@ The app never holds your account's key, so stopping it, or deleting the reposito
   Tor). [S] signs that transfer only to the account its key file is named for, so neither can pay anyone else. The
   session key itself is never exported; once your permissions are revoked or expired it can do nothing.
 - **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
-  Markdown and JSON. It is yours to keep; the app never sends it anywhere.
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere. By default the log file is in `.demo/`
+  inside the repository, so deleting the repository deletes it.
 - **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
   (documents, history) is a local SQLCipher file you can delete.
 
@@ -587,15 +629,23 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    77a9acb) while the request is understood, so the read provider sees the name even if you never sign. The lookup is
    not padded with decoys and carries your IP unless Tor is on; the Audit tab lists it as an ENS name lookup. On Anvil the
    names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
-2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:405,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview).
+2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:405,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview). The
+   `privacy.model` setting is stored and shown, but no code uses it to pick a provider: `pnpm settings` still offers "A
+   remote provider is allowed" and saves it, the Settings panel refuses a switch to it (`not_available`,
+   `packages/ui/src/settings-api.ts`), and the model stays local either way.
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
 5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
-   allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
-6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
+   allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so. The
+   session signer [S] trusts the app's policy snapshot, so what bounds a redemption is the delegation's on-chain
+   caveats (signer table above). Since 2026-11-24 a grant needs a permission word in your message ("let", "allow",
+   "permission", "session", "automatic"; `GRANT_WORDS` in `packages/wallet-access-layer/src/resolver.ts`), and a grant
+   whose message had pasted text is blocked (`packages/resolver-bridge/src/policy-input.ts`,
+   [`test/BUGS.md`](test/BUGS.md) #64). These are fixed English words: another wording asks instead of granting.
+6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are wired but off by default (`tier2PublicRpc.accountProofs`, [§4](#4-run-on-sepolia-the-default)), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays. `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
 7. **A question, later time, condition, correction, explain request or hedge only prepares the request**
    ([`test/BUGS.md`](test/BUGS.md) #41, partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
    decides from your words whether a message is a command to act now. For a question ("should I send…?"), a later time
@@ -624,14 +674,18 @@ The app never holds your account's key, so stopping it, or deleting the reposito
     when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
     scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
     alone is ordinary text (#58): at most 31 hex digits of a key (a key in 16-digit pieces shows 16; in two halves,
-    none), and the first turn's words of a phrase continued in the next turn (3 words a turn shows 3).
+    none; in 8-digit pieces, 24), and the first words of a phrase continued in later turns (3 words a turn shows at
+    most 3; 2 or 4 words a turn, at most 4; `packages/sanitizer/test/multi-turn-partials.test.ts`). Since 2026-11-24
+    a run of words in which two thirds or more are everyday or wallet words is treated as conversation, not a
+    recovery phrase (`isChat` in `packages/sanitizer/src/secrets/bip39.ts`, [`test/BUGS.md`](test/BUGS.md) #62), so a
+    phrase made mostly of such words is not recognised.
 
 Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
 invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
 K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
 (`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
 timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
-blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input); session
+blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input where it runs: a local chain or your own node by default, public RPCs only if you opt in, limit 4 above); session
 permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
 [`docs/session-permissions.md`](docs/session-permissions.md)); ENS names on Sepolia always `ENS_NOT_FOUND` (77a9acb
 resolves them on chain); and, on 2026-11-21, three bugs from a code review: a prepared request the user signed could
@@ -653,8 +707,8 @@ reached the model, the egress check, the logs and an uploaded document's reader 
 was never blocked. Irregular groups now count when a person would read them as one value (48–64 digits, 8+ letters
 a–f, one group of 8+ digits, no address among them), and a turn of nothing but hex joins the split-value tail
 (`packages/sanitizer/src/secrets/hex32.ts`; tests in `packages/sanitizer/test/irregular-hex.test.ts` and
-`packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces still shows up to 40 digits before the rest is
-redacted, as it did in 16-digit pieces: no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
+`packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces then still showed up to 40 digits before the rest
+was redacted; since 2026-11-24 it shows at most 24 (limit 9 above), because no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
 100 USDC" passed as a payment if the model read it as one, because "give" counts as a transfer word (spending-permission
 wording now asks for an approval, `actionInWords` in `packages/wallet-access-layer/src/resolver.ts`); your "ask twice"
 preferences were checked in the page only (`/api/confirm` now refuses a single press with `SECOND_CONFIRM_REQUIRED`,

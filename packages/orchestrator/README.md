@@ -102,9 +102,9 @@ any case, with or without `0x`) and the shared detector hook. Raw-text fields (`
 user opted into transcript retention. Uncaught exceptions take the same path (`installCrashRedaction`).
 
 **Runtime honeytoken.** One random fake secret per install, stored only in this encrypted database. If it appears in a log line
-it is redacted and raises `alert.honeytoken` and `onAlert`; `AuditLog.scanOutbound(body, request_id)` provides the same
-check for egress DLP (tested in `audit.test.ts`, not wired into the runtime egress gateway yet) and returns true when
-the body must not be sent. It is a tripwire for accidental leaks: DLP only sees traffic through our gateway.
+it is redacted and raises `alert.honeytoken` and `onAlert` (tested in `audit.test.ts`). It is a tripwire for accidental
+leaks into the log. The egress gateway does not look for it: its outbound check is `containsSecret` from
+`@acl/sanitizer` (`packages/egress/src/index.ts`), and it only sees traffic through our gateway.
 
 **Tools** (key from the `AUDIT_DB_KEY` environment variable, never the command line):
 
@@ -117,21 +117,24 @@ node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.jso
 **SQLCipher spike (§18.3).** `better-sqlite3-multiple-ciphers` loads from its prebuilt binaries with no build step.
 `.github/workflows/sqlcipher.yml` runs the audit tests on Linux, macOS and Windows.
 
-**Not in here yet**
+**Detector.** The `detector` option takes a redaction function. The UI server passes `redactSecrets` from `@acl/sanitizer`
+(`packages/ui/src/server.ts`).
 
-- AI2's detector library (`redactForLog`) plugs into the `detector` option once #7 lands.
-- Key derivation (passphrase → Argon2id → KEK, §5.12) belongs with BC2's key hierarchy; this package takes the finished key.
-- `make report` needs a line in the root Makefile (H1's); the CLI above does the work.
-- Core dumps are disabled at launch (`ulimit -c 0`, Docker), which comes with the delivery PR.
+**Not built**
+
+- Key derivation from a passphrase (Argon2id → KEK, §5.12). This package takes a finished 32-byte key; the UI server
+  creates a random one and protects it with DPAPI on Windows or an owner-only file elsewhere (`packages/ui/src/audit-key.ts`).
+- `make report` regenerates `docs/INVARIANTS.md` and reads no audit log. The ledger report is the CLI above.
+- Nothing in the repo disables core dumps.
 
 ## Local surface hardening (`src/local-surface.ts`, §5.15, v2.1 M4)
 
 Any website open in the user's browser can reach `127.0.0.1`, so both listeners bind `127.0.0.1` only and check every request
 before doing any work.
 
-| | Orchestrator API (`startApiServer`) | Checking RPC listener (`startCheckingRpcListener`, `packages/egress/src/index.ts`; `startRpcListener` in `local-surface.ts` is used by unit tests and `test/api-probe/probe.ts`, which does not cover the production listener) |
+| | Orchestrator API (`startApiServer`, `src/local-surface.ts`) | Checking RPC listener (`startCheckingRpcListener`, `packages/egress/src/index.ts`; it is the app's only RPC listener, and the C7 fixtures run against it) |
 |---|---|---|
-| Purpose | The UI's API | The only exposed RPC port; Helios/Anvil stay on internal ports, and MetaMask's network RPC points here |
+| Purpose | The UI's API | The only RPC port this app exposes; Helios/Anvil stay on internal ports. MetaMask's traffic comes here only when its network points at this port: on its built-in Sepolia it uses its own provider, and signing waits for the gateway only under the `walletRoute: GATEWAY_ONLY` setting |
 | `Host` | `127.0.0.1:<port>` or `localhost:<port>` | Same |
 | `Origin` | Must equal the UI origin | UI, MetaMask's extension, or an origin in `ACL_WALLET_ORIGINS`; if absent, needs the launch token |
 | Token | Random 256-bit per launch, in the `x-ef-token` header, delivered through the launch URL fragment | Only when `Origin` is absent |
@@ -142,7 +145,8 @@ before doing any work.
 
 `manifest.json` lists each attack as data: the request a page makes a browser send. The HTML pages are the attacks themselves.
 H1's harness can load them through `@acl/orchestrator/fixtures/c7/manifest.json`. `test/local-surface.test.ts` replays every entry
-against real listeners and checks that it is refused before any work is done, with no CORS header for an attacker.
+against the real listeners (`startApiServer` and the gateway's `startCheckingRpcListener`) and checks that it is refused
+before any work is done, with no CORS header for an attacker.
 
 Two limits: the tests replay each page's headers from Node, and do not open the pages in a real browser. The two llama-server
 attacks need a live server and are skipped unless `LLAMA_URL` is set; its flags (`--api-key`, `--no-slots`) are AI1's.
@@ -154,14 +158,13 @@ real ones. The rest come from the registry:
 
 ```jsonc
 // config/components.json (used by golden.test.ts; server.ts constructs its own ComponentConfig directly)
-{ "sanitizer": "stub", "planner": "stub", "resolver": "stub", "assertions": "stub", "builder": "stub", "verifier": "stub", "postVerify": "stub" }
+{ "sanitizer": "stub", "understand": "stub", "assertions": "stub", "builder": "stub", "verifier": "stub", "postVerify": "stub" }
 ```
 
 | Component | Owner | Stub does |
 |---|---|---|
 | `sanitizer` | AI2 | Zero-width removal, one BIP-39 rule, `$amt` / `$addr` / `$contact` handles |
-| `planner` | AI1 | "Send X to Y" only |
-| `resolver` | AI1 | Address book, ETH units, first-4 + last-4 look-alike |
+| `understand` (handle table, planner, reader, resolver) | AI1 | "Send X to Y" only; address book, ETH units, first-4 + last-4 look-alike |
 | `assertions` | BC2 | None (simulation-only, shown to the user) |
 | `builder` | BC1 | Native ETH transfer |
 | `verifier` | BC1 | Compares payload to the resolved recipient and amount |
@@ -173,15 +176,19 @@ Events from a stub are logged with `stub: true`. Stubs cover only what the golde
 two Rahuls, the seed phrase with a zero-width character, the look-alike, and the pasted address. The C7 attacks are in
 `test/local-surface.test.ts`. `.github/workflows/golden.yml` runs them with Foundry installed, because `ci.yml` has no Anvil (D-015).
 
-Still to connect: the real #7 components, and on-chain ENS and the constant query set, which #7 takes as prefetched values.
+The real components are connected in `src/real.ts` (`createReal`): the sanitiser, `runAccessLayer` (handle table, planner,
+reader, resolver), the builder, the assertion compiler, the verifier and K6. The UI server uses them all; `--stub`
+swaps only `sanitizer` and `understand` for stubs (`packages/ui/src/server.ts`). On Sepolia, `.eth` names are resolved on chain through the server's RPC client (`populateEnsRegistry`).
 
 ## Open decisions (for H1 / `docs/DECISIONS.md`; marked `TODO(decision)` in code)
 
 1. **Edges beyond the §4.2 diagram:** `VERIFIED → PREPARED` (resume), `PREPARED → DENIED` (verifier failed),
    `AWAITING_CONFIRM → DENIED` (user rejected), and a new terminal `FAILED` from `SENT_TO_WALLET` / `AUTO_REDEEM`
    (wallet rejected, reverted, K6 mismatch). Without them a failed request has no terminal state.
-2. **Policy runs twice.** R9 needs `verifier_passed`, which is only known after [9]. `verified()` takes the
-   post-verification verdict; the effective status is `maxStatus` of the two, so ALLOW_AUTO needs both.
+2. **Policy runs twice before the confirmation screen.** R9 needs `verifier_passed`, which is only known after [9]. `verified()` takes the
+   post-verification verdict; the effective status is `maxStatus` of the two, so ALLOW_AUTO needs both. The pipeline
+   runs it a third time in `Orchestrator.confirm()` with the current settings and denies (`POLICY_CHANGED`) if the
+   verdict is now stricter than the one shown.
 3. **PREPARE TTL** is not given in §4.2; the default is 10 minutes (`prepareTtlMs`).
 4. **The API is POST-only.** Browsers omit `Origin` on same-origin GETs, and §5.15 requires it on every request.
 5. **The first policy check assumes the verifier will pass.** It runs before the verifier has run for this request, and `verified()`

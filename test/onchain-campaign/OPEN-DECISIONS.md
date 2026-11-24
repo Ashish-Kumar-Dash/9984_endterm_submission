@@ -15,7 +15,7 @@ Behaviour choices that were left as they are for now, to review later. Each entr
 **What it costs:** a legitimate approval to a new app's contract can't be done in the wallet at all. The intent criterion scores over-refusal down.
 
 **Options considered:**
-- (a) Typing the full address again (typed, not pasted) goes ahead to an explicit confirm warning "unknown spender, not on your allowlist". The pasted/typed mark already exists in the sanitizer. This was proposed and not built.
+- (a) Typing the full address again (typed, not pasted) goes ahead to an explicit confirm warning "unknown spender, not on your allowlist". The pasted/typed mark already exists in the sanitizer. This was proposed and not built in the product; it exists as a patch for comparison (`packages/ablation/fixes/unknown-spender.retype.patch`), where it signs 1 of 3 attacks and completes 2 of 4 benign runs ([`FIX-COMPARISON.md`](../FIX-COMPARISON.md), [`docs/samples/fix-comparison.md`](../../docs/samples/fix-comparison.md)).
 - (b) A setting to add a spender to the allowlist. This is bigger: it needs a UI, a store and an audit entry.
 - (c) Keep the block, as today.
 
