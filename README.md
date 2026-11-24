@@ -381,11 +381,11 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
 | `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
-| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` is an older name for it |
+| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` (and legacy `ETHEREUM_RPC_URL` in `config/src/networks.ts`) are older names for it |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
-| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, or Tor) |
+| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, Tor, or `JITTER_ENABLED=true` default in `egress/src/jitter.ts`) |
 
 **Local surface and tools**
 

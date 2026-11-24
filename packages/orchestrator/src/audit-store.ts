@@ -148,8 +148,8 @@ export class AuditLog {
   readonly sink: AuditSink = (e) => this.append(flowEventToAudit(e));
 
   /**
-   * For the egress gateway's DLP (BC1): true means the body holds a registered secret and must not be sent.
-   * A honeytoken hit is logged and raises the alert.
+   * Egress DLP helper (tested in `audit.test.ts`; not yet wired into the runtime egress gateway):
+   * true means the body holds a registered secret and must not be sent. A honeytoken hit is logged and raises the alert.
    */
   scanOutbound(body: string, request_id: string): boolean {
     const { kinds } = this.registry.scrub(body);
