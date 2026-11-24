@@ -32,7 +32,9 @@ pnpm app:ui
 
 Open the link the API server prints (`http://127.0.0.1:5173/#token=...`) in a browser with MetaMask, and press
 *Connect MetaMask*: on Sepolia MetaMask signs, the app never holds a key. The server starts the local checking gateway
-on 127.0.0.1:8545 and asks MetaMask to use it, so nothing else may hold that port (stop Anvil first). The account needs
+on 127.0.0.1:8545 (`ACL_EGRESS_PORT`), so nothing else may hold that port (stop Anvil first). MetaMask's built-in Sepolia
+keeps its own RPC provider until you edit the network to `http://127.0.0.1:8545` by hand (root README, "MetaMask on the
+gateway"); until then its reads and broadcasts bypass the gateway. The account needs
 Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` names your own Sepolia node, which then serves every read and broadcast in place
 of the public endpoints (header: **Your node**); unset, the public endpoints are used, cross-checked. The token is new on
 every launch.
@@ -192,7 +194,8 @@ browser only).
   your address is not sent anywhere to build the list; a pending entry's receipt is checked on the app's own node when
   the tab opens. On Anvil, which forgets its chain when it restarts, entries from an earlier chain are cleared at start.
 - **The vault** (`vault.ts` in `@acl/orchestrator`) is a SQLCipher database at `$ACL_VAULT`, else `~/.acl/vault.db`,
-  holding stored documents and the history. Unlike the audit log (new on every start), it is kept across restarts.
+  holding stored documents and the history. It is kept across restarts, as is the audit log (`$ACL_AUDIT_DB`, else
+  `.demo/ui-audit.db`; rows older than `ACL_AUDIT_RETENTION_DAYS`, 30 by default, are pruned at start; `src/audit-key.ts`).
   Its key is in `vault.db.key` next to it, created on first start (`src/vault-key.ts`): on Windows it is protected with
   DPAPI for the current user, so the file is useless on another machine or Windows account; elsewhere it is an
   owner-only file. A key that cannot be read stops the server with a message; it is never replaced, because a new key
@@ -211,7 +214,7 @@ browser only).
 
 All routes require the launch token (`x-ef-token`), loopback `Host`, and allowed `Origin`:
 
-- **Session & network:** `/api/session`, `/api/connect`, `/api/disconnect`, `/api/network/switch`, `/api/rpc/status`, `/api/egress/layer`, `/api/balance`, `/api/allowances`, `/api/fee`, `/api/wallet-probe`, `/api/wallet-route`
+- **Session & network:** `/api/session`, `/api/connect`, `/api/disconnect`, `/api/network/switch`, `/api/rpc/status`, `/api/egress/layer`, `/api/balance`, `/api/allowances` (no page calls it), `/api/fee`, `/api/wallet-probe`, `/api/wallet-route`
 - **Requests & signing:** `/api/submit`, `/api/poll`, `/api/resume`, `/api/queue-next`, `/api/answer-hash`, `/api/answer-fx`, `/api/answer-clarification`, `/api/cancel-clarification`, `/api/confirm`, `/api/reject`, `/api/signed`, `/api/stop-waiting`, `/api/proposals`
 - **Permissions, state & debug:** `/api/permissions`, `/api/permissions/revoke`, `/api/permissions/fund`, `/api/permissions/revoke-kit`, `/api/permissions/sweep`, `/api/contacts/*`, `/api/documents/*`, `/api/history/list`, `/api/settings/*`, `/api/preferences/*`, `/api/model/compute/*`, `/api/audit/verify`, `/api/audit/report`, `/api/dev/*` (when `ACL_DEV_UI=1`)
 

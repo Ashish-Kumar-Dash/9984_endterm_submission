@@ -1,9 +1,11 @@
 # Docker Compose configuration for MP2 RPC Backends (§5.14, §5.15, §15)
-# All exposed ports are strictly bound to 127.0.0.1 (never 0.0.0.0)
+# Standalone services: the app (pnpm app:server, pnpm app:anvil) starts neither of them and needs neither.
+# Published ports are bound to 127.0.0.1 on the host (never 0.0.0.0); inside its container each service listens on 0.0.0.0.
 
 services:
   # Tier 1: Helios Ethereum Sepolia Light Client. Standalone: the app does not use this service (the UI server starts
-  # its own Helios from PATH on the same port), so stop it before starting the app. Consensus is Lodestar's, because
+  # its own Helios from ~/.helios/bin, ~/.cargo/bin or PATH on the same port, 8546, which is also the app's gateway port
+  # in Anvil mode), so stop it before starting the app. Consensus is Lodestar's, because
   # publicnode's beacon API answers 404 to the light-client bootstrap. No checkpoint is pinned here (a pinned one goes
   # stale within weeks): Helios fetches a recent one from its external fallback, which is trust-on-first-use.
   helios:
@@ -23,7 +25,9 @@ services:
     networks:
       - internal-net
 
-  # Tier 3: Pure Local Anvil Prague Node
+  # Tier 3: Pure Local Anvil Prague Node. Standalone, on port 8547: `pnpm anvil` and the app use 127.0.0.1:8545. The
+  # server takes Anvil's address from ANVIL_RPC_URL (packages/config/src/networks.ts), so it reaches this container only
+  # if that is set to http://127.0.0.1:8547. No state file is loaded: it starts an empty chain without the test tokens.
   anvil:
     profiles: ["anvil"]
     image: ghcr.io/foundry-rs/foundry:latest

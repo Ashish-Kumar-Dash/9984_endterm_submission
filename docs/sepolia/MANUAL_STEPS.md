@@ -1,6 +1,6 @@
 # Sepolia Layer: Consolidated Manual Operations Checklist
 
-> **Partly stale (audited 2026-11-20).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
+> **Historical checklist, partly stale (audited 2026-11-20, checked against the code 2026-11-24).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default). The steps below prepare the `experiments/sepolia-layer` spikes; the repo holds no record that MS-013 to MS-015 (the live smoke run and the two rehearsals) were carried out, and the session-permission flow has not been run against a real MetaMask on Sepolia (README, known limits).
 
 This document consolidates all manual human operations required for the Sepolia testnet layer into a single, strictly ordered checklist with explicit dependency tracking. Following `architecture_v3.md`, autonomous agents are strictly forbidden from handling raw private keys, broadcasting live transactions, or signing public network payloads.
 
@@ -141,7 +141,7 @@ flowchart TD
         - Toggle OFF "Turn on MetaMetrics" (telemetry and analytics).
      b. Settings -> Security & Privacy:
         - Toggle OFF "Smart Transactions" (prevents remote Infura simulation before policy approval).
-        - Toggle OFF "Phishing Detection" (prevents URL leakage to third-party security lists).
+        - Leave "Phishing Detection" ON. An earlier version of this step turned it off; that removes MetaMask's phishing warnings for a small privacy gain, and the README and `docs/user-settings.md` §4 recommend keeping it.
         - Toggle OFF "Auto-detect tokens" (prevents background balance leakage).
         - Toggle OFF "Show balance and token price data" (prevents price API queries).
         - Ensure "Show incoming transactions" is set to Minimal / Off.
@@ -150,7 +150,7 @@ flowchart TD
   ```
 - **expected output**:
   MetaMask settings confirm: MetaMetrics disabled, Smart Transactions disabled, third-party token detection disabled, and network set to Sepolia.
-- **what to paste back**: Confirmation that all four privacy toggles are disabled in MetaMask.
+- **what to paste back**: Confirmation that MetaMetrics, Smart Transactions, token auto-detection and price data are disabled in MetaMask, and that Phishing Detection is still on.
 - **which file it unlocks**: Unlocks `MS-005`, `MS-010`, `MS-011`, `MS-012`.
 
 ---
@@ -159,7 +159,7 @@ flowchart TD
 
 - **ID**: `MS-005`
 - **Depends on**: `MS-003`, `MS-004`
-- **why**: Architecture §5.9 item 5 (v2.1 M5) utilizes atomic batch execution (`wallet_sendCalls`) and OutcomeAssertions framing. Upgrading the user's EOA via MetaMask's native Smart Account delegation flow delegates execution to the canonical DelegationManager without altering account custody.
+- **why**: Architecture §5.9 item 5 (v2.1 M5) utilizes atomic batch execution (`wallet_sendCalls`) and OutcomeAssertions framing. Upgrading the user's EOA via MetaMask's native Smart Account flow sets the account's code to MetaMask's smart account implementation (`EIP7702StatelessDeleGatorImpl`, `0x63c0c19a282a1B52b07dD5a65b58948A07DAE32B`) without altering account custody. Without the upgrade the app still works: it sends one plain transaction with no on-chain assertion.
 - **exact commands**:
   ```text
   1. In MetaMask, open Account Details for Demo User.
@@ -168,7 +168,8 @@ flowchart TD
   4. Wait for transaction inclusion on Sepolia.
   5. Verify account state on Sepolia Etherscan:
      https://sepolia.etherscan.io/address/<DEMO_USER_ADDRESS>
-     Observe the bytecode header delegation prefix (0xef0100...) pointing to DelegationManager.
+     Observe the bytecode header delegation prefix (0xef0100...) followed by the address of EIP7702StatelessDeleGatorImpl
+     (0x63c0...E32B), not the DelegationManager.
   ```
 - **expected output**:
   Sepolia Etherscan displays account with EIP-7702 delegation designation or code delegation pointer.
@@ -212,7 +213,7 @@ flowchart TD
 
 - **ID**: `MS-007`
 - **Depends on**: `MS-002`, `MS-003`
-- **why**: OutcomeAssertions must be deployed to Sepolia using a fixed salt via the canonical CREATE2 factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) so its address matches the predicted address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`. That address is only predicted for a build byte-identical to the committed `data/OutcomeAssertions.artifact.json` (solc 0.8.38); `foundry.toml` pins no `solc_version`, so another build predicts another address. The app does not use it: `SEPOLIA_CONFIG.outcomeAssertionsAddress` is `0x1495188052DeeF78c8772e438173419c7534bD21`. The script also has a broken import (`../../assertions/...` no longer resolves from `experiments/`); see `contracts-tooling/RUNBOOK.md`.
+- **why**: OutcomeAssertions must be deployed to Sepolia using a fixed salt via the canonical CREATE2 factory (`0x4e59b44847b379578588920cA78FbF26c0B4956C`) so its address matches the predicted address `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc`. That address is only predicted for a build byte-identical to the committed `data/OutcomeAssertions.artifact.json` (solc 0.8.38); `foundry.toml` now pins `solc_version = "0.8.38"`, but the contract source has changed since that artifact was committed, so a build of today's source predicts another address. The app does not use it: `SEPOLIA_CONFIG.outcomeAssertionsAddress` is `0x1495188052DeeF78c8772e438173419c7534bD21`. The script also has a broken import (`../../assertions/...` no longer resolves from `experiments/`); see `contracts-tooling/RUNBOOK.md`.
 - **exact commands**:
   ```bash
   # Ensure SEPOLIA_RPC_URL is set
@@ -314,6 +315,7 @@ flowchart TD
 - **ID**: `MS-010`
 - **Depends on**: `MS-004`
 - **why**: Helios verifies RPC responses against Ethereum consensus without requiring a full node. Running Helios on internal port 8546 behind our hardened checking listener (port 8545) enforces DNS-rebinding protection and blocks unauthorized origins. Pointing MetaMask at `http://127.0.0.1:8545` ensures every RPC query is verified and hardened.
+- **As built (the app, not this spike)**: `pnpm app:sepolia` needs none of the commands below. Where a `helios` binary is on PATH or in `~/.helios/bin` (there is no Windows build), `RpcBackendManager` starts it itself on `127.0.0.1:8546` and fetches the checkpoint; otherwise the gateway runs on public providers, cross-checked. The app reads neither `SEPOLIA_CONSENSUS_RPC_URL` nor `SEPOLIA_CHECKPOINT`; only `experiments/sepolia-layer/src/helios.ts` does. In the app, `SEPOLIA_RPC_URL` means your own node, and a URL on one of the built-in public providers (such as the publicnode one below) is ignored (`resolveOwnNode` in `packages/ui/src/ports.ts`). Helios's own port has no guard in front of it (`docs/compromised-device.md`).
 - **exact commands**:
   ```bash
   # 1. Fetch fresh finalized checkpoint root from Sepolia Beacon API

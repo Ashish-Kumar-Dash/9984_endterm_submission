@@ -24,7 +24,7 @@ key leaks.
 |---|---|---|
 | ERC-7710 delegation typed data, ERC-7715 request, redemption and `disableDelegation` calls. Caveats: amount per period, expiry, and the recipient where the grant names one | `packages/builder/src/permission.ts` | Built and wired: grant, automatic payment and revoke run from the app. `permission.ts` replaced the earlier `delegation.ts` (which had `OutcomeAssertions` as a caveat) and the `sepolia-layer` caveat encoder; both are removed |
 | Session key signer process `[S]`, which re-checks the redemption and the digest | `packages/signer/src/signerWorker.ts`, `session-worker-core.ts`, `processManager.ts`, `session-key.ts` | Built and wired. `[S]` generates the key and keeps it in a DPAPI-protected file (owner-only elsewhere), per Decision 1 A. It gets an allowlisted environment (`workerEnv`). The request carries nonce, gas and fees, and the parent compares the signed bytes with the payload |
-| R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built. `within_delegation_scope` comes from the live delegation (`orchestrator/src/pipeline.ts`, the `within` value passed into the policy input) |
+| R6 (permission change: confirm; from extracted content: block), R9 (auto only within scope) | `packages/policy/src/policy.ts` | Built. `within_delegation_scope` comes from the live delegation (`orchestrator/src/pipeline.ts`, the `within` value passed into the policy input). A grant counts as extracted content when its limit, recipient or amount came from a document, or when the message had pasted text left in it (`grantPasted` in `packages/resolver-bridge/src/policy-input.ts`) |
 | `AUTO_REDEEM` state | `packages/orchestrator/src/machine.ts` | Reached when R9 answers `ALLOW_AUTO` and the transfer is within a live delegation (`redeem` in `pipeline.ts`) |
 | K6 for typed data | `verifyK6TypedDataSignature`, `pipeline.ts` | Built |
 | Presets `CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO` | `packages/ui/src/settings-api.ts` | Offered while a delegation is live; without one a saved preset acts as `CONFIRM_ALL`, and the panel says why |
@@ -55,10 +55,12 @@ listed). Each was then checked with `eth_getCode` against `ethereum-sepolia-rpc.
 So the enforcers do exist on Sepolia. The second DelegationManager address was wrong and is gone: the repo has one
 address (v1.3.0, `DELEGATION_FRAMEWORK` in `packages/builder/src/permission.ts` and `networks.ts`).
 
-**Anvil** has none of this. The plan is to copy the runtime bytecode of the contracts above from Sepolia into Anvil
-at the same addresses (`anvil_setCode`), the same way `packages/ui/scripts/anvil-smart-account.ts` writes
-`OutcomeAssertions`. That runs the real enforcers locally with no fork and no network at test time (the bytecode is
-committed as a fixture). DelegationManager's storage starts empty: no owner, not paused, which is what we want.
+**Anvil** has none of this by itself. The runtime bytecode of the contracts above was copied from Sepolia and is
+committed as a fixture (`packages/builder/fixtures/delegation-framework-v1.3.0.json`);
+`packages/builder/scripts/anvil-framework.ts` writes it into Anvil at the same addresses (`anvil_setCode`), and
+`pnpm anvil:smart-account` (`packages/ui/scripts/anvil-smart-account.ts`) runs that next to `OutcomeAssertions`. That
+runs the real enforcers locally with no fork and no network at test time. DelegationManager's storage starts empty:
+no owner, not paused, which is what we want.
 
 Two facts from the framework that shape the decisions:
 
@@ -76,7 +78,7 @@ only.
 
 | Option | How | For | Against |
 |---|---|---|---|
-| **A. DPAPI key file (recommended)** | `<vault>.session-key`, 32 bytes protected with DPAPI for the current Windows user (`raw:` 0600 elsewhere), same `KeyProtector` as `vault-key.ts`. `[S]` reads the file itself; the path is the only thing passed to it | Starts unattended, so a prescheduled recurring payment can run; same protection as the vault already relies on | Any program running as the same Windows user can decrypt it. Bounded by the on-chain caveats: the worst case is one period's allowance until the user revokes |
+| **A. DPAPI key file (recommended)** | `<vault>.session-key.<chain>.<account>` (as built), 32 bytes protected with DPAPI for the current Windows user (`raw:` 0600 elsewhere), same `KeyProtector` as `vault-key.ts`. `[S]` reads the file itself; the path is the only thing passed to it | Starts unattended, so a prescheduled recurring payment can run; same protection as the vault already relies on | Any program running as the same Windows user can decrypt it. Bounded by the on-chain caveats: the worst case is one period's allowance until the user revokes |
 | B. Passphrase (scrypt KEK, as an earlier `signerWorker.ts` had) | User types a passphrase at each start; `[S]` derives the KEK | Malware running as the user also needs the passphrase | New unlock screen; nothing automatic runs until the user unlocks after every restart |
 | C. Inside the SQLCipher vault | A row in the vault | One store | The vault is opened by the UI server, so the key would pass through the process that must not see it |
 
@@ -139,8 +141,10 @@ says so; as with batching, the upgrade is the user's choice in MetaMask's own se
 Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
 (`buildDisableCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
 `disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen should also work for an ERC-7715
-grant (not yet tried against a real MetaMask); the app sees it at the next check (Decision 4) and marks the permission
-`REVOKED`.
+grant (not yet tried against a real MetaMask). The app does not notice a revoke made outside it: it reads
+`disabledDelegations` only after its own revoke is mined (`isDisabledOnChain` in `pipeline.ts` `settle`), so the
+permission stays listed as live here, and an automatic payment under it reverts on chain (see *Differences from the
+plan*).
 
 **Revoking without the app.** `disableDelegation` takes the whole delegation struct, not its hash, and the struct is
 kept only in the encrypted vault, so a user could not build the call from what the app showed. Settings > *Save revoke
@@ -245,6 +249,25 @@ Differences from the plan above:
   no limit set cannot be granted at all (`GRANT_NO_LIMIT`). A grant has no `amount`, so R4 never saw the cap before.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
+- **Liveness is the vault's record, not the chain's.** Decision 4 planned to read `disabledDelegations(hash)` at
+  connect and at each request and to require gas on the session address. Neither is built. A permission is live when
+  the vault has it as `ACTIVE`, it is not past its expiry, and its delegate is this account's session key (`delegation`
+  in `packages/ui/src/server.ts`). A delegation revoked outside the app, or a session address with no ETH, still counts
+  as live: the automatic payment is then attempted and the request ends `FAILED` (a signer error or `REVERTED`);
+  nothing is paid.
+- **What is left this period comes only from the enforcer.** `withinDelegationScope` asks the period enforcer's
+  `getAvailableAmount`; when that cannot be read the transfer is outside the delegation and the wallet asks. There is
+  no fallback to a sent-this-period figure from the vault. `autoRedeem` asks again just before [S] signs.
+- **A grant needs a permission word in the user's own message** (added 2026-11-24). A plan of `GRANT_PERMISSION`
+  is accepted only when the typed text has a word such as "let", "allow", "permission", "authorise", "grant",
+  "session", "automatic" or "without asking", and no revoke word (`GRANT_WORDS`, `actionInWords` in
+  `packages/wallet-access-layer/src/resolver.ts`). Otherwise the request stops with a question
+  (`ACTION_NOT_IN_REQUEST`): "pay Alice 10 USDC a day" no longer becomes a 30-day permission. Ending one needs a
+  revoke or stop word.
+- **A grant whose message had pasted text is blocked** (added 2026-11-24, `test/BUGS.md` #64). A short paste stays in
+  the user's words, so its cap, period and expiry were labelled as typed. The bridge now marks such a grant as coming
+  from extracted content (`grantPasted` in `packages/resolver-bridge/src/policy-input.ts`), and R6 blocks it. A pasted
+  revoke is still allowed, since it only narrows.
 - **No new `ACTION_REQUIRES` slots.** The delegate is never a slot (code supplies the session key, and a planner that
   names one gets `PERMISSION_DELEGATE_FIXED`); the limit and expiry are checked in the resolver.
 

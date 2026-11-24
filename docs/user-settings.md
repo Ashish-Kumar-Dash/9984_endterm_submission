@@ -26,16 +26,20 @@ The session presets only auto-sign when R9 holds:
 - an active delegation (`within_delegation_scope`);
 - a passed verifier;
 - every address typed or picked from the address book, so not pasted, not from a document, and not saved from external content;
-- a message that reads as a plain command to act now (`requestShape`, `packages/wallet-access-layer/src/request-shape.ts`).
+- a message that reads as a plain command to act now (`requestShape`, `packages/wallet-access-layer/src/request-shape.ts`);
+- no pasted text left in the message's own words (`pasted_text`, R9 in `packages/policy/src/policy.ts`).
 
 When any of these fails, the request gets a normal wallet confirmation.
 
 The command check asks a question, rather than preparing, when the words ask for something other than one payment now:
 a negation ("never send", "refrain from", "avoid sending", "cancel that"), already sent ("I already sent 10 USDC to
-Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment ("every week", "monthly") and a
-multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). A network other than the configured one named in
-the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). A question, a condition, a later time ("in 2 hours", "after
-lunch") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from signing, not a
+Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment ("every week", "monthly"), a
+multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC") and, since 2026-11-24, an amount to keep rather
+than send ("everything except 5 USDC"), a share of a balance ("half my ETH") and a vague amount ("a few USDC")
+(`SHAPE_QUESTION`). A network other than the configured one named in
+the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). A question, a condition anywhere in the sentence ("if she
+asks", "unless gas is high"), a later time ("in 2 hours", "after lunch"), an approximate amount ("about 5 USDC", "at
+most 5 USDC") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from signing, not a
 stop (external audit, 2026-11-23, test/BUGS.md #41, that part open). Clear corrections ("send 10 USDC to Alice, not to Acme", "send 50 USDC to Alice, no wait, 5 USDC") complete: the
 taken-back value is set aside (`corrections.ts`) and the request is prepared with the correction note (test/BUGS.md
 #42). Without a delegation, the session presets behave
@@ -69,7 +73,7 @@ cost: after a large approval, fewer payments fit in the same 24 hours.
 
 | Setting | Options | Where it is enforced |
 | --- | --- | --- |
-| Model | `LOCAL_ONLY` (default). `REMOTE_WITH_PREVIEW` is in the schema but refused when saved: there is no remote provider with a preview step yet (`NOT_AVAILABLE`, `ui/src/settings-api.ts`) | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
+| Model | `LOCAL_ONLY` (default). `REMOTE_WITH_PREVIEW` is in the schema; the Settings panel refuses a change to it (`NOT_AVAILABLE`, `ui/src/settings-api.ts`), and the terminal step (`pnpm settings`) still offers and saves it | No code reads `privacy.model`. The app is local-only whatever the file says: `llmConfigFromEnv` (`packages/wallet-access-layer/src/llm.ts`) always sets `localOnly: true`, and `HardenedLLMClient` then refuses any provider whose prompts leave this machine, including a local relay to a remote model (see `model-providers.md`). A file that says `REMOTE_WITH_PREVIEW` changes nothing; the panel shows a note. |
 | Broadcast | `DIRECT` (default), `TOR` (privacy mode, off by default because it slows every request and Helios is not used; [why](PRIVACY.md)) | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). Each role (read, verify, broadcast) gets SOCKS credentials of its own, so Tor gives each its own circuits and the read and broadcast providers do not see the same exit (`CentralEgress.credentialsFor`); all of them change on each account connection. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
 | MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway from a listed wallet Origin (MetaMask's, or one in `ACL_WALLET_ORIGINS`). The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
@@ -96,8 +100,13 @@ stored rule.
    - threshold: none, or an amount found in step 1;
    - effect: block or ask twice.
 
-   The model sees contact names, never contact addresses. It cannot write an address, a number or a name. A seed
-   phrase or private key in the sentence is refused before any model call.
+   The model sees contact names, never contact addresses. It cannot write an address, a number or a name. It does see
+   the sentence as typed, with any address or amount written in it: the handle pass that the planner's text goes
+   through is not applied here. A seed phrase, an extended private key, a keystore or the connected account's own
+   private key in the sentence is refused before any model call (`containsSecret`, `packages/sanitizer/src/redact.ts`).
+   That check is narrower than the chat's sanitiser: a 64-hex value that is not the connected account's key looks like
+   a transaction hash and is not refused, so another account's key typed here would reach the local model and, if the
+   rule is turned on, the stored sentence.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
    ETH to Shivam 2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;

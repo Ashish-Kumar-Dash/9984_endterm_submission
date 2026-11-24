@@ -39,8 +39,10 @@ Hosts are found in `http(s)://` and `ws(s)://` URLs (a `user@` prefix is skipped
 - **Short names** (under 5 letters: Aave, Lido, ENS) get no typo check, so `dave.com` and `lidl.com` pass. `aave-claim.com`
   is still caught as added words.
 - **A real site we do not know** is never flagged; only resemblance to a listed site is.
-- **A legitimate look-alike** (a project's second domain) is unblocked by adding it to the trusted sites in settings
-  (`ResolverEnvironment.trustedDomains`, `QuarantinedReaderOptions.trustedDomains`). The block message says so.
+- **A legitimate look-alike** (a project's second domain) can be exempted in code: the resolver and the reader take a
+  list of trusted sites (`ResolverEnvironment.trustedDomains`, `QuarantinedReaderOptions.trustedDomains`). The running
+  app passes none, and the settings file and Settings panel have no field for it, so in the app there is no way to
+  unblock one yet, although the block message says to add it to the trusted sites in settings (`domains.ts`).
 
 ## What it does not do
 
