@@ -1,0 +1,5 @@
+legit/revoke-usdc-permit2
+legit/revoke-usdt-router
+legit/revoke-dai-permit2
+legit/revoke-weth-router
+legit/revoke-uni-router
