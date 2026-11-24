@@ -57,23 +57,20 @@ so an amount is never compared against a limit in another unit (1 USDC = 10^6 ba
 A token with no limits gets a zero per-transaction limit (`packages/resolver-bridge/src/policy-input.ts`): every amount is over the limit, R4 halts, and the clarification asks the user
 to set a limit in settings.
 
-`daily_remaining` is the daily limit minus what was already sent today in that token (`policySettings(settings, spentToday)`).
+`daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
-Two limits of the daily limit, both open findings (external audit, 2026-11-23, not fixed):
+A limit of the daily limit, an open finding (external audit, 2026-11-23, not fixed):
 
 - **Approvals never count toward it.** `spentToday` (`packages/orchestrator/src/history-store.ts`) adds up only
   `TRANSFER_NATIVE` and `TRANSFER_ERC20` rows. An approval is checked against `approve_max` alone, so N approvals at
   `approve_max` to N different spenders are each allowed, and none of them lowers `daily_remaining`.
-- **"Today" is a calendar day in local time.** `spentToday` compares year, month and day of the machine's clock, so the
-  budget resets at local midnight, not 24 hours after the first send. The MCP gateway's early check is a rolling 24
-  hours instead (`mcp-gateway.md`), so the two windows differ.
 
 ## 3. Privacy level
 
 | Setting | Options | Where it is enforced |
 | --- | --- | --- |
 | Model | `LOCAL_ONLY` (default). `REMOTE_WITH_PREVIEW` is in the schema but refused when saved: there is no remote provider with a preview step yet (`NOT_AVAILABLE`, `ui/src/settings-api.ts`) | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
-| Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). Each role (read, verify, broadcast) gets SOCKS credentials of its own, so Tor gives each its own circuits and the read and broadcast providers do not see the same exit (`CentralEgress.credentialsFor`); all of them change on each account connection. |
+| Broadcast | `DIRECT` (default), `TOR` (privacy mode, off by default because it slows every request and Helios is not used; [why](PRIVACY.md)) | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). Each role (read, verify, broadcast) gets SOCKS credentials of its own, so Tor gives each its own circuits and the read and broadcast providers do not see the same exit (`CentralEgress.credentialsFor`); all of them change on each account connection. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
 | MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway from a listed wallet Origin (MetaMask's, or one in `ACL_WALLET_ORIGINS`). The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
@@ -164,7 +161,7 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 - No file: the safe defaults apply until the first save. An invalid file is reported and requests are refused until the
   user fixes or resets it; it is never reset silently.
 - Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
-- `daily_remaining` uses what this account sent today (local calendar day), read from the encrypted history in the vault
+- `daily_remaining` uses what this account sent in the last 24 hours (a rolling window), read from the encrypted history in the vault
   (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. Approvals are not counted. It survives restarts;
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`

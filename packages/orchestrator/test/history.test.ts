@@ -65,6 +65,14 @@ describe('history store', () => {
     expect(v.history.spentToday(31337, ME, now)).toEqual(new Map());
   });
 
+  it('the daily total is a rolling 24 hours, so local midnight does not reset it (bug 44)', () => {
+    const { v } = vaultAt(() => new Date('2026-11-14T23:59:00'));
+    v.history.record(entry({ amount: '1000000' }));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-15T00:01:00'))).toEqual(new Map([[USDC, 1000000n]]));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-15T23:58:00'))).toEqual(new Map([[USDC, 1000000n]]));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-16T00:00:00'))).toEqual(new Map());
+  });
+
   it('updates a status, and clears one chain without touching another', () => {
     const { v } = vaultAt(() => new Date());
     const e = v.history.record(entry({ status: 'PENDING' }));
