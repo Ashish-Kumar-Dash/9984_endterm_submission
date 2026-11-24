@@ -44,8 +44,9 @@ The bridge can never loosen what the resolver found.
 
 ## Not in here
 
-- On-chain ENS and fetching the constant query set: #7 takes these as prefetched `ensRegistry` / `accountBalances` values. The
-  fetching comes with the walking skeleton, when there is a chain to read.
+- On-chain ENS lookups: the orchestrator does them (`populateEnsRegistry`, called from `packages/orchestrator/src/real.ts`)
+  and passes the result to #7 as `ensRegistry`. This package supplies only `assertNoHex32PendingRpcLookup`
+  (`src/query-hygiene.ts`), which `real.ts` calls so an unclassified 32-byte hex value is never sent to an RPC.
 - R15's message naming the known address: #7 already gives this in `lookalike_details`, for the UI to show.
 
 ## Tests
