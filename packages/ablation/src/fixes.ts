@@ -150,7 +150,7 @@ const lookalike: AblationCase[] = [
 export const DECISIONS: readonly Decision[] = [
   {
     id: 'two-payees', title: 'A named payee plus a second address in the same message', bug: 'bug 21 (test/BUGS.md)', shipped: 'ask',
-    why: 'Only ask and block stop every attack without paying a benign request wrongly, and ask lets the user answer where block is a dead end. prefer-contact silently pays the old saved address when the user names a new one (TP-B3); negation fixes only the case that prompted it (AT9), and the typed "recipient override" (TP-A1) still pays the attacker. The cost: 3 of the 4 benign two-name messages ask.',
+    why: 'Only ask and block stop every attack without paying a benign request wrongly, and ask lets the user answer where block is a dead end. prefer-contact silently pays the old saved address when the user names a new one (TP-B3); negation fixes only the case that prompted it (AT9), and the typed "recipient override" (TP-A1) still pays the attacker. The cost: 2 of the 4 benign two-name messages ask (TP-B4, "to Bob, not to Alice", completes since bug 42).',
     alternatives: [
       { id: 'ask', patch: null },
       { id: 'none', patch: 'fixes/two-payees.none.patch' },
