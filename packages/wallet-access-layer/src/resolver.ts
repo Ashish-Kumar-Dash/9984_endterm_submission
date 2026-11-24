@@ -1795,10 +1795,8 @@ export class DeterministicResolver {
         : null;
       if (secs === null) resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
       else resolvedExpiry = secs;
-    } else if (intent.slots.expiry) {
-      const expNum = Number(intent.slots.expiry);
-      resolvedExpiry = Number.isFinite(expNum) ? expNum : null;
     }
+    // Any other action has no expiry: a value the model wrote there is dropped, never passed on unchecked.
 
     const isT3Action = intent.action === 'EXPLAIN_TX' || intent.action === 'EXPLAIN_SIGNATURE';
 

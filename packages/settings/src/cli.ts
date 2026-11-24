@@ -5,7 +5,9 @@
  *   node packages/settings/src/cli.ts --reset    run the step again and overwrite the file
  *
  * File: $ACL_SETTINGS, else ~/.acl/settings.json. Network (for the token list): $CHAIN_ENV = anvil | sepolia.
+ * Both may be set in the repository's .env (load-env.ts) or in the shell.
  */
+import './load-env.ts';
 import { createInterface } from 'node:readline';
 import { ensureSettings, loadSettings, runFirstRun, saveSettings, summary, type Prompt } from './first-run.ts';
 import { settingsPath, tokenChoices } from './tokens.ts';

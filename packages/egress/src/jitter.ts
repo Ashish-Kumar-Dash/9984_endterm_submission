@@ -18,7 +18,8 @@ export interface JitterConfig {
 }
 
 export const DEFAULT_JITTER_CONFIG: JitterConfig = {
-  enabled: process.env.JITTER_ENABLED === 'true',
+  // Off unless the caller turns it on: the app's switch is Settings → Timing jitter (or Tor), via RpcBackendManager.
+  enabled: false,
   minReadJitterMs: Number(process.env.JITTER_MIN_READ_MS) || 20,
   maxReadJitterMs: Number(process.env.JITTER_MAX_READ_MS) || 150,
   minBroadcastJitterMs: Number(process.env.JITTER_MIN_BROADCAST_MS) || 100,

@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { formatUnits, parseUnits } from 'viem';
-import { DEFAULT_PRIVACY, UserSettings, type PermissionPreset, type Privacy, type TokenLimitSetting } from './settings.ts';
+import { UserSettings, type PermissionPreset, type Privacy, type TokenLimitSetting } from './settings.ts';
 
 export interface Prompt {
   /** Shows `question` and returns the user's answer; an empty answer takes the default. */
@@ -109,11 +109,10 @@ export async function runFirstRun(io: Prompt, tokens: readonly TokenChoice[]): P
     limits.push(entry);
   }
 
-  io.say('3. Privacy.');
-  const model = await choose<Privacy['model']>(io, '   Where may the language model run?', [
-    ['LOCAL_ONLY', 'Only on this computer (recommended)'],
-    ['REMOTE_WITH_PREVIEW', 'A remote provider is allowed; I approve a preview of every request'],
-  ], DEFAULT_PRIVACY.model);
+  // Not asked: the app runs the model on this computer only (wallet-access-layer llm.ts, localOnly), so offering a
+  // remote provider here would be a choice with no effect.
+  io.say('3. Privacy. The language model runs on this computer only; your requests are not sent to a model provider.');
+  const model: Privacy['model'] = 'LOCAL_ONLY';
   const tor = await yesNo(io, '   Broadcast transactions through Tor, so the RPC provider does not see your IP address?', false);
   const tor_proxy = tor ? (await io.ask(`   Tor SOCKS proxy [${DEFAULT_TOR_PROXY}]: `)).trim() || DEFAULT_TOR_PROXY : undefined;
   const keep = await yesNo(io, '   Keep the text of your requests in the encrypted audit log?', false);
@@ -140,7 +139,8 @@ export function summary(s: UserSettings): string {
     const f = (v: string) => `${formatUnits(BigInt(v), l.decimals)} ${l.symbol}`;
     lines.push(`Limits for ${l.symbol}: ${f(l.per_tx)} per transaction, ${f(l.daily)} per day${l.auto_sign_max !== undefined ? `, automatic up to ${f(l.auto_sign_max)}` : ''}.`);
   }
-  lines.push(`Model: ${s.privacy.model === 'LOCAL_ONLY' ? 'this computer only' : 'remote allowed, with a preview of each request'}.`);
+  // A file from an older first-run step may say REMOTE_WITH_PREVIEW; the app still runs the model locally only.
+  lines.push(`Model: this computer only${s.privacy.model === 'LOCAL_ONLY' ? '' : ' (the file allows a remote provider, but the app has none)'}.`);
   lines.push(`Broadcast: ${s.privacy.broadcast === 'TOR' ? `through Tor (${s.tor_proxy})` : 'direct to the RPC provider'}.`);
   lines.push(`Request text in the audit log: ${s.privacy.transcripts === 'ON' ? 'kept (encrypted)' : 'not kept, only a keyed hash'}.`);
   return lines.join('\n');
