@@ -4,7 +4,9 @@
  * The planner proposes a mode (EXPLAIN, PREPARE, EXECUTE). It may lower a request, but nothing it writes can raise one:
  * when these words say the message is a question, a negation, a hypothetical, something for later or repeating, a draft,
  * a correction, a request to explain / simulate / estimate the action, a hedge ("maybe send…"), something already done,
- * a payment to the user, another network, or a multiplied amount, an EXECUTE proposal is lowered to PREPARE. A prepared
+ * a payment to the user, another network, a multiplied amount, an amount to keep rather than send ("everything except
+ * $amt_1"), a share of a balance ("half my ETH"), a vague amount ("a few") or an approximate one ("about $amt_1"), an
+ * EXECUTE proposal is lowered to PREPARE. A prepared
  * request stops before the wallet and is never signed automatically; the user presses "Sign this request" to go on.
  * Before this, `imperative` was the constant `true`, so
  * "should I send 0.1 ETH to Bob?" labelled EXECUTE by the model could be signed by the session key with no prompt (R9).
@@ -20,7 +22,7 @@
  * payment now is what those words ask for, so a prepared request one press from signing would still be the wrong one.
  * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
  */
-export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'APPROXIMATE'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -42,6 +44,13 @@ const INTERROGATIVE_START = /^(?:(?:should|shall|would|could|can|may|might|must|
 const CONDITION_START = /^(?:if|when|whenever|once|unless|in case|whether)\b/;
 /** A clause that turns down or corrects what came before ("no, send it to Carol"). */
 const NO_START = /^(?:no|nope|nah)\b/;
+/**
+ * A condition anywhere in the message, not only at the start of a clause ("send $contact_1 $amt_1 if she asks",
+ * "… unless gas is high", "… after you check her address"). Nothing here waits for a condition, so sending now would
+ * ignore it. "when", "once", "after" and "before" count only in front of a subject ("send it once" is a command), and
+ * not after "tell me" or "let me know": "send $amt_1 to $contact_1 and tell me when it is done" asks for a report.
+ */
+const CONDITION_ANYWHERE = /\b(?:if|unless|provided(?: that)?|as long as|only when|only if|as soon as|assuming)\b|(?<!\b(?:me|us|know)\s)\b(?:when|whenever|once|after|before)\s+(?:he|she|they|it|i|we|you|u|the|gas|prices?|fees?|\$contact_\d+)\b/;
 /** A polite command: "can you send…", "could you please pay…", "would you transfer…". */
 const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
 /** Words that only open a sentence ("ok so, should I…"). */
@@ -82,7 +91,7 @@ const HEDGE = /\b(?:maybe|perhaps|possibly|probably|might|not sure|unsure|i gues
  */
 const PAST = /\b(?:already|just)\s+(?:sent|paid|transferred|approved|did)\b|\b(?:i|we)(?:\s+have|'ve)?\s+(?:sent|paid|transferred|approved)\b/;
 /** Money to the user, which this app cannot make anyone send ("Alice should send me…", "refund me"). */
-const TO_USER = /\b(?:send|pay|transfer|give|refund|return|owe)s?\s+(?:me|us)\b|\bto (?:me|myself|us)\b/;
+const TO_USER = /\b(?:send|pay|transfer|give|refund|return|owe)s?\s+(?:me|us)\b|\b(?:sent|paid|gave|transferred|refunded|returned|owed)\s+(?:me|us)\b|\bto (?:me|myself|us)\b/;
 /**
  * Network names and their chain ids. A message naming one other than the configured chain would be paid on the
  * configured one (the plan's chain), so it blocks. Only "sepolia", "arbitrum" and "zksync" mean a network wherever they
@@ -117,8 +126,38 @@ const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
  * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
  * unsaid. Payees are counted from the user's words (their handles), never from the plan.
  */
-const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach of (?:the |my |these |those )?\$amt_\d+/;
+const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach of (?:the |my |these |those )?\$amt_\d+|\b(?:twice|thrice)\b|\b(?:double|triple|quadruple)\s+(?!check)/;
 const PER_PAYEE = /\beach\b|\bapiece\b/;
+/**
+ * The amount written is what to keep, not what to send: "everything except $amt_1", "all but $amt_1", "the rest of my
+ * ETH, keep $amt_1 for gas". The plan can only point at the amount in the message, so it would send exactly the part
+ * the user wanted to keep (review 2026-11-24: "send everything except 5 USDC to Alice" resolved to a 5 USDC payment).
+ * Code does not work a remainder out from a balance, so these ask for the amount to send. "for the rest of the week"
+ * is a time, and "leave a note" keeps nothing back.
+ */
+const REMAINDER = new RegExp([
+  String.raw`\b(?:all|everything|anything|whatever)\s+(?:but|except|apart from|other than|minus|besides)\b`,
+  String.raw`\bexcept(?:\s+for)?\s+(?:\$amt_\d+|a\b|an\b|one\b|two\b|some\b)`,
+  String.raw`\b(?:the|my)\s+(?:rest|remainder|remaining|leftover)\b(?!\s+of\s+(?:the|this|my|that)\s+(?:day|week|month|year|time)\b)`,
+  String.raw`\bwhat(?:ever)?(?:'s|\s+is)?\s+(?:left|remains)\b`,
+  String.raw`\b(?:keep|keeping|leave|leaving|retain|retaining|hold back|holding back)\s+(?:(?:back|me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b|(?:a|an|one|two)\s+(?!tip\b|note\b|memo\b|message\b|comment\b|receipt\b))`,
+].join('|'));
+/**
+ * A share of a balance: "half my ETH", "a quarter of my USDC", "$amt_1%". The number words alone are amounts ("half an
+ * ETH" is 0.5 ETH), so "a quarter of my USDC" was read as 0.25 USDC. A share needs the balance, which the plan never
+ * sees, so these ask for the amount.
+ */
+const SHARE = /\b(?:half|quarters?|thirds?|fifth|tenth)\s+(?:of\s+)?(?:my|our|the|all|everything|what|whatever|that|this|it)\b|(?:\$amt_\d+|\d)\s*%|\bpercent(?:age)?\b|\bpct\b/;
+/** No exact amount at all: "a few USDC" was read as 3. Asks. "a couple" stays 2, as the number words have it. */
+const VAGUE_AMOUNT = /\b(?:(?:a )?few|several|a bit of|a little(?: bit)?(?: of)?|a handful of|a (?:small|tiny) amount|a bunch of|lots of|a lot of)\b/;
+/**
+ * An approximate amount or a bound on one: "about $amt_1", "at most $amt_1", "$amt_1 or so". The exact amount is the
+ * one written, so this only prepares: the user sees it and signs. Not for an approval or a session permission, where
+ * "up to $amt_1" is the request itself.
+ */
+const APPROXIMATE = /\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|at most|at least|up to|no more than|not more than|no less than|less than|more than|under|over|max(?:imum)? of|min(?:imum)? of)\s+\$amt_\d+|~\s*\$amt_\d+|\$amt_\d+\s+(?:or so|or less|or more|give or take|max|maximum|min|minimum|tops|at most|at least)\b|\$amt_\d+ish\b/;
+/** Actions an approximate amount applies to: a payment. A cap is what an approval or a permission is made of. */
+const PAYMENT_ACTIONS = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'BATCH']);
 const PAYEE_HANDLE = /\$(?:contact|addr|ens)_\d+/g;
 
 /** Actions whose own wording is about time ("for 30 days", "until next month"), so a date is part of the request. */
@@ -151,7 +190,7 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     if (/\?/.test(clause) || INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
   }
   if (NEGATION.test(t)) reasons.add('NEGATION');
-  if (HYPOTHETICAL.test(t)) reasons.add('HYPOTHETICAL');
+  if (HYPOTHETICAL.test(t) || CONDITION_ANYWHERE.test(t)) reasons.add('HYPOTHETICAL');
   const timedAction = Boolean(action && TIMED_ACTIONS.has(action));
   if (!timedAction && (timed || DEFERRED.test(t))) reasons.add('DEFERRED');
   if (!timedAction && RECURRING.test(t)) reasons.add('RECURRING');
@@ -164,6 +203,10 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
   const payees = new Set(t.match(PAYEE_HANDLE) ?? []).size;
   if (MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
+  if (REMAINDER.test(t)) reasons.add('REMAINDER');
+  if (SHARE.test(t)) reasons.add('SHARE');
+  if (VAGUE_AMOUNT.test(t)) reasons.add('VAGUE_AMOUNT');
+  if ((!action || PAYMENT_ACTIONS.has(action)) && APPROXIMATE.test(t)) reasons.add('APPROXIMATE');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
@@ -179,12 +222,16 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
   EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you press Sign.',
   HEDGE: 'Your message sounds unsure, so this was prepared, not sent. Press Sign only if you do want to send it.',
-  // The reasons below ask (SHAPE_QUESTION); a note is kept for the type and is not normally shown.
+  // The reasons below ask (SHAPE_QUESTION), apart from APPROXIMATE; a note is kept for the type and is not normally shown.
   PAST: 'Your message says this was already done, so this was prepared, not sent. Check you are not paying twice.',
   TO_USER: 'Your message asks for money to you, which this app cannot make anyone send, so this was prepared, not sent.',
   OTHER_CHAIN: 'Your message names a network this app does not send on, so this was prepared, not sent. Check the network before you sign.',
   RECURRING: 'Your message asks for a repeating payment; this app sends once, so this was prepared, not sent.',
   MULTIPLIER: 'Your message multiplies an amount, so this was prepared, not sent. Check the total before you sign.',
+  REMAINDER: 'Your message gives an amount to keep, not the amount to send, so this was prepared, not sent. Check the amount before you sign.',
+  SHARE: 'Your message asks for a share of a balance, which this app does not work out, so this was prepared, not sent. Check the amount before you sign.',
+  VAGUE_AMOUNT: 'Your message does not give an exact amount, so this was prepared, not sent. Check the amount before you sign.',
+  APPROXIMATE: 'Your message gives an approximate amount or a limit on it, so this was prepared with the exact amount shown, not sent. Check the amount before you sign.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
   DOCUMENT_UNUSED: 'You attached a document, but this request does not pay or use anything from it, so it was prepared, not sent. If the document should be paid too, ask again.',
   UNUSED_NUMBER: 'Your message has a number this request does not use, so it was prepared, not sent. Check the amount before you sign.',
@@ -197,4 +244,7 @@ export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
   TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',
   RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
   MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
+  REMAINDER: 'Your message gives the amount to keep, not the amount to send, and this app does not work the difference out. Please say exactly how much to send, and to whom.',
+  SHARE: 'Your message asks for a share of a balance, which this app does not work out. Please say exactly how much to send, and to whom.',
+  VAGUE_AMOUNT: 'Your message does not give an exact amount. Please say exactly how much to send, and to whom.',
 };
