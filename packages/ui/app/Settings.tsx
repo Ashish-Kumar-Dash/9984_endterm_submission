@@ -670,7 +670,7 @@ function TokenLimits({ row, value, onChange }: { row: TokenRow; value: { per_tx:
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-mono text-sm font-medium">{row.symbol}</span>
         <span className="text-xs text-ink-3">
-          {row.daily === null ? 'No limit set: every amount is stopped' : `Sent today ${row.spent_today} · left ${fmt(left! > 0n ? left! : 0n, row.decimals)}`}
+          {row.daily === null ? 'No limit set: every amount is stopped' : `Sent in the last 24 h ${row.spent_today} · left ${fmt(left! > 0n ? left! : 0n, row.decimals)}`}
         </span>
       </div>
       <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
