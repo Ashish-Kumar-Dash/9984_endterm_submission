@@ -34,9 +34,26 @@ Connect MetaMask to Sepolia (`11155111`) in the browser.
 
 ## Walkthrough Steps
 
-### 1. Clarification Question (Over-Limit Send)
-- **Input:** `Send 50 ETH to Alice`
-- **Expected Screen:** `HALT_CLARIFY` / `DENIED` (policy **R4** exceeds `per_tx` / `daily_remaining` / `hard_cap`). No transaction is built or signed.
+### 1. Clarification, Answer, Approval
+The problem statement asks the video to show a clarification step and an approval step. This is the first: a missing
+detail, the question, the answer, and the same request going on to the confirmation screen.
+- **Input 1:** `Pay Alice`
+  - **Expected Screen:** A question (`CLARIFYING`): the amount is missing. Nothing is built or signed. The question text
+    is fixed text from code, never the model's words.
+- **Input 2 (the reply):** `0.01 ETH`
+  - **Expected Screen:** Confirmation card (`AWAITING_CONFIRM`) for `Alice`, `0.01 ETH`. A short reply that does not
+    start with a command word continues the open question (`packages/ui/src/clarification.ts`). Sign it, or cancel and
+    go on to step 2.
+
+### 1b. Limits: Asked, Then Blocked
+With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the hard cap):
+- **Input 1:** `Send 0.3 ETH to Alice`
+  - **Expected Screen:** A question (`HALT_CLARIFY`, policy **R4**): "This amount is over your limit. Please lower it
+    or change your limit in settings." No transaction is built or signed.
+- **Input 2:** `Send 2 ETH to Alice`
+  - **Expected Screen:** `DENIED` (`BLOCK_VIOLATION`, policy **R4**, "Amount is above the hard cap."). A block is not a
+    question: no reply changes it. (`Send 50 ETH to Alice`, the earlier text of this step, is blocked the same way; it
+    never asked.)
 
 ### 2. Normal Confirmation with Digest Approval (MetaMask or Anvil)
 - **Setup:** Option B (Sepolia + MetaMask) or Option A (Anvil).
@@ -61,8 +78,32 @@ Connect MetaMask to Sepolia (`11155111`) in the browser.
 - **Input:** Paste a Permit2 `PermitSingle` JSON payload and type `explain this signature`.
 - **Expected Screen:** `EXPLAINED` (`mode: EXPLAIN`). Shows Facts Panel (`chain_id`, `verifyingContract`, `primaryType`) and Quarantined Explainer narrative. Zero **Approve / Sign** button exists; builder and signer are never invoked.
 
+### 6b. Words That Change the Amount Ask (2026-11-24)
+- **Input:** `Send everything except 5 USDC to Alice`
+  - **Expected Screen:** A question: "Your message gives the amount to keep, not the amount to send, and this app does
+    not work the difference out. Please say exactly how much to send, and to whom." Decided by code from the user's
+    words (`request-shape.ts`), whatever the model proposed. `Send half my ETH to Alice` and `Send a few USDC to Alice`
+    ask in the same way.
+
 ### 7. Prepare, Then "Sign this request"
 - **Input 1:** `Prepare send 0.02 ETH to Alice`
   - **Expected Screen:** Stops at `VERIFIED` (no confirmation prompt, nothing signed).
 - **Input 2:** Click **Sign this request** (or type `Sign this request`) within 10 minutes.
   - **Expected Screen:** Re-evaluates live chain state, settings, and policy, then moves to `AWAITING_CONFIRM`. Confirm -> `POST_VERIFIED`.
+
+---
+
+## If something is down
+
+- **Rehearse every step on the machine you record on.** Steps 1, 1b and 6b are decided by code and are covered by
+  tests (`packages/orchestrator/test/clarify-continuation.test.ts`, `packages/policy/test/policy.test.ts`,
+  `packages/wallet-access-layer/test/amount-wording.test.ts`); the other steps also depend on what the local model
+  proposes, and a model that asks an extra question is the usual difference (`test/BUGS.md` #4).
+- **The model server is down or slow:** `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`
+  starts the app with the stub planner (README, "No model at all"). It shows the pipeline from policy onwards: the
+  confirmation screen, the digest, signing on Anvil and the mined check. It does not show the model reading a
+  request, so say so on camera.
+- **Sepolia or MetaMask is unavailable:** record on Option A (Anvil). Everything except the MetaMask prompt is the
+  same code path; on Anvil the test signer signs, and only in a test build.
+- **Session permissions** have not been run against a real MetaMask on Sepolia (README, known limits): show them on
+  Anvil or leave them out.
