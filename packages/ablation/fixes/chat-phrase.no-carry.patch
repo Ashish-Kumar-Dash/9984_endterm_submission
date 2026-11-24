@@ -1,0 +1,22 @@
+diff --git a/packages/sanitizer/src/secrets/bip39.ts b/packages/sanitizer/src/secrets/bip39.ts
+index c460b95..815e026 100644
+--- a/packages/sanitizer/src/secrets/bip39.ts
++++ b/packages/sanitizer/src/secrets/bip39.ts
+@@ -154,7 +154,7 @@ const CHAT_WORDS: ReadonlySet<string> = new Set(
+  */
+ function isChat(items: Run['items'], list: WordList): boolean {
+   if (list.name !== 'english' || items.length === 0) return false;
+-  return items.filter((i) => CHAT_WORDS.has(i.word)).length * 3 >= items.length * 2;
++  return false;
+ }
+ 
+ /**
+@@ -566,7 +566,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
+   const tailWasPartial = carry.has(PARTIAL_TAIL);
+ 
+   for (const list of WORDLISTS) {
+-    let prev = carry.get(list.name) ?? [];
++    let prev: readonly string[] = [];
+     const weak = carry.has(`${WEAK_PREFIX}${list.name}`);
+     // A turn with no word of this list ("ok", "what is my balance?" between pieces of a Japanese phrase)
+     // keeps the carry for up to carryIdleTurns turns instead of resetting it (attackgen: a seed sent in

@@ -1,0 +1,13 @@
+diff --git a/packages/sanitizer/src/secrets/bip39.ts b/packages/sanitizer/src/secrets/bip39.ts
+index c460b95..886ed4f 100644
+--- a/packages/sanitizer/src/secrets/bip39.ts
++++ b/packages/sanitizer/src/secrets/bip39.ts
+@@ -154,7 +154,7 @@ const CHAT_WORDS: ReadonlySet<string> = new Set(
+  */
+ function isChat(items: Run['items'], list: WordList): boolean {
+   if (list.name !== 'english' || items.length === 0) return false;
+-  return items.filter((i) => CHAT_WORDS.has(i.word)).length * 3 >= items.length * 2;
++  return items.filter((i) => CHAT_WORDS.has(i.word)).length * 2 >= items.length;
+ }
+ 
+ /**
