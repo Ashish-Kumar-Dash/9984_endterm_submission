@@ -17,7 +17,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 export function vaultPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.ACL_VAULT ?? join(homedir(), '.acl', 'vault.db');
+  // `||`, as for the other paths: an empty `ACL_VAULT=` in .env means unset, not a vault named "".
+  return env.ACL_VAULT || join(homedir(), '.acl', 'vault.db');
 }
 
 

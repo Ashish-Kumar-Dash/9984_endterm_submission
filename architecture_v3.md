@@ -1250,8 +1250,9 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
    best-matching contact names the vendor (`candidates/src/rules.ts`, P5; §5.3).
 9. **R8 clarification questions** (`policy.ts`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
 10. **"First time" means not a contact and not paid before from this account:** the app passes the counterparties of
-    this account's past transfers in the vault history (`CONFIRMED` or `UNVERIFIED`) as past counterparties
-    (`ui/src/server.ts`, `sentBefore`). A contact saved from a paste counts as known only once it was also saved by
+    this account's past transfers in the vault history as past counterparties, `CONFIRMED` only (K6 matched the mined
+    transaction; `knownCounterparties` in `ui/src/history.ts`). An `UNVERIFIED` send still counts toward the daily
+    limit, but its payee stays a first-time recipient. A contact saved from a paste counts as known only once it was also saved by
     hand or paid before (`resolver.ts`).
 11. **`spenderSeenBefore` comes from this account's past approvals** in the vault history (`pastSpenders` in
     `ui/src/server.ts`, read in `pipeline.ts` `policyContext`); a spender seen before no longer fires R5's "New

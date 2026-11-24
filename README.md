@@ -33,8 +33,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,790
-  passed, 21 skipped, 0 failed across 232 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,795
+  passed, 21 skipped, 0 failed across 233 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
@@ -415,13 +415,13 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
 | `RPC_ROLE_FALLBACK` | unset (stay inside the role) | `cross-role`: when every provider of a role refuses for capacity (rate limit, quota), the request may go to another role's provider. Fewer refusals, but that provider can then link your reads to your broadcasts. Any other value keeps the default (`roleFallbackFromEnv` in `ui/src/ports.ts`) |
-| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings → *Timing jitter*, or Tor). `egress/src/jitter.ts` also reads `JITTER_ENABLED`, but `RpcBackendManager` always passes its own on/off value, so that variable does not turn jitter on in the app |
+| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings → *Timing jitter*, or Tor). No variable turns jitter on: `DEFAULT_JITTER_CONFIG` in `egress/src/jitter.ts` is off, and `RpcBackendManager` passes the setting's value |
 
 **Local surface and tools**
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, but `pnpm app:ui` does not load `.env`: to change it, set it in the shell of both terminals |
+| `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, and loads the repository's `.env` itself, so setting it there covers both terminals |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
 | `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
@@ -456,24 +456,24 @@ variable below was traced to the code that reads it on 2026-11-24.
 
 **Variables the app ignores.** Older copies of `.env.example` set some variables that the app does not use. The current
 `.env.example` (#156) leaves them out, and the server prints one warning at start if your `.env` still sets any of these
-seven (`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use
+ten (`ui/src/env.ts`, `unreadEnvWarning`): `UI_ORIGIN` (use `ACL_UI_ORIGIN`), `METAMASK_EXTENSION_ORIGIN` (use
 `ACL_WALLET_ORIGINS`), `NETWORK_PROXY` (the Tor proxy is `tor_proxy` in the settings file), `EGRESS_RPC_URL` (use
-`ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`, `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT`. What reads them
-now:
+`ACL_EGRESS_PORT`), `HELIOS_INTERNAL_RPC_URL`, `SEPOLIA_CONSENSUS_RPC_URL`, `SEPOLIA_CHECKPOINT`, `TOR_ENABLED` (choose
+Tor in Settings), `ETHEREUM_RPC_URL` (use `SEPOLIA_RPC_URL`) and `JITTER_ENABLED` (turn on *Timing jitter* in
+Settings). What reads them now:
 
-- `UI_ORIGIN`, `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY` and `HELIOS_INTERNAL_RPC_URL`: no code.
+- `UI_ORIGIN`, `METAMASK_EXTENSION_ORIGIN`, `NETWORK_PROXY`, `HELIOS_INTERNAL_RPC_URL`, `TOR_ENABLED`,
+  `ETHEREUM_RPC_URL` and `JITTER_ENABLED`: no code.
 - `SEPOLIA_CONSENSUS_RPC_URL` and `SEPOLIA_CHECKPOINT`: only `loadHeliosConfigFromEnv` in
   `experiments/sepolia-layer/src/helios.ts`, which only that package's test calls. The app's own Helios uses the consensus
   endpoints in `egress/src/types.ts` and asks the beacon node for a finalized checkpoint at start
   (`spawnHelios` in `egress/src/rpcBackendManager.ts`).
-- `EGRESS_RPC_URL`: `@acl/config` still reads it as the default `SEPOLIA_CONFIG.rpcUrl`. The server replaces that
-  value with its own gateway address (`http://127.0.0.1:<ACL_EGRESS_PORT>`), so it changes nothing there; only
-  `pnpm demo:sepolia` connects to it.
+- `EGRESS_RPC_URL`: only `pnpm demo:sepolia` (`orchestrator/src/runOrchestratedDemo.ts`), which connects to it in
+  place of `127.0.0.1:8545`. The server uses its own gateway address (`http://127.0.0.1:<ACL_EGRESS_PORT>`).
 
-Not warned about: `TOR_ENABLED`, `ETHEREUM_RPC_URL` and `JITTER_ENABLED`. No code reads the first two (Tor is chosen
-in Settings), and the third has no effect in the app (see the jitter row above). `CHAIN_ENV` only picks the network
-for `getActiveNetwork()` in `@acl/config`, which the first-run settings CLI (`pnpm settings`) uses for its token list.
-That CLI does not load `.env`, so set `CHAIN_ENV` in the shell. The server and the CLI demo take the network from
+`CHAIN_ENV` only picks the network for `getActiveNetwork()` in `@acl/config`, which the first-run settings CLI
+(`pnpm settings`) uses for its token list. That CLI loads the repository's `.env` (`settings/src/load-env.ts`), so
+`CHAIN_ENV` and `ACL_SETTINGS` can be set there or in the shell. The server and the CLI demo take the network from
 their argument (`sepolia`/`anvil`).
 
 ## Directory map
@@ -630,9 +630,9 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
    not padded with decoys and carries your IP unless Tor is on; the Audit tab lists it as an ENS name lookup. On Anvil the
    names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:405,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview). The
-   `privacy.model` setting is stored and shown, but no code uses it to pick a provider: `pnpm settings` still offers "A
-   remote provider is allowed" and saves it, the Settings panel refuses a switch to it (`not_available`,
-   `packages/ui/src/settings-api.ts`), and the model stays local either way.
+   `privacy.model` setting is stored and shown, but no code uses it to pick a provider: `pnpm settings` no longer asks
+   (it saves `LOCAL_ONLY`), the Settings panel refuses a switch to a remote model (`not_available`,
+   `packages/ui/src/settings-api.ts`), and a file from an older first-run step that says otherwise changes nothing.
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
 4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
