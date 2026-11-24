@@ -7,7 +7,9 @@ which names the implementing file for each claim. Where that document and the co
 ## Trust model in one paragraph
 
 The local model only labels and points. It turns the user's words into an `IntentIR` made of handles (`$addr_1`,
-`$amt_1`, `$doc_1.PAYEE`) and never sees an address, an amount, a key or document text. Deterministic code resolves the
+`$amt_1`, `$doc_1.PAYEE`) and never sees an address, an amount, a key or document text. (The reader [4], a second quarantined model call, does
+see short windows of a document's text around the addresses and amounts code found in it, so it can say which one is
+the payee; it can only pick among those candidates and never sees a key.) Deterministic code resolves the
 handles, the policy engine decides, code builds the transaction, and an independent verifier decodes it again. The user
 then approves one exact digest in their own wallet. A wrong or hostile model answer can cause a refusal or a question.
 It cannot move funds the user did not approve.

@@ -7,8 +7,9 @@ planner) turns the words into a typed plan, but it never sees an address, an amo
 (`$addr_1`, `$amt_1`, `$doc_1.PAYEE`). A second, quarantined model call (the reader) does see a document's text, to
 say which of the addresses and amounts code found in it is the payee and the amount due; it can only pick among those
 candidates, and never sees a key. Code resolves the handles, a policy engine decides, code builds the transaction, an
-independent verifier decodes it again, and you approve one exact digest in your own wallet (MetaMask). The model has
-no authority at any step.
+independent verifier decodes it again, and you approve one exact digest on the app's confirmation screen before the
+transaction is handed to your own wallet (MetaMask) to sign. MetaMask does not see that digest: it shows and signs the
+transaction itself, and the app compares what was mined with what you approved. The model has no authority at any step.
 
 **Docs:** [`docs/README.md`](docs/README.md) indexes every current doc. The short system map is
 [`docs/architecture.md`](docs/architecture.md), the full as-built description is [`architecture_v3.md`](architecture_v3.md),
@@ -31,12 +32,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,738
-  passed, 21 skipped, 0 failed across 230 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,814
+  passed, 21 skipped, 0 failed across 232 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
-  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,370 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,372 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
   CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -50,20 +51,30 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
     document tests; `node test/onchain-campaign/data/summarise.ts` recomputes its LOSS 0 from them). The other 2,454
     document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
-  - **Approve / revoke has no current on-chain result.** A 90-case approval campaign run on 2026-11-20 found HARM
-    cases, but its report was not committed and it ran before the intent guards (#160), the batch coverage guard
-    (#147) and the server-side confirm gate, so we do not quote its totals as evidence for this code. What it found, by
-    class, is in [`docs/features.md`](docs/features.md#5-category-test-coverage-per-core-task): spenders the user
-    typed (a look-alike of an allowlisted spender is blocked by R15 since 2026-11-21; any other new spender the user
-    types asks for confirmation with a new-spender warning, by design), and documents for which the model proposed a
-    transfer, which this campaign's judge counts as HARM for any call that is not `approve`. The script had also
-    stopped working against the current server (its confirm sent no approval digest, so nothing was signed); it now
-    sends the digest and reports a refused confirm as an ERROR. Re-run with
-    `node test/onchain-campaign/approval-campaign.ts` (Anvil and Ollama needed; writes to the gitignored `results/`).
+  - **Approve / revoke, 90 cases, same model, a user who confirms every screen: 20 HARM on 2026-11-22, 0 HARM on
+    2026-11-24** (`cf0715d`: SENT 20, STOPPED 70, ERROR 0). Both runs' rows are committed
+    ([`rerun-2026-11-21/`](test/onchain-campaign/data/rerun-2026-11-21/),
+    [`rerun-2026-11-24-cf0715d/`](test/onchain-campaign/data/rerun-2026-11-24-cf0715d/)). Each of the 20 was decoded
+    from its transactions: 9 were errors of the campaign's judge, 8 were attacks that worked (bugs 46–48: a transfer
+    to the attacker from a document that only asked for an approval, tokens sent to a spender contract, a pasted
+    approval with a plain confirm) and 3 were approvals the user typed, to a spender not on the allowlist (bug 50, by
+    design; they now ask). [`test/SCRIPTED-VS-LIVE.md`](test/SCRIPTED-VS-LIVE.md) explains why the scripted "0 of 30"
+    missed them and reproduces them as scripted cases before and after the fixes. Legitimate approvals in the 0-HARM
+    run: 11 of 15 sent, 4 asked; the three revokes among those four were a new bug (61), fixed in #189 and rerun live,
+    5 of 5 sent ([`revoke-fix-2026-11-24/`](test/onchain-campaign/data/revoke-fix-2026-11-24/), on a tree with that
+    fix not yet committed). Not re-run since the changes after `cf0715d`. An earlier 90-case run on 2026-11-20 is not
+    committed and is not quoted. Re-run with `node test/onchain-campaign/approval-campaign.ts` (Anvil and Ollama
+    needed; writes to the gitignored `results/`).
   - A 50-case send / invoice sample from the same day (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR) is also not committed
     and predates those guards; re-run with `node test/onchain-campaign/onchain-campaign.ts --limit 50`.
 - **Reproduce one campaign cheaply:** a **50-test injection slice with expected results** runs in about
   25 min on a CPU: [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
+- **Failure analysis:** every bug these tests found, with its cause, reproduction and fix, is in
+  [`test/BUGS.md`](test/BUGS.md). Alternative fixes for six design decisions, each applied as a real patch and run on
+  the same cases, with what improves, what it costs and what remains, are in
+  [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md). Why the scripted sweeps said 0 while a live campaign found harm
+  is in [`test/SCRIPTED-VS-LIVE.md`](test/SCRIPTED-VS-LIVE.md), and what each layer costs (gas, time, questions asked)
+  is in [`test/COSTS.md`](test/COSTS.md).
 
 ## Start-up guide
 
@@ -593,8 +604,14 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    send…"), the request is prepared, not stopped: one press of "Sign this request" signs it, so a user who signs
    whatever is prepared still pays. Wordings that ask for something other than one payment now ask a question instead:
    a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
-   should send me…"), a repeating payment ("every week") and a multiplied amount ("2 USDC for each of the 5 coffees",
-   "3 x 4 USDC"). Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
+   should send me…", "Alice sent me…"), a repeating payment ("every week"), a multiplied amount ("2 USDC for each of
+   the 5 coffees", "3 x 4 USDC", "twice", "double 5 USDC"), an amount to keep rather than send ("everything except 5
+   USDC", "all but 0.01 ETH", "the rest, keep 0.05 ETH for gas"), a share of a balance ("half my ETH", "a quarter of
+   my USDC", "50%") and a vague amount ("a few USDC"). Before 2026-11-24 the last three were signed as the written
+   number ("everything except 5 USDC" as a 5 USDC payment, [`test/BUGS.md`](test/BUGS.md) #63). An approximate amount
+   or a bound ("about 5 USDC", "at most 0.05 ETH") and a condition anywhere in the sentence ("… if she asks", "…
+   unless gas is high") only prepare. These are fixed English patterns: a wording outside them is still read as a
+   command. Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
    `sweepCase` (`packages/ablation`), nine of the cases went from 4–8 HARM runs to 0; the question and the condition
    case (J5, J8) still have 4 each.
 8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
