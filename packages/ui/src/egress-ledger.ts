@@ -79,3 +79,30 @@ export function scopedFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   headers.set(REQUEST_ID_HEADER, id);
   return fetch(input, { ...init, headers });
 }
+
+/** The audit-log id for egress outside any request: one per hour, so the Audit panel shows it as one row per hour. */
+export const BACKGROUND_PREFIX = 'background:';
+
+/**
+ * Egress outside any request (the header's balance and fee reads, the permissions panel, health checks, MetaMask's own
+ * polling through the gateway when no single request waits for it). Filed under `background:<UTC hour>`. Each distinct
+ * kind of call (destination, methods, what was read, role, padding, Tor) is written once per hour: these reads repeat
+ * every few seconds and would otherwise fill the log, and a repeat tells the reader nothing new. The server console
+ * still prints every one. Returns the id to write under, or null for a repeat.
+ */
+export function backgroundFiler(now: () => Date = () => new Date()): (data: Record<string, unknown>) => string | null {
+  let hour = '';
+  let seen = new Set<string>();
+  return (data) => {
+    const h = now().toISOString().slice(0, 13);
+    if (h !== hour) {
+      hour = h;
+      seen = new Set();
+    }
+    const { bytes: _bytes, ...shape } = data;
+    const key = JSON.stringify(shape);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    return `${BACKGROUND_PREFIX}${h}`;
+  };
+}
