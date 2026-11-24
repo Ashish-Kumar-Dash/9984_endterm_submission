@@ -154,6 +154,18 @@ const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pu
  */
 const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
+/**
+ * Words that ask for a standing permission: "let the session spend…", "allow automatic payments…", "give the assistant
+ * permission…". Without one of them a plan cannot become a session permission: "pay Alice 10 USDC a day", planned as
+ * GRANT_PERMISSION, used to resolve to a 30-day permission the user never asked for (review 2026-11-24).
+ */
+const GRANT_WORDS = /\b(?:let|allow\w*|permi\w*|authori[sz]\w*|grant\w*|delegat\w*|session|automatic\w*|auto[- ]?(?:pay|sign|send|spend)\w*|without asking|standing)\b/i;
+/** Words that end one: the approval revoke words, and "stop", "end", "disable", "turn off", "delete". */
+const END_PERMISSION_WORDS = /\b(?:stop\w*|end|ends|ending|disabl\w*|turn(?:ing)? off|switch(?:ing)? off|delet\w*)\b/i;
+
+/** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
+const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT']);
+
 /** The sanitizer's time units (handles.ts TIME_UNITS). */
 const TIME_UNIT = /^(?:SECONDS|MINUTES|HOURS|DAYS|WEEKS|MONTHS|YEARS)$/;
 /** Actions a list of two or more is a BATCH of. */
@@ -165,7 +177,8 @@ const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
  * "give Bob permission to use 100 USDC" asks for an approval: before, its "give" let a transfer plan through, so a
- * model that read it as a payment would have sent Bob the 100 USDC.
+ * model that read it as a payment would have sent Bob the 100 USDC. A session permission needs its words too
+ * (GRANT_WORDS), and ending one needs a revoke or stop word.
  */
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
   const approve = APPROVE_WORDS.test(text) || SPEND_PERMISSION.test(text);
@@ -173,6 +186,8 @@ export function actionInWords(action: IntentIR['action'], text: string): boolean
   if (action === 'APPROVE') return approve && !revoke;
   if (action === 'REVOKE_APPROVAL') return revoke;
   if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text.replace(GIVE_PERMISSION, ' ')) || (!approve && !revoke);
+  if (action === 'GRANT_PERMISSION') return GRANT_WORDS.test(text) && !revoke;
+  if (action === 'REVOKE_PERMISSION') return revoke || END_PERMISSION_WORDS.test(text);
   return true;
 }
 
@@ -2025,7 +2040,11 @@ export class DeterministicResolver {
     let coverageQuestion: string | null = null;
     // Words that ask for something other than one payment now (already sent, money to the user, another network, a
     // repeating payment, a multiplied amount: request-shape.ts SHAPE_QUESTION) ask, rather than prepare the wrong request.
-    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined);
+    // A question about the amount (a multiplied one, one to keep, a share, a vague one) is answered by a reply that
+    // gives the amount the plan now uses. The original words stay in the joined message, so without this every reply
+    // was asked the same question again. The request stays prepared (the reason is still in `shapeReasons`).
+    const replyGaveAmount = intake.answer !== undefined && intent.slots.amount?.kind === 'handle' && intake.answer.handles.includes(intent.slots.amount.value);
+    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined && !(replyGaveAmount && AMOUNT_SHAPES.has(r)));
     if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
       if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);
