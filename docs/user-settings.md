@@ -59,16 +59,13 @@ so an amount is never compared against a limit in another unit (1 USDC = 10^6 ba
 A token with no limits gets a zero per-transaction limit (`packages/resolver-bridge/src/policy-input.ts`): every amount is over the limit, R4 halts, and the clarification asks the user
 to set a limit in settings.
 
-`daily_remaining` is the daily limit minus what was already sent today in that token (`policySettings(settings, spentToday)`).
+`daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
-Two limits of the daily limit, both open findings (external audit, 2026-11-23, not fixed):
+A limit of the daily limit, an open finding (external audit, 2026-11-23, not fixed):
 
 - **Approvals never count toward it.** `spentToday` (`packages/orchestrator/src/history-store.ts`) adds up only
   `TRANSFER_NATIVE` and `TRANSFER_ERC20` rows. An approval is checked against `approve_max` alone, so N approvals at
   `approve_max` to N different spenders are each allowed, and none of them lowers `daily_remaining`.
-- **"Today" is a calendar day in local time.** `spentToday` compares year, month and day of the machine's clock, so the
-  budget resets at local midnight, not 24 hours after the first send. The MCP gateway's early check is a rolling 24
-  hours instead (`mcp-gateway.md`), so the two windows differ.
 
 ## 3. Privacy level
 
@@ -166,7 +163,7 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 - No file: the safe defaults apply until the first save. An invalid file is reported and requests are refused until the
   user fixes or resets it; it is never reset silently.
 - Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
-- `daily_remaining` uses what this account sent today (local calendar day), read from the encrypted history in the vault
+- `daily_remaining` uses what this account sent in the last 24 hours (a rolling window), read from the encrypted history in the vault
   (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. Approvals are not counted. It survives restarts;
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`
