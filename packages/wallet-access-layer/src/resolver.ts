@@ -1569,7 +1569,9 @@ export class DeterministicResolver {
       return null;
     };
 
-    resolvedAmount = resolveAmountForSlot(intent.slots.amount, resolvedAsset);
+    // A revoke always sets the allowance to 0 (the builder's effectiveAmount), so its amount slot is never used. A planner
+    // that fills it with the token symbol or a missing document role must not stop a revoke (live campaign, 2026-11-24).
+    resolvedAmount = intent.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(intent.slots.amount, resolvedAsset);
 
     // A unitless amount's token is the planner's guess: ask unless the user's words name the token (tokenNamedInText).
     // A document's token (doc_role) is checked by the reader; a USD amount is converted and confirmed (FX_CONVERSION_CONFIRM).
@@ -1607,7 +1609,7 @@ export class DeterministicResolver {
             return ext ? [ext.doc_id] : [];
           }),
         );
-        const itemAmount = resolveAmountForSlot(item.amount, itemAsset, itemDocs);
+        const itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
 
         resolvedBatch.push({
           action: item.action,
@@ -1996,7 +1998,9 @@ export class DeterministicResolver {
     const slotRef = (sl: { kind: string; value: string } | null | undefined) => {
       if (sl && (sl.kind === 'handle' || sl.kind === 'doc_role')) intentRefs.push(sl.value.split('.')[0]!);
     };
-    for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount, intent.slots.asset, intent.slots.subject]) slotRef(sl);
+    // A revoke's amount slot is never used (see resolvedAmount), so whatever the planner put there is not a reference.
+    const amountRef = intent.action === 'REVOKE_APPROVAL' ? null : intent.slots.amount;
+    for (const sl of [intent.slots.recipient, intent.slots.spender, amountRef, intent.slots.asset, intent.slots.subject]) slotRef(sl);
     if (intent.slots.limit?.amount?.startsWith('$')) intentRefs.push(intent.slots.limit.amount);
     if (intent.slots.expiry?.startsWith('$')) intentRefs.push(intent.slots.expiry);
     for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount, item.asset]) slotRef(sl);
