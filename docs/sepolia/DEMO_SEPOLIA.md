@@ -105,7 +105,7 @@ sequenceDiagram
      3. `OutcomeAssertions.assertPost(...)`
    - **Verification**: the calldata is decoded twice and must agree (K1). The balance and allowance changes (K2, K3: Alice `+10 USDC`, user `-10 USDC`, no unexpected allowance) come from the pre-sign simulation, which by default runs only on a local chain or your own node; on public providers the screen says "Simulation not run".
 
-3. **UI Presentation & "Will Become Public" Panel (§9.4)** (mock-up. **As built**: the confirmation card has one line, "Public on chain: your address, recipient, amount, time, gas", a fixed list from `publicDisclosure` in `packages/orchestrator/src/real.ts`, the same for every payment; the sender shown is the connected account, not the Anvil address in the mock-up):
+3. **UI Presentation & "Will Become Public" Panel (§9.4)** (mock-up. **As built**: the confirmation card has one line, "Public on chain: your address, the token, the recipient, the amount, that your account is a smart account (EIP-7702), calls to the OutcomeAssertions contract, which link this transaction to this app, when it was sent, the fee you paid", worked out per action by `publicDisclosureFor` in `packages/orchestrator/src/public-disclosure.ts`; the sender shown is the connected account, not the Anvil address in the mock-up):
    ```text
    +--------------------------------------------------------------------------+
    | ACTION REVIEW: Transfer ERC-20 Tokens                                    |

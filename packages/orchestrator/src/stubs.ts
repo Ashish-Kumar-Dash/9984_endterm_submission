@@ -7,6 +7,7 @@ import { validateMnemonic } from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english.js';
 import { getAddress, isAddressEqual, parseUnits, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
+import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, Resolved, SanitizeInput } from './registry.ts';
 
 export interface StubWorld {
@@ -193,7 +194,7 @@ function verifier(payload: UnsignedPayload, spec: Parameters<Components['verifie
     allowance_diff: [],
     events: [],
     assertion_spec: isBatch ? (spec ?? { version: 'AS.v1', postconditions: [{ kind: 'CODE_UNCHANGED', account: payload.from }] }) : spec,
-    public_disclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+    public_disclosure: publicDisclosureFor(isBatch ? 'BATCH' : 'TRANSFER_NATIVE', payload),
     cast_decode_match: matches,
     atomic_capability: isBatch ? 'supported' : 'unsupported',
     risk_flags: [],

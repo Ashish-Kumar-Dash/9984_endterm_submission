@@ -5,7 +5,7 @@ wins: please fix the doc.
 
 **Which code these docs describe.** `main` as of 2026-11-24. #137 is not included: it documents a `packages/zk-auth`
 that does not exist on `main`. Rechecked on 2026-11-24 after #171–#189 (Windows 11, Node 26, no Foundry): both typechecks pass, `pnpm
-test` 6,795 passed, 21 skipped, 0 failed (233 files), `pnpm adversarial` 5,350 passed, 9 skipped (89 files).
+test` 6,823 passed, 21 skipped, 0 failed (235 files), `pnpm adversarial` 5,350 passed, 9 skipped (89 files).
 
 **How far each doc was checked.** *Verified* means traced to the code or re-run.
 

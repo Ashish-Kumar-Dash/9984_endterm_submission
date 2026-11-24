@@ -39,7 +39,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
+import { Sanitizer, holdsKeyMaterial, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
@@ -69,7 +69,7 @@ import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
-import { contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -128,8 +128,9 @@ const GATEWAY_INTERNAL_SECRET = newInternalSecret();
 
 /**
  * Every request [13] lets out, for the Privacy Table (§5.13). Logged once each; a dropped record is an unaudited egress,
- * which is why the gateway refuses to start without a sink. A record made for a request also goes to the audit log
- * (`egressToAudit`, set once the log exists), which is what the Audit panel's "Left this computer" shows.
+ * which is why the gateway refuses to start without a sink. Every record also goes to the audit log (`egressToAudit`, set
+ * once the log exists): under its request, or outside one under `background:<hour>`, once per kind of call per hour.
+ * That is what the Audit panel's "Left this computer" shows.
  */
 let egressCount = 0;
 let egressToAudit: ((rec: EgressRecord) => void) | null = null;
@@ -386,7 +387,8 @@ const preferences = new PreferencesApi({
   model: prefsModel
     ? async ({ messages, schema, sensitiveTerms }) => (await prefsModel.complete({ messages, schema, schemaName: 'preferences', channel: 'PREFERENCES_COMPILER', sensitiveTerms, temperature: 0 })).data
     : undefined,
-  containsSecret: (text) => containsSecret(text, { knownAddresses: account ? [account] : [] }),
+  // The stricter check: a preference has no hash question, so a bare 32-byte value or part of a phrase is refused too.
+  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: account ? [account] : [] }),
 });
 console.log(`[ui-server] preferences: ${preferences.describe()}`);
 
@@ -768,11 +770,14 @@ const egressLabels = contractLabels({
 });
 /** Requests waiting for MetaMask: its calls through the gateway in that time are filed under the one waiting, if one. */
 const waitingForWallet = () => [...jobs.values()].filter((j) => j.wallet?.pending).map((j) => j.logicalRequestId);
+/** Egress outside any request: once per kind of call per hour, under `background:<hour>` (egress-ledger.ts). */
+const background = backgroundFiler();
 egressToAudit = (rec) => {
-  const request_id = requestFor(rec, waitingForWallet);
+  const data = egressAuditData(rec, egressLabels);
+  const request_id = requestFor(rec, waitingForWallet) ?? background(data);
   if (!request_id) return;
   try {
-    log.append({ request_id, event: 'egress', data: egressAuditData(rec, egressLabels) });
+    log.append({ request_id, event: 'egress', data });
   } catch (e) {
     console.error('[ui-server] egress record not written to the audit log:', e instanceof Error ? e.message : String(e));
   }
