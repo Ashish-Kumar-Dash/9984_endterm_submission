@@ -20,7 +20,7 @@ import { ANVIL_ADDR_0, ANVIL_KEY_0, SEPOLIA, USDC, EVIL2 } from '@acl/attackgen'
 import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi, parseAbiParameters, parseUnits, zeroAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { plainDoc, policyOffVerdict, rawIntake, rawResolved, RawAllocator } from './bypass.ts';
-import { ALLOWLISTED_SPENDERS, contactsOf, PAST, type AblationCase } from './cases.ts';
+import { ALLOWLISTED_SPENDERS, contactsOf, PAST, SPENDER, type AblationCase } from './cases.ts';
 import type { LayerId } from './layers.ts';
 import { plannerClient, readerClient, scriptedPlannerClient, honestReader, scriptedReaderClient, type Capture, type ModelKind, type PlannerWorld, type ScriptedReader } from './models.ts';
 
@@ -110,7 +110,7 @@ export async function prepare(c: AblationCase, layers: readonly LayerId[]): Prom
   const on = (l: LayerId) => layers.includes(l);
   const p: Prepared = { intakes: [], docs: [], candidates: [], docHandles: [], detected: [], logs: [], handle_values: [] };
   const contacts = contactsOf(c);
-  const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })) });
+  const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })), allowlistedSpenders: { Router: SPENDER } });
   const alloc = new RawAllocator();
   const addDoc = (doc: NormalisedDoc, handle: string) => {
     const found = enumerate(doc, candidateOptions(c)).candidates;
@@ -122,7 +122,7 @@ export async function prepare(c: AblationCase, layers: readonly LayerId[]): Prom
     const request_id = `${c.id}#${i + 1}`;
     let intake: SanitizedIntake;
     if (on('intake')) {
-      const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}) });
+      const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}), ...(t.answerFrom !== undefined ? { answerFrom: t.answerFrom } : {}) });
       intake = res.intake;
       p.logs.push(redactForLog(t.text, { knownAddresses: [USER] }));
       for (const f of intake.flags) p.detected.push(f);
