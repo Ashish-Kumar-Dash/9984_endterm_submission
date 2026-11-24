@@ -61,11 +61,9 @@ to set a limit in settings.
 
 `daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
-A limit of the daily limit, an open finding (external audit, 2026-11-23, not fixed):
-
-- **Approvals never count toward it.** `spentToday` (`packages/orchestrator/src/history-store.ts`) adds up only
-  `TRANSFER_NATIVE` and `TRANSFER_ERC20` rows. An approval is checked against `approve_max` alone, so N approvals at
-  `approve_max` to N different spenders are each allowed, and none of them lowers `daily_remaining`.
+Approvals count toward it too (`spentToday` in `packages/orchestrator/src/history-store.ts`): an allowance is money the
+spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. The
+cost: after a large approval, fewer payments fit in the same 24 hours.
 
 ## 3. Privacy level
 
@@ -164,7 +162,7 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
   user fixes or resets it; it is never reset silently.
 - Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
 - `daily_remaining` uses what this account sent in the last 24 hours (a rolling window), read from the encrypted history in the vault
-  (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. Approvals are not counted. It survives restarts;
+  (`HistoryStore.spentToday`): transfers and approvals this app sent, including pending ones, not failed ones. It survives restarts;
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`
   and `SESSION_AUTO`. Never offered: `REMOTE_WITH_PREVIEW` (the app's model client is local-only). `TOR` is offered;
