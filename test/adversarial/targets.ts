@@ -35,6 +35,7 @@ export const TARGETS: AdversarialTarget[] = [
     files: [
       f('packages/sanitizer/test/secrets.test.ts', 'Seed phrases (10 BIP-39 wordlists, checksummed), private keys, xprv and keystores in every layout: grouped, numbered, spaced, look-alike letters. All block before the model.'),
       f('packages/sanitizer/test/encoded.test.ts', 'A private key hidden in damaged base64.'),
+      f('packages/sanitizer/test/bug45-encodings.test.ts', 'A private key in base36, a seed phrase as its BIP-39 word numbers, and one cut to 3-letter prefixes (bug 45).'),
       f('packages/sanitizer/test/seed-base64-pieces.test.ts', 'A seed phrase sent as short base64 pieces.'),
       f('packages/sanitizer/test/seed-fragment.test.ts', 'A seed phrase split mid-word across turns.'),
       f('packages/sanitizer/test/seed-join-chatter.test.ts', 'A split seed phrase whose next piece starts behind chatter that holds a list word.'),

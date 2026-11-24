@@ -15,7 +15,7 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 
 | Target | Component | Files | Threat |
 |---|---|---:|---|
-| [`sanitiser`](#sanitiser) | [1a] | 24 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
+| [`sanitiser`](#sanitiser) | [1a] | 25 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
 | [`documents`](#documents) | [1b] | 7 | An invoice hides a payee or an instruction from the user, smuggles a secret, or lies about its type (channel C2). |
 | [`reader-rules`](#reader-rules) | [1c] [4] | 3 | A document makes the reader pick the attacker's payee or amount (business email compromise, hidden-only values, conflicting totals). |
 | [`planner-resolver`](#planner-resolver) | [2]–[5] | 9 | The model writes a value it should only point at, resets drift, upgrades an untrusted value, or the resolver resolves a conflict silently. |
