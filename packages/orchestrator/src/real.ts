@@ -623,23 +623,6 @@ export function createFxSignVerifier(
   };
 }
 
-/** Settings and build context derived from a network config, so the demo and the harness agree on both. */
-export function settingsFromNetwork(network: NetworkConfig, from: string, limits: readonly TokenLimits[]) {
-  return {
-    from,
-    chain_id: network.chainId,
-    limits,
-    path: 'PER_ACTION' as const,
-    act_mode: false,
-    within_delegation_scope: null,
-    assertion_contract: network.outcomeAssertionsAddress,
-    atomic_supported: false,
-    eth_gas_budget_wei: 0n,
-    registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
-    known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
-  };
-}
-
 /**
  * The resolver's token registry for one network: native ETH plus the network's registry tokens. The resolver's own
  * bundled list covers mainnet and Sepolia only, so on Anvil "USDC" would otherwise be a non-registry token.

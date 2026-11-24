@@ -15,7 +15,7 @@ import * as path from 'node:path';
 import { z } from 'zod';
 import type { ModelProfile } from './profile.ts';
 import { resolveProvider, type ProviderKind, type ProviderSettings, type ResolvedProvider } from './provider.ts';
-import { aliasForRemote, EgressBlockedError, type AliasEntry } from './remote-filter.ts';
+import { aliasForRemote, type AliasEntry } from './remote-filter.ts';
 
 export type LLMRuntimeMode = 'LIVE' | 'RECORD' | 'REPLAY';
 
@@ -393,7 +393,7 @@ export class HardenedLLMClient {
 }
 
 /**
- * The model client a running app uses, from the environment (the same variables as `providerFromEnv`):
+ * The model client a running app uses, from the environment:
  *
  *   ACL_LLM_PROVIDER=llamacpp|ollama   ACL_LLM_URL=http://127.0.0.1:11434   ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
  *   ACL_LLM_API_KEY=...                (llama-server only)
@@ -422,11 +422,6 @@ export function llmConfigFromEnv(
     thinking: thinking === 'on' || thinking === 'true' || thinking === '1',
     ...(overrides.profileId ? { profileId: overrides.profileId } : {}),
   };
-}
-
-/** One client from the environment. An app wants `createModelClients`: [3] and [4] must not share one. */
-export function llmClientFromEnv(env: Readonly<Record<string, string | undefined>> = process.env): HardenedLLMClient {
-  return new HardenedLLMClient(llmConfigFromEnv(env));
 }
 
 /**

@@ -1,5 +1,5 @@
 /**
- * corepack pnpm doctor
+ * pnpm run doctor   (not `pnpm doctor`: that is pnpm's own built-in command)
  * Checks what this machine has for each way of running the app and prints exactly what is missing, with the command or
  * setting that fixes it. Reads the repo's .env like the app does. Exit code 1 only when something every run needs is
  * missing (Node, pnpm, installed packages); the model and Foundry are needed only for some runs, so they are reported.

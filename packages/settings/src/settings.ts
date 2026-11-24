@@ -114,26 +114,9 @@ export function policySettings(settings: UserSettings, spentToday: (token: strin
   return { path: session ? 'SESSION' : 'PER_ACTION', act_mode: session, limits };
 }
 
-/** Thrown when a setting forbids what the runtime was about to do. */
-export class PrivacySettingError extends Error {}
-
-/** LOCAL_ONLY: the model provider must keep the prompt on this machine. Call before building the LLM client. */
-export function assertModelProviderAllowed(privacy: Privacy, provider: { kind: string; leavesDevice: boolean }): void {
-  if (privacy.model === 'LOCAL_ONLY' && provider.leavesDevice) {
-    throw new PrivacySettingError(`Your privacy setting is "local model only", but the "${provider.kind}" provider sends prompts off this machine. Change the provider or the privacy setting.`);
-  }
-}
-
 /** Options for the audit log (`new AuditLog({ path, keyHex, ...auditLogOptions(privacy) })`). Raw text is dropped unless ON. */
 export function auditLogOptions(privacy: Privacy): { keepRawText: boolean } {
   return { keepRawText: privacy.transcripts === 'ON' };
 }
 
 export type BroadcastRoute = { via: 'direct' } | { via: 'tor'; proxy: string };
-
-/** How a signed transaction leaves the machine. TOR without a proxy fails closed rather than falling back to direct. */
-export function broadcastRoute(settings: UserSettings): BroadcastRoute {
-  if (settings.privacy.broadcast === 'DIRECT') return { via: 'direct' };
-  if (!settings.tor_proxy) throw new PrivacySettingError('Tor broadcast is on but no Tor proxy is set; refusing to broadcast directly.');
-  return { via: 'tor', proxy: settings.tor_proxy };
-}

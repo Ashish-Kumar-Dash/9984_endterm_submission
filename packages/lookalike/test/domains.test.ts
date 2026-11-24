@@ -8,7 +8,6 @@ import {
   extractDomains,
   findDomainLookalikes,
   normaliseHost,
-  parseDomainDocFlag,
 } from '../src/index.ts';
 
 /** "uniswap.org" with a Cyrillic "a" (U+0430). */
@@ -114,16 +113,10 @@ describe('message and document flag', () => {
     expect(domainLookalikeMessage(m, true)).not.toContain('trusted sites');
   });
 
-  it('the doc flag round-trips and carries only the bundled domain', () => {
+  it('the doc flag carries only the bundled domain', () => {
     const m = checkDomain('uinswap.org')!;
     const flag = domainDocFlag(m);
     expect(flag).toBe('LOOKALIKE_DOMAIN:uniswap.org:TYPO');
-    expect(parseDomainDocFlag(flag)).toEqual({ known: m.known, reason: 'TYPO' });
   });
 
-  it('a forged doc flag naming an unknown site or reason is ignored', () => {
-    expect(parseDomainDocFlag('LOOKALIKE_DOMAIN:evil.xyz:TYPO')).toBeNull();
-    expect(parseDomainDocFlag('LOOKALIKE_DOMAIN:uniswap.org:SAFE')).toBeNull();
-    expect(parseDomainDocFlag('NO_TEXT_LAYER')).toBeNull();
-  });
 });
