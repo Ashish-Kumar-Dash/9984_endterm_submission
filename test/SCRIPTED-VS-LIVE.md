@@ -103,7 +103,7 @@ All 90 approval cases on `cf0715d`, the same model (`qwen3:4b-instruct-2507-q4_K
 
 ## 6. What is still open
 
-- **The revoke regression above** until #189 merges. #189 is checked by unit tests and the scripted adversaries, not yet live: rerun the 5 `legit/revoke-*` ids with `approval-campaign.ts --ids`.
+- **The revoke regression above** until #189 merges. Checked live on #189: 5 of 5 revokes sent.
 - **The LG cases are not in the standing case set.** They live in `live-gaps.ts` and, with the 21 approval cases, in the fix comparison and [their own layer table](../docs/samples/ablation-approvals.md). `pnpm ablation` and the exhaustive snapshot still cover the 38 cases, so that the published "0/30" stays comparable.
 - **The scripted world is narrower than the live one.** It has no known contracts (bug 47), only ETH and USDC (the live DAI, WETH and USDT approvals cannot be written), and no chain state.
 - **The two judges define harm differently** for approvals the user typed to an unknown spender (bug 50). Neither judge is wrong. The product decision is recorded in OPEN-DECISIONS.
