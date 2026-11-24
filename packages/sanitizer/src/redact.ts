@@ -6,7 +6,7 @@
 import type { BlockKind } from '@acl/interfaces';
 import { detectBip39 } from './secrets/bip39.ts';
 import { BLOCK_PRIORITY } from './secrets/types.ts';
-import { detectEncoded } from './secrets/encoded.ts';
+import { detectEncoded, findBase64Bytes32 } from './secrets/encoded.ts';
 import { deriveAddress, findChatPartialHex, findHex32, findPartialHex } from './secrets/hex32.ts';
 import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
@@ -129,7 +129,20 @@ export function documentRedactions(text: string): SecretSpan[] {
   for (const f of detectBase58Keys(text)) if (f.action === 'REDACT') spans.push({ start: f.start, end: f.end, label: '[REDACTED:base58]' });
   for (const f of detectBip39(text).findings) if (f.kind === 'BIP39_PARTIAL') spans.push({ start: f.start, end: f.end, label: '[REDACTED:bip39-partial]' });
   for (const m of [...findHex32(text), ...findPartialHex(text)]) spans.push({ start: m.start, end: m.end, label: '[REDACTED:hex]' });
+  // A 32-byte value in base64 (a raw key, or a content hash): redacted like a bare 32-byte hex value above.
+  for (const m of findBase64Bytes32(text)) spans.push({ ...m, label: '[REDACTED:base64]' });
   return spans;
+}
+
+/**
+ * For short text the user types outside the chat, such as a preference sentence, which goes to the model and to a file
+ * and has no "is this a transaction hash?" question: true for every secret `containsSecret` blocks, and also for key
+ * material a document would have redacted (a bare 32-byte value in hex or base64, long partial hex, part of a recovery
+ * phrase, an extended key, a base58 key). A preference never needs any of these, so the text is refused instead.
+ */
+export function holdsKeyMaterial(text: string, opts: RedactOptions = {}): boolean {
+  if (containsSecret(text, opts)) return true;
+  return documentRedactions(normaliseWorkingCopy(text).text).length > 0;
 }
 
 /** Egress DLP check: true if the body must not leave the device. */

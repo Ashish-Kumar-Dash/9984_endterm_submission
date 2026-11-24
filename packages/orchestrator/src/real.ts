@@ -50,6 +50,7 @@ import {
 import { getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
 import { grantJustification, grantSalt, grantScope } from './permissions.ts';
+import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
@@ -410,7 +411,7 @@ export function createReal(opts: RealOptions): Components {
         knownContracts: opts.knownContracts.map((c) => getAddress(c)),
         atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
         renderModelJson: '',
-        publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+        publicDisclosure: publicDisclosureFor('BATCH', payload),
         batchItems: batchVerifierItems,
         ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
       });
@@ -434,7 +435,7 @@ export function createReal(opts: RealOptions): Components {
       knownContracts: opts.knownContracts.map((c) => getAddress(c)),
       atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
       renderModelJson: '',
-      publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+      publicDisclosure: publicDisclosureFor(slots.action, payload),
       ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
     });
   };
