@@ -98,6 +98,36 @@ describe('Batch / Multi-Transaction Resolution (WAL)', () => {
     expect(b1.asset?.contractAddress?.toLowerCase()).toBe(USDC_SEPOLIA.toLowerCase());
   });
 
+  it('"send 0.05 ETH each to Alice and Bob" is a batch, not a multiplied amount (bug 41 follow-up)', () => {
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2', request_id: 'req-batch-each', turn: 1,
+      text: 'Send $amt_1 each to $contact_1 and $contact_2',
+      handles: [
+        { id: '$amt_1', kind: 'AMOUNT', raw: '0.05 ETH', decimal: '0.05', unit: 'ETH', label: 'USER' },
+        { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
+        { id: '$contact_2', kind: 'CONTACT', contact_id: 'bob', display_label: 'Bob', label: 'ADDRESS_BOOK' },
+      ],
+      pending_questions: [], flags: [],
+    });
+    const handleTable = new HandleTable('batch-each');
+    handleTable.ingestIntake(intake);
+    const item = (to: string) => ({
+      action: 'TRANSFER_NATIVE', recipient: { kind: 'handle', value: to }, amount: { kind: 'handle', value: '$amt_1' },
+      asset: { kind: 'symbol', value: 'ETH' }, spender: null,
+    });
+    const intent = IntentIR.parse({
+      version: 'I2.v2', mode: 'EXECUTE', action: 'BATCH',
+      slots: { recipient: null, amount: null, asset: null, chain: 'sepolia', spender: null, limit: null, expiry: null, subject: null, batch: [item('$contact_1'), item('$contact_2')] },
+      ambiguity_flags: [], clarification_question: null,
+    });
+    const resolved = new DeterministicResolver({ addressBook, configuredChain: 'sepolia', pastCounterparties: [ALICE_ADDR, BOB_ADDR] })
+      .resolve(intent, intake, handleTable);
+
+    expect(resolved.request_shape?.reasons ?? []).not.toContain('MULTIPLIER');
+    expect(resolved.status).toBe('RESOLVED');
+    expect(resolved.slots.batch?.map((b) => b.recipient?.value)).toEqual([ALICE_ADDR, BOB_ADDR]);
+  });
+
   it('resolves batch line items from document extraction', () => {
     const DOC_SHA = 'd'.repeat(64);
     const intake = SanitizedIntake.parse({
