@@ -117,6 +117,62 @@ export const WORDLISTS: readonly WordList[] = [
 ];
 
 /**
+ * English list words that ordinary chat with a wallet is made of: everyday words, then the wallet's own vocabulary.
+ * About 12% of the list (CHAT_WORDS.size / 2048), so words drawn at random, as a phrase's are, rarely hold many of
+ * them: two thirds of 6 once in about 400 pieces, of 8 once in 16,000, of 12 once in 85,000 phrases. Chat is the
+ * reverse: "what about the fee, will it change", "is this address safe" and "can you help me approve this spend" are
+ * 14 list words in a row, all of them here. Read as a phrase sent in pieces, the second message was redacted and the
+ * third blocked, since one 12-word window in 16 has a valid checksum by chance and a run that long has dozens of
+ * windows (test/BUGS.md #62).
+ */
+const CHAT_WORDS: ReadonlySet<string> = new Set(
+  (
+    'able about above actual again all almost already also always another answer any around ask because before ' +
+    'between bring call can close come current day during early easy either else end enough example explain few find ' +
+    'fine first follow forget give good great guess half hard have hello help high hold hope hour idea into issue just ' +
+    'keep kind know last later learn leave like little live long make matter mean mind minute moment month more move ' +
+    'much must name near need never new next nice note nothing now number off often okay old once one only open other ' +
+    'over own people person place please point possible problem put question quick ready real reason remember remove ' +
+    'repeat result return review right run safe same say second simple since small soon sorry start state stay step ' +
+    'still stuff such sure talk tell thank that then there they thing this three time today together tomorrow ' +
+    'top total try turn two type under until update use usual very view wait want way week what when where will wish ' +
+    'word work wrong year you zero ' +
+    'access account add address amount approve asset balance cancel change check confirm cost credit deny detail error ' +
+    'exchange expire extra fee gas grant history increase key limit list message network notice option order owner ' +
+    'payment permit phrase price private public receive record reduce risk rule save secret security seed select sell ' +
+    'session share sign spend submit swap token trade transfer trust unlock verify'
+  )
+    .split(' ')
+    .filter((w) => english.includes(w)),
+);
+
+/**
+ * At least two thirds of these words are chat words (CHAT_WORDS): they are conversation, not part of a phrase. Such a
+ * window is neither blocked on its checksum nor counted towards a partial phrase. "test" is deliberately not a chat
+ * word, so the phrase every local chain ships with ("test test ... junk") is no conversation.
+ * English only; the other lists leave out most function words already.
+ */
+function isChat(items: Run['items'], list: WordList): boolean {
+  if (list.name !== 'english' || items.length === 0) return false;
+  return items.filter((i) => CHAT_WORDS.has(i.word)).length * 3 >= items.length * 2;
+}
+
+/**
+ * Some `n` words in a row of the run are not chat (isChat) and reach into this turn. A run is judged by its windows,
+ * not as a whole, so a partial phrase typed after a long chat is still found: the carried chat cannot dilute it.
+ */
+function hasPhraseWindow(items: Run['items'], n: number, list: WordList): boolean {
+  // This message's own words, taken together: eight words of a phrase can be chat six at a time and not as a whole.
+  const own = items.filter((i) => i.tok.start >= 0);
+  if (own.length >= n && !isChat(own, list)) return true;
+  for (let s = 0; s + n <= items.length; s++) {
+    const window = items.slice(s, s + n);
+    if (window.some((i) => i.tok.start >= 0) && !isChat(window, list)) return true;
+  }
+  return false;
+}
+
+/**
  * Every Latin-script list is built so that a word's first four letters name it, and seed backups (steel plates, cards)
  * often keep only those: "aban abil able abou …" is the whole phrase. Per list: the four-letter key of each word
  * longer than four letters, mapped to that word. A key that starts two words, or is a word itself, is left out.
@@ -554,6 +610,7 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
             const window = items.slice(s, s + len);
             const crossTurn = window.some((i) => i.tok.start < 0);
             if (crossTurn && tailWasBlocked) continue;
+            if (isChat(window, list)) continue;
             if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
             if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
             // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.
@@ -566,12 +623,13 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
       }
       const allHan = run.items.every((i) => i.tok.han === true);
       // A piece joined behind chatter counts with the carried words it continues ("quick q: so so <4 words>" after 4).
-      const joinedLength = Math.max(run.items.length, ...behindJoinChatter(run, carried, toks, list).map((v) => v.length));
+      const joined = [run.items, ...behindJoinChatter(run, carried, toks, list)].reduce((a, b) => (b.length > a.length ? b : a));
+      const joinedLength = joined.length;
       // Density over the whole turn, chatter included: "pay the rent now" is not a piece because "rent now" is.
       const turnShare = toks.length ? toks.filter(inList).length / toks.length : 0;
       const continues = run.items.some((i) => i.tok.start < 0) && turnShare >= BIP39_THRESHOLDS.weakJoinDensity;
       const partialMin = continues ? BIP39_THRESHOLDS.partialMinCrossTurn : BIP39_THRESHOLDS.partialMin;
-      if (!blocked && !allHan && joinedLength >= partialMin) {
+      if (!blocked && !allHan && joinedLength >= partialMin && hasPhraseWindow(joined, partialMin, list)) {
         findings.push({ kind: 'BIP39_PARTIAL', action: 'REDACT', ...span, crossTurn: run.items.some((i) => i.tok.start < 0) });
       }
     }
