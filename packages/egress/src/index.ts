@@ -35,8 +35,6 @@ export {
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
 
-export const PACKAGE = '@acl/egress' as const;
-
 /** Header carrying the per-launch token on requests that have no Origin (same name as the orchestrator's). */
 export const LAUNCH_TOKEN_HEADER = 'x-ef-token';
 const MAX_BODY_BYTES = 1024 * 1024;

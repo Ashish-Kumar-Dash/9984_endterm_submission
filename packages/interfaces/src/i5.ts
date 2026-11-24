@@ -3,7 +3,7 @@
  * assertion fields BC2). Consumers: [U], [10], [12], [4b]. All amounts are base-unit decimal strings.
  */
 import { z } from 'zod';
-import { Address, ChainId, Hex32, HexBytes, Int256Str, Uint256Str, safeBigInt } from './primitives.ts';
+import { Address, ChainId, HexBytes, Int256Str, Uint256Str, safeBigInt } from './primitives.ts';
 
 export const Call = z.strictObject({ to: Address, value: Uint256Str, data: HexBytes });
 export type Call = z.infer<typeof Call>;
@@ -85,7 +85,6 @@ export const RISK_FLAGS = [
   'UNKNOWN_VERIFYING_CONTRACT', 'CHAIN_MISMATCH', 'LONG_DEADLINE', 'INCREASE_ALLOWANCE', 'MULTICALL_WRAPPED',
   'UNKNOWN_CONTRACT', 'FIRST_TIME_COUNTERPARTY', 'NATIVE_VALUE_TO_CONTRACT',
 ] as const;
-export const HIGH_RISK_FLAGS = ['UNLIMITED_APPROVAL', 'SET_APPROVAL_FOR_ALL', 'PERMIT', 'PERMIT2', 'EIP7702_AUTHORIZATION', 'DELEGATION_GRANT', 'UNKNOWN_VERIFYING_CONTRACT', 'CHAIN_MISMATCH'] as const;
 
 const CheckResult = z.enum(['PASS', 'FAIL', 'SKIPPED']);
 

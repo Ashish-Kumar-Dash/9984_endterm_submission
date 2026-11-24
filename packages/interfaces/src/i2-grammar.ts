@@ -63,24 +63,6 @@ export const IntentIRGrammar = z.strictObject({
 });
 export type IntentIRGrammar = z.infer<typeof IntentIRGrammar>;
 
-/** Every handle the intent references (incl. `$doc_n` behind `$doc_n.ROLE`). */
-export function referencedHandles(intent: IntentIR): string[] {
-  const out: string[] = [];
-  const take = (v: string) => out.push(v.includes('.') ? v.slice(0, v.indexOf('.')) : v);
-  const s = intent.slots;
-  for (const r of [s.recipient, s.amount, s.asset, s.spender, s.subject]) if (r && r.kind !== 'literal' && r.kind !== 'symbol') take(r.value);
-  if (s.limit?.amount?.startsWith('$')) take(s.limit.amount);
-  if (s.expiry?.startsWith('$')) take(s.expiry);
-  if (s.batch) {
-    for (const item of s.batch) {
-      for (const r of [item.recipient, item.amount, item.asset, item.spender]) {
-        if (r && r.kind !== 'literal' && r.kind !== 'symbol') take(r.value);
-      }
-    }
-  }
-  return out;
-}
-
 export type IntentIntakeIssue = { handle: string; problem: 'UNDEFINED' | 'WRONG_KIND' };
 /**
  * Planner output vs the intake it was given (H1): every referenced handle exists and fits its slot. A planner that

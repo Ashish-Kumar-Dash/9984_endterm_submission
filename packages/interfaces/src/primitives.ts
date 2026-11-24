@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { getAddress } from 'viem';
-import { DocOrigin, Label, Sha256Hex } from './common.ts';
+import { Label, Sha256Hex } from './common.ts';
 import { Role } from './i3.ts';
 export { Role };
 
@@ -41,8 +41,6 @@ export const Int256Str = z
     const b = BigInt(s);
     return (b < 0n ? -b : b) <= UINT256_MAX;
   }, 'exceeds int256');
-/** Human decimal parsed from ASCII digits only (I-B4). Never produced by NFKC. */
-export const AsciiDecimal = z.string().regex(/^(0|[1-9][0-9]*)(\.[0-9]+)?$/, 'expected ASCII decimal');
 export const ChainId = z.number().int().positive().max(2 ** 53 - 1);
 
 // ---------- EIP-55 ----------
@@ -57,13 +55,9 @@ export function eip55Status(addr: string): Eip55Status {
   if (body === body.toLowerCase() || body === body.toUpperCase()) return 'UNCHECKSUMMED';
   return getAddress(addr.toLowerCase()) === addr ? 'CHECKSUMMED' : 'BAD_CHECKSUM';
 }
-/** Canonical comparison form for addresses: lowercase. */
-export const addrKey = (a: string): string => a.toLowerCase();
 
 // ---------- labels (§5.3) ----------
 export const LABELS = Label.options;
-/** Labels a sensitive field may carry and still be eligible for a normal (non-taint) confirmation (R3). */
-export const TRUSTED_FOR_R3: readonly Label[] = ['USER', 'ADDRESS_BOOK', 'ADDRESS_BOOK_FROM_EXTERNAL'];
 /** Labels eligible for ALLOW_AUTO (R9): not _FROM_EXTERNAL. */
 export const TRUSTED_FOR_R9: readonly Label[] = ['USER', 'ADDRESS_BOOK'];
 
@@ -109,11 +103,6 @@ export function joinLabels(labels: readonly Label[]): Label {
 // ---------- handles (§6.1) ----------
 export const HANDLE_KINDS = ['addr', 'ens', 'amt', 'hash', 'contact', 'doc'] as const;
 export type HandleKindPrefix = (typeof HANDLE_KINDS)[number];
-const N = '[1-9][0-9]{0,5}';
-export const handleRe = (k: HandleKindPrefix | readonly HandleKindPrefix[]): RegExp =>
-  new RegExp(`^\\$(?:${(Array.isArray(k) ? k : [k]).join('|')})_${N}$`);
-/** Any handle-shaped token inside free text (used for neutralisation checks and definedness). */
-export const HANDLE_TOKEN_GLOBAL = new RegExp(`\\$(?:${HANDLE_KINDS.join('|')})_[0-9]+`, 'g');
 
 // ---------- reader roles (§5.5) ----------
 export const ROLES = Role.options;

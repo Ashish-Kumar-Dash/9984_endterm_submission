@@ -9,7 +9,7 @@
  * 5. If check fails, drop summary and show only authoritative facts panel (explain.summary_dropped).
  */
 import { z } from 'zod';
-import type { RiskFlag, SimulatedBundle } from './types.ts';
+import type { SimulatedBundle } from './types.ts';
 import type { HardenedLLMClient, LLMMessage } from './llm.ts';
 import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
@@ -35,11 +35,9 @@ const ExplainerProseSchema = z.strictObject({
   narrative: z.string().min(1).max(2000),
 });
 
-export const EXPLAINER_SYSTEM_PROMPT = loadPrompt('explainer');
-
 /** G10 post-check: one shared implementation (D-024), re-exported here for existing importers. */
 export { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE, containsFolded, checkG10, type ExplainerInput, type G10Violation } from './g10.ts';
-import { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE, REASSURANCE_RES, containsFolded, checkG10, foldForCheck, hasAccentedSur } from './g10.ts';
+import { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE_RES, containsFolded, foldForCheck, hasAccentedSur } from './g10.ts';
 
 /**
  * Replaces untrusted decoded fields (`field.untrusted === true`) with `<STR_n>` placeholders

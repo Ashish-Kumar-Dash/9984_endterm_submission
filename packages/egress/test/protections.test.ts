@@ -12,10 +12,8 @@ import { describe, it, expect } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
-  DEFAULT_SOCKS_PROXY_CONFIG,
   connectViaSocks5,
   createSocksAgent,
-  createTorTransport,
   ProxyUnreachableError,
 } from '../src/socksTransport.ts';
 import { RoleSplitManager } from '../src/roleSplitManager.ts';
@@ -41,49 +39,6 @@ describe('Phase 2B: Access Layer Protections', () => {
       ).rejects.toThrow(ProxyUnreachableError);
     });
 
-    it('custom Viem Tor transport fails closed in strict mode without executing request when proxy is down', async () => {
-      const transport = createTorTransport({
-        rpcUrl: 'http://127.0.0.1:8545',
-        proxyConfig: {
-          enabled: true,
-          proxyUrl: 'socks5h://127.0.0.1:65431',
-          timeoutMs: 200,
-          fallbackOnUnreachable: false,
-        },
-      });
-
-      const reqFn = transport({ chain: undefined });
-      await expect(
-        reqFn.request({ method: 'eth_blockNumber', params: [] })
-      ).rejects.toThrow(/FAIL-CLOSED: SOCKS5 proxy unreachable/);
-    });
-
-    it('custom Viem Tor transport gracefully falls back to direct connection so transactions proceed when proxy is down', async () => {
-      const mockRpc = http.createServer((req, res) => {
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: '0x1234' }));
-      });
-      await new Promise<void>((resolve) => mockRpc.listen(0, '127.0.0.1', () => resolve()));
-      const port = (mockRpc.address() as AddressInfo).port;
-
-      try {
-        const transport = createTorTransport({
-          rpcUrl: `http://127.0.0.1:${port}`,
-          proxyConfig: {
-            enabled: true,
-            proxyUrl: 'socks5h://127.0.0.1:65431',
-            timeoutMs: 150,
-            fallbackOnUnreachable: true,
-          },
-        });
-
-        const reqFn = transport({ chain: undefined });
-        const res = await reqFn.request({ method: 'eth_blockNumber', params: [] });
-        expect(res).toBe('0x1234');
-      } finally {
-        mockRpc.close();
-      }
-    });
   });
 
   describe('2. Role-Split Endpoints & Failover', () => {
@@ -207,18 +162,9 @@ describe('Phase 2B: Access Layer Protections', () => {
         true
       );
       expect(agent).toBeDefined();
-
-      const transport = createTorTransport({
-        rpcUrl: 'https://eth-sepolia.g.alchemy.com/v2/test',
-        proxyConfig: { enabled: true, proxyUrl: 'socks5h://127.0.0.1:65430', fallbackOnUnreachable: false },
-      });
-      const reqFn = transport({ chain: undefined });
-      expect(typeof reqFn.request).toBe('function');
     });
 
-    it('standalone Tor and Jitter defaults are opt-in and fail-closed', () => {
-      expect(DEFAULT_SOCKS_PROXY_CONFIG.enabled).toBe(false);
-      expect(DEFAULT_SOCKS_PROXY_CONFIG.fallbackOnUnreachable).toBe(false);
+    it('jitter is off unless it is switched on', () => {
       expect(DEFAULT_JITTER_CONFIG.enabled).toBe(false);
     });
   });

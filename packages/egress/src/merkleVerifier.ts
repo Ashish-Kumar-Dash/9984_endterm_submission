@@ -26,23 +26,6 @@ export interface AccountProofResult {
   reason?: string;
 }
 
-export interface StorageProofResult {
-  verified: boolean;
-  value: `0x${string}`;
-  reason?: string;
-}
-
-export interface MerkleVerifierConfig {
-  /** Source-of-truth for state roots, e.g. http://127.0.0.1:8546 */
-  heliosRpcUrl?: string;
-  /** Direct trusted state root (e.g. from consensus beacon checkpoint or cross-checked block header) */
-  trustedStateRoot?: Hex;
-  /** The untrusted node being verified */
-  executionRpcUrl?: string;
-  /** Optional custom RPC dispatcher (e.g. routing through CentralEgress) */
-  dispatcher?: (url: string, method: string, params: unknown[]) => Promise<unknown>;
-}
-
 // ---------------------------------------------------------------------------
 // Minimal RLP decoder
 // ---------------------------------------------------------------------------
@@ -423,35 +406,9 @@ function bytesToBigInt(bytes: Uint8Array): bigint {
 // JSON-RPC helpers
 // ---------------------------------------------------------------------------
 
-async function jsonRpc(url: string, method: string, params: unknown[]): Promise<unknown> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-  const data = (await res.json()) as { result?: unknown; error?: { message: string } };
-  if (data.error) throw new Error(`JSON-RPC error: ${data.error.message}`);
-  return data.result;
-}
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
-
-/**
- * Fetch the latest verified state root from Helios (the consensus-verified light client).
- */
-export async function getVerifiedStateRoot(heliosRpcUrl: string): Promise<Hex> {
-  const block = (await jsonRpc(heliosRpcUrl, 'eth_getBlockByNumber', ['latest', false])) as {
-    stateRoot?: string;
-  } | null;
-  if (!block?.stateRoot) {
-    throw new Error('getVerifiedStateRoot: could not get stateRoot from Helios');
-  }
-  return block.stateRoot as Hex;
-}
 
 /** eth_getProof response shape (relevant fields only). */
 export interface EthProofResponse {
@@ -502,143 +459,4 @@ export function verifyAccountProofData(
     storageHash: accountFields.storageRoot,
     codeHash: accountFields.codeHash,
   };
-}
-
-/**
- * Verify an account's state (balance, nonce, codeHash, storageRoot) against a trusted state root.
- *
- * Uses `eth_getProof` from `executionRpcUrl` (or `dispatcher`) and verifies the proof against
- * `trustedStateRoot` or `heliosRpcUrl`'s state root.
- * Fail-closed: returns `verified: false` on any anomaly.
- */
-export async function verifyAccount(
-  address: Address,
-  config: MerkleVerifierConfig,
-  blockTag: 'latest' | Hex = 'latest',
-): Promise<AccountProofResult> {
-  let stateRoot: Hex;
-  if (config.trustedStateRoot) {
-    stateRoot = config.trustedStateRoot;
-  } else if (config.heliosRpcUrl) {
-    try {
-      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-    } catch (err: any) {
-      return { verified: false, stateRoot: '0x', reason: `Failed to get Helios state root: ${err.message}` };
-    }
-  } else {
-    return { verified: false, stateRoot: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
-  }
-
-  if (!config.executionRpcUrl && !config.dispatcher) {
-    return { verified: false, stateRoot, reason: 'No executionRpcUrl or dispatcher provided' };
-  }
-
-  let proof: EthProofResponse;
-  try {
-    const callRpc = config.dispatcher
-      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
-      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
-    proof = (await callRpc('eth_getProof', [address, [], blockTag])) as EthProofResponse;
-  } catch (err: any) {
-    return { verified: false, stateRoot, reason: `eth_getProof failed: ${err.message}` };
-  }
-
-  return verifyAccountProofData(address, proof, stateRoot);
-}
-
-/**
- * Verify a specific storage slot against a trusted state root.
- *
- * Returns the verified storage value, or `verified: false` on any anomaly.
- */
-export async function verifyStorageSlot(
-  address: Address,
-  slot: Hex,
-  config: MerkleVerifierConfig,
-  blockTag: 'latest' | Hex = 'latest',
-): Promise<StorageProofResult> {
-  let stateRoot: Hex;
-  if (config.trustedStateRoot) {
-    stateRoot = config.trustedStateRoot;
-  } else if (config.heliosRpcUrl) {
-    try {
-      stateRoot = await getVerifiedStateRoot(config.heliosRpcUrl);
-    } catch (err: any) {
-      return { verified: false, value: '0x', reason: `Failed to get Helios state root: ${err.message}` };
-    }
-  } else {
-    return { verified: false, value: '0x', reason: 'No trustedStateRoot or heliosRpcUrl provided' };
-  }
-
-  if (!config.executionRpcUrl && !config.dispatcher) {
-    return { verified: false, value: '0x', reason: 'No executionRpcUrl or dispatcher provided' };
-  }
-
-  // First verify the account to get its storageRoot
-  let accountProof: EthProofResponse;
-  try {
-    const callRpc = config.dispatcher
-      ? (method: string, params: unknown[]) => config.dispatcher!(config.executionRpcUrl ?? '', method, params)
-      : (method: string, params: unknown[]) => jsonRpc(config.executionRpcUrl!, method, params);
-    accountProof = (await callRpc('eth_getProof', [address, [slot], blockTag])) as EthProofResponse;
-  } catch (err: any) {
-    return { verified: false, value: '0x', reason: `eth_getProof failed: ${err.message}` };
-  }
-
-  // Verify account proof to obtain the trusted storage root
-  const accountKey = keccak256(address);
-  const accountLeaf = verifyMptProof(accountProof.accountProof, stateRoot, accountKey);
-
-  if (accountLeaf === null) {
-    return { verified: false, value: '0x', reason: 'Account MPT proof verification failed' };
-  }
-
-  let storageRoot: Hex;
-  if (accountLeaf === '0x' || hexToBytes(accountLeaf).length === 0) {
-    // Account doesn't exist → empty storage
-    storageRoot = '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421'; // keccak256(RLP("")) = empty trie root
-  } else {
-    const accountFields = decodeAccountRlp(hexToBytes(accountLeaf));
-    if (!accountFields) {
-      return { verified: false, value: '0x', reason: 'Failed to RLP-decode account for storage root' };
-    }
-    storageRoot = accountFields.storageRoot;
-  }
-
-  // The storage proof from eth_getProof
-  const storageProofEntry = accountProof.storageProof?.[0];
-  if (!storageProofEntry) {
-    return { verified: false, value: '0x', reason: 'No storage proof returned' };
-  }
-
-  // Storage trie key = keccak256(slot padded to 32 bytes)
-  const slotBytes = hexToBytes(slot);
-  const paddedSlot = new Uint8Array(32);
-  paddedSlot.set(slotBytes, 32 - slotBytes.length);
-  const storageKey = keccak256(bytesToHex(paddedSlot));
-
-  const storageLeaf = verifyMptProof(storageProofEntry.proof, storageRoot, storageKey);
-
-  if (storageLeaf === null) {
-    return { verified: false, value: '0x', reason: 'Storage MPT proof verification failed' };
-  }
-
-  // Storage leaf is RLP-encoded integer (the value)
-  if (storageLeaf === '0x' || hexToBytes(storageLeaf).length === 0) {
-    return { verified: true, value: '0x0' };
-  }
-
-  let storedValue: Hex;
-  try {
-    const decoded = rlpDecode(hexToBytes(storageLeaf));
-    if (decoded instanceof Uint8Array) {
-      storedValue = bytesToHex(decoded);
-    } else {
-      storedValue = storageLeaf;
-    }
-  } catch {
-    storedValue = storageLeaf;
-  }
-
-  return { verified: true, value: storedValue };
 }

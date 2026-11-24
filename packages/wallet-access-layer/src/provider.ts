@@ -88,18 +88,3 @@ export function resolveProvider(settings: ProviderSettings): ResolvedProvider {
   if (kind === 'ollama' && !model) throw new Error('Model provider "ollama" needs a model name (e.g. qwen3:4b)');
   return { kind, endpoint: chatEndpoint(url), ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}), leavesDevice: false };
 }
-
-/**
- * The provider from the environment, so a user can switch without code changes:
- *   ACL_LLM_PROVIDER=llamacpp|ollama|remote  ACL_LLM_URL=...  ACL_LLM_API_KEY=...  ACL_LLM_MODEL=...
- * Defaults to llama-server on 127.0.0.1:8080.
- */
-export function providerFromEnv(env: Readonly<Record<string, string | undefined>> = process.env): ResolvedProvider {
-  const kind = (env.ACL_LLM_PROVIDER ?? 'llamacpp').trim().toLowerCase() as ProviderKind;
-  return resolveProvider({
-    kind,
-    ...(env.ACL_LLM_URL ? { baseUrl: env.ACL_LLM_URL } : {}),
-    ...(env.ACL_LLM_API_KEY ? { apiKey: env.ACL_LLM_API_KEY } : {}),
-    ...(env.ACL_LLM_MODEL ? { model: env.ACL_LLM_MODEL } : {}),
-  });
-}
