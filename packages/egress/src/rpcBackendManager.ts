@@ -15,7 +15,7 @@ import type { Clock, Mulberry32 } from '@acl/interfaces';
 import { CentralEgress } from './centralEgress.ts';
 import { EndpointCircuitBreaker } from './circuitBreaker.ts';
 import { asPending, isCrossChecked, isHashLookup, isHeadRelative, minedOnOneSide, pinToBlock, samePendingTransaction, sameAnswer } from './crossCheck.ts';
-import { DecoyPadder, ActiveDecoyPool } from './decoyPadder.ts';
+import { DecoyPadder } from './decoyPadder.ts';
 import { EMPTY_TRIE_ROOT, verifyAccountProofData } from './merkleVerifier.ts';
 import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
@@ -33,9 +33,7 @@ import {
 } from './types.ts';
 
 export const SEPOLIA_CHAIN_ID = 11155111; // 0xaa36a7
-export const SEPOLIA_HEX_CHAIN_ID = '0xaa36a7';
 export const ANVIL_CHAIN_ID = 31337; // 0x7a69
-export const ANVIL_HEX_CHAIN_ID = '0x7a69';
 
 /**
  * Account proofs: how long an agreed `latest` header is reused, how many agreed roots are kept, and how long a provider

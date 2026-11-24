@@ -1,7 +1,4 @@
-import {
-  type Address,
-  type Hex,
-} from 'viem';
+import { type Address } from 'viem';
 
 export interface TokenMetadata {
   address: Address;
@@ -19,10 +16,6 @@ export interface NetworkConfig {
   name: string;
   chainId: number;
   rpcUrl: string; // Default endpoint (routes through [13] Egress Gateway)
-  heliosInternalRpcUrl?: string; // Internal Helios port (127.0.0.1:8546)
-  upstreamExecutionRpcUrl?: string; // Upstream Sepolia Execution RPC
-  consensusRpcUrl?: string; // Upstream Beacon Consensus RPC for Helios
-  weakSubjectivityCheckpoint?: string; // Pinned consensus checkpoint root
   explorerUrl?: string;
   isLocal: boolean;
   outcomeAssertionsAddress: Address;
@@ -123,17 +116,6 @@ export const SEPOLIA_CONFIG: NetworkConfig = {
   name: 'Ethereum Sepolia Testnet',
   chainId: 11155111,
   rpcUrl: process.env.EGRESS_RPC_URL || 'http://127.0.0.1:8545',
-  heliosInternalRpcUrl: process.env.HELIOS_INTERNAL_RPC_URL || 'http://127.0.0.1:8546',
-  upstreamExecutionRpcUrl:
-    process.env.LOCAL_EXECUTION_RPC_URL ||
-    process.env.SEPOLIA_RPC_URL ||
-    process.env.ETHEREUM_RPC_URL ||
-    'https://ethereum-sepolia-rpc.publicnode.com',
-  consensusRpcUrl:
-    process.env.SEPOLIA_CONSENSUS_RPC_URL ||
-    // publicnode's beacon API answers 404 to light-client bootstrap requests (checked 2026-11-18); Lodestar serves them.
-    'https://lodestar-sepolia.chainsafe.io',
-  weakSubjectivityCheckpoint: process.env.SEPOLIA_CHECKPOINT,
   explorerUrl: 'https://sepolia.etherscan.io',
   isLocal: false,
   // Where `forge script packages/assertions/script/DeployOutcomeAssertions.s.sol` puts the current bytecode (CREATE2,

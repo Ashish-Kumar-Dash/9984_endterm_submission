@@ -25,4 +25,3 @@ export * from './c4/properties.ts';
 export * from './c4/reference-policy.ts';
 export * from './c4/kit.ts';
 export * from './c4/mutants.ts';
-export const PACKAGE = '@acl/harness' as const;

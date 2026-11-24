@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDR, fixtures, type UnsignedPayload } from '@acl/interfaces';
 import { createPublicClient, http, parseEther, parseTransaction, recoverTransactionAddress, recoverTypedDataAddress, toHex, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
-import { MetaMaskAdapter, SessionKeyAdapter, SignerError, signAndVerify, type Eip1193, type PolicySnapshot, type SignerAdapter, type SignerErrorCode } from '../src/index.ts';
+import { MetaMaskAdapter, SessionKeyAdapter, SignerError, type Eip1193, type PolicySnapshot, type SignerAdapter, type SignerErrorCode } from '../src/index.ts';
 import { AnvilTestSigner } from '../src/anvil-test-signer.ts';
 
 const SEPOLIA = 11155111;
@@ -341,31 +341,4 @@ describe.skipIf(!hasAnvil)('AnvilTestSigner on a real Anvil', () => {
       child.kill();
     }
   }, 120_000);
-});
-
-describe('signAndVerify (K6 hook)', () => {
-  const fixed = (outcome: Awaited<ReturnType<SignerAdapter['sign']>>): SignerAdapter => ({ kind: 'MetaMask', sign: async () => outcome });
-  const sent = { status: 'SUBMITTED', kind: 'TX', tx_hash: HASH } as const;
-
-  it('runs K6 on what was sent', async () => {
-    const seen: unknown[] = [];
-    const r = await signAndVerify(fixed(sent), request(TX), async (p, o) => (seen.push(p, o), true));
-    expect(r).toEqual({ outcome: sent, post_verified: true });
-    expect(seen).toEqual([TX, sent]);
-  });
-
-  it('reports a K6 mismatch', async () => {
-    expect((await signAndVerify(fixed(sent), request(TX), async () => false)).post_verified).toBe(false);
-  });
-
-  it('treats a K6 hook that throws as a failed check', async () => {
-    expect((await signAndVerify(fixed(sent), request(TX), async () => { throw new Error('rpc down'); })).post_verified).toBe(false);
-  });
-
-  it.each([[{ status: 'REJECTED' }], [{ status: 'ATOMIC_UNSUPPORTED', capability: 'unsupported' }], [{ status: 'SIGNED', kind: 'TYPED_DATA', signature: HASH }]] as const)('skips K6 when nothing went on-chain: %o', async (outcome) => {
-    let ran = false;
-    const r = await signAndVerify(fixed(outcome), request(TX), async () => (ran = true));
-    expect(r.post_verified).toBeNull();
-    expect(ran).toBe(false);
-  });
 });

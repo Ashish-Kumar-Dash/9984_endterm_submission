@@ -1062,10 +1062,10 @@ const receipt: ReceiptCheck = async (hash) => {
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
 
 /**
- * True when the node behind [13] serves this server's chain. When every public Sepolia node fails its check, the
- * gateway falls back to a fresh local chain (Tier 3); reading balances, estimating fees or simulating a request there
- * would answer about the wrong chain. So retry the public nodes (at most every 30 s, the checks take seconds), and say
- * no rather than answer from the fallback.
+ * True when the node behind [13] serves this server's chain. The Sepolia tier order has no local tier ([1, 2], or [2]
+ * with the user's own node: ports.ts), so this guards against an upstream that reports another chain, or none after
+ * every node failed its check; reading balances, estimating fees or simulating a request there would answer about the
+ * wrong chain. So retry the nodes (at most every 30 s, the checks take seconds), and say no rather than answer.
  */
 let lastChainRetry = 0;
 async function onConfiguredChain(): Promise<boolean> {

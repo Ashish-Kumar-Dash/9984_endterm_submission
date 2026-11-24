@@ -29,8 +29,6 @@ import { loadPrompt } from './prompts.ts';
 import { type ModelProfile, loadModelProfile } from './profile.ts';
 import { BUNDLED_CHAINS, BUNDLED_TOKEN_REGISTRY } from './resolver.ts';
 
-export const READER_SYSTEM_PROMPT = loadPrompt('reader');
-
 export interface QuarantinedReaderOptions {
   addressBook?: readonly ContactRef[];
   userAddresses?: readonly string[];
