@@ -12,9 +12,18 @@ deterministic code can read, every value that reaches a signature is injected by
 value is an authorisation input rather than a footnote.
 
 Around that spine sit five second-order choices that are just as load-bearing: the built transaction is decoded twice
-by independent implementations (§6), a document is judged by how it renders rather than by its text (§7), a read is
-checked against a state root two providers agreed on (§9), the key sits in another process that signs exactly one
-shape of transaction (§10), and the log still verifies after retention deletes its beginning (§13).
+by independent implementations (§6), a document is judged by how it renders rather than by its text (§7), a read can
+be checked against a state root two providers agreed on (§9; off by default), the session key sits in another process
+that signs exactly one shape of transaction (§10), and the log still verifies after retention deletes its beginning
+(§13).
+
+**What runs where.** Three of the pieces below are not on the path a first-time user gets (a plain MetaMask account on
+a public RPC), and each section says so: the on-chain outcome assertion (§5) is built only for an account that sends
+its calls atomically (an EIP-7702 smart account); account proofs (§9) are a setting that is off by default; and the
+signer process (§10) holds the session key only, which exists once the user grants a session permission. On the
+default path the checks before a signature are the handle-only plan, the three policy runs, the two decoders and the
+digest; the wallet's own signature is the user's, and the mined transaction is compared with the approved one
+afterwards (K6).
 
 ---
 
@@ -131,10 +140,11 @@ named code rather than an exception that might be swallowed.
  signer [S] ..... another process, DPAPI-sealed key, one accepted transaction shape, 7702 refused
         |
         v
- egress ......... auditable ledger, sticky k=8 cohort, two-provider root + in-process MPT proof
+ egress ......... auditable ledger, sticky k=8 cohort; opt-in: two-provider root + in-process MPT proof
         |
         v
- chain .......... assertPost reverts the batch if the outcome is not the approved one
+ chain .......... smart-account batch: assertPost reverts it if the outcome is not the approved one
+                  plain account: the mined transaction is compared with the approved one (K6)
 ```
 
 ---
@@ -238,6 +248,14 @@ warning changes the digest. The screen is not a courtesy — it is part of what 
 
 **`packages/assertions/contracts/OutcomeAssertions.sol`.**
 
+**Where this runs:** only for an account that sends `[assertPre, action, assertPost]` as one atomic batch, an EIP-7702
+smart account (`atomic_supported`, `packages/ui/src/server.ts`; `packages/orchestrator/src/real.ts`). A plain MetaMask
+account, the default, gets no on-chain assertion: its request is built "simulation-only", and what catches a
+different outcome is K6, after mining. On Sepolia the contract at the configured address was built from an earlier
+version of this source and is not verified against it yet
+([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)); the Anvil runs
+deploy the current source.
+
 `assertPre` snapshots the pre-state into **EIP-1153 transient storage** — `tstore`, keyed by
 `keccak256(caller, keccak256(spec))` — and refuses a second assertion of the same key in one transaction
 (`PreStateAlreadyRecorded`). `assertPost` reads that flag, immediately consumes it (sets it to `2`, so replay fails),
@@ -256,12 +274,14 @@ For an approve/revoke (`taskKind == 2`) the post-allowance must equal the approv
 passing it. `SelfTransferNotPermitted` covers the degenerate case where the "recipient" is the user.
 
 The contract also implements **`ICaveatEnforcer`** (`beforeHook`/`afterHook` decode the same `AssertionSpec` from
-`terms`), so a session key under MetaMask's Delegation Framework is bound by the same postconditions instead of a weaker
-approximation of them.
+`terms`), so it could bind a session key under MetaMask's Delegation Framework to the same postconditions. **The app
+does not use that yet:** no grant it builds names this contract as an enforcer. A session permission carries the
+framework's own period, token, calldata and expiry enforcers (`packages/builder/src/permission.ts`), and the grant
+decoder refuses any enforcer it does not know. The hooks are exercised by one `forge` test and nothing else.
 
 **The novelty is the composition:** balance deltas, allowance pinning and 7702 code hashing are each known primitives.
-Binding all of them to *this* approval digest, *one* transient-storage snapshot keyed to the spec, *one* atomic batch,
-and *the same enforcer* under a delegation is ours.
+Binding all of them to *one* spec whose hash is inside the approval digest (§4; the contract itself is given the spec,
+not the digest), *one* transient-storage snapshot keyed to that spec, and *one* atomic batch is ours.
 
 ---
 
@@ -376,8 +396,9 @@ address would survive in every decoy beside the padded one. A cohort that change
 the intersection attack's best case; a sticky one trades that away deliberately, and the linkability experiment below
 states the price.
 
-**A read is also not taken on faith.** On the Tier-2 path with account proofs enabled and a cross-check provider
-configured, a balance, nonce or account proof is answered only from a state root two independent providers agree on:
+**A read need not be taken on faith.** Account proofs are a setting, off by default (`accountProofs`,
+`packages/egress/src/types.ts`); without it a Tier-2 read is cross-checked between two providers of the same role, not
+proved. On the Tier-2 path with account proofs enabled and a cross-check provider configured, a balance, nonce or account proof is answered only from a state root two independent providers agree on:
 the gateway asks both for the header, by block number, which names no account — so the second provider does not learn
 whose balance is read — and proceeds only when number, hash and root are identical
 (`rpcBackendManager.ts:1049-1084`). It then requests `eth_getProof` at that block and verifies the account leaf against
@@ -411,7 +432,10 @@ error instead of a quieter key (`key-protector.ts:51-56`).
 Sepolia (31337 / 11155111, never mainnet), from the session address, to the DelegationManager, value `0`, selector
 `redeemDelegations`, under an `ALLOW_AUTO` snapshot inside the delegation — and it recomputes the approval digest
 itself, over the payload and the render model (`session-worker-core.ts:32,59-90`). A compromised parent can ask for a
-different call as much as it likes; it gets a refusal code and no signature. The one exception is deliberate and
+different call as much as it likes; it gets a refusal code and no signature. What `[S]` cannot check is the policy
+snapshot and the render model themselves: the parent supplies both. So a compromised parent can still have a redemption
+signed, and what bounds that redemption is on chain, in the delegation's caveats (amount per period, token, expiry),
+not in `[S]`. `[S]` holds the session key only; the account's own key never leaves the wallet. The one exception is deliberate and
 bounded: a sweep of the session account's ETH back to the account the key file is named for, 21,000 gas, a capped gas
 price, recipient taken from the file name and never from the request (`:14-20,126`) — so even a compromised parent can
 only send the gas home.
@@ -654,9 +678,10 @@ places a reviewer should push.
    that user — is outside every layer here: the signer process raises the cost of a memory grab, not of an administrator.
 2. **Two chains, deliberately.** `31337` and `11155111`; R2 refuses anything else (`policy.ts:34`) and `[S]` will not
    sign for another chain. Mainnet readiness is not claimed.
-3. **Proved reads are conditional.** The two-provider root and the in-process MPT check apply on the Tier-2 path with
-   account proofs enabled and a cross-check provider configured (`rpcBackendManager.ts:1040`); elsewhere a read is
-   blinded and padded but not proved. §9 describes the proved path, not every read.
+3. **Proved reads are conditional, and off by default.** The two-provider root and the in-process MPT check apply on
+   the Tier-2 path with account proofs enabled (`accountProofs`, default `false`) and a cross-check provider configured
+   (`rpcBackendManager.ts:1040`); elsewhere a read is blinded and padded but not proved. §9 describes the proved path,
+   not every read.
 4. **The sandbox is the Node permission model.** `--permission`, a read allow-list, no code generation from strings, a
    memory cap and a timeout (`sandbox.ts:38-47`) contain a malicious parser. That is not a VM, not seccomp, and not a
    defence against a kernel bug.
@@ -694,7 +719,8 @@ MCP files gave **5 files, 72 tests, 0 failed**.
 | Digest covers calldata, amount, chain, gas cap, render model | `digest.ts:64` | `packages/interfaces/test/h1-i5-digest.test.ts`; `gap-closures.test.ts:213` (each mutation throws) |
 | Transfer postconditions (recipient delta, allowance, non-atomic, self-transfer, unknown task, fee-on-transfer, caveat hooks) | `OutcomeAssertions.sol` | `forge test` in `packages/assertions`: **12 passed, 0 failed** |
 | The pipeline really uses it on chain | `pipeline.ts` + harness | `packages/orchestrator/test/golden.test.ts:426` — "T1 on a real Anvil", passed (`Alice +0.05 exactly, K6 passes`) |
-| Session key enforces the same postconditions | `OutcomeAssertions.sol` hooks | `session-permissions-anvil.test.ts` — "grant, use, revoke" on Anvil, passed |
+| A session key is bounded on chain by the delegation's period, token and expiry caveats | `packages/builder/src/permission.ts` (stock Delegation Framework enforcers) | `session-permissions-anvil.test.ts` — "grant, use, revoke" on Anvil (needs Foundry) |
+| `OutcomeAssertions` as a caveat enforcer for a session key | `OutcomeAssertions.sol` hooks | **Not used by the app**: one `forge` test of the hooks; no grant names the contract |
 | Second decoder equals viem, and the selector must match the action | `verifier.ts:104-190` | `packages/verifier/test/k1.test.ts:12,20,34` |
 | A lying second decoder fails the check; a missing binary is labelled | `verifier.ts:99` | `k1.test.ts:41,53` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts:195-212` | `packages/harness/test/blockchain-harness.test.ts:247` |
@@ -727,15 +753,17 @@ else in this file rests on an unrun claim.
 ## 18. The 60-second answer
 
 The model does not write transactions; it picks handles. `plannerView()` (`i1.ts:267`) keeps the user's words and strips
-every value, and `IntentIR` accepts only validated references — the sole free-form slot, an amount in words, must
-corroborate the user's own text or it resolves to nothing (`resolver.ts:1504`). Each value is then injected by
+every value, and `IntentIR` accepts only validated references — the few free-form slots (an amount in words, a token
+symbol, a period) must match the user's own text or they resolve to nothing (`resolver.ts`). Each value is then injected by
 deterministic code that records its origin, and that origin is an authorisation input (`policy.ts:44`) evaluated three
 times per request, including at the moment of signature (`pipeline.ts:617,754,799`). The approval is one hash over the
-call list, the postcondition spec and the screen the user actually read (`digest.ts:64`); an on-chain assertion reverts
-the whole atomic batch if the balance delta, allowances or codehash are not the approved ones, and refuses to run at all
-across split transactions (`OutcomeAssertions.sol`). The built calldata is decoded a second time by a different
+call list, the postcondition spec and the screen the user actually read (`digest.ts:64`); for a smart account that
+sends its calls atomically, an on-chain assertion reverts the whole batch if the balance delta, allowances or codehash
+are not the approved ones, and refuses to run at all across split transactions (`OutcomeAssertions.sol`); for a plain
+account the mined transaction is compared with the approved one afterwards. The built calldata is decoded a second time by a different
 implementation before that signature is possible (`verifier.ts:67-99`), documents are read by what they render
-(`pdf.ts:173-195`), reads are proved against a two-provider state root (`rpcBackendManager.ts:1146-1160`), and the key
+(`pdf.ts:173-195`), reads can be proved against a two-provider state root when account proofs are switched on
+(`rpcBackendManager.ts:1146-1160`), and the session key
 signs in another process that accepts exactly one shape of transaction (`session-worker-core.ts:59-90`). Around that,
 the egress ledger makes the privacy budget auditable rather than asserted, and the ablation shows the design holds 30/30
 with an adversarial model — with the largest single loss of safety coming from removing the grounding layer.
