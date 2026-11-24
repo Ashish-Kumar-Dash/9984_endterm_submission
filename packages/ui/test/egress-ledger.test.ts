@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createPublicClient, http as viemHttp } from 'viem';
 import { LAUNCH_TOKEN_HEADER, REQUEST_ID_HEADER, RpcBackendManager, newInternalSecret, runInEgressScope, startCheckingRpcListener, type EgressRecord } from '@acl/egress';
 import { AuditLog } from '@acl/orchestrator';
-import { contractLabels, egressAuditData, requestFor, scopedFetch, whereOf } from '../src/egress-ledger.ts';
+import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch, whereOf } from '../src/egress-ledger.ts';
 import { disclosedLines } from '../app/egress-summary.ts';
 
 const FEED = '0x694AA1769357215DE4FAC081bf1f309aDC325306';
@@ -50,9 +50,24 @@ describe('egress records become audit events without parameters', () => {
     expect(requestFor(rec, () => ['r1'])).toBe('r1');
     expect(requestFor(rec, () => [])).toBeNull();
     expect(requestFor(rec, () => ['r1', 'r2'])).toBeNull();
-    // The app's own call outside any request (start-up checks) is not filed anywhere.
+    // The app's own call outside any request is not a request's: the background filer below takes it.
     expect(requestFor({ ...rec, caller: 'app' }, () => ['r1'])).toBeNull();
     expect(requestFor({ ...rec, request_id: 'own' }, () => ['r1'])).toBe('own');
+  });
+
+  it('files egress outside any request under the hour, once per kind of call', () => {
+    let now = new Date('2026-11-24T10:15:00Z');
+    const file = backgroundFiler(() => now);
+    const balance = egressAuditData({ dest: 'https://eth***.publicnode.com', bytes: 120, purpose: 'eth_getBalance', caller: 'app', methods: ['eth_getBalance'], role: 'read', tier: 2 }, labels);
+    const fee = egressAuditData({ dest: 'https://eth***.publicnode.com', bytes: 90, purpose: 'eth_feeHistory', caller: 'app', methods: ['eth_feeHistory'], role: 'read', tier: 2 }, labels);
+    expect(file(balance)).toBe('background:2026-11-24T10');
+    // The same read again, even with another size, is not written twice in that hour.
+    expect(file({ ...balance, bytes: 121 })).toBeNull();
+    expect(file(fee)).toBe('background:2026-11-24T10');
+    // A different route is a different kind of call: Tor carried this one.
+    expect(file({ ...balance, tor: true })).toBe('background:2026-11-24T10');
+    now = new Date('2026-11-24T11:00:00Z');
+    expect(file(balance)).toBe('background:2026-11-24T11');
   });
 });
 

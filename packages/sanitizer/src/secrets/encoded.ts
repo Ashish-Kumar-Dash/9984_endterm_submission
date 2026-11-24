@@ -268,6 +268,22 @@ function viewKinds(view: View, parent: string): Block['kind'][] {
   return [...kinds];
 }
 
+/**
+ * Every base64 / base64url run that decodes to exactly 32 bytes: the shape of a raw private key, and of a content hash.
+ * Chat blocks these (`bare32`); a document redacts them, as it does a bare 32-byte hex value, so the key never reaches
+ * the reader and an integrity hash in an invoice does not refuse the whole document.
+ */
+export function findBase64Bytes32(text: string): Array<{ start: number; end: number }> {
+  const out: Array<{ start: number; end: number }> = [];
+  for (const m of text.matchAll(B64_TOKEN)) {
+    const tok = m[0];
+    if (tok.length !== 43 && tok.length !== 44) continue;
+    if ((tok.match(/[0-9a-fA-F]/g)?.length ?? 0) / tok.length > 0.95) continue; // plain hex is findHex32's job
+    if (Buffer.from(tok.replace(/-/g, '+').replace(/_/g, '/'), 'base64').length === 32) out.push({ start: m.index, end: m.index + tok.length });
+  }
+  return out;
+}
+
 /** `bare32`: treat any 32-byte base64 value as a key. On for chat; off for documents and DLP, where content
  *  hashes (e.g. Subresource Integrity "sha256-...") are 32-byte base64 values too. */
 export function detectEncoded(text: string, opts: { bare32?: boolean } = {}): Finding[] {
