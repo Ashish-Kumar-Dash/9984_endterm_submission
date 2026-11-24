@@ -494,7 +494,7 @@ your computer or a third party you can replace.
 | **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, token, expiry, and the recipient when the grant is EIP-712 typed data | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
 | **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
 | **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
-| **Tor** (optional, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit | The exit relay sees the RPC traffic, not who you are | None |
+| **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
 | **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
 | **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
 | **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
@@ -555,17 +555,18 @@ The app never holds your account's key, so stopping it, or deleting the reposito
 
 **Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **A local Foundry build of `OutcomeAssertions` predicts a different CREATE2 address than the committed one**
-   (e.g. `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen
-   2026-11-20 under WSL): `foundry.toml` pins no `solc_version`, and the bytecode carries the build's metadata hash.
-   `experiments/sepolia-layer/test/deployments.test.ts` no longer fails on it: the pinned address is checked against
-   the committed artifact, and a local build against the CREATE2 formula itself.
+1. **Builds before 2026-11-24 could predict a different CREATE2 address for `OutcomeAssertions`** (e.g.
+   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen 2026-11-20 under
+   WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
+   `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
+   checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
 2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
    `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
    beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
-   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. The builder only
-   emits task kinds 1 and 2, so no current path depends on the difference; verifying (or redeploying) needs a build
-   pinned to the deploying compiler.
+   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. Building today's
+   source with `0.8.37` gives 3,426 bytes against the 3,416 on chain, so the deployed code is the older source and no
+   compiler choice verifies it: it has to be redeployed (owner's key; then update `outcomeAssertionsAddress`). The
+   builder only emits task kinds 1 and 2, so no current path depends on the difference.
 3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
