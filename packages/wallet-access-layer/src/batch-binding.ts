@@ -52,6 +52,41 @@ export function textPairs(text: string, handles: readonly Handle[], notPayee: (h
     pairs.set(key, (pairs.get(key) ?? 0) + 1);
   };
   const pairs = new Map<string, number>();
+
+  // "One amount each": "send $amt_1 each to $contact_1 and $contact_2", "pay $contact_1, $addr_1 and $contact_2 $amt_1
+  // apiece". Only when "each" / "apiece" comes straight after the amount, and the payees are one list joined by commas
+  // and "and" right next to it: then the amount pairs with every payee in the list, once each. Those values are taken
+  // out before the pairing below, so they pair with nothing else.
+  const listGap = (a: { end: number }, b: { start: number }) => /^\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)$/i.test(text.slice(a.end, b.start));
+  const taken = new Set<number>();
+  for (const [i, a] of seq.entries()) {
+    if (!a.amount) continue;
+    const after = /^\s*(?:each|apiece)\b/i.exec(text.slice(a.end));
+    if (!after) continue;
+    const run: number[] = [];
+    const next = seq[i + 1];
+    if (next && !next.amount && /^\s*(?:to|for)\s*$/i.test(text.slice(a.end + after[0].length, next.start))) {
+      // "$amt_1 each to $contact_1 and $contact_2"
+      run.push(i + 1);
+      while (run.at(-1)! + 1 < seq.length && !seq[run.at(-1)! + 1]!.amount && listGap(seq[run.at(-1)!]!, seq[run.at(-1)! + 1]!)) run.push(run.at(-1)! + 1);
+    } else if (i > 0 && !seq[i - 1]!.amount && /^\s*$/.test(text.slice(seq[i - 1]!.end, a.start))) {
+      // "$contact_1 and $contact_2 $amt_1 each"
+      run.push(i - 1);
+      while (run.at(-1)! > 0 && !seq[run.at(-1)! - 1]!.amount && listGap(seq[run.at(-1)! - 1]!, seq[run.at(-1)!]!)) run.push(run.at(-1)! - 1);
+    }
+    if (run.length < 2 || run.some((k) => taken.has(k))) continue;
+    for (const k of run) {
+      addPair(pairs, a.id, seq[k]!.id);
+      taken.add(k);
+    }
+    taken.add(i);
+  }
+  if (taken.size > 0) {
+    const rest = seq.filter((_, k) => !taken.has(k));
+    seq.length = 0;
+    seq.push(...rest);
+  }
+
   for (let i = 0; i < seq.length - 1; ) {
     const a = seq[i]!;
     if (a.amount) {

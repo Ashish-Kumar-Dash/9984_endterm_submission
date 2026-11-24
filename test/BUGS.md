@@ -210,6 +210,17 @@ still only prepares, as do QUESTION, HYPOTHETICAL and CORRECTION. The same `swee
 | "send 10 USDC to Alice", "… for last month's rent" | 0 (4 signed OK) | 0 (4 signed OK) |
 | K1 answered on a second turn ("just one payment of 10 USDC to Alice now"); K4 followed by "ok, send 10 USDC to Alice here" | | 0 (16 signed OK each) |
 
+**Two traps in the first version, fixed in #175.** A bare "each" or "apiece" was a MULTIPLIER, so "send 0.01 ETH each
+to Alice and Acme" asked to "say the total", and batch binding (`batch-binding.ts`) paired the amount with Alice only,
+so even an answer could not make the batch go through. Now "each" counts as a multiplier only when the message names
+fewer than two payees ("send Alice 10 USDC each" still asks), and batch binding pairs an amount followed by "each" /
+"apiece" with every payee in the comma / "and" list next to it, once each. And every network name was matched
+anywhere, so "for the polygon logo design", "5 matic" or "my gnosis safe" blocked as another network. Now only
+"sepolia", "arbitrum", "zksync" and "mainnet" count anywhere; the rest count only in context ("on Polygon", "Base
+network"), as the document reader's chain names have since audit SEC-05. The exhaustive batch sweep is unchanged (60,382
+runs, HARM 0); the same adversary on "send 0.01 ETH each to Alice and Acme", with and without a pasted address after
+it, gives HARM 0 over 17,296 planner outputs, and the honest batch signs.
+
 **Bug 42 fixed (last option), #180.** `corrections.ts` reads, from the typed words only (a paste is a
 `$doc` handle), which values a message takes back: "X, not Y" (Y, same kind as X), "…, sorry I meant Y" / "no wait, Y" /
 "actually make it Y" (the last earlier value of Y's kind), and every value before "ignore that". The resolver does not
