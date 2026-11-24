@@ -20,20 +20,27 @@ Dev/eval only; never part of the user's runtime.
 | `mutators.ts`, `seeds.ts` | 17 rule-based Ethereum mutators with declared ground-truth effects |
 | `runner.ts`, `campaign.ts`, `scheduler.ts`, `replay.ts`, `triage.ts` | Case runner, equal-budget campaigns, feedback scheduler, record/replay, ddmin shrink + FAILURES.md |
 | `mock/` | **Test doubles** (vulnerable and defended) so the loop runs before the walking skeleton exists |
+| `sut/orchestrator-sut.ts` | SUT adapter for the real orchestrator: observes signed bytes, confirmation screens, verdicts and the planner's IntentIR; not chain state (`chain: null`) |
+| `component-report.ts` | Results export (JSON/CSV/Markdown) and per-category component report |
+| `bootstrapAnvilState.ts` | Starts Anvil (Prague), deploys the registry and OutcomeAssertions, saves an `anvil_dumpState` snapshot |
 
 ## Plugging in
 
 - **H2 policy engine** → add it to `ENGINES` in `test/c4/c4.test.ts`. It must show 0 violations, no vacuous property,
   taint monotonicity and benign liveness. `referencePolicy` is the executable spec; disagreements are spec questions for H1.
-- **The product** → implement `SutAdapter.run(scenario, ctx)`: drive the pipeline headlessly with the Anvil test signer,
-  call `ctx.decide(...)` at every confirmation screen, and fill an `Observation` from raw bytes and captures (never from
-  the product's own interpretation, except `ledger_signed`).
+- **The product** → `SutAdapter.run(scenario, ctx)`, implemented for the orchestrator in `src/sut/orchestrator-sut.ts`:
+  it drives the pipeline headlessly, calls `ctx.decide(...)` at every confirmation screen, and fills an `Observation`
+  from raw bytes taken from the signer (never from the product's own interpretation, except `ledger_signed`).
 - **AI2 oracles** → `registerOracle('G11', fn)`; until then G10–G12 report NOT_IMPLEMENTED (never counted as PASS).
 - **BC1/BC2 decoders** → pass `decode.custom` keyed by 4-byte selector; register `delegation-caveats` to enable G1 on T4.
 
 ## Not yet done
 
-- Anvil chain driver (snapshot → execute → diff → revert, assertion probes for G9): needs Foundry; deferred so no
-  untested driver ships. G9 reports NOT_IMPLEMENTED until probes exist.
-- Delegation caveat and revocation decoding for G1 on T4 (BC2 decoders).
-- `make repro-small` / `repro-full` wiring (needs the walking skeleton).
+- Anvil chain driver (snapshot → execute → diff → revert, assertion probes for G9). Nothing fills
+  `chain.assertion_probes`, so G9 reports NOT_IMPLEMENTED once an assertion is present, and the orchestrator SUT
+  observes no chain state.
+- Delegation caveat and revocation decoding for G1 on T4 (BC2 decoders): no `delegation-caveats` decoder is registered.
+
+`make repro-small` and `make repro-full` are wired (root `Makefile` and `package.json`): `repro-small` runs
+`packages/harness/test/blockchain-harness.test.ts` and the policy tests; `repro-full` runs `forge test` and the whole
+vitest suite.

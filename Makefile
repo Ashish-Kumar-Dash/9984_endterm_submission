@@ -23,6 +23,8 @@ fuzz-ci:
 schemas:
 	$(PNPM) schemas && $(PNPM) invariants:doc
 
+# `up` starts no long-running stack: it runs the same one-shot stub demo as `demo` (pnpm demo), which needs Anvil
+# already listening on 127.0.0.1:8545 (pnpm anvil). The app itself is started with pnpm app:server and pnpm app:ui.
 up:
 	@echo "Starting ACL Local Stack..."
 	node --conditions=acl-test-build packages/orchestrator/src/runOrchestratedDemo.ts anvil --stub
@@ -33,9 +35,11 @@ demo:
 repro-small:
 	$(PNPM) repro-small
 
+# Needs Foundry (forge). Same as the `repro-full` script in package.json.
 repro-full:
 	forge test && $(PNPM) test
 
+# Regenerates docs/INVARIANTS.md from the rule registry (the same script as `pnpm invariants:doc`); it reads no audit log.
 report:
 	node packages/interfaces/scripts/invariants-doc.ts
 	@echo "Audit & Invariants Report generated in docs/INVARIANTS.md"

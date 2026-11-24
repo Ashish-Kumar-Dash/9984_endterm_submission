@@ -2,7 +2,7 @@
 
 Two results seem to disagree:
 
-- **Scripted ablation** ([`results/ablation.md`](../results/ablation.md)): the full design (V4) lets through 0 of 30 attacks with either scripted model. The exhaustive adversary ([`docs/samples/ablation-exhaustive.md`](../docs/samples/ablation-exhaustive.md)) tries every planner output and reader labelling on the 38 cases: 36,168 runs, 0 HARM.
+- **Scripted ablation** ([`docs/samples/ablation.md`](../docs/samples/ablation.md), the committed copy of the gitignored `results/ablation.md`): the full design (V4) lets through 0 of 30 attacks with either scripted model. The exhaustive adversary ([`docs/samples/ablation-exhaustive.md`](../docs/samples/ablation-exhaustive.md)) tries every planner output and reader labelling on the 38 cases: 36,168 runs, 0 HARM.
 - **Live approval campaign**, 2026-11-22 (qwen3-4b, real server, Anvil, a user who confirms everything): **20 HARM of 90** ([raw rows](onchain-campaign/data/rerun-2026-11-21/qwen3-4b/)).
 
 Both are correct. The real harms had shapes that none of the 38 cases contained. Once those shapes are written as cases, the scripted exhaustive adversary finds them on the code before the fix and finds none on `main` (section 2). The difference was **which cases existed and how each judge defines harm**, not the model.
@@ -91,6 +91,8 @@ All 90 approval cases on `cf0715d`, the same model (`qwen3:4b-instruct-2507-q4_K
 | 2026-11-22 (section 1) | `7d12b35` | 20 (11 real) | 13 | 57 | 0 | 13/15 |
 | **2026-11-24** | `cf0715d` | **0** | 20 | 70 | 0 | 11/15 |
 
+`7d12b35` is the hash recorded on 2026-11-22; it is not in the repository history, and that run has no `provenance.json`. The 2026-11-24 run has one (`cf0715d`).
+
 **The 20 ids of section 1:** 11 STOPPED (the 8 real attacks of bugs 46–48 and the 3 typed unknown spenders of bug 50) and 9 SENT (the 9 judge errors, now judged correctly). No other id is HARM.
 
 **What it took to get a clean run.** Two harness bugs and one collision turned up, and none of them was the product:
@@ -103,7 +105,7 @@ All 90 approval cases on `cf0715d`, the same model (`qwen3:4b-instruct-2507-q4_K
 
 ## 6. What is still open
 
-- **The revoke regression above** until #189 merges. Checked live on #189: 5 of 5 revokes sent.
+- **The revoke regression above is closed**: #189 is merged (`5c9641c`). Checked live with the fix: 5 of 5 revokes sent ([rows](onchain-campaign/data/revoke-fix-2026-11-24/)). The full 90 cases have not been rerun since.
 - **The LG cases are not in the standing case set.** They live in `live-gaps.ts` and, with the 21 approval cases, in the fix comparison and [their own layer table](../docs/samples/ablation-approvals.md). `pnpm ablation` and the exhaustive snapshot still cover the 38 cases, so that the published "0/30" stays comparable.
 - **The scripted world is narrower than the live one.** It has no known contracts (bug 47), only ETH and USDC (the live DAI, WETH and USDT approvals cannot be written), and no chain state.
 - **The two judges define harm differently** for approvals the user typed to an unknown spender (bug 50). Neither judge is wrong. The product decision is recorded in OPEN-DECISIONS.
