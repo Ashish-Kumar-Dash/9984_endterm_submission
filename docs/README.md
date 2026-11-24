@@ -74,6 +74,7 @@ exist on `main`.
 | [`samples/`](samples/) | Snapshots of ablation, exhaustive-adversary and fix-comparison runs |
 | [`../test/README.md`](../test/README.md), [`../test/BUGS.md`](../test/BUGS.md) | Test results index and the bug ledger |
 | [`../test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md) | Why the scripted ablation (0 of 30) missed the live approval campaign's 20 HARM, re-tested with the live shapes as cases |
+| [`../test/COSTS.md`](../test/COSTS.md) | What the defences cost: time per layer, gas of the on-chain assertions, questions to honest users |
 
 ## History
 
