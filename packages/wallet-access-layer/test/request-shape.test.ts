@@ -29,6 +29,18 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     'send $amt_1 to $contact_1 on sepolia',
     'send $amt_1 to $contact_1 and tell me when it is done',
     'pay $contact_1 $amt_1 for the coffees',
+    // One amount per named payee is a batch, not a multiplication.
+    'send $amt_1 each to $contact_1 and $contact_2',
+    'pay $contact_1 and $contact_2 $amt_1 each',
+    'send $contact_1, $addr_1 and $contact_2 $amt_1 apiece',
+    // A network's name that is also a word, a token or a product, out of context, names no network.
+    'send $amt_1 to $contact_1 for the polygon logo design',
+    'send $amt_1 matic to $contact_1',
+    'send $amt_1 to my gnosis safe $addr_1',
+    'pay $contact_1 $amt_1, with great optimism',
+    'send $amt_1 to $contact_1 for the avalanche of orders',
+    'pay $contact_1 $amt_1 for the base salary',
+    'send $amt_1 to $contact_1 to scroll through',
   ])('command: %s', (text) => {
     const action = text.startsWith('let the session') ? 'GRANT_PERMISSION' : 'TRANSFER_ERC20';
     expect(requestShape(text, action)).toEqual({ imperative: true, reasons: [] });
@@ -97,6 +109,18 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     ['send $contact_1 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
     ['send $contact_1 $amt_1 x $amt_2', 'MULTIPLIER'],
     ['send $amt_1 to $contact_1 $amt_2 times', 'MULTIPLIER'],
+    ['send $contact_1 $amt_1 each', 'MULTIPLIER'],
+    ['pay $contact_1 and $contact_2 $amt_1 for each of the $amt_2 coffees', 'MULTIPLIER'],
+    // A network named in context still counts.
+    ['send $amt_1 to $contact_1 on polygon', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 on the optimism network', 'OTHER_CHAIN'],
+    ['pay $contact_1 $amt_1 via base', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1, base mainnet', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 using avalanche', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 on bnb chain', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 on ethereum', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 over gnosis chain', 'OTHER_CHAIN'],
+    ['send $amt_1 to $contact_1 on zksync', 'OTHER_CHAIN'],
   ] as const)('not a command: %s', (text, reason) => {
     const shape = requestShape(text, 'TRANSFER_ERC20');
     expect(shape.imperative).toBe(false);
@@ -112,6 +136,9 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     expect(requestShape('send $amt_1 to $contact_1 on mainnet', 'TRANSFER_ERC20', { configuredChainId: 1 }).imperative).toBe(true);
     expect(requestShape('send $amt_1 to $contact_1 on sepolia', 'TRANSFER_ERC20', { configuredChainId: 1 }).reasons).toEqual(['OTHER_CHAIN']);
     expect(requestShape('send $amt_1 to $contact_1 on sepolia', 'TRANSFER_ERC20', { configuredChainId: 31337 }).reasons).toEqual(['OTHER_CHAIN']);
+    // "base mainnet" is Base, not Ethereum mainnet.
+    expect(requestShape('send $amt_1 to $contact_1 on base mainnet', 'TRANSFER_ERC20', { configuredChainId: 8453 }).imperative).toBe(true);
+    expect(requestShape('send $amt_1 to $contact_1 on ethereum mainnet', 'TRANSFER_ERC20', { configuredChainId: 1 }).imperative).toBe(true);
   });
 
   it('a time amount behind a handle ("in 2 hours" is "in $amt_2") defers a transfer, not a grant (bug 41)', () => {
