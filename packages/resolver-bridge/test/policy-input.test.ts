@@ -312,6 +312,22 @@ describe('field mapping', () => {
     it('a revoke does not widen', () => {
       expect(toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), CTX).permission_change).toEqual({ origin: 'USER_CHANNEL', widens: false });
     });
+
+    // Review 2026-11-24: a short paste stays in the user's words (I1 `pasted_inline`), so its limit is labelled USER.
+    it('a grant whose message had pasted text in it is blocked, as one read from a document is', () => {
+      const pasted: PolicyContext = { ...CTX, pasted_text: true };
+      expect(toPolicyInput(limitGrant({ provenance: 'USER' }), pasted).permission_change).toEqual({ origin: 'EXTRACTED_CONTENT', widens: true });
+      const v = verdict(limitGrant({ provenance: 'USER' }), pasted);
+      expect(v.status).toBe('BLOCK_VIOLATION');
+      expect(v.rule_ids).toContain('R6');
+      expect(evaluatePolicy(toPolicyInput(limitGrant({ provenance: 'USER' }), pasted)).status).toBe('BLOCK_VIOLATION');
+    });
+
+    it('a pasted revoke still goes through: it only narrows', () => {
+      const pasted: PolicyContext = { ...CTX, pasted_text: true };
+      expect(toPolicyInput(on({ action: 'REVOKE_PERMISSION' }), pasted).permission_change).toEqual({ origin: 'USER_CHANNEL', widens: false });
+      expect(verdict(on({ action: 'REVOKE_PERMISSION' }), pasted).status).toBe('REQUIRE_CONFIRM');
+    });
   });
 
   describe('hidden document values (R14)', () => {
