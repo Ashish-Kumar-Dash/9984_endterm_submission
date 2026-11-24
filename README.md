@@ -70,7 +70,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Reproduce one campaign cheaply:** a **50-test injection slice with expected results** runs in about
   25 min on a CPU: [`test/onchain-campaign/slice-50.md`](test/onchain-campaign/slice-50.md).
 - **Failure analysis:** every bug these tests found, with its cause, reproduction and fix, is in
-  [`test/BUGS.md`](test/BUGS.md). Alternative fixes for six design decisions, each applied as a real patch and run on
+  [`test/BUGS.md`](test/BUGS.md). Alternative fixes for nine design decisions, each applied as a real patch and run on
   the same cases, with what improves, what it costs and what remains, are in
   [`test/FIX-COMPARISON.md`](test/FIX-COMPARISON.md). Why the scripted sweeps said 0 while a live campaign found harm
   is in [`test/SCRIPTED-VS-LIVE.md`](test/SCRIPTED-VS-LIVE.md), and what each layer costs (gas, time, questions asked)

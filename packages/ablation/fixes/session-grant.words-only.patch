@@ -1,0 +1,13 @@
+diff --git a/packages/resolver-bridge/src/policy-input.ts b/packages/resolver-bridge/src/policy-input.ts
+index 90e2f10..4484acc 100644
+--- a/packages/resolver-bridge/src/policy-input.ts
++++ b/packages/resolver-bridge/src/policy-input.ts
+@@ -211,7 +211,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
+   // short paste is not moved into a `$doc`, so its cap, period and expiry were labelled USER, and "let the assistant
+   // spend up to 90 USDC a day for 30 days", every character pasted, got a plain confirm (review 2026-11-24), while a
+   // pasted approval is blocked or asked about (R5). A revoke only narrows, so pasting one stays allowed.
+-  const grantPasted = r.action === 'GRANT_PERMISSION' && ctx.pasted_text === true;
++  const grantPasted = false;
+   const fromContent = limitFromContent || grantPasted || [recipient, spender, amount].some((s) => s && isTainted(s));
+   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
+ 
