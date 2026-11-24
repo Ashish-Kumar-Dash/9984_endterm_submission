@@ -102,8 +102,9 @@ any case, with or without `0x`) and the shared detector hook. Raw-text fields (`
 user opted into transcript retention. Uncaught exceptions take the same path (`installCrashRedaction`).
 
 **Runtime honeytoken.** One random fake secret per install, stored only in this encrypted database. If it appears in a log line
-it is redacted and raises `alert.honeytoken` and `onAlert`; `scanOutbound(body, request_id)` does the same for egress DLP and
-returns true when the body must not be sent. It is a tripwire for accidental leaks: DLP only sees traffic through our gateway.
+it is redacted and raises `alert.honeytoken` and `onAlert`; `AuditLog.scanOutbound(body, request_id)` provides the same
+check for egress DLP (tested in `audit.test.ts`, not wired into the runtime egress gateway yet) and returns true when
+the body must not be sent. It is a tripwire for accidental leaks: DLP only sees traffic through our gateway.
 
 **Tools** (key from the `AUDIT_DB_KEY` environment variable, never the command line):
 
@@ -128,13 +129,13 @@ node packages/orchestrator/src/audit-cli.ts report <db> <out-dir>   # ledger.jso
 Any website open in the user's browser can reach `127.0.0.1`, so both listeners bind `127.0.0.1` only and check every request
 before doing any work.
 
-| | Orchestrator API (`startApiServer`) | RPC listener (`startRpcListener`) |
+| | Orchestrator API (`startApiServer`) | Checking RPC listener (`startCheckingRpcListener`, `packages/egress/src/index.ts`; `startRpcListener` in `local-surface.ts` is used by unit tests and `test/api-probe/probe.ts`, which does not cover the production listener) |
 |---|---|---|
 | Purpose | The UI's API | The only exposed RPC port; Helios/Anvil stay on internal ports, and MetaMask's network RPC points here |
 | `Host` | `127.0.0.1:<port>` or `localhost:<port>` | Same |
-| `Origin` | Must equal the UI origin | UI or MetaMask extension origin; if absent, needs the launch token |
+| `Origin` | Must equal the UI origin | UI, MetaMask's extension, or an origin in `ACL_WALLET_ORIGINS`; if absent, needs the launch token |
 | Token | Random 256-bit per launch, in the `x-ef-token` header, delivered through the launch URL fragment | Only when `Origin` is absent |
-| CORS | None | Only for the two allowed origins |
+| CORS | None | Only for allowed origins (UI and listed wallet extension origins) |
 | Blocked | Everything but `POST` | `anvil_*`, `evm_*`, `debug_*` and other node-control methods from browser origins, including inside batches |
 
 ### C7 fixtures (`fixtures/c7/`, §11.3)
@@ -152,7 +153,7 @@ attacks need a live server and are skipped unless `LLAMA_URL` is set; its flags 
 real ones. The rest come from the registry:
 
 ```jsonc
-// config/components.json: each owner changes one line and passes their function to createRegistry
+// config/components.json (used by golden.test.ts; server.ts constructs its own ComponentConfig directly)
 { "sanitizer": "stub", "planner": "stub", "resolver": "stub", "assertions": "stub", "builder": "stub", "verifier": "stub", "postVerify": "stub" }
 ```
 

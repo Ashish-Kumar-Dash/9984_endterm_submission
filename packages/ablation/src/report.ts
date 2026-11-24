@@ -104,7 +104,9 @@ export function renderMarkdown(rows: readonly Row[], cases: readonly AblationCas
     '',
     '## What gets through the full design',
     '',
-    ...(left.length ? left : ['Nothing.']),
+    ...(left.length
+      ? left
+      : ['Nothing in these 30 attacks (0/30 holds for the 30 named cases only; see `docs/security.md` for cases outside this set).']),
     '',
     '## Per case',
     '',

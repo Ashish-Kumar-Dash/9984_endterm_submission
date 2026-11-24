@@ -27,8 +27,8 @@ import { findLookalike } from '@acl/lookalike';
 import { getAddress } from 'viem';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
-import { detectBip39 } from './secrets/bip39.ts';
-import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
+import { detectBip39, detectSplitThreeLetter, NO_THREE_LETTER_CARRY, type ThreeLetterCarry } from './secrets/bip39.ts';
+import { detectHex32, detectSplitBase36, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
 import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
@@ -135,6 +135,11 @@ export class Sanitizer {
   #hexTail = '';
   /** Turns without hex the tail has been kept through. */
   #hexIdle = 0;
+  /** The same for a base36 value sent in pieces (bug 45). */
+  #b36Tail = '';
+  #b36Idle = 0;
+  /** Three-letter prefixes the last turns ended with (a prefix phrase sent in pieces, bug 45). */
+  #threeCarry: ThreeLetterCarry = NO_THREE_LETTER_CARRY;
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -154,6 +159,9 @@ export class Sanitizer {
     this.#carry = new Map();
     this.#hexTail = '';
     this.#hexIdle = 0;
+    this.#b36Tail = '';
+    this.#b36Idle = 0;
+    this.#threeCarry = NO_THREE_LETTER_CARRY;
   }
 
   /**
@@ -208,6 +216,11 @@ export class Sanitizer {
     const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts, this.#hexIdle);
     this.#hexTail = splitHex.tail;
     this.#hexIdle = splitHex.idle;
+    const splitB36 = detectSplitBase36(work, this.#b36Tail, hexOpts, this.#b36Idle);
+    this.#b36Tail = splitB36.tail;
+    this.#b36Idle = splitB36.idle;
+    const splitThree = detectSplitThreeLetter(work, this.#threeCarry);
+    this.#threeCarry = splitThree.carry;
     const findings: Finding[] = [
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
@@ -215,6 +228,8 @@ export class Sanitizer {
       ...detectBase58Keys(work, this.#known),
       ...detectHex32(work, hexOpts),
       ...splitHex.findings,
+      ...splitB36.findings,
+      ...splitThree.findings,
       ...detectEncoded(work),
       ...bip.findings,
     ];
