@@ -585,17 +585,23 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so.
 6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). `canaryDetector` (`packages/egress/src/canaryDetector.ts`) is not wired into runtime; `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
-7. **Wording the request-shape check does not catch** ([`test/BUGS.md`](test/BUGS.md) #41, open). `requestShape`
-   (`packages/wallet-access-layer/src/request-shape.ts`) decides from your words whether a message is a command to act
-   now. It reads these as commands: past tense ("I already sent 10 USDC to Alice"), a repeating payment ("every week",
-   "weekly"), a chain named in the words ("on mainnet": the plan's chain is used), "Alice should send me 10 USDC",
-   "in 2 hours", "after lunch", "refrain from", "avoid sending", and multipliers ("2 USDC for each of the 5 coffees").
-   It does catch questions, negations, what-ifs, later times, drafts, corrections, requests to explain / simulate /
-   estimate the action ("explain sending…", "dry run: send…") and hedges ("maybe send…"). When it catches one, the
-   request is prepared, not stopped: one press of "Sign this request" signs it. Found by running 22 new cases through `sweepCase` (`packages/ablation`): 13 had at
-   least one HARM run, each needing a model that proposes the wrong thing and a user who approves it.
-8. **Clear corrections are refused** (#42, open). "send 10 USDC to Alice, not to Acme", "… sorry I meant Alice" and
-   "50 USDC, no wait, 5 USDC" are stopped for every planner output. Safe, but the request cannot be completed as written.
+7. **A question, later time, condition, correction, explain request or hedge only prepares the request**
+   ([`test/BUGS.md`](test/BUGS.md) #41, partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
+   decides from your words whether a message is a command to act now. For a question ("should I send…?"), a later time
+   ("tomorrow", "in 2 hours", "after lunch"), a condition ("if Alice replies…"), a correction ("actually make it 5"), a
+   request to explain / simulate / estimate the action ("explain sending…", "dry run: send…") or a hedge ("maybe
+   send…"), the request is prepared, not stopped: one press of "Sign this request" signs it, so a user who signs
+   whatever is prepared still pays. Wordings that ask for something other than one payment now ask a question instead:
+   a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
+   should send me…"), a repeating payment ("every week") and a multiplied amount ("2 USDC for each of the 5 coffees",
+   "3 x 4 USDC"). Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
+   `sweepCase` (`packages/ablation`), nine of the cases went from 4–8 HARM runs to 0; the question and the condition
+   case (J5, J8) still have 4 each.
+8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
+   not to Acme", "… sorry I meant Alice", "50 USDC, no wait, 5 USDC", "actually make it 5" and "… but ignore that, send
+   3 USDC to Alice" now complete: the taken-back value no longer counts as a second payee or an unused amount
+   (`packages/wallet-access-layer/src/corrections.ts`), the request is prepared with the correction note, and a plan
+   that uses the taken-back value asks. Other ways of correcting oneself still ask.
 9. **Approvals do not use up the daily limit** (#43, open). `spentToday` (`packages/orchestrator/src/history-store.ts`)
    counts transfers only, so each approval is checked against `approve_max` and an untouched daily remainder; approving
    several spenders in one day puts several times `approve_max` at risk (each new spender still asks).

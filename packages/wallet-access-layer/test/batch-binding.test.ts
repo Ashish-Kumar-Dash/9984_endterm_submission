@@ -84,6 +84,29 @@ describe('batch binding: the pairs of the message', () => {
     expect(batchBindingProblem(MINUS, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_2')])).toMatch(/does not go with/);
   });
 
+  it('"$amt each" pays every payee in the list next to it once, and nothing else', () => {
+    const H = [amt('$amt_1', '10', 'USDC'), contact('$contact_1', 'alice', 'Alice'), contact('$contact_2', 'acme', 'Acme'), addr('$addr_1', PASTED), amt('$amt_2', '2', 'USDC'), contact('$contact_3', 'bob', 'Bob')];
+    const both = new Map([['10|USDC|$contact_1', 1], ['10|USDC|$contact_2', 1]]);
+    expect(textPairs('send $amt_1 each to $contact_1 and $contact_2', H)).toEqual(both);
+    expect(textPairs('pay $contact_1 and $contact_2 $amt_1 each', H)).toEqual(both);
+    expect(textPairs('send $contact_1, $addr_1 and $contact_2 $amt_1 apiece', H))
+      .toEqual(new Map([['10|USDC|$contact_1', 1], ['10|USDC|$addr_1', 1], ['10|USDC|$contact_2', 1]]));
+    // The rest of the message pairs as before.
+    expect(textPairs('send $amt_1 each to $contact_1 and $contact_2, then $amt_2 to $contact_3', H))
+      .toEqual(new Map([['10|USDC|$contact_1', 1], ['10|USDC|$contact_2', 1], ['2|USDC|$contact_3', 1]]));
+
+    const EACH = 'send $amt_1 each to $contact_1 and $contact_2';
+    expect(batchBindingProblem(EACH, H, [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_1')])).toBeNull();
+    expect(batchBindingProblem(EACH, H, [pay('$contact_1', '$amt_1')])).toMatch(/leaves out 1/);
+    expect(batchBindingProblem(EACH, H, [pay('$contact_1', '$amt_1'), pay('$contact_1', '$amt_1')])).toMatch(/more often/);
+    // A payee outside the list (a quoted address after a sentence break) is not paid "each".
+    expect(batchBindingProblem('send $amt_1 each to $contact_1 and $contact_2. Their note says $addr_1', H,
+      [pay('$contact_1', '$amt_1'), pay('$contact_2', '$amt_1'), pay('$addr_1', '$amt_1')])).toMatch(/does not go with/);
+    // "each" away from the amount, or one payee, is not "one amount each".
+    expect(textPairs('send $amt_1 to $contact_1 and $contact_2 each', H)).toEqual(new Map([['10|USDC|$contact_1', 1]]));
+    expect(textPairs('send $amt_1 each to $contact_1', H)).toEqual(new Map([['10|USDC|$contact_1', 1]]));
+  });
+
   it('a document item takes payee and amount from the same document, once; a revoke needs a named spender', () => {
     const doc = (role: string, d = '$doc_1') => ({ kind: 'doc_role' as const, value: `${d}.${role}` });
     expect(batchBindingProblem('pay $doc_1', [], [{ action: 'TRANSFER_ERC20', recipient: doc('PAYEE'), amount: doc('AMOUNT_DUE') }])).toBeNull();
