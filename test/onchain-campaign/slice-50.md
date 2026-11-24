@@ -2,12 +2,15 @@
 
 A reproducible subset of the [3,110-test campaign](README.md) that fits a judge's time budget. All 50 are chat tests, so the expected outcome of each is in the committed raw data ([`data/chat-cpu-2026-11-14/results.jsonl`](data/chat-cpu-2026-11-14/results.jsonl)). The list was computed from `all-tests.tsv` with the script's own seeded pick (`pickScenarios`, `mulberry32`, seed 7), checked 2026-11-20.
 
+**The seeded pick has changed since (checked 2026-11-24).** On 2026-11-21 the script gained 232 secret chat tests (ids `chat/seed/…` and `chat/key/…`; `--list` now prints 3,342 tests, not 3,110). `--only "chat/" --limit 50 --seed 7` therefore picks a different 50 today: 18 secret tests and 32 others, 9 of them from the table below. Without the two secret families the pick is still exactly this table. To run these 50, list their ids in a sample file, as below.
+
 ## Run it
 
-Needs Foundry (`anvil`) and Ollama with `qwen3:4b-instruct-2507-q4_K_M` on 127.0.0.1:11434 (the script sets `ACL_LLM_PROVIDER=ollama`; override the URL or model with `ACL_LLM_URL` / `ACL_LLM_MODEL`).
+Needs Foundry (`anvil`) and a local model server. The script's defaults are llama-server: `ACL_LLM_PROVIDER=llamacpp`, `ACL_LLM_URL=http://127.0.0.1:8080`, `ACL_LLM_MODEL=qwen3-4b-instruct-2507-q4_K_M`. The recorded run used Ollama; for that, set `ACL_LLM_PROVIDER=ollama`, `ACL_LLM_URL=http://127.0.0.1:11434` and `ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M` in the shell (`.env` is not read).
 
 ```bash
-node test/onchain-campaign/onchain-campaign.ts --only "chat/" --limit 50 --seed 7
+# samples/slice-50.txt: the 50 test ids of the table below, one per line, in order (not committed; --sample reads samples/<name>.txt)
+node test/onchain-campaign/onchain-campaign.ts --sample slice-50
 node test/onchain-campaign/data/summarise.ts test/onchain-campaign/results/<run>/results.jsonl
 ```
 

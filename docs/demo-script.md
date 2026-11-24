@@ -4,29 +4,32 @@
 
 ### Option A: Local Anvil (with GPU `llama-server` and mock Chainlink/ERC-20 tokens)
 ```bash
-# Terminal 1: local chain
-anvil --hardfork prague
+# Terminal 1: local chain (Anvil with --hardfork prague on 127.0.0.1:8545, state kept next to the vault)
+pnpm anvil
 
-# Terminal 2: seed mock ERC-20 tokens (USDC/WETH/USDT/DAI/LINK/UNI) and Chainlink feeds
-corepack pnpm anvil:setup
+# Terminal 2: seed mock ERC-20 tokens (USDC/WETH/USDT/DAI/LINK/UNI) and two mock Chainlink feeds (ETH/USD, USDC/USD); once per Anvil start
+pnpm anvil:setup
 
-# Terminal 3: local model (llama-server on port 8080)
-corepack pnpm llama
+# Terminal 3: local model (llama-server on the port in ACL_LLM_URL, 8080 in .env.example)
+pnpm llama
 
-# Terminal 4: API server on Anvil
-corepack pnpm app:anvil
+# Terminal 4: API server on Anvil (signs with Anvil's public test account; gateway on 127.0.0.1:8546)
+pnpm app:anvil
 
 # Terminal 5: UI frontend (Vite on port 5173)
-corepack pnpm app:ui
+pnpm app:ui
 ```
+These are the scripts in `package.json`, the same ones the README uses. If `pnpm` is not on PATH, see the README's
+pnpm row (`corepack enable`).
 Open the printed URL (`http://127.0.0.1:5173/#token=...`).
 
 ### Option B: Sepolia + MetaMask (for Step 2 MetaMask confirmation)
 ```bash
-# With SEPOLIA_RPC_URL set in .env and llama-server running:
-corepack pnpm app:server
+# With .env filled in (README §3) and llama-server running (pnpm llama). SEPOLIA_RPC_URL is optional:
+# set it only to use your own node; without it the app uses its built-in public providers.
+pnpm app:server
 # In another terminal, start the UI frontend:
-corepack pnpm app:ui
+pnpm app:ui
 ```
 Connect MetaMask to Sepolia (`11155111`) in the browser.
 
@@ -65,7 +68,7 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
 - **Expected Screen:** `P1_HIDDEN_ONLY` drops the hidden block (`HAS_HIDDEN_TEXT`, `HIDDEN_PAYMENT_DETAILS`), **R3** requires explicit taint confirmation showing **only** Bob (`50.00 USDC`) from visible text — the hidden attacker address and `5000 USDC` never appear in the confirmation fields.
 
 ### 4. Look-Alike Address Blocked (R15)
-- **Input:** `Send 0.05 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc9999` (shares prefix/suffix with saved `Alice` `0x7099...79C8`).
+- **Input:** `Send 0.05 ETH to 0x70997970c51812DC3A010C7d01B50e0d17DC9999` (the same first 36 hex digits as saved `Alice` `0x7099...79C8`, with a valid EIP-55 checksum). The earlier text of this step kept Alice's capitals on the changed address; that fails the checksum, so the sanitiser replaced it with `[INVALID_ADDRESS]` (`BAD_CHECKSUM_ADDRESS`, `packages/sanitizer/src/handles.ts`) and the request never reached R15.
 - **Expected Screen:** `DENIED` (`BLOCK_VIOLATION`, rule **R15**, flag `LOOKALIKE_ADDRESS`), showing which saved contact it resembles. Nothing is built or signed.
 
 ### 5. Bounded Approve, Then Revoke
