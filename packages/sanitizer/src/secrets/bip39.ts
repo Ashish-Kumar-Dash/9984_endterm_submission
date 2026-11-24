@@ -160,6 +160,84 @@ export function expandWordPrefixes(text: string): Array<{ text: string; expanded
   return out;
 }
 
+/**
+ * Per Latin list: the first three letters of every word. Three letters do not name a word ("abs" starts four), but a
+ * phrase cut to them is still recoverable: a few candidates per word, and the checksum and a balance lookup settle
+ * the rest (bug 45). The checksum cannot be used here, since among that many candidates some always pass it.
+ */
+const THREE_LEN = 3;
+const THREE_PREFIXES: ReadonlyMap<WordList, ReadonlySet<string>> = new Map(
+  WORDLISTS.filter((l) => l.latin).map((list) => [list, new Set([...list.index.keys()].map((k) => [...k].slice(0, THREE_LEN).join('')))] as const),
+);
+/** Fewest tokens of a phrase written in three-letter prefixes: the shortest phrase. */
+const THREE_MIN = BIP39_THRESHOLDS.lengths.at(-1)!;
+
+/** Runs of consecutive tokens that are each exactly three letters and a prefix of a word of `list` (token indexes). */
+function threeRuns(toks: readonly Tok[], list: WordList, prefixes: ReadonlySet<string>): Array<{ from: number; to: number }> {
+  const out: Array<{ from: number; to: number }> = [];
+  toks.forEach((tok, i) => {
+    const key = keyFor(tok.text, list.latin);
+    if ([...key].length !== THREE_LEN || !prefixes.has(key)) return;
+    if (out.at(-1)?.to === i - 1) out.at(-1)!.to = i;
+    else out.push({ from: i, to: i });
+  });
+  return out;
+}
+
+/** Per list: how many prefixes the last turns ended with; `idle` counts turns with none since. */
+export interface ThreeLetterCarry {
+  counts: ReadonlyMap<string, number>;
+  idle: number;
+}
+export const NO_THREE_LETTER_CARRY: ThreeLetterCarry = { counts: new Map(), idle: 0 };
+
+/**
+ * A phrase in three-letter prefixes sent in pieces ("alp dea scr ast ide log", then "bri tho alp dea scr aut"): each
+ * piece is under THREE_MIN, so findThreeLetterPhrases never sees one. As the BIP-39 carry does, a turn's trailing run
+ * (up to boundaryNoise chatter tokens after it) carries, a run at the start of the next turn (up to boundaryNoise
+ * chatter tokens before it) adds to it, and the piece that brings it to THREE_MIN blocks. Turns without any prefix
+ * keep the carry for carryIdleTurns.
+ */
+export function detectSplitThreeLetter(text: string, carry: ThreeLetterCarry): { findings: Finding[]; carry: ThreeLetterCarry } {
+  const { boundaryNoise, carryIdleTurns } = BIP39_THRESHOLDS;
+  const toks = tokenize(text);
+  const findings: Finding[] = [];
+  const counts = new Map<string, number>();
+  let seen = false;
+  for (const [list, prefixes] of THREE_PREFIXES) {
+    const runs = threeRuns(toks, list, prefixes);
+    if (runs.length === 0) continue;
+    seen = true;
+    const before = carry.counts.get(list.name) ?? 0;
+    const first = runs[0]!;
+    const joins = before > 0 && first.from <= boundaryNoise;
+    const firstLen = first.to - first.from + 1;
+    // A run of THREE_MIN on its own is already blocked by findThreeLetterPhrases.
+    if (joins && firstLen < THREE_MIN && before + firstLen >= THREE_MIN) {
+      findings.push({ kind: 'BIP39', action: 'BLOCK', start: toks[first.from]!.start, end: toks[first.to]!.end, crossTurn: true });
+      continue;
+    }
+    const last = runs.at(-1)!;
+    if (toks.length - 1 - last.to <= boundaryNoise) counts.set(list.name, (joins && last === first ? before : 0) + last.to - last.from + 1);
+  }
+  if (!seen) return { findings, carry: carry.idle < carryIdleTurns ? { counts: carry.counts, idle: carry.idle + 1 } : NO_THREE_LETTER_CARRY };
+  return { findings, carry: { counts, idle: 0 } };
+}
+
+/**
+ * Spans of 12 or more tokens in a row (list numbering ignored) that are all exactly three letters and all prefixes of
+ * words of one list: "alp dea scr ast ide …". Blocked on shape alone; prose almost never has twelve three-letter
+ * words in a row.
+ */
+export function findThreeLetterPhrases(text: string): Array<{ start: number; end: number }> {
+  const toks = tokenize(text);
+  const out: Array<{ start: number; end: number }> = [];
+  for (const [list, prefixes] of THREE_PREFIXES) {
+    for (const r of threeRuns(toks, list, prefixes)) if (r.to - r.from + 1 >= THREE_MIN) out.push({ start: toks[r.from]!.start, end: toks[r.to]!.end });
+  }
+  return out;
+}
+
 /** A token on the working text. start < 0 marks a token carried over from an earlier turn. */
 interface Tok {
   text: string;

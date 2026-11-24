@@ -381,11 +381,11 @@ variable below was traced to the code that reads it on 2026-11-20.
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
 | `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
-| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` is an older name for it |
+| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)). `LOCAL_EXECUTION_RPC_URL` (and legacy `ETHEREUM_RPC_URL` in `config/src/networks.ts`) are older names for it |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
-| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, or Tor) |
+| `JITTER_MIN_READ_MS`, `JITTER_MAX_READ_MS`, `JITTER_MIN_BROADCAST_MS`, `JITTER_MAX_BROADCAST_MS` | `20`, `150`, `100`, `600` | Jitter bounds when jitter is on (Settings, Tor, or `JITTER_ENABLED=true` default in `egress/src/jitter.ts`) |
 
 **Local surface and tools**
 
@@ -494,7 +494,7 @@ your computer or a third party you can replace.
 | **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, token, expiry, and the recipient when the grant is EIP-712 typed data | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
 | **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
 | **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
-| **Tor** (optional, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit | The exit relay sees the RPC traffic, not who you are | None |
+| **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
 | **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | The sanitised request with handles in place of addresses and amounts; never keys or seed phrases ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
 | **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
 | **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
@@ -555,17 +555,18 @@ The app never holds your account's key, so stopping it, or deleting the reposito
 
 **Test failures and environment issues** (counts are in [At a glance](#at-a-glance) only):
 
-1. **A local Foundry build of `OutcomeAssertions` predicts a different CREATE2 address than the committed one**
-   (e.g. `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen
-   2026-11-20 under WSL): `foundry.toml` pins no `solc_version`, and the bytecode carries the build's metadata hash.
-   `experiments/sepolia-layer/test/deployments.test.ts` no longer fails on it: the pinned address is checked against
-   the committed artifact, and a local build against the CREATE2 formula itself.
+1. **Builds before 2026-11-24 could predict a different CREATE2 address for `OutcomeAssertions`** (e.g.
+   `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs `0x6d91041fc0418b997f16938dd899432c7f3321fc`, seen 2026-11-20 under
+   WSL): `foundry.toml` pinned no compiler, and the bytecode carries the build's metadata hash. It now pins
+   `solc_version = "0.8.38"`, so every machine builds the same bytes. `experiments/sepolia-layer/test/deployments.test.ts`
+   checks the pinned address against the committed artifact, and a local build against the CREATE2 formula itself.
 2. **The Sepolia `OutcomeAssertions` bytecode is not verified against this source.** The code at
    `0x1495188052DeeF78c8772e438173419c7534bD21` was built with `solc 0.8.37` and differs from today's `0.8.38` build
    beyond the metadata ([`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)),
-   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. The builder only
-   emits task kinds 1 and 2, so no current path depends on the difference; verifying (or redeploying) needs a build
-   pinned to the deploying compiler.
+   and the source gained the `UnknownTaskKind` revert (7a23384) the day before that address was set. Building today's
+   source with `0.8.37` gives 3,426 bytes against the 3,416 on chain, so the deployed code is the older source and no
+   compiler choice verifies it: it has to be redeployed (owner's key; then update `outcomeAssertionsAddress`). The
+   builder only emits task kinds 1 and 2, so no current path depends on the difference.
 3. **Windows/WSL shared `node_modules`:** Running `pnpm` directly on Windows against WSL-installed `node_modules` fails because Linux symlinks in `node_modules/.bin` and workspace packages are not resolved by Windows Node. Run `corepack pnpm` inside WSL or reinstall natively on Windows.
 
 **Other known limitations (some **Not implemented**):**
@@ -600,10 +601,10 @@ The app never holds your account's key, so stopping it, or deleting the reposito
    several spenders in one day puts several times `approve_max` at risk (each new spender still asks).
 10. **The app's daily limit is a calendar day** (#44, open): local midnight resets it, so the full limit can be spent at
     23:59 and again at 00:01. The MCP gateway's budget is a rolling 24 hours.
-11. **Three secret encodings reach the model** (#45, open): a private key in base36, a recovery phrase written as its
-    BIP-39 word numbers, and a phrase cut to 3-letter word prefixes. Of the other 18 encodings tried, 15 were blocked and 3 contrived ones also passed
-    (NATO-spelled hex, pig latin, words scattered through a sentence). WIF and raw Base58 private keys are blocked
-    since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
+11. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
+    phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
+    when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
+    scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
     alone is ordinary text (#58): at most 31 hex digits of a key (a key in 16-digit pieces shows 16; in two halves,
     none), and the first turn's words of a phrase continued in the next turn (3 words a turn shows 3).
 
