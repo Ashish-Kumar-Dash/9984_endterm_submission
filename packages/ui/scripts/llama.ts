@@ -11,27 +11,16 @@
  */
 import '../src/load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, readdirSync, watchFile } from 'node:fs';
+import { existsSync, watchFile } from 'node:fs';
 import { cpus } from 'node:os';
-import { join, resolve } from 'node:path';
-import { choicePath, clearRunning, deviceArgs, effectiveGpu, parseDevices, pickGpu, runningPath, writeRunning } from '../src/model-compute.ts';
+import { resolve } from 'node:path';
+import { choicePath, clearRunning, deviceArgs, effectiveGpu, llamaServerBinary, parseDevices, pickGpu, runningPath, writeRunning } from '../src/model-compute.ts';
 
 const env = process.env;
 
 function fail(msg: string): never {
   console.error(`[llama] ${msg}`);
   process.exit(1);
-}
-
-/** ACL_LLAMA_SERVER, else winget's install folder, else llama-server on PATH. */
-function serverBinary(): string {
-  if (env.ACL_LLAMA_SERVER) return env.ACL_LLAMA_SERVER;
-  if (process.platform === 'win32' && env.LOCALAPPDATA) {
-    const pkgs = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
-    const dir = existsSync(pkgs) ? readdirSync(pkgs).find((d) => d.startsWith('ggml.llamacpp_')) : undefined;
-    if (dir && existsSync(join(pkgs, dir, 'llama-server.exe'))) return join(pkgs, dir, 'llama-server.exe');
-  }
-  return 'llama-server';
 }
 
 if ((env.ACL_LLM_PROVIDER ?? 'llamacpp') !== 'llamacpp') fail(`ACL_LLM_PROVIDER is "${env.ACL_LLM_PROVIDER}", not llamacpp`);
@@ -57,7 +46,7 @@ const base = [
   '--jinja',
   '--no-webui',
 ];
-const bin = serverBinary();
+const bin = llamaServerBinary(env);
 const choiceFile = choicePath(env);
 const runningFile = runningPath(choiceFile);
 
