@@ -11,8 +11,7 @@
  * (`vault.history.spentToday()` in `history-store.ts`, wired at `server.ts`), which is kept across restarts and counts
  * PENDING and UNVERIFIED sends as well as CONFIRMED ones, so a slow receipt cannot free up allowance. This function is
  * the audit-log-derived equivalent, used by `settings-api.test.ts` to check the same arithmetic against the log's own
- * record of what was signed and mined. The audit log is now kept across restarts too (`audit-key.ts`), so "today" here
- * means the calendar day rather than the life of one server run.
+ * record of what was signed and mined. Like the history store, "today" means the last 24 hours (a rolling window).
  */
 
 /** Spent today in base units, keyed by `'eth'` for native ETH or the lower-cased token address. */
@@ -23,7 +22,7 @@ export function spentToday(log: { exportJsonl(): Iterable<string> }, now: Date =
     const e = (JSON.parse(line) as { event?: { request_id: string; event: string; ts: string; data?: Record<string, unknown> } }).event;
     if (!e) continue; // the final chain-head line
     if (e.event === 'signed') signed.set(e.request_id, e.data?.payload);
-    else if (e.event === 'on_chain' && sameLocalDay(new Date(e.ts), now)) mined.add(e.request_id);
+    else if (e.event === 'on_chain' && now.getTime() - Date.parse(e.ts) < DAY_MS) mined.add(e.request_id);
   }
   const out = new Map<string, bigint>();
   for (const id of mined) {
@@ -33,7 +32,7 @@ export function spentToday(log: { exportJsonl(): Iterable<string> }, now: Date =
   return out;
 }
 
-const sameLocalDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The token and amount a signed payload moves, or null when it moves none (approvals, unknown calls). */
 function transferOf(payload: unknown): { token: string; amount: bigint } | null {
