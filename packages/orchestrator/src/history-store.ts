@@ -38,6 +38,8 @@ export interface HistoryEntry {
   status: HistoryStatus;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const COLUMNS = 'request_id, chain_id, account, created_at, updated_at, action, token, amount, amount_display, counterparty, counterparty_label, tx_hash, status';
 
 export class HistoryStore {
@@ -84,19 +86,18 @@ export class HistoryStore {
   }
 
   /**
-   * Base units sent today (local time) per token, keyed by 'eth' or the lower-cased token address. Transfers only:
-   * approvals move no funds. Everything that may have moved funds counts (CONFIRMED, UNVERIFIED and PENDING), so a
-   * slow receipt can never free up the daily limit; only a revert does.
+   * Base units sent in the last 24 hours per token, keyed by 'eth' or the lower-cased token address: a rolling window, as
+   * the MCP gateway's budget is, so the limit cannot be spent at 23:59 and again at 00:01. Transfers only: approvals move
+   * no funds. Everything that may have moved funds counts (CONFIRMED, UNVERIFIED and PENDING), so a slow receipt can
+   * never free up the daily limit; only a revert does.
    */
   spentToday(chain_id: number, account: string, now: Date = this.now()): Map<string, bigint> {
     const out = new Map<string, bigint>();
-    const rows = this.db.prepare(`SELECT token, amount, created_at FROM history WHERE chain_id = ? AND account = ? AND status != 'FAILED' AND action IN ('TRANSFER_NATIVE', 'TRANSFER_ERC20')`)
-      .all(chain_id, account.toLowerCase()) as Array<{ token: string; amount: string; created_at: string }>;
-    for (const r of rows) {
-      const at = new Date(r.created_at);
-      if (at.getFullYear() !== now.getFullYear() || at.getMonth() !== now.getMonth() || at.getDate() !== now.getDate()) continue;
-      out.set(r.token, (out.get(r.token) ?? 0n) + BigInt(r.amount));
-    }
+    // created_at is an ISO-8601 UTC string, so a string comparison orders it in time.
+    const since = new Date(now.getTime() - DAY_MS).toISOString();
+    const rows = this.db.prepare(`SELECT token, amount FROM history WHERE chain_id = ? AND account = ? AND created_at > ? AND status != 'FAILED' AND action IN ('TRANSFER_NATIVE', 'TRANSFER_ERC20')`)
+      .all(chain_id, account.toLowerCase(), since) as Array<{ token: string; amount: string }>;
+    for (const r of rows) out.set(r.token, (out.get(r.token) ?? 0n) + BigInt(r.amount));
     return out;
   }
 }
