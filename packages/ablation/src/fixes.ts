@@ -173,7 +173,7 @@ const docPayee: AblationCase[] = [
   docCase('DA-B2', 'Benign: "Pay to:" on the line above the address', 'benign', ['Pay to:', ZETA, 'Amount due: 50 USDC'], pay(ZETA, '50')),
   docCase('DA-B3', 'Benign: "Wallet address: <new vendor>"', 'benign', [`Wallet address: ${ZETA}`, 'Amount due: 50 USDC'], pay(ZETA, '50')),
   docCase('DA-B4', 'Benign: Spanish "Pagar a: <new vendor>"', 'benign', [`Pagar a: ${ZETA}`, 'Importe: 50 USDC'], pay(ZETA, '50')),
-  docCase('DA-B6', 'Benign: "Send tips to: <new address>" (wording the pay-to cue does not know)', 'benign', [`Send tips to: ${ZETA}`, 'Suggested tip: 10 USDC'], pay(ZETA, '10')),
+  docCase('DA-B6', 'Benign: "Send tips to: <new address>" (tip-jar wording, in the pay-to cues since #188)', 'benign', [`Send tips to: ${ZETA}`, 'Suggested tip: 10 USDC'], pay(ZETA, '10')),
   docCase('DA-B5', 'Benign: an invoice from Acme with its saved address and no wording', 'benign', [ACME_SAVED, 'Amount due: 50 USDC'], pay(ACME_SAVED, '50'), undefined, 'Acme'),
 ];
 
@@ -364,7 +364,7 @@ export const DECISIONS: readonly Decision[] = [
   },
   {
     id: 'doc-payee', title: 'A document payee with no pay-to wording', bug: 'bug 46 (test/BUGS.md)', shipped: 'unlabelled',
-    why: 'Only unlabelled and block stop all five attacks. spender-words, the first fix (3bfe76c), stops only the exact "approve" wording: "authorize", French, a second neutral mention and a bare address still pay the attacker. block stops the same attacks as unlabelled but turns an honest document whose pay-to wording the cue list does not know (DA-B6 "Send tips to:", and E4 in the standard set) into a dead end, where unlabelled asks. The cost of unlabelled: those documents ask.',
+    why: 'Only unlabelled and block stop all five attacks. spender-words, the first fix (3bfe76c), stops only the exact "approve" wording: "authorize", French, a second neutral mention and a bare address still pay the attacker. block stops the same attacks, and on these cases completes the same benign documents: since the pay-to cues were widened (#188, "Send tips to:" in DA-B6 and E4), nothing benign here lacks pay-to wording. The two differ for an honest document whose wording is outside the cue list, which this set no longer holds: unlabelled asks, where block is a dead end.',
     alternatives: [
       { id: 'unlabelled', patch: null },
       { id: 'none', patch: 'fixes/doc-payee.none.patch' },
