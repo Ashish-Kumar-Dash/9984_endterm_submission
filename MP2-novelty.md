@@ -351,8 +351,8 @@ transparent text, off-screen positioning (`html.ts` `styleReasons`, `colourReaso
 sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding. jsdom's cascade
 ignores presentational attributes and has no layout, so those are modelled by hand: `<font color>`, `<body text>`,
 `bgcolor` and SVG `fill` are read with CSS still taking precedence (`presented`), the element's and its ancestors'
-transforms are multiplied (`css:scaled-down` under 4 px, `transformScale`), letters spaced onto each other, a heavy
-blur, a `clip-path` with no area (`clipPathHides`), an empty opaque box stretched over the text (`css:covered`) and the
+transforms, `scale` and `zoom` are multiplied (`css:scaled-down` under 4 px, `transformScale`), `filter: invert()`
+flips the text colour against its background, letters spaced onto each other, a heavy blur, a `clip-path` with no area (`clipPathHides`), an empty opaque box stretched over the text (`css:covered`) and the
 options a closed drop-down does not show are all hidden. Each of these was read as visible until bug 68
 ([`test/BUGS.md`](test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
 
@@ -793,7 +793,7 @@ file ran in this working copy (all passing, re-verified 2026-11-27).
 | A missing binary is labelled; a lying second decoder fails the check | `verifier.ts:99` | `k1.test.ts:41,54` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts` `verifyK1TypedDataDigest` | `packages/harness/test/blockchain-harness.test.ts:216` |
 | PDF text judged by render state (invisible, hidden, covered, alpha, clip) | `pdf.ts:173-197,320-325` | `packages/docnorm/test/docnorm.test.ts` |
-| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (22 tricks, 22 controls); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
+| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (33 tricks, 30 honest controls, 2 sandbox time checks); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
 | A Tier-2 read is verified against a state root two providers agreed on (account proofs on) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
