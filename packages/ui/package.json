@@ -21,6 +21,7 @@
     "@acl/config": "workspace:*",
     "@acl/docnorm": "workspace:*",
     "@acl/egress": "workspace:*",
+    "@acl/help": "workspace:*",
     "@acl/interfaces": "workspace:*",
     "@acl/verifier": "workspace:*",
     "@acl/lookalike": "workspace:*",
