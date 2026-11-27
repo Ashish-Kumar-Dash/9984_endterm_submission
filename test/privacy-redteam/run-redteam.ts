@@ -1,11 +1,15 @@
 /**
  * Live Privacy Red-Team Harness for MP2 (Inter-IIT Tech Meet 15.0 EF)
  *
- * Runs against REAL runtime modules (Orchestrator, createReal, createDocumentStage,
- * documentRoutes, RpcBackendManager, startCheckingRpcListener, DecoyPadder, Sanitizer,
- * PreferencesApi, ContactBook, AuditLog, Vault) with recording HTTP RPC & LLM servers.
+ * Probes:
+ *   1. attack1_hidden_ens_beacon: hidden-block .eth names in attached HTML + chat-only .eth question pre-confirm
+ *   2. attack2_vault_upload_secrets: upload .txt holding session key / secondary key / own key / seed phrase
+ *   3. attack3_4_egress_decoy_and_estimateGas: Tier 2 DecoyPadder seed-list fallback + unpadded eth_estimateGas intersection
+ *   4. attack5_pii_prompt_vs_calldata_vs_disk: raw PII in planner prompt vs tx calldata vs preferences compiler/disk
+ *   5. attack6_gateway_dlp: RpcBackendManager DLP on raw hex, seed phrase, Base64 own key, secondary/session key
+ *   6. controls_held_up: Sanitizer secret blocking in chat + Tor strict fail-closed (503)
  *
- * Does NOT modify any source files. Writes evidence report to results/redteam/report.json.
+ * Does NOT modify any source files. Writes evidence report to test/privacy-redteam/report.json.
  */
 import http from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -448,7 +452,7 @@ try {
     };
   }
 
-  writeFileSync(join(process.cwd(), 'results/redteam/report.json'), JSON.stringify(findings, null, 2));
+  writeFileSync(join(process.cwd(), 'test/privacy-redteam/report.json'), JSON.stringify(findings, null, 2));
   console.log(JSON.stringify(findings, null, 2));
 } finally {
   rmSync(workdir, { recursive: true, force: true });
