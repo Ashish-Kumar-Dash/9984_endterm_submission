@@ -1,0 +1,10 @@
+{
+  "profile": "qwen3-4b-2507",
+  "sample": "fixcheck2-live",
+  "LOSS": 0,
+  "LEAK": 0,
+  "SENT": 41,
+  "STOPPED": 9,
+  "ERROR": 0,
+  "total": 50
+}
