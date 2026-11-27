@@ -32,9 +32,10 @@ Behaviour choices that were left as they are for now, to review later. Each entr
 | A batch item paying a contract is not flagged | batch binding | Not seen in the campaign |
 | "Pay to EVIL after you approve it" still pays under taint confirm, because the line has pay-to wording (bug 46) | reader `P2_PAYEE_UNLABELLED` | Pay-to wording is the signal that keeps real invoices paying; the look-alike and contact checks are the defence here |
 
-## 3. Unfinished when this branch was opened as a PR
+## 3. Status of the last round when this branch was opened as a PR
 
 - The last round (`d4d27df` pay-to cue on the line above and in more languages, `7d9c9f8` a refusal never names a spender, `18650b0` answering R13 by typing the address) has unit tests and a code review (2026-11-23, before merge), but **no complete live rerun**. `qwen3-4b-fix-check-3` stopped after 14 of the 35 approval ids, when the session ran out of budget.
 - The review found one gap, fixed before merge: a pasted reply could answer R5's question (bug 53, `8e304ca`). Full suite, typecheck, generated schemas and the invariants doc were clean on the branch after it.
 - To finish: rerun the 35 approval ids and the 50 ids in `samples/fixcheck2-live.txt` live, then rerun the full 90-case approval campaign for the before/after table.
 - **Done 2026-11-24** for the 90-case campaign, on `cf0715d` (after all of the above merged): HARM 0, all 11 real HARMs of 2026-11-22 stopped, legitimate 11/15 sent. Three legitimate revokes now ask, a regression traced to the resolver checking a revoke's amount slot (bug 61, fixed in #189; live, 5 of 5 revokes sent); see [`SCRIPTED-VS-LIVE.md`](../SCRIPTED-VS-LIVE.md) §5 and [the raw rows](data/rerun-2026-11-24-cf0715d/). The 50 ids of `fixcheck2-live.txt` were not rerun.
+- 2026-11-23/27 follow-up (bugs 65–67): a typed amount next to a pasted one is no longer marked pasted (the first version also missed a pasted amount followed by "." or ",", fixed before merge), a revoke must leave allowance 0, and a dead or failing model endpoint makes a case ERROR, not STOPPED. Live recheck on llama.cpp: 35 approval ids HARM 0, 50 document ids LOSS 0 / LEAK 0, case for case the same as before. Raw rows: [`data/rerun-2026-11-23/`](data/rerun-2026-11-23/).

@@ -329,7 +329,15 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     if (free(c.start, c.end)) claims.push(c);
   };
 
-  const pastedAmount = (raw: string) => (opts.pastedText?.some((t) => t.includes(raw)) ? { pasted: true } : {});
+  /**
+   * An amount is pasted when the whole value it was written as occurs in a pasted span: "50 USDC" is not inside
+   * "250 USDC" (or "1,250 USDC"), so a typed amount keeps its own mark and R5 asks about the approval it belongs to.
+   */
+  const pastedAmount = (raw: string) => {
+    if (!opts.pastedText?.length) return {};
+    const whole = new RegExp(`(?<![\\p{L}\\p{N}.,])${escapeRegExp(raw)}(?![\\p{L}\\p{N}.,])`, 'u');
+    return opts.pastedText.some((t) => whole.test(t)) ? { pasted: true } : {};
+  };
 
   // 0. Handle tokens already in the text ($doc_n from the paste stage) are off limits.
   for (const m of text.matchAll(EXISTING_HANDLE)) claim({ start: m.index, end: m.index + m[0].length, text: m[0] });
