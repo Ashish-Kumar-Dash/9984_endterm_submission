@@ -63,6 +63,7 @@ const CHAPTERS: Chapter[] = [
       ['Centre', 'Your requests, the app’s replies, review cards and the message box.'],
       ['Right panel', 'The pipeline trace of the selected request. Drag its edge to resize.'],
       ['On a phone', 'Panels become a drawer; Chat and Trace tabs sit under the header.'],
+      ['Clear chat', 'Top left of the chat: empties the conversation on screen. History keeps every transaction.'],
     ],
   },
   {

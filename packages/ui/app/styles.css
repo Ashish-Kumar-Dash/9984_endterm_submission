@@ -248,10 +248,8 @@
   }
 }
 
-/* The blockchain loader (Chat.tsx ChainLoader), as a mining loop over one --cycle: the whole chain stands (grey,
-   see-through cubes linked by lines); a pixel pickaxe chops each block at its top-left, the block and the link after it
-   break away, and the pickaxe moves on; once all are mined the chain rebuilds, left to right. Pure CSS 3D.
-   Blocks sit 80px apart (30px cube, 2 x 8px margin, 34px link). Under reduced motion the chain stands still. */
+/* The blockchain loader (Chat.tsx ChainLoader): grey, see-through isometric cubes, each linked to the next by a line
+   that grows out of it, looping while a request is in progress. Pure CSS 3D; still under reduced motion. */
 .chain {
   --cube: 30px;
   --cycle: 4.8s;
@@ -260,11 +258,12 @@
   align-items: center;
 }
 .chain-cube {
-  /* Breaks and comes back; the 3D lives on the box inside, because animating opacity here would flatten it. */
+  /* Fades and rises; the 3D lives on the box inside, because animating opacity here would flatten it. */
   width: var(--cube);
   height: var(--cube);
   margin: 0 8px;
-  animation: none var(--cycle) cubic-bezier(0.16, 1, 0.3, 1) infinite both;
+  animation: chain-cube var(--cycle) cubic-bezier(0.16, 1, 0.3, 1) infinite both;
+  animation-delay: calc(var(--i) * var(--cycle) / 9);
 }
 .chain-box {
   /* Three-quarter view, not true isometric: a see-through cube at the isometric angle reads as a hexagon. */
@@ -293,13 +292,30 @@
   height: 2px;
   border-radius: 1px;
   background: color-mix(in oklab, var(--ink-3) 75%, transparent);
-  transform-origin: right center;
-  animation: none var(--cycle) ease-in-out infinite both;
+  transform-origin: left center;
+  animation: chain-link var(--cycle) ease-in-out infinite both;
+  animation-delay: calc(var(--i) * var(--cycle) / 9);
 }
+@keyframes chain-cube {
+  0% { opacity: 0; transform: translateY(12px) scale(0.6); }
+  14% { opacity: 1; transform: translateY(0) scale(1); }
+  82% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(0) scale(1); }
+}
+@keyframes chain-link {
+  0% { opacity: 0; transform: scaleX(0); }
+  4% { opacity: 1; transform: scaleX(0); }
+  18% { opacity: 1; transform: scaleX(1); }
+  82% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1); }
+}
+/* The pixel pickaxe: hovers above each block just before it fades out and chops while it goes, then moves to the next
+   block due to fade. With the chain's stagger (cycle / 9 per element) the blocks fade at about 4-22% (2nd), 26-44%
+   (3rd), 49-67% (4th) and 82-100% (1st) of the cycle. Blocks sit 80px apart (30px cube, 2 x 8px margin, 34px link). */
 .chain-pick {
   position: absolute;
-  left: -14px;
-  top: -19px;
+  left: -4px;
+  top: -24px;
   animation: chain-pick var(--cycle) linear infinite both;
   pointer-events: none;
 }
@@ -315,87 +331,22 @@
   50% { transform: rotate(14deg); }
   100% { transform: rotate(-28deg); }
 }
-/* Fades in at block 0, mines each block, glides to the next, fades after the last; hidden while the chain rebuilds. */
 @keyframes chain-pick {
-  0% { opacity: 0; transform: translateX(0); }
-  2% { opacity: 1; transform: translateX(0); }
-  16% { opacity: 1; transform: translateX(0); }
-  21% { opacity: 1; transform: translateX(80px); }
-  36% { opacity: 1; transform: translateX(80px); }
-  41% { opacity: 1; transform: translateX(160px); }
-  56% { opacity: 1; transform: translateX(160px); }
-  61% { opacity: 1; transform: translateX(240px); }
-  76% { opacity: 1; transform: translateX(240px); }
-  79% { opacity: 0; transform: translateX(240px); }
-  95% { opacity: 0; transform: translateX(0); }
-  100% { opacity: 0; transform: translateX(0); }
-}
-.chain-cube-0 { animation-name: chain-cube-0; }
-@keyframes chain-cube-0 {
-  0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  16% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  17% { opacity: 1; transform: translateY(1px) scale(0.92) rotate(-4deg); }
-  19% { opacity: 0; transform: translateY(8px) scale(0.45) rotate(10deg); }
-  84% { opacity: 0; transform: translateY(-8px) scale(0.6) rotate(0deg); }
-  88% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-}
-.chain-link-0 { animation-name: chain-link-0; }
-@keyframes chain-link-0 {
-  0% { opacity: 1; transform: scaleX(1); }
-  16% { opacity: 1; transform: scaleX(1); }
-  19% { opacity: 0; transform: scaleX(0); }
-  86% { opacity: 0; transform: scaleX(0); }
-  90% { opacity: 1; transform: scaleX(1); }
-  100% { opacity: 1; transform: scaleX(1); }
-}
-.chain-cube-1 { animation-name: chain-cube-1; }
-@keyframes chain-cube-1 {
-  0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  36% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  37% { opacity: 1; transform: translateY(1px) scale(0.92) rotate(-4deg); }
-  39% { opacity: 0; transform: translateY(8px) scale(0.45) rotate(10deg); }
-  86% { opacity: 0; transform: translateY(-8px) scale(0.6) rotate(0deg); }
-  90% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-}
-.chain-link-1 { animation-name: chain-link-1; }
-@keyframes chain-link-1 {
-  0% { opacity: 1; transform: scaleX(1); }
-  36% { opacity: 1; transform: scaleX(1); }
-  39% { opacity: 0; transform: scaleX(0); }
-  88% { opacity: 0; transform: scaleX(0); }
-  92% { opacity: 1; transform: scaleX(1); }
-  100% { opacity: 1; transform: scaleX(1); }
-}
-.chain-cube-2 { animation-name: chain-cube-2; }
-@keyframes chain-cube-2 {
-  0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  56% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  57% { opacity: 1; transform: translateY(1px) scale(0.92) rotate(-4deg); }
-  59% { opacity: 0; transform: translateY(8px) scale(0.45) rotate(10deg); }
-  88% { opacity: 0; transform: translateY(-8px) scale(0.6) rotate(0deg); }
-  92% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-}
-.chain-link-2 { animation-name: chain-link-2; }
-@keyframes chain-link-2 {
-  0% { opacity: 1; transform: scaleX(1); }
-  56% { opacity: 1; transform: scaleX(1); }
-  59% { opacity: 0; transform: scaleX(0); }
-  90% { opacity: 0; transform: scaleX(0); }
-  94% { opacity: 1; transform: scaleX(1); }
-  100% { opacity: 1; transform: scaleX(1); }
-}
-.chain-cube-3 { animation-name: chain-cube-3; }
-@keyframes chain-cube-3 {
-  0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  76% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  77% { opacity: 1; transform: translateY(1px) scale(0.92) rotate(-4deg); }
-  79% { opacity: 0; transform: translateY(8px) scale(0.45) rotate(10deg); }
-  90% { opacity: 0; transform: translateY(-8px) scale(0.6) rotate(0deg); }
-  94% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+  0% { opacity: 1; transform: translateX(80px); }
+  12% { opacity: 1; transform: translateX(80px); }
+  14% { opacity: 0; transform: translateX(80px); }
+  17% { opacity: 1; transform: translateX(160px); }
+  34% { opacity: 1; transform: translateX(160px); }
+  36% { opacity: 0; transform: translateX(160px); }
+  39% { opacity: 1; transform: translateX(240px); }
+  57% { opacity: 1; transform: translateX(240px); }
+  59% { opacity: 0; transform: translateX(240px); }
+  71% { opacity: 0; transform: translateX(0); }
+  74% { opacity: 1; transform: translateX(0); }
+  92% { opacity: 1; transform: translateX(0); }
+  94% { opacity: 0; transform: translateX(0); }
+  97% { opacity: 0; transform: translateX(80px); }
+  100% { opacity: 1; transform: translateX(80px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .chain-cube,
