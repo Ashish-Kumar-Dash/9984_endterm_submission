@@ -22,7 +22,9 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
     for (const [name, s] of named) if (s) add('R3', tainted(s) || (s.pasted && !(name === 'spender' && pi.spender_confirmed)) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
     if (pi.amount) {
       const a = BigInt(pi.amount.value);
-      if (pi.token && pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase()) add('R4', 'BLOCK_VIOLATION', 'limits for another token');
+      // No token: the amount has no unit, so no cap can bound it yet. Ask which token (a missing detail, never signed).
+      if (!pi.token) add('R4', 'HALT_CLARIFY', 'missing token');
+      else if (pi.token.address.toLowerCase() !== pi.limits.token.toLowerCase()) add('R4', 'BLOCK_VIOLATION', 'limits for another token');
       else if (a > BigInt(pi.limits.hard_cap)) add('R4', 'BLOCK_VIOLATION', 'above hard cap');
       else if (a > BigInt(pi.limits.per_tx) || a > BigInt(pi.limits.daily_remaining)) add('R4', 'HALT_CLARIFY', 'over limit');
       add('R4', tainted(pi.amount) || pi.amount.pasted ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM');
