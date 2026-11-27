@@ -36,7 +36,7 @@ This scanner (`CanaryDetector`) knows the planted values and is **not** what the
 
 `containsSecret(body, { knownAddresses: [connected account] })` over a JSON-RPC `eth_call` body, as `packages/ui/src/server.ts` wires the gateway. Rows expected "no" are known limits, reported rather than hidden.
 
-**Blocked:** 15 of 19. **As designed:** 19 of 19.
+**Blocked:** 16 of 19. **As designed:** 19 of 19.
 
 | Secret | Encoding | Blocked | Expected | Note |
 | :--- | :--- | :--- | :--- | :--- |
@@ -57,5 +57,5 @@ This scanner (`CanaryDetector`) knows the planted values and is **not** what the
 | own account key | ABI word (calldata argument) | yes | yes |  |
 | own account key | HEX of its hex digits | yes | yes |  |
 | own account key | packed at an unaligned offset | **no** | no | unaligned words are not derived (one curve multiplication per byte) |
-| own account key | BASE64 (32 bytes) | **no** | no | off on egress (content hashes are 32-byte base64 too); blocked at intake |
+| own account key | BASE64 (32 bytes) | yes | yes | derives to a known account; arbitrary 32-byte base64 still passes |
 | unknown account key | RAW 0x | **no** | no | a tx hash looks the same: only keys of known accounts are recognisable |
