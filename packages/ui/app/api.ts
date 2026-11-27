@@ -153,6 +153,8 @@ export interface HistoryEntry {
   counterparty_label: string | null;
   tx_hash: string;
   status: HistoryStatus;
+  /** PENDING only because the RPCs refused the receipt lookup just now, so whether it was mined is unknown. */
+  unchecked: boolean;
 }
 
 export type WalletOutcome =

@@ -15,8 +15,11 @@ import { formatEther, formatUnits, getAddress, type Hex } from 'viem';
 type Reply = { status: number; body: unknown };
 type Field = { key: string; canonical: string; display: string; source: { kind: string; contact_label?: string } };
 
-/** A receipt check: 'success', 'reverted', or null when the node has no receipt yet. */
-export type ReceiptCheck = (hash: Hex) => Promise<'success' | 'reverted' | null>;
+/**
+ * A receipt check: 'success', 'reverted', null when the node has no receipt yet, or 'unavailable' when the RPCs refused
+ * the lookup (rate limit, used-up quota, cross-check with no second answer), so whether it was mined is unknown.
+ */
+export type ReceiptCheck = (hash: Hex) => Promise<'success' | 'reverted' | 'unavailable' | null>;
 
 /** The token and amount a signed payload moves, or null when it moves none (approvals, unknown calls). */
 export function transferOf(payload: unknown): { token: string; amount: bigint } | null {
@@ -144,9 +147,11 @@ export function knownCounterparties(entries: ReadonlyArray<Pick<HistoryEntry, 'a
 }
 
 /** What the page sees of an entry. */
-const listed = (e: HistoryEntry) => ({
+const listed = (e: HistoryEntry, unchecked: boolean) => ({
   request_id: e.request_id, created_at: e.created_at, action: e.action, amount_display: e.amount_display,
   counterparty: e.counterparty, counterparty_label: e.counterparty_label, tx_hash: e.tx_hash, status: e.status,
+  // PENDING only because the RPCs refused the receipt lookup on this open, not because the node said "not mined".
+  unchecked,
 });
 
 export function historyRoutes(storeOf: () => HistoryStore, ctx: { chain_id: number; account: () => string | null; receipt: ReceiptCheck }) {
@@ -156,10 +161,12 @@ export function historyRoutes(storeOf: () => HistoryStore, ctx: { chain_id: numb
     if (!account) return { status: 200, body: { entries: [] } };
     const store = storeOf();
     // A PENDING entry may have been mined since: ask the node once per open of the list.
+    const unchecked = new Set<string>();
     for (const e of store.list(ctx.chain_id, account).filter((x) => x.status === 'PENDING')) {
-      const r = await ctx.receipt(e.tx_hash as Hex).catch(() => null);
-      if (r) store.setStatus(e.request_id, r === 'reverted' ? 'FAILED' : 'UNVERIFIED');
+      const r = await ctx.receipt(e.tx_hash as Hex).catch(() => 'unavailable' as const);
+      if (r === 'unavailable') unchecked.add(e.request_id);
+      else if (r) store.setStatus(e.request_id, r === 'reverted' ? 'FAILED' : 'UNVERIFIED');
     }
-    return { status: 200, body: { entries: store.list(ctx.chain_id, account).map(listed) } };
+    return { status: 200, body: { entries: store.list(ctx.chain_id, account).map((e) => listed(e, unchecked.has(e.request_id))) } };
   };
 }
