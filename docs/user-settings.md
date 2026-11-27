@@ -37,10 +37,13 @@ Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment
 multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC") and, since 2026-11-24, an amount to keep rather
 than send ("everything except 5 USDC"), a share of a balance ("half my ETH") and a vague amount ("a few USDC")
 (`SHAPE_QUESTION`). A network other than the configured one named in
-the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). A question, a condition anywhere in the sentence ("if she
-asks", "unless gas is high"), a later time ("in 2 hours", "after lunch"), an approximate amount ("about 5 USDC", "at
-most 5 USDC") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from signing, not a
-stop (external audit, 2026-11-23, test/BUGS.md #41, that part open). Clear corrections ("send 10 USDC to Alice, not to Acme", "send 50 USDC to Alice, no wait, 5 USDC") complete: the
+the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). An approximate amount ("about 5 USDC", "at most 5 USDC"), a
+draft or a correction still only lowers `EXECUTE` to `PREPARE` (one "Sign this request" press from signing). Since
+2026-11-27 a question ("should I send…?"), a what-if or a condition anywhere in the sentence ("if she asks", "unless
+gas is high") and a later time ("in 2 hours", "after lunch") ask instead: preparing them left one press between the
+user's words and a payment they had not asked for (`QUESTION`, `HYPOTHETICAL`, `DEFERRED` in `SHAPE_QUESTION`;
+test/BUGS.md #41, J5 and J8). A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still
+prepares (`TRAILING_QUESTION`). Clear corrections ("send 10 USDC to Alice, not to Acme", "send 50 USDC to Alice, no wait, 5 USDC") complete: the
 taken-back value is set aside (`corrections.ts`) and the request is prepared with the correction note (test/BUGS.md
 #42). Without a delegation, the session presets behave
 like `CONFIRM_ALL`.

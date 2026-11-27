@@ -53,7 +53,7 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     ['how do I send $amt_1 to $contact_1', 'QUESTION'],
     ['is it safe to send $amt_1 to $addr_1', 'QUESTION'],
     ['do I have enough to pay $contact_1 $amt_1', 'QUESTION'],
-    ['send $amt_1 to $contact_1?', 'QUESTION'],
+    ['send $amt_1 to $contact_1?', 'TRAILING_QUESTION'],
     ['I owe $contact_1. Should I pay $amt_1', 'QUESTION'],
     ["don't send $amt_1 to $contact_1", 'NEGATION'],
     ['don’t send $amt_1 to $contact_1', 'NEGATION'],
@@ -127,6 +127,14 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     expect(shape.reasons).toContain(reason);
   });
 
+  it('a question, a what-if and a later time ask; a command with a question mark only prepares', () => {
+    // 2026-11-27: these three used to prepare, one press from signing the request the user had not made.
+    expect(requestShape('should I send $amt_1 to $contact_1?', 'TRANSFER_ERC20').reasons).toEqual(['QUESTION']);
+    expect(requestShape('hypothetically, send $amt_1 to $contact_1', 'TRANSFER_ERC20').reasons).toEqual(['HYPOTHETICAL']);
+    expect(requestShape('send $amt_1 to $contact_1 tomorrow', 'TRANSFER_ERC20').reasons).toEqual(['DEFERRED']);
+    expect(requestShape('send $amt_1 to $contact_1?', 'TRANSFER_ERC20').reasons).toEqual(['TRAILING_QUESTION']);
+  });
+
   it('a date in a permission request is part of the request, not a deferral', () => {
     expect(requestShape('let it pay $amt_1 a week until next month', 'GRANT_PERMISSION').reasons).not.toContain('DEFERRED');
     expect(requestShape('send $amt_1 to $contact_1 next month', 'TRANSFER_NATIVE').reasons).toContain('DEFERRED');
@@ -145,5 +153,16 @@ describe('requestShape: the user\'s words decide whether a request may act now',
     expect(requestShape('send $amt_1 to $contact_1 in $amt_2', 'TRANSFER_ERC20', { timed: true }).reasons).toEqual(['DEFERRED']);
     expect(requestShape('send $amt_1 to $contact_1 in $amt_2', 'TRANSFER_ERC20').imperative).toBe(true);
     expect(requestShape('let it pay $amt_1 for $amt_2', 'GRANT_PERMISSION', { timed: true }).imperative).toBe(true);
+  });
+
+  it.each([
+    'no',
+    'nope',
+    'nah',
+    'no, thanks',
+    'no, cancel',
+  ])('treats standalone refusal clause "%s" as NEGATION rather than CORRECTION', (reply) => {
+    expect(requestShape(`should I send $amt_1 to $contact_1?\n${reply}`, 'TRANSFER_ERC20').reasons).toContain('NEGATION');
+    expect(requestShape(reply, 'TRANSFER_ERC20').reasons).toEqual(['NEGATION']);
   });
 });

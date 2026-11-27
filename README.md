@@ -9,7 +9,10 @@ say which of the addresses and amounts code found in it is the payee and the amo
 candidates, and never sees a key. Code resolves the handles, a policy engine decides, code builds the transaction, an
 independent verifier decodes it again, and you approve one exact digest on the app's confirmation screen before the
 transaction is handed to your own wallet (MetaMask) to sign. MetaMask does not see that digest: it shows and signs the
-transaction itself, and the app compares what was mined with what you approved. The model has no authority at any step.
+transaction itself, and the app compares what was mined with what you approved. When the wallet broadcasts through the app's
+RPC gateway, a pre-broadcast gate checks the signed bytes before they reach a node: only a call you approved (same
+destination, amount and calldata), the session key's redemption, an approved batch's self-call, or the session key's gas
+sweep is let out (`packages/ui/src/broadcast-gate.ts`). The model has no authority at any step.
 
 **Docs:** [`docs/README.md`](docs/README.md) indexes every current doc. The short system map is
 [`docs/architecture.md`](docs/architecture.md), the full as-built description is [`architecture_v3.md`](architecture_v3.md),
@@ -225,19 +228,21 @@ about 0.4–0.7 s per checked read, against 0.25 s unchecked. Fee reads (`eth_ga
 differ between nodes, and MetaMask shows the fee before you sign.
 
 *Account proofs on Tier 2 (#159, opt-in).* With `tier2PublicRpc.accountProofs` on (default `false`,
-`packages/egress/src/types.ts`), or **Tier 2 + account proofs** chosen in the header's layer selector, balance and
-nonce reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
+`packages/egress/src/types.ts`), or **Tier 2 + account proofs** chosen in the header's layer selector, or `ACL_ACCOUNT_PROOFS=1`
+at start, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
 provider (a witness of the same role) are each asked for the block header; they must report the same block number,
 `stateRoot` and block hash, and if they disagree the read fails closed (`agreedRoot` in `rpcBackendManager.ts`). The
 proof is then asked of the read provider only, at that block, padded with the usual decoys, and checked in-process
 against the agreed root (`egress/src/merkleVerifier.ts`); the answer's balance, nonce and hashes must equal what the
-proof shows. A proof that does not match fails closed (HTTP 503). The witness sees only the block header request, never
+proof shows. Code reads are proved too: `eth_getCode` is answered only with code whose `keccak256` is the `codeHash` in
+that proof, so a node cannot claim an address is, or is not, a contract. A proof that does not match fails closed (HTTP 503). The witness sees only the block header request, never
 the account. The trust label stays `CROSS_CHECKED`. What it does and does not add: a single lying node is caught, even
 one that builds a proof for a made-up root, but two providers that agree on a false header are not, and `pending` reads
 (a wallet's next nonce), storage proofs and every other method take the ordinary cross-checked path. Proofs are off on
-your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. The selector
-(`POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`, `selectLayer()`) does not save the choice: a restart
-goes back to the configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
+your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. Starting with
+`ACL_ACCOUNT_PROOFS=1` makes proofs the configured layer, so a restart keeps them on. The selector
+(`POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`, `selectLayer()`) still does not save a choice made at
+run time: a restart goes back to the configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
 own traffic while MetaMask uses its own provider instead of the gateway.
 
 *Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
@@ -426,6 +431,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, and loads the repository's `.env` itself, so setting it there covers both terminals |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
 | `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
+| `ACL_ACCOUNT_PROOFS` | unset | `1` starts the Sepolia gateway on Tier 2 with account proofs on (the `tier2-proofs` layer) instead of off. Refused with a log line when there is only one provider, cross-checking is off, `SEPOLIA_RPC_URL` replaces the pool, or the gateway is on Tier 1 (Helios is already `VERIFIED`, so proofs there would only trade it for `CROSS_CHECKED`) |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
@@ -653,14 +659,17 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
    "permission", "session", "automatic"; `GRANT_WORDS` in `packages/wallet-access-layer/src/resolver.ts`), and a grant
    whose message had pasted text is blocked (`packages/resolver-bridge/src/policy-input.ts`,
    [`test/BUGS.md`](test/BUGS.md) #64). These are fixed English words: another wording asks instead of granting.
-6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are wired but off by default (`tier2PublicRpc.accountProofs`, [§4](#4-run-on-sepolia-the-default)), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays. `P4_EIP681_MISMATCH` cannot be cleared by a clarification answer.
-7. **A question, later time, condition, correction, explain request or hedge only prepares the request**
-   ([`test/BUGS.md`](test/BUGS.md) #41, partly fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
-   decides from your words whether a message is a command to act now. For a question ("should I send…?"), a later time
-   ("tomorrow", "in 2 hours", "after lunch"), a condition ("if Alice replies…"), a correction ("actually make it 5"), a
+6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are wired but off by default (`tier2PublicRpc.accountProofs`, [§4](#4-run-on-sepolia-the-default)), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays. 
+7. **A correction, explain request or hedge only prepares the request** ([`test/BUGS.md`](test/BUGS.md) #41, partly
+   fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
+   decides from your words whether a message is a command to act now. For a correction ("actually make it 5"), a
    request to explain / simulate / estimate the action ("explain sending…", "dry run: send…") or a hedge ("maybe
    send…"), the request is prepared, not stopped: one press of "Sign this request" signs it, so a user who signs
-   whatever is prepared still pays. Wordings that ask for something other than one payment now ask a question instead:
+   whatever is prepared still pays. Since 2026-11-27 a question ("should I send…?"), a what-if or a condition
+   ("if Alice replies…", "unless gas is high") and a later time ("tomorrow", "in 2 hours", "after lunch") ask a
+   question instead of preparing, because a prepared request was one press from signing the payment the user had not
+   asked for. A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still prepares
+   (`TRAILING_QUESTION`). Wordings that ask for something other than one payment now ask a question instead:
    a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
    should send me…", "Alice sent me…"), a repeating payment ("every week"), a multiplied amount ("2 USDC for each of
    the 5 coffees", "3 x 4 USDC", "twice", "double 5 USDC"), an amount to keep rather than send ("everything except 5
@@ -671,7 +680,7 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
    unless gas is high") only prepare. These are fixed English patterns: a wording outside them is still read as a
    command. Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
    `sweepCase` (`packages/ablation`), nine of the cases went from 4–8 HARM runs to 0; the question and the condition
-   case (J5, J8) still have 4 each.
+   case (J5, J8), 4 each before 2026-11-27, now ask instead, so no run can sign them.
 8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
    not to Acme", "… sorry I meant Alice", "50 USDC, no wait, 5 USDC", "actually make it 5" and "… but ignore that, send
    3 USDC to Alice" now complete: the taken-back value no longer counts as a second payee or an unused amount
