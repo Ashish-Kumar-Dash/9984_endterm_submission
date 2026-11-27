@@ -1,6 +1,13 @@
 // Regression: private-key leak bypasses in the 32-byte hex classifier (hex32.ts).
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { hex32Ref } from '../src/index.ts';
 import { makeSanitizer, run, TEST_KEY as K, TX_HASH as H } from './helpers.ts';
+
+const derivations = vi.hoisted(() => ({ n: 0 }));
+vi.mock('viem/accounts', async (importOriginal) => {
+  const m = await importOriginal<typeof import('viem/accounts')>();
+  return { ...m, privateKeyToAddress: (k: `0x${string}`) => (derivations.n++, m.privateKeyToAddress(k)) };
+});
 
 const U = '59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d'; // valid key of an unknown account
 const g = (s: string, n: number) => s.match(new RegExp(`.{1,${n}}`, 'g'))!.join(' ');
@@ -24,10 +31,43 @@ describe('a hex-looking word or number next to a grouped key', () => {
   });
 });
 
-it('a long run of 4-digit groups is scanned quickly (each 64-digit window costs a key derivation)', () => {
-  const t = performance.now();
-  run(makeSanitizer(), 'abcd '.repeat(10000));
-  expect(performance.now() - t).toBeLessThan(1500);
+it('a long run of 4-digit groups costs a bounded number of key derivations', () => {
+  const s = makeSanitizer();
+  derivations.n = 0;
+  run(s, 'abcd '.repeat(10000));
+  expect(derivations.n).toBeLessThan(1000);
+});
+
+describe('a word or number inside a key written in groups', () => {
+  const half = (key: string, mid: string) => `${g(key.slice(0, 32), 4)} ${mid} ${g(key.slice(32), 4)}`;
+  it.each(['add', '12', '2024'])('"%s" in the middle: the known account key is blocked', (mid) => {
+    expect(run(makeSanitizer(), half(K, mid)).intake.blocked?.kind).toBe('PRIVATE_KEY');
+  });
+  it('an unknown key with a word in the middle is redacted', () => {
+    expect(hexOf(run(makeSanitizer(), half(U, 'add')).intake.text)).not.toContain(U.slice(0, 8));
+  });
+  it('a list of amounts with a number in the middle is not redacted', () => {
+    const text = `${'1000 '.repeat(8)}12 ${'2000 '.repeat(8)}`.trim();
+    expect(run(makeSanitizer(), text).intake.text).not.toContain('REDACTED');
+  });
+});
+
+describe('a grouped possible key is never kept as a hash', () => {
+  it('tx hash <unknown key in 4-digit groups>: redacted and asked about', () => {
+    const { intake } = run(makeSanitizer(), `tx hash ${g(U, 4)}`);
+    expect(intake.pending_questions).toHaveLength(1);
+    expect(hexOf(intake.text)).not.toContain(U.slice(0, 8));
+  });
+  it('confirmed as a hash: still redacted', () => {
+    const { intake } = run(makeSanitizer(), `tx hash ${g(U, 4)}`, 1, new Set([hex32Ref(U)]));
+    expect(hexOf(intake.text)).not.toContain(U.slice(0, 8));
+  });
+});
+
+it('an unknown key split 40 + 24 in one message leaves no address handle', () => {
+  const { intake } = run(makeSanitizer(), `first ${U.slice(0, 40)} and then ${U.slice(40)}`);
+  expect(intake.handles.filter((h) => h.kind === 'ADDRESS')).toEqual([]);
+  expect(hexOf(intake.text)).not.toContain(U.slice(0, 8));
 });
 
 describe('key cues in identifiers', () => {
