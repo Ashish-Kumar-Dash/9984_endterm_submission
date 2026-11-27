@@ -2,7 +2,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parseTransaction, type Hex, type TransactionSerializable } from 'viem';
+import { parseTransaction, recoverTransactionAddress, type Address, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
 import { ANVIL_CHAIN_ID, RpcBackendManager, isLocalTier, redactUrl } from './rpcBackendManager.ts';
@@ -77,7 +77,7 @@ export interface EgressGatewayConfig {
   /** Privacy Table / Oracle G5 egress sink (§5.13, §5.14). Mandatory: a dropped record is an unaudited egress. */
   onEgressRecord: (rec: EgressRecord) => void;
   /** TOCTOU validation hook for eth_sendRawTransaction (§5.14) */
-  rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   /** Dynamic multi-tier RPC manager (§5.14, §5.15, v2.1 M4) */
   backendManager?: RpcBackendManager;
   /**
@@ -381,7 +381,10 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
           try {
             const rawBytes = item.params[0] as Hex;
             const parsedTx = parseTransaction(rawBytes);
-            const check = config.rawTxValidator(parsedTx);
+            const recoveredFrom = await recoverTransactionAddress({
+              serializedTransaction: rawBytes as Parameters<typeof recoverTransactionAddress>[0]['serializedTransaction'],
+            });
+            const check = await config.rawTxValidator(parsedTx, recoveredFrom);
             if (!check.valid) {
               res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
               res.end(

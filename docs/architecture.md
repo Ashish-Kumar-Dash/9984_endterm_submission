@@ -101,10 +101,11 @@ answered from the local tier.
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
    `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts to 1rpc and
    tatum. Fee reads are not cross-checked.
-   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`): balance and
-     nonce reads at `latest` or a block number become `eth_getProof`, verified in-process (`merkleVerifier.ts`) against
-     the state root of a block header that two providers agree on. A proof that does not match the agreed root, or two
-     providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
+   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`; `ACL_ACCOUNT_PROOFS=1`
+     makes it the configured layer): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
+     verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
+     code read is answered only with code whose `keccak256` is the `codeHash` in that proof. A proof that does not match
+     the agreed root, or two providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
      have to tell the same lie. It is not a consensus proof; only Helios is `VERIFIED`.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
 
@@ -125,6 +126,18 @@ back to the configured layer.
 
 `SEPOLIA_RPC_URL` replaces all of this with the user's own node (`USER_NODE`), which then becomes the only upstream. See
 the README, [Run on Sepolia](../README.md#4-run-on-sepolia-the-default).
+
+**Before a broadcast.** The gateway recovers the transaction signer (`recoverTransactionAddress`) and calls `rawTxValidator` (`rawTxValidator` in `packages/egress/src/index.ts`, step 6 of
+the listener, and `RpcBackendManager.dispatch`) for every `eth_sendRawTransaction`; the app passes `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`). A
+transaction is let through only when:
+- its chain, destination, value, calldata, recovered sender (`from`), and fee-per-gas ceiling (`max_fee_cap_wei`) match a call the user approved in this app,
+- it is the session key's `redeemDelegations` with `value === 0`, recovered sender equal to the session address, and fee within cap (whose limits the on-chain caveats enforce),
+- it is an approved batch's self-call to and from the connected account within `max_fee_cap_wei`, or
+- it is the session key's recorded gas sweep within cap.
+Anything else is refused with `TOCTOU_GATE_REJECTED` (`NOT_APPROVED`, `SENDER_MISMATCH`, `FEE_CAP_EXCEEDED`, `REDEEM_VALUE_NONZERO`, etc.) before a node sees it. Approvals live for ten minutes and the last 32 are kept;
+nonce and gas limit are the wallet's and are not compared. This closes the gap between the digest you approve and the
+bytes MetaMask signs, but only for traffic that goes through the gateway: a wallet pointed at its own provider still
+bypasses it, and K6 remains the check for that path.
 
 ## Data contracts
 

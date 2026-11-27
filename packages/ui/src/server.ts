@@ -69,6 +69,7 @@ import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
+import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 
 /**
@@ -189,6 +190,22 @@ if (walletOrigins.rejected.length > 0) {
   console.warn(`[ui-server] Ignored in ACL_WALLET_ORIGINS, not a browser extension Origin: ${walletOrigins.rejected.join(', ')}.`);
 }
 
+/**
+ * The pre-broadcast approval gate (broadcast-gate.ts): the gateway refuses a `eth_sendRawTransaction` whose destination,
+ * amount and calldata are not an approved call, the session key's redemption, an approved batch's self-call, or the
+ * session key's gas sweep. `account` is read per transaction: the user can switch accounts at any time.
+ */
+const broadcastGate = new BroadcastGate({
+  chainId: (isAnvil ? ANVIL_CONFIG : SEPOLIA_CONFIG).chainId,
+  delegationManager: DELEGATION_FRAMEWORK.contracts.DelegationManager,
+  account: () => account,
+  sessionAddress: () => sessionSigner?.address() ?? null,
+  requireSender: true,
+  redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
+});
+/** `ACL_ACCOUNT_PROOFS=1` starts the Sepolia gateway on Tier 2 with account proofs on instead of off. */
+const accountProofsOnBoot = /^(1|on|true|yes)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '');
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -205,6 +222,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   onEgressRecord: recordEgress,
   onExtensionRpc: (method, params) => walletRoute.observe(method, params),
   ownNodeUrl,
+  rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+  accountProofs: accountProofsOnBoot,
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -1377,6 +1396,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         return { status: 409, body: { error: 'signer_refused', code } };
       }
       if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
+      // The session key's return transfer has no approval screen: this server builds it, so the gate is told to allow it.
+      broadcastGate.approveCall({ chain_id: network.chainId, to: owner, value, from: session, maxFeeCapWei: gasPrice });
       log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
       let tx_hash: Hex;
       try {
@@ -1667,6 +1688,13 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(() => {
+      // What this click approves: the gateway lets exactly these calls through to a node (broadcast-gate.ts). Recorded
+      // once the admission gate has admitted the confirm, so a refused click cannot leave an approval behind, and at the
+      // approval rather than at the wallet: the wallet's own bytes are what the gate compares against it.
+      if (confirm && s?.pending) {
+        const cap = s.pending.render_model.max_fee_cap_wei !== undefined ? BigInt(s.pending.render_model.max_fee_cap_wei) : undefined;
+        broadcastGate.approvePayload(s.pending.payload, { maxFeeCapWei: cap });
+      }
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };

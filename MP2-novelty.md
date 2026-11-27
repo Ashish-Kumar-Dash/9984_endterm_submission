@@ -748,9 +748,10 @@ places a reviewer should push.
 2. **Two chains, deliberately.** `31337` and `11155111`; R2 refuses anything else (`policy.ts` `ALLOWED_CHAINS`, `r2`) and `[S]` will not
    sign for another chain. Mainnet readiness is not claimed.
 3. **Proved reads are conditional, and off by default.** The two-provider root and the in-process MPT check apply on
-   the Tier-2 path with account proofs enabled (`accountProofs`, default `false`) and a cross-check provider configured
-   (`rpcBackendManager.ts` `accountProofsActive`); elsewhere a read is blinded and padded but not proved. §9 describes the proved path,
+   the Tier-2 path with account proofs enabled (`accountProofs`, default `false`, or `ACL_ACCOUNT_PROOFS=1` at boot) and a cross-check provider configured
+   (`rpcBackendManager.ts` `accountProofsActive`), covering balance, nonce and contract code (`codeHash` in `provenAccountRead`); elsewhere a read is blinded and padded but not proved. §9 describes the proved path,
    not every read.
+4. **The pre-broadcast approval gate covers gateway traffic only.** `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`) wired into `rawTxValidator` (`packages/egress/src/index.ts`, with `recoverTransactionAddress`) checks signed `eth_sendRawTransaction` broadcasts against approved calls, recovered sender, fee cap and redemption/batch rules before forwarding; a wallet configured to use an external RPC instead of the gateway bypasses it (`SUBMISSION_EVIDENCE.md`).
 4. **The sandbox is the Node permission model.** `--permission`, a read allow-list, no code generation from strings, a
    memory cap and a timeout (`sandbox.ts` `runChild`) contain a malicious parser. That is not a VM, not seccomp, and not a
    defence against a kernel bug.
@@ -796,7 +797,8 @@ file ran in this working copy (all passing, re-verified 2026-11-27).
 | HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (22 tricks, 22 controls); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
-| A Tier-2 read is verified against a state root two providers agreed on (account proofs on) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
+| A Tier-2 read (balance, nonce, `eth_getCode` `codeHash`) is verified against a state root two providers agreed on (account proofs on, or `ACL_ACCOUNT_PROOFS=1`) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
+| Signed raw broadcasts through the gateway must match an approved TX/batch/sweep/redemption, recovered sender and `max_fee_cap_wei` | `packages/ui/src/broadcast-gate.ts`, `packages/egress/src/index.ts` `rawTxValidator` | `packages/ui/test/broadcast-gate.test.ts` (11) |
 | Ledger shows what left the machine, without parameters | `egress-ledger.ts` `egressAuditData` | `packages/ui/test/egress-ledger.test.ts` |
 | The request-id header is never forwarded upstream | `requestScope.ts:22` | `egress-ledger.test.ts:170-178` |
 | Same 8 decoys on every read | `decoyPadder.ts:264` | `packages/egress/test/decoy-hardening.test.ts:126` |
