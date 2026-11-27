@@ -77,6 +77,14 @@ it('a known address followed by a 24-digit ref keeps its handle', () => {
   expect(intake.handles).toContainEqual(expect.objectContaining({ kind: 'ADDRESS', value: ALICE.address }));
 });
 
+it('an unknown key completed in a later turn is flagged CROSS_TURN_SECRET', () => {
+  const s = makeSanitizer();
+  run(s, `first ${U.slice(0, 40)}`, 1);
+  const { intake } = run(s, U.slice(40), 2);
+  expect(intake.pending_questions).toHaveLength(1);
+  expect(intake.flags).toContain('CROSS_TURN_SECRET');
+});
+
 it('an unknown key split 40 + 24 in one message leaves no address handle', () => {
   const { intake } = run(makeSanitizer(), `first ${U.slice(0, 40)} and then ${U.slice(40)}`);
   expect(intake.handles.filter((h) => h.kind === 'ADDRESS')).toEqual([]);
