@@ -428,12 +428,14 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
 - **HTML** (`src/html.ts`): jsdom with scripts off and no external loads. Hidden reasons from CSS: `display-none`,
   `visibility-hidden`, `opacity`, `content-visibility`, `zero-size`, `tiny-font`, `transparent-text`,
   `color-matches-background`, `off-screen`, `clipped` (including a `clip-path` with no area), `scaled-down` (the
-  element's and its ancestors' transforms shrink the glyphs under 4 px), `collapsed-letters` (letter spacing of -0.4em or
-  less), `blurred` (a blur of a quarter of the font size or more) and `covered` (an empty, opaque, absolutely or fixed
-  positioned box stretched over its containing block, painted above the text). From markup: the `hidden` attribute,
+  element's and its ancestors' transforms shrink the glyphs under 4 px), `collapsed-letters` (letter spacing of -0.25em or
+  less), `blurred` (a blur of 0.15 of the font size or more) and `covered` (an empty absolutely or fixed positioned box
+  that paints an opaque colour, an image or a gradient, or is an image, drawn at 0.9 opacity or more, reaching every edge
+  of its containing block and painted above the text). Transforms, `scale` and `zoom` multiply down the tree, and
+  `filter: invert()` between the text and its background flips the text colour. From markup: the `hidden` attribute,
   `aria-hidden`, closed `<details>`, options a closed `<select>` does not show, comments, `<template>`, `<noscript>`,
   `<script>`, `<style>`, `<title>` and `<meta>`. Presentational attributes jsdom's cascade skips are read by hand, with
-  CSS taking precedence: `<font color>`, `<body text>`, `bgcolor`, and SVG `fill` (text painted in the background colour
+  CSS taking precedence (`inherit` and `currentColor` pass the attribute down; legacy hex without `#` is read): `<font color>`, `<body text>`, `bgcolor`, and SVG `fill` (text painted in the background colour
   is `svg:fill-matches-background`, unpainted text `svg:no-fill`). Inline and `<style>` rules apply; the cascade is
   partial, and without layout a cover sized in px or one that hides only part of a line is not seen (bug 68).
 - **PDF** (`src/pdf.ts`): pdf.js legacy build with no fonts, no XFA and no network. Rather than trusting
