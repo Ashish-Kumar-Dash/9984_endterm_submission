@@ -11,7 +11,12 @@ const NODE: Record<StageStatus, string> = {
   stopped: 'border-bad bg-bad text-bg',
 };
 
+/** One easing for the whole rail: quick to start, long soft landing, no bounce. */
+const GLIDE = { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const };
+
 const STATUS_TEXT: Record<StageStatus, string> = { idle: 'not reached', active: 'running', done: 'done', waiting: 'waiting for you', stopped: 'stopped here' };
+/** Same meaning, same colour as the stage dot: green done, amber waiting on you, red stopped. */
+const STATUS_TONE: Record<StageStatus, string> = { idle: 'text-ink-3', active: 'text-ink', done: 'text-ok', waiting: 'text-warn', stopped: 'text-bad' };
 
 function NodeIcon({ status }: { status: StageStatus }) {
   if (status === 'done') return <Check size={12} weight="bold" />;
@@ -22,12 +27,20 @@ function NodeIcon({ status }: { status: StageStatus }) {
 }
 
 /** The live pipeline for one request: every stage of §4, with the audit events it wrote underneath. */
-export function Trace({ turn }: { turn: Turn | null }) {
+export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => void }) {
   if (!turn) {
     return (
-      <div className="flex h-full flex-col p-6">
-        <h2 className="text-sm font-semibold">Pipeline</h2>
-        <ol className="mt-6 flex flex-col gap-5">
+      <div className="panel-in flex h-full flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-6">
+          <h2 className="text-sm font-semibold">Pipeline</h2>
+          <span className="ml-auto" />
+          {onClose && (
+          <button onClick={onClose} className="-mr-2 hidden size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink lg:grid" aria-label="Hide the pipeline panel" title="Hide the pipeline (bring it back with the button at the top right)">
+            <X size={16} />
+          </button>
+        )}
+        </header>
+        <ol className="flex flex-col gap-5 px-6 pt-6">
           {STAGES.map((s) => (
             <li key={s.key} className="flex items-center gap-3 text-sm text-ink-3">
               <span className="size-5 rounded-full border border-line" aria-hidden />
@@ -36,7 +49,7 @@ export function Trace({ turn }: { turn: Turn | null }) {
             </li>
           ))}
         </ol>
-        <p className="mt-8 text-sm text-ink-3">Send a request and each step appears here as the orchestrator records it.</p>
+        <p className="mt-8 px-6 text-sm text-ink-3">Send a request and each step appears here as the orchestrator records it.</p>
       </div>
     );
   }
@@ -46,11 +59,16 @@ export function Trace({ turn }: { turn: Turn | null }) {
   const elapsed = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) - t0 : 0;
 
   return (
-    <div className="scroll-thin flex h-full flex-col overflow-y-auto">
-      <header className="sticky top-0 z-10 flex items-baseline gap-3 border-b border-line bg-bg/90 px-6 py-4 backdrop-blur-sm">
+    <div className="scroll-thin panel-in flex h-full flex-col overflow-y-auto">
+      <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-line bg-panel/60 px-6 backdrop-blur-md">
         <h2 className="text-sm font-semibold">Pipeline</h2>
-        <span className="font-mono text-[11px] text-ink-3">{turn.id.slice(0, 8)}</span>
-        <span className="ml-auto font-mono text-[11px] text-ink-3">{turn.view?.state ?? 'RECEIVED'} · {elapsed} ms</span>
+        <span className="font-mono text-[11px] text-ink-3" title={turn.id}>{turn.id.slice(0, 8)}</span>
+        <span className="ml-auto truncate font-mono text-[11px] text-ink-3" title={`${turn.view?.state ?? 'RECEIVED'} after ${elapsed} ms`}>{turn.view?.state ?? 'RECEIVED'} · {elapsed} ms</span>
+        {onClose && (
+          <button onClick={onClose} className="-mr-2 hidden size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink lg:grid" aria-label="Hide the pipeline panel" title="Hide the pipeline (bring it back with the button at the top right)">
+            <X size={16} />
+          </button>
+        )}
       </header>
 
       <ol className="flex-1 px-6 py-5" aria-live="polite">
@@ -59,35 +77,45 @@ export function Trace({ turn }: { turn: Turn | null }) {
           const events = turn.events.filter((e) => stageOf(e) === s.key);
           const lastStage = i === STAGES.length - 1;
           return (
-            <li key={s.key} className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 pb-5">
-              {!lastStage && <span className={`absolute top-6 bottom-0 left-[9.5px] w-px ${status === 'done' ? 'bg-ok/60' : 'bg-line'}`} aria-hidden />}
+            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 pb-6">
+              {/* The rail: a grey line, and a green one that glides down over it once the stage is done. */}
+              {!lastStage && (
+                <span className="absolute top-6 bottom-0 left-[9.5px] w-px overflow-hidden bg-line" aria-hidden>
+                  <motion.span className="absolute inset-0 origin-top bg-ok/70" initial={false} animate={{ scaleY: status === 'done' ? 1 : 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }} />
+                </span>
+              )}
               <motion.span
-                layout
-                className={`relative z-[1] mt-0.5 grid size-5 place-items-center rounded-full border-[1.5px] transition-colors duration-300 ${NODE[status]}`}
+                initial={false}
+                animate={{ scale: status === 'idle' ? 0.88 : 1 }}
+                whileHover={{ scale: 1.15 }}
+                transition={GLIDE}
+                className={`relative z-[1] mt-0.5 grid size-5 place-items-center rounded-full border-[1.5px] transition-[background-color,border-color,color] duration-500 ease-out ${NODE[status]}`}
                 aria-hidden
               >
                 <NodeIcon status={status} />
               </motion.span>
               <div className="min-w-0">
                 <div className="flex items-baseline gap-2">
-                  <h3 className={`text-sm font-medium ${status === 'idle' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
+                  <h3 className={`text-sm font-medium transition-colors duration-500 ${status === 'idle' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
                   <span className="font-mono text-[11px] text-ink-3">[{s.tag}]</span>
-                  <span className={`ml-auto text-[11px] ${status === 'stopped' ? 'text-bad' : status === 'waiting' ? 'text-warn' : 'text-ink-3'}`}>{STATUS_TEXT[status]}</span>
+                  <span className={`ml-auto shrink-0 text-[11px] transition-colors duration-500 ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>
                 {events.length === 0 && status === 'idle' && <p className="mt-0.5 text-xs text-ink-3">{s.hint}</p>}
                 {events.length > 0 && (
-                  <ul className="mt-2 flex flex-col gap-1">
+                  <ul className="mt-2 -ml-2 flex flex-col gap-0.5">
                     {events.map((e) => (
                       <motion.li
                         key={e.seq}
-                        initial={{ opacity: 0, x: -6 }}
+                        layout="position"
+                        initial={{ opacity: 0, x: -12 }}
                         animate={{ opacity: 1, x: 0 }}
-                        transition={{ duration: 0.22, delay: (turn.events.findIndex((x) => x.seq === e.seq) - turn.events.findIndex((x) => x.batch === e.batch)) * 0.07 }}
+                        transition={{ ...GLIDE, delay: (turn.events.findIndex((x) => x.seq === e.seq) - turn.events.findIndex((x) => x.batch === e.batch)) * 0.06 }}
+                        className="nudge"
                       >
-                        <details className="group rounded-md border border-transparent open:border-line open:bg-panel">
-                          <summary className="flex min-h-8 cursor-pointer list-none items-start gap-2 rounded-md px-2 py-1 text-xs text-ink-2 hover:bg-raised [&::-webkit-details-marker]:hidden">
+                        <details className="group rounded-md border border-transparent transition-colors open:border-line open:bg-panel open:shadow-card">
+                          <summary className="flex min-h-8 cursor-pointer list-none items-start gap-2 rounded-md px-2 py-1.5 text-xs leading-snug text-ink-2 hover:bg-raised [&::-webkit-details-marker]:hidden">
                             <span className="min-w-0 flex-1 break-words">{describe(e)}</span>
-                            {e.stub && <span className="shrink-0 rounded border border-warn/40 px-1 font-mono text-[10px] text-warn" title="Produced by a stub component">stub</span>}
+                            {e.stub && <span className="shrink-0 rounded bg-warn/10 px-1 font-mono text-[10px] text-warn" title="Produced by a stub component">stub</span>}
                             <span className="shrink-0 font-mono text-[10px] text-ink-3 tabular-nums">+{Date.parse(e.ts) - t0}</span>
                             <CaretDown size={12} className="mt-0.5 shrink-0 text-ink-3 transition-transform group-open:rotate-180" aria-hidden />
                           </summary>
@@ -100,7 +128,7 @@ export function Trace({ turn }: { turn: Turn | null }) {
                   </ul>
                 )}
               </div>
-            </li>
+            </motion.li>
           );
         })}
       </ol>

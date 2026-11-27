@@ -131,7 +131,8 @@ export function describe(e: EventLike): string {
     case 'approved': return `You approved ${short(d['digest'])}`;
     case 'sent_to_wallet': return 'Sent to wallet';
     case 'signed': return `Signed by ${String(d['signer'] ?? 'wallet')}`;
-    case 'egress': return `Broadcast ${short(d['tx_hash'])}`;
+    // An RPC read the gateway sent for this request carries methods, not a transaction hash.
+    case 'egress': return typeof d['tx_hash'] === 'string' ? `Broadcast ${short(d['tx_hash'])}` : `RPC ${Array.isArray(d['methods']) ? (d['methods'] as string[]).join(', ') : 'request'}${d['tor'] === true ? ' via Tor' : ''}`;
     case 'on_chain': return `Mined in block ${Number(d['block'])}`;
     case 'post_verified': return 'K6 match: mined tx equals approved payload';
     case 'state.refused': return `Transition refused: ${String(d['reason'])}`;
@@ -146,3 +147,12 @@ export function describe(e: EventLike): string {
 
 /** The digest as 8 groups of 8 hex digits, the fingerprint the confirmation card and the sign button both show. */
 export const digestGroups = (digest: string): string[] => digest.replace(/^0x/, '').match(/.{1,8}/g) ?? [];
+
+/** What the newest request is busy with, in words; null when nothing is in progress. */
+export function activityOf(turn: { local?: unknown; running: boolean; view: { state?: string; sign_request?: unknown } | null } | undefined): string | null {
+  if (!turn || turn.local || !turn.running) return null;
+  const v = turn.view;
+  if (v?.state === 'SENT_TO_WALLET') return v.sign_request ? 'Waiting for your signature in MetaMask. Check it sends the same amount to the same address.' : 'Sent. Waiting for it to be mined…';
+  if (v?.state === 'AWAITING_CONFIRM') return 'Sending to your wallet…';
+  return 'Working through the pipeline…';
+}
