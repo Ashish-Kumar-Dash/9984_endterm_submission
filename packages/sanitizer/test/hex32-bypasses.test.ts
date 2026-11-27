@@ -1,7 +1,7 @@
 // Regression: private-key leak bypasses in the 32-byte hex classifier (hex32.ts).
 import { describe, expect, it, vi } from 'vitest';
 import { hex32Ref } from '../src/index.ts';
-import { makeSanitizer, run, TEST_KEY as K, TX_HASH as H } from './helpers.ts';
+import { ALICE, makeSanitizer, run, TEST_KEY as K, TX_HASH as H } from './helpers.ts';
 
 const derivations = vi.hoisted(() => ({ n: 0 }));
 vi.mock('viem/accounts', async (importOriginal) => {
@@ -31,10 +31,14 @@ describe('a hex-looking word or number next to a grouped key', () => {
   });
 });
 
-it('a long run of 4-digit groups costs a bounded number of key derivations', () => {
+it.each([
+  ['4-digit groups', 'abcd '.repeat(10000)],
+  ['runs of 33 2-digit groups', Array.from({ length: 600 }, (_, k) => `${Array.from({ length: 33 }, (_, i) => ((k * 33 + i) * 37 % 256).toString(16).padStart(2, 'a')).join(' ')} zz`).join('')],
+])('a long run of %s costs a bounded number of key derivations', (_n, text) => {
   const s = makeSanitizer();
   derivations.n = 0;
-  run(s, 'abcd '.repeat(10000));
+  run(s, text);
+  expect(derivations.n).toBeGreaterThan(0);
   expect(derivations.n).toBeLessThan(1000);
 });
 
@@ -42,6 +46,10 @@ describe('a word or number inside a key written in groups', () => {
   const half = (key: string, mid: string) => `${g(key.slice(0, 32), 4)} ${mid} ${g(key.slice(32), 4)}`;
   it.each(['add', '12', '2024'])('"%s" in the middle: the known account key is blocked', (mid) => {
     expect(run(makeSanitizer(), half(K, mid)).intake.blocked?.kind).toBe('PRIVATE_KEY');
+  });
+  it('three odd-length words inside: the known account key is blocked', () => {
+    const text = '4c08 83a6 9102 add 937d 6231 471b 5dbb bad 6204 fe51 2961 fed 7082 792a e468 d01a 3f36 2318';
+    expect(run(makeSanitizer(), text).intake.blocked?.kind).toBe('PRIVATE_KEY');
   });
   it('an unknown key with a word in the middle is redacted', () => {
     expect(hexOf(run(makeSanitizer(), half(U, 'add')).intake.text)).not.toContain(U.slice(0, 8));
@@ -62,6 +70,11 @@ describe('a grouped possible key is never kept as a hash', () => {
     const { intake } = run(makeSanitizer(), `tx hash ${g(U, 4)}`, 1, new Set([hex32Ref(U)]));
     expect(hexOf(intake.text)).not.toContain(U.slice(0, 8));
   });
+});
+
+it('a known address followed by a 24-digit ref keeps its handle', () => {
+  const { intake } = run(makeSanitizer(), `send 1 eth to ${ALICE.address} ref abcdef123456789012345678`);
+  expect(intake.handles).toContainEqual(expect.objectContaining({ kind: 'ADDRESS', value: ALICE.address }));
 });
 
 it('an unknown key split 40 + 24 in one message leaves no address handle', () => {
