@@ -1,15 +1,21 @@
-import { ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
-import { motion } from 'motion/react';
+import { ArrowDown, ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Action, ActOptions, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { activityOf, describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
 import { unverifiedSigningWallet } from './wallet.ts';
 
-const enter = { initial: { opacity: 0, y: 8 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.28, ease: [0.16, 1, 0.3, 1] as const } };
+/** Messages flip up into place from a slight 3D tilt. MotionConfig (main.tsx) drops the movement under reduced motion. */
+const enter = {
+  initial: { opacity: 0, y: 14, rotateX: -14 },
+  animate: { opacity: 1, y: 0, rotateX: 0 },
+  transition: { type: 'spring' as const, stiffness: 260, damping: 26, mass: 0.9 },
+  style: { transformOrigin: '50% 0%' },
+};
 
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
@@ -34,9 +40,51 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   /** Extras for a request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
   approvalFor?: (turn: Turn) => Approval | null;
 }) {
-  const end = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [turns.length, last?.view?.state, last?.running]);
+  // Scrolls only the chat column (scrollIntoView would also move the page and every other scrolling ancestor).
+  // New content is followed while the reader is at the bottom; a reader who scrolled up stays where they are and gets
+  // the jump button, except that sending a message always goes to the bottom.
+  const away = useRef(false);
+  const lastTop = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+  const toBottom = (smooth = true) => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  };
+  const count = useRef(turns.length);
+  useEffect(() => {
+    const added = turns.length > count.current;
+    count.current = turns.length;
+    if (added || !away.current) toBottom();
+  }, [turns.length, last?.view?.state, last?.running]); // eslint-disable-line react-hooks/exhaustive-deps
+  const activity = activityOf(turns.filter((t) => !t.local).at(-1));
+  const [shown, setShown] = useState<string | null>(null);
+  const shownAt = useRef(0);
+  useEffect(() => {
+    if (activity) {
+      if (!shown) shownAt.current = Date.now();
+      setShown(activity);
+      return;
+    }
+    const t = setTimeout(() => setShown(null), Math.max(0, 1000 - (Date.now() - shownAt.current)));
+    return () => clearTimeout(t);
+  }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The loader adds height under the last message: keep it in view, unless the reader scrolled up.
+  useEffect(() => { if (shown && !away.current) toBottom(); }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Direction decides: our own scroll only ever moves down, so any move up is the reader (wheel, scrollbar, keys).
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const up = el.scrollTop < lastTop.current - 1;
+    lastTop.current = el.scrollTop;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const next = gap < 48 ? false : up && gap > 160 ? true : away.current;
+    if (next === away.current) return;
+    away.current = next;
+    setShowJump(next);
+  };
 
   if (turns.length === 0) {
     return (
@@ -47,7 +95,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           {session && !session.from ? (
             <div className="mt-6 flex flex-col items-start gap-3">
               <button onClick={onConnect} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent hover:opacity-90">
-                <Wallet size={18} aria-hidden /> Connect wallet
+                <Wallet size={19} weight="bold" aria-hidden /> Connect wallet
               </button>
               <p className="text-xs text-ink-3">Uses {session.network}. The account needs a little test ETH for gas.</p>
             </div>
@@ -74,16 +122,17 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   }
 
   return (
-    <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 lg:px-6">
-      <ol className="mx-auto flex w-full max-w-[760px] flex-col gap-6 py-6">
+    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div ref={scroller} onScroll={onScroll} className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-4 lg:px-6">
+      <ol className="mx-auto flex w-full max-w-[760px] shrink-0 flex-col gap-6 pt-6 pb-2 [perspective:900px]">
         {turns.map((t) => t.local ? (
           <motion.li key={t.id} {...enter}>
             <LocalNote id={t.id} message={t.local} busy={turns.some((x) => x.running)} onAct={onLocal} />
           </motion.li>
         ) : (
-          <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3">
+          <li key={t.id} id={`turn-${t.id}`} className="flex scroll-mt-4 flex-col gap-3 [perspective:900px]">
             {/* The next payment of a list was started by the app, not typed: no message bubble in the user's name. */}
-            {!t.queueStep && <motion.div {...enter} className="ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
+            {!t.queueStep && <motion.div {...enter} style={{ ...enter.style, transformOrigin: '100% 0%' }} className="lift ml-auto flex max-w-[85%] flex-col gap-2 rounded-2xl rounded-br-md bg-raised px-4 py-3 text-[15px]">
               {t.view?.state === 'BLOCKED_SECRET' || t.hashAnswer === 'no' ? (
                 <p className="text-ink-2 italic">Hidden: this message contained a secret.</p>
               ) : (
@@ -112,12 +161,41 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
           </li>
         ))}
       </ol>
-      <div ref={end} />
+      {/* The leftover space under the last message; the loader sits in its middle while a request is in progress. */}
+      <div className="grid min-h-6 flex-1 place-items-center">
+        <AnimatePresence>
+          {shown && (
+            <motion.div key="activity" className="py-6" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
+              <ChainLoader label={shown} />
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+    </div>
+      <AnimatePresence>
+        {showJump && (
+          <motion.button
+            key="jump"
+            type="button"
+            onClick={() => { away.current = false; setShowJump(false); toBottom(); }}
+            initial={{ opacity: 0, y: 12, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 12, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 380, damping: 26 }}
+            className="lift-flat absolute bottom-3 left-1/2 z-10 -ml-5 grid size-10 place-items-center rounded-full border border-line bg-panel text-ink shadow-card hover:bg-raised"
+            aria-label="Jump to the latest message"
+            title="Jump to the latest message"
+          >
+            <ArrowDown size={18} weight="bold" />
+          </motion.button>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
 const QUEUE_MARK: Record<QueueView['steps'][number]['status'], string> = { done: '✓', current: '→', pending: '·', skipped: '×' };
+const QUEUE_TONE: Record<QueueView['steps'][number]['status'], string> = { done: 'text-ok', current: 'text-ink font-medium', pending: 'text-ink-3', skipped: 'text-bad' };
 
 /**
  * "Payment 2 of 3": the user's list, run one payment at a time, each with its own confirmation. Says what comes next,
@@ -125,12 +203,12 @@ const QUEUE_MARK: Record<QueueView['steps'][number]['status'], string> = { done:
  */
 function QueueBanner({ queue }: { queue: QueueView }) {
   return (
-    <div className="flex max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-3 text-sm">
+    <div className="lift flex max-w-full flex-col gap-1.5 rounded-xl border border-line bg-panel px-4 py-3 text-sm shadow-card">
       <p className="font-medium">Payment {queue.index} of {queue.total} <span className="font-normal text-ink-3">· each one is checked and signed on its own</span></p>
       <ol className="flex flex-col gap-0.5 text-[13px]">
         {queue.steps.map((s, i) => (
           <li key={i} className={`flex gap-2 ${s.status === 'current' ? 'text-ink' : 'text-ink-3'} ${s.status === 'skipped' ? 'line-through' : ''}`}>
-            <span aria-hidden className="w-3 shrink-0 text-center font-mono">{QUEUE_MARK[s.status]}</span>
+            <span aria-hidden className={`w-3 shrink-0 text-center font-mono ${QUEUE_TONE[s.status]}`}>{QUEUE_MARK[s.status]}</span>
             <span className="break-words">{s.text}</span>
             <span className="sr-only">({s.status})</span>
           </li>
@@ -143,7 +221,8 @@ function QueueBanner({ queue }: { queue: QueueView }) {
   );
 }
 
-const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2 animate-pulse', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad' };
+/** Each segment: a grey track, and a fill that glides across it and fades to the stage's colour. Never remounted. */
+const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad' };
 
 /** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
@@ -152,12 +231,67 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
       <span className="flex flex-1 gap-1" aria-hidden>
-        {STAGES.map((s) => <span key={s.key} className={`h-1 flex-1 rounded-full ${SEGMENT[statuses[s.key]]}`} />)}
+        {STAGES.map((s) => {
+          const st = statuses[s.key];
+          return (
+            <span key={s.key} className="relative h-1 flex-1 overflow-hidden rounded-full bg-line transition-[height] duration-300 group-hover:h-1.5">
+              <motion.span
+                className={`absolute inset-0 origin-left rounded-full transition-colors duration-500 ease-out ${SEGMENT[st]}`}
+                initial={false}
+                animate={{ scaleX: st === 'idle' ? 0 : st === 'active' ? 0.55 : 1, opacity: st === 'active' ? [0.55, 1, 0.55] : 1 }}
+                transition={{ scaleX: { duration: 0.6, ease: [0.22, 1, 0.36, 1] }, opacity: st === 'active' ? { duration: 1.4, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.3 } }}
+              />
+            </span>
+          );
+        })}
       </span>
       <span className={`shrink-0 text-xs ${active ? 'text-ink' : 'text-ink-3'} group-hover:text-ink`}>
         {turn.running ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
       </span>
     </button>
+  );
+}
+
+/** A small pixel pickaxe (our own 10 x 9 sprite): steel head, wooden handle. Drawn as a grid of squares. */
+const PICKAXE = [
+  '..SSSS....',
+  '.D....SS..',
+  '......WSS.',
+  '.....W..S.',
+  '....B...S.',
+  '...W....D.',
+  '..B.......',
+  '.W........',
+  'B.........',
+];
+const PIXEL: Record<string, string> = { S: '#aeb6ba', D: '#6b7378', W: '#9b6a3c', B: '#6e4524' };
+
+function Pickaxe() {
+  return (
+    <span className="chain-pick" aria-hidden>
+      <span className="chain-pick-swing">
+        {PICKAXE.flatMap((row, y) => [...row].map((c, x) => <span key={`${x}-${y}`} style={c === '.' ? undefined : { background: PIXEL[c] }} />))}
+      </span>
+    </span>
+  );
+}
+
+/** Grey isometric blocks linked one after another, simulating a chain while a request is in progress. */
+function ChainLoader({ label }: { label: string }) {
+  const items = [0, 1, 2, 3];
+  return (
+    <div role="status" className="flex max-w-sm flex-col items-center gap-5 text-center">
+      <div className="chain" aria-hidden>
+        <Pickaxe />
+        {items.map((i) => (
+          <Fragment key={i}>
+            <span className={`chain-cube chain-cube-${i}`}><span className="chain-box"><i /><i /><i /><i /><i /><i /></span></span>
+            {i < items.length - 1 && <span className={`chain-link chain-link-${i}`} />}
+          </Fragment>
+        ))}
+      </div>
+      <p className="text-sm text-ink-2">{label}</p>
+    </div>
   );
 }
 
@@ -210,7 +344,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
                   type="button"
                   disabled={busy}
                   onClick={() => onAnswerClarification(turn, pc.slot, opt.candidate_id, opt.label)}
-                  className="inline-flex min-h-10 flex-col items-start justify-center rounded-xl border border-line bg-panel px-3.5 py-1.5 text-left text-sm font-medium text-ink hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="lift-flat inline-flex min-h-10 flex-col items-start justify-center rounded-xl border border-line bg-panel px-3.5 py-1.5 text-left text-sm font-medium text-ink shadow-card hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span>{opt.label}</span>
                   {/* Document text, untrusted: shown quoted as where the value came from, never as advice. */}
@@ -280,7 +414,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
             <Note tone={hasRisk ? 'warn' : 'neutral'}>{exp.rendered_narrative}</Note>
           ) : null}
           {exp.facts_panel ? (
-            <pre className="whitespace-pre-wrap rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2">
+            <pre className="whitespace-pre-wrap rounded-xl border border-line bg-raised px-3.5 py-2.5 font-mono text-[12.5px] leading-relaxed text-ink-2">
               {exp.facts_panel}
             </pre>
           ) : null}
@@ -318,7 +452,7 @@ const lastReason = (turn: Turn) => {
  */
 function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (yes: boolean) => void }) {
   return (
-    <div className="rounded-xl border-l-2 border-warn/40 bg-panel px-4 py-3 text-[15px]">
+    <div className="rounded-xl border-l-2 border-warn/60 bg-warn/5 px-4 py-3 text-[15px]">
       <p>Your message has a 64-character hex value. A transaction hash and a private key look exactly the same. Is it a transaction hash?</p>
       <p className="mt-1 text-sm text-ink-2">If it is a private key, say no: it stays on this machine and is forgotten.</p>
       <div className="mt-3 flex flex-wrap gap-2">
@@ -331,7 +465,7 @@ function HashQuestion({ disabled, onAnswer }: { disabled: boolean; onAnswer: (ye
 
 function FxQuestion({ question, disabled, onAnswer }: { question: string; disabled: boolean; onAnswer: (confirm: boolean) => void }) {
   return (
-    <div className="rounded-xl border-l-2 border-warn/40 bg-panel px-4 py-3 text-[15px]">
+    <div className="rounded-xl border-l-2 border-warn/60 bg-warn/5 px-4 py-3 text-[15px]">
       <p>{question}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button disabled={disabled} onClick={() => onAnswer(true)} className="min-h-11 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">Confirm conversion</button>
@@ -341,10 +475,10 @@ function FxQuestion({ question, disabled, onAnswer }: { question: string; disabl
   );
 }
 
-const TONE = { bad: 'border-bad/35 text-ink', warn: 'border-warn/40 text-ink', neutral: 'border-line text-ink' };
+const TONE = { bad: 'border-bad/60 bg-bad/5 text-ink', warn: 'border-warn/60 bg-warn/5 text-ink', neutral: 'border-line bg-panel text-ink' };
 function Note({ tone, children, more }: { tone: keyof typeof TONE; children: ReactNode; more?: ReactNode }) {
   return (
-    <div className={`rounded-xl border-l-2 bg-panel px-4 py-3 text-[15px] ${TONE[tone]}`}>
+    <div className={`lift rounded-xl border-l-2 px-4 py-3 text-[15px] leading-relaxed ${TONE[tone]}`}>
       <p>{children}</p>
       {more}
     </div>
@@ -471,8 +605,8 @@ function Done({ view, explorer, recipient, savedAddresses, onSaveContact }: {
   };
   const offerSave = recipient && onSaveContact && savedAddresses && !savedAddresses.has(recipient.address.toLowerCase());
   return (
-    <div className="rounded-xl border border-line bg-panel px-4 py-3 text-[15px]">
-      <p className="flex items-center gap-2 font-medium"><ShieldCheck size={18} className="text-ok" aria-hidden /> Sent and checked.</p>
+    <div className="lift rounded-xl border border-ok/30 bg-ok/5 px-4 py-3 text-[15px]">
+      <p className="flex items-center gap-2 font-medium text-ok"><ShieldCheck size={18} weight="fill" aria-hidden /> Sent and checked.</p>
       <p className="mt-1 text-sm text-ink-2">{view.automatic
         ? "Signed automatically by this app's session key, inside your session permission and its limit, with no wallet prompt. The mined transaction matches the verified payload (K6)."
         : 'The mined transaction matches the payload you approved (K6).'}</p>
@@ -516,7 +650,7 @@ function NetworkFee({ approval: fee }: { approval: Approval | null }) {
   const q = fee?.quote;
   return (
     <p className="flex gap-2 text-ink-2" aria-live="polite">
-      <GasPump size={16} className="mt-0.5 shrink-0" aria-hidden />
+      <GasPump size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />
       {!fee || fee.estimating ? 'Network fee: estimating…' : !q ? 'Network fee: could not be estimated right now. Your wallet shows it before sending.' : q.is_upper_bound ? (
         <span>
           Network fee at <span className="capitalize">{fee.gas}</span> speed: up to <span className="font-mono text-ink">{eth(q.likely_wei)} ETH</span>
@@ -545,6 +679,16 @@ const fieldLabel = (key: string): string => {
   const item = /^item_(\d+)$/.exec(key);
   return item ? `Step ${item[1]}` : FIELD_LABEL[key] ?? key;
 };
+
+/** Green: your own words or a contact you typed. Amber: pasted or from a document. Grey: set by this app. */
+function sourceTone(f: RenderField): string {
+  if (f.untrusted || f.source.kind === 'DOCUMENT' || f.source.kind === 'ADDRESS_BOOK_FROM_EXTERNAL') return 'text-warn';
+  if (f.source.kind === 'USER' || f.source.kind === 'ADDRESS_BOOK') return 'text-ok';
+  return 'text-ink-3';
+}
+
+/** The policy verdict, coloured by what it means for you. */
+const verdictTone = (status: string) => (status.startsWith('ALLOW') ? 'bg-ok/10 text-ok' : status.startsWith('DENY') || status.startsWith('BLOCK') ? 'bg-bad/10 text-bad' : 'bg-warn/10 text-warn');
 
 /** Where the server says a value came from. Anything the user did not type themselves says so plainly. */
 function source(f: RenderField): string {
@@ -583,27 +727,27 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   const ready = canSign && (!taint || ack) && !turn.running;
 
   return (
-    <section aria-label="Review and sign" className="overflow-hidden rounded-2xl border border-line bg-panel">
-      <header className="flex items-baseline justify-between gap-3 border-b border-line px-5 py-3">
+    <section aria-label="Review and sign" className="lift-flat overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
+      <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
         <h2 className="text-[15px] font-semibold">Review before signing</h2>
-        {verdict && <span className="hidden font-mono text-[11px] text-ink-3 sm:inline">{verdict.status} · {verdict.rule_ids.join(' ')}</span>}
+        {verdict && <span className={`hidden rounded-md px-1.5 py-0.5 font-mono text-[11px] sm:inline ${verdictTone(verdict.status)}`} title={`Policy verdict, rules ${verdict.rule_ids.join(' ')}`}>{verdict.status} · {verdict.rule_ids.join(' ')}</span>}
       </header>
 
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
-          <div key={f.key} className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
+          <div key={f.key} className="nudge grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
             <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
-            <dd className={`col-start-2 text-xs sm:col-start-3 sm:text-right ${f.untrusted ? 'text-warn' : 'text-ink-3'}`}>{source(f)}</dd>
+            <dd className={`col-start-2 text-xs sm:col-start-3 sm:self-center sm:text-right ${sourceTone(f)}`}>{source(f)}</dd>
           </div>
         ))}
       </dl>
 
-      <div className="flex flex-col gap-2 border-t border-line px-5 py-4 text-sm">
+      <div className="flex flex-col gap-2.5 border-t border-line px-5 py-4 text-sm leading-relaxed">
         {double?.map((p) => <p key={p.id} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />Your preference “{p.text}” asks you to confirm this twice.</p>)}
         {rm.warnings.map((w) => <p key={w} className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{w}</p>)}
-        {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden />{a}</p>)}
-        <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
+        {rm.assertions_plain.map((a) => <p key={a} className="flex gap-2 text-ink-2"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-ok" aria-hidden />{a}</p>)}
+        <p className="flex gap-2 text-ink-2"><ArrowSquareOut size={16} className="mt-0.5 shrink-0 text-ink-3" aria-hidden />Public on chain: {rm.public_disclosure.join(', ')}.</p>
         <NetworkFee approval={approval} />
       </div>
 
@@ -615,7 +759,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
       </div>
 
       {taint && (
-        <label className="flex min-h-11 items-start gap-3 border-t border-line px-5 py-3 text-sm">
+        <label className="flex min-h-11 items-start gap-3 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
           <span>Part of this came from pasted text or a document. I checked the recipient myself.</span>
         </label>
