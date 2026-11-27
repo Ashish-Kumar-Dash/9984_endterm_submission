@@ -165,7 +165,7 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
 
 /** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
 const PROVIDER_REFUSAL =
-  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync/i;
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable/i;
 
 /**
  * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
@@ -174,7 +174,7 @@ const PROVIDER_REFUSAL =
  * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider.
  */
 export function providerRefused(status: number, body: string): boolean {
-  if (status === 429 || status >= 500) return true;
+  if (status === 402 || status === 429 || status >= 500) return true;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -188,6 +188,33 @@ export function providerRefused(status: number, body: string): boolean {
     const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
     return code === -32005 || code === -32029 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
   });
+}
+
+function sanitizeLogText(text: string): string {
+  return text.replace(/https?:\/\/\S+/gi, '[URL]').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/** Concise, URL-free reason for logs when `providerRefused(status, body)` is true. */
+function describeProviderRefusal(status: number, body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    const msg = sanitizeLogText(body);
+    return msg ? `HTTP ${status}: ${msg}` : `HTTP ${status}`;
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  for (const it of items) {
+    const e = (it as { error?: unknown } | null)?.error;
+    if (typeof e === 'string') return `RPC: ${sanitizeLogText(e)}`;
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    if (code !== undefined || typeof message === 'string') {
+      const codeStr = code !== undefined ? `RPC ${String(code)}` : 'RPC error';
+      const msgStr = typeof message === 'string' && message.trim() ? `: ${sanitizeLogText(message)}` : '';
+      return `${codeStr}${msgStr}`;
+    }
+  }
+  return `HTTP ${status}`;
 }
 
 function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
@@ -1345,12 +1372,13 @@ export class RpcBackendManager {
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
     /** The last provider refusal, returned as it is if every attempt is refused (better than a generic 503). */
     let lastRefusal: { status: number; body: string } | null = null;
     const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
     const role: RpcRole = this.roleSplitManager?.routeMethod(primaryMethod)
       ?? (primaryMethod === 'eth_sendRawTransaction' ? 'broadcast' : 'read');
+    const canRoleSplit = this.roleSplitManager !== null && !isLocalTier(this.status.tier) && this.status.tier === 2;
+    const maxAttempts = canRoleSplit ? Math.max(3, this.roleSplitManager!.endpoints(role).length) : 3;
 
     // Apply bounded timing jitter ONLY on non-local tiers when enabled (Tor or trafficJitter=ON)
     if (!isLocalTier(this.status.tier) && this.jitterManager.isEnabled()) {
@@ -1406,7 +1434,7 @@ export class RpcBackendManager {
           lastRefusal = { status: res.status, body: res.body };
           let fallback: { url: string; res: typeof res } | null = null;
           if (useRoleSplit) {
-            this.roleSplitManager!.failover(role, targetUrl);
+            this.roleSplitManager!.failover(role, targetUrl, describeProviderRefusal(res.status, res.body));
             if (attempts >= this.roleSplitManager!.endpoints(role).length) {
               fallback = await this.firstFallbackAnswer(role, bodyStr, timeoutMs, requests);
             }
@@ -1466,7 +1494,7 @@ export class RpcBackendManager {
           };
         }
         if (useRoleSplit) {
-          this.roleSplitManager!.failover(role, targetUrl);
+          this.roleSplitManager!.failover(role, targetUrl, sanitizeLogText(err?.message || 'transport error'));
         } else {
           await this.handleActiveFailure(err.message);
         }
@@ -1522,15 +1550,36 @@ export class RpcBackendManager {
   }
 
   private async rpcJson(url: string, body: string, timeoutMs: number, purpose: string, role?: RpcRole): Promise<any> {
+    const rotateRoleOnFailure = (reason: string) => {
+      if (role !== undefined && this.roleSplitManager && !isLocalTier(this.status.tier) && this.status.tier === 2) {
+        this.roleSplitManager.failover(role, url, reason);
+      }
+    };
     this.recordEgress(url, body, purpose, role ? { role } : {});
-    const res = await this.centralEgress.dispatch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      timeoutMs,
-      ...(role ? { role } : {}),
-    });
-    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP status ${res.status}`);
+    let res: Awaited<ReturnType<CentralEgress['dispatch']>>;
+    try {
+      res = await this.centralEgress.dispatch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs,
+        ...(role ? { role } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof ProxyUnreachableError)) {
+        rotateRoleOnFailure('request error/timeout');
+      }
+      throw err;
+    }
+    if (providerRefused(res.status, res.body)) {
+      const reason = describeProviderRefusal(res.status, res.body);
+      rotateRoleOnFailure(reason);
+      throw new Error(`Provider refused (${reason})`);
+    }
+    if (res.status < 200 || res.status >= 300) {
+      rotateRoleOnFailure(`HTTP ${res.status}`);
+      throw new Error(`HTTP status ${res.status}`);
+    }
     return JSON.parse(res.body);
   }
 
@@ -1545,9 +1594,10 @@ export class RpcBackendManager {
     const usable = (ep: string) => ep !== primaryUrl && (this.tier2Breakers.get(ep)?.isAvailable() ?? true);
     const tier2 = this.config.tier2PublicRpc.endpoints;
     if (!this.roleSplitManager || role === undefined) return tier2.filter(usable).slice(0, 3);
-    const own = this.roleSplitManager.endpoints(role);
+    const orderedOwn = this.roleSplitManager.orderedEndpoints(role);
+    const allOwn = this.roleSplitManager.endpoints(role);
     const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
-    return [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable).slice(0, 3);
+    return [...orderedOwn, ...tier2.filter((ep) => !allOwn.includes(ep) && !otherRoles.has(ep))].filter(usable);
   }
 
   /**
@@ -1654,13 +1704,25 @@ export class RpcBackendManager {
 
     const uniqueChecked = Array.from(new Set(checked.map((r) => r.method))).join(',');
     const purpose = `cross-check:${uniqueChecked}`;
-    for (const witness of this.witnessesFor(primaryUrl, role)) {
+    const tried = new Set<string>([primaryUrl]);
+    const rotateWitness = (wUrl: string, reason: string) => {
+      if (role !== undefined && this.roleSplitManager && !isLocalTier(this.status.tier) && this.status.tier === 2) {
+        this.roleSplitManager.failover(role, wUrl, reason);
+      }
+    };
+    while (true) {
+      const witness = this.witnessesFor(primaryUrl, role).find((u) => !tried.has(u));
+      if (!witness) break;
+      tried.add(witness);
       try {
         const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose, role);
         if (answer instanceof Error) throw answer;
         const w = answer as any;
         const verdict = compare(primaryById, byId(asList(w)), checked);
-        if (verdict === 'noanswer') continue;
+        if (verdict === 'noanswer') {
+          rotateWitness(witness, 'RPC error response');
+          continue;
+        }
         if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
         if (verdict === 'agree') {
           const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
@@ -1684,7 +1746,10 @@ export class RpcBackendManager {
           const out = asList(p2).map((r) => p2ById.get(JSON.stringify(r?.id ?? null)) ?? r);
           return { ok: true, body: JSON.stringify(Array.isArray(p2) ? out : out[0]) };
         }
-        if (again === 'noanswer') continue;
+        if (again === 'noanswer') {
+          rotateWitness(witness, 'RPC error response on pinned block');
+          continue;
+        }
         return { ok: false, reason: 'RPC providers disagree about chain state' };
       } catch (err) {
         if (err instanceof ProxyUnreachableError) throw err;
@@ -1694,8 +1759,6 @@ export class RpcBackendManager {
     // Every witness this role may use was unavailable or gave no answer. Only when the user chose CROSS_ROLE is a
     // provider of another role asked (it then sees this role's request); by default the read fails closed below.
     if (role !== undefined && this.roleSplitManager && this.config.roleFallback === 'CROSS_ROLE') {
-      const tried = new Set(this.witnessesFor(primaryUrl, role));
-      tried.add(primaryUrl);
       const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));
       for (const witness of fallbacks) {
         try {
