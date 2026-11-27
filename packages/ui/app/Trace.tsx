@@ -80,13 +80,13 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
         )}
       </header>
 
-      <ol className="flex-1 px-6 py-5" aria-live="polite">
+      <ol className="flex-1 px-6 py-4" aria-live="polite">
         {STAGES.map((s, i) => {
           const status = statuses[s.key];
           const events = turn.events.filter((e) => stageOf(e) === s.key);
           const lastStage = i === STAGES.length - 1;
           return (
-            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 pb-6">
+            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 pb-2.5">
               {/* The rail: a grey line, and a green one that glides down over it once the stage is done. */}
               {!lastStage && (
                 <span className="absolute top-6 bottom-0 left-[9.5px] w-px overflow-hidden bg-line" aria-hidden>
@@ -113,7 +113,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
                   type="button"
                   onClick={() => toggle(s.key)}
                   aria-expanded={openStages.has(s.key)}
-                  className="mt-1 -ml-1 inline-flex min-h-7 items-center gap-1 rounded-md px-1 text-[11px] text-ink-3 hover:bg-raised hover:text-ink"
+                  className="-ml-1 inline-flex min-h-6 items-center gap-1 rounded-md px-1 text-[11px] leading-none text-ink-3 hover:bg-raised hover:text-ink"
                   aria-label={`${openStages.has(s.key) ? 'Hide' : 'Show'} details for ${s.label}`}
                 >
                   <CaretDown size={12} weight="bold" className={`transition-transform duration-300 ${openStages.has(s.key) ? 'rotate-180' : ''}`} aria-hidden />
@@ -152,7 +152,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
         })}
       </ol>
 
-      <p className="border-t border-line px-6 py-3 text-[11px] text-ink-3">Read back from the encrypted, hash-chained audit log, already redacted. Times in ms from the first event.</p>
+      <p className="border-t border-line px-6 py-2 text-[11px] leading-snug text-ink-3">Read back from the encrypted, hash-chained audit log, already redacted. Times in ms from the first event.</p>
     </div>
   );
 }
