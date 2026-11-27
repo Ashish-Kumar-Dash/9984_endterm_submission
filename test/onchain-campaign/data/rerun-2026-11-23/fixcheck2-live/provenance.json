@@ -1,0 +1,22 @@
+{
+  "recorded_at": "2026-11-23T20:29:02.960Z",
+  "git_commit": "2613616ef267da439b3cb69aae215c60442aed6f",
+  "git_dirty": true,
+  "model": "qwen3-4b-instruct-2507-q4_K_M",
+  "model_digest": null,
+  "model_details": null,
+  "llm_url": "http://127.0.0.1:8080",
+  "llm_provider": "llamacpp",
+  "node": "v24.22.2",
+  "platform": "win32",
+  "argv": [
+    "--sample",
+    "fixcheck2-live",
+    "--limit",
+    "50",
+    "--out",
+    "test/onchain-campaign/data/rerun-2026-11-23/fixcheck2-live"
+  ],
+  "seed": "7",
+  "stub": false
+}
