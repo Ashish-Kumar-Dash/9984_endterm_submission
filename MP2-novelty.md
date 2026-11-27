@@ -11,6 +11,13 @@ that overclaims is worth less than one that is precise.
 deterministic code can read, every value that reaches a signature is injected by that code, and the origin of each
 value is an authorisation input rather than a footnote.
 
+**Where that idea comes from.** Keeping values away from the model that plans, and letting it name them only through
+symbols, is Simon Willison's Dual LLM pattern (2023). Tracking where each value came from and letting code, not the
+model, decide what may flow into an action is CaMeL (Debenedetti et al., 2025). Both are general agent designs. What is
+ours is the wallet version: a closed set of typed slots (recipient, amount, token, spender, limit, expiry), each
+resolved by code and stamped with its origin, a policy whose verdict depends on that origin, and an approval bound to
+the exact bytes. [Prior art](#prior-art-this-builds-on) lists every source this design builds on and what we changed.
+
 Around that spine sit five second-order choices that are just as load-bearing: the built transaction is decoded twice
 by independent implementations (§6), a document is judged by how it renders rather than by its text (§7), a read can
 be checked against a state root two providers agreed on (§9; off by default), the session key sits in another process
@@ -61,7 +68,8 @@ afterwards (K6).
   [12. Ambiguity](#12-ambiguity-becomes-a-question-never-a-guess) ·
   [14. Agent surface](#14-a-four-verb-capability-surface)
 - **What survives time** — [13. Retention](#13-tamper-evidence-that-survives-retention)
-- **The argument** — [15. Ours vs assembled](#15-what-is-ours-and-what-is-assembled) ·
+- **The argument** — [Prior art](#prior-art-this-builds-on) ·
+  [15. Ours vs assembled](#15-what-is-ours-and-what-is-assembled) ·
   [What we refused](#what-we-deliberately-refused-to-do) ·
   [16. The measurement](#16-the-measurement-that-backs-the-design-argument) ·
   [Attack coverage](#what-each-novelty-is-actually-aimed-at) ·
@@ -340,7 +348,13 @@ transparency groups), `pdf:covered` (an opaque fill or image drawn **later** ove
 `pdf:color-matches-background`, `pdf:off-page`, `pdf:clipped`. Annotations, form fields, the Info dictionary and XMP
 metadata become hidden blocks too. HTML is the same argument in CSS: `display:none`, `visibility:hidden`, `font-size:0`,
 transparent text, off-screen positioning (`html.ts` `styleReasons`, `colourReason`), evaluated by JSDOM with **scripts never executed and
-sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding.
+sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding. jsdom's cascade
+ignores presentational attributes and has no layout, so those are modelled by hand: `<font color>`, `<body text>`,
+`bgcolor` and SVG `fill` are read with CSS still taking precedence (`presented`), the element's and its ancestors'
+transforms are multiplied (`css:scaled-down` under 4 px, `transformScale`), letters spaced onto each other, a heavy
+blur, a `clip-path` with no area (`clipPathHides`), an empty opaque box stretched over the text (`css:covered`) and the
+options a closed drop-down does not show are all hidden. Each of these was read as visible until bug 68
+([`test/BUGS.md`](test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
 
 Hidden text is not deleted — it is quarantined as a block with its `hidden_reasons`, so the reader never sees it as a
 candidate and the user can be told what was hidden and how. That is the WYSIWYR property ("what you see is what you
@@ -562,13 +576,32 @@ of the system does not depend on the agent choosing not to use a fifth.
 
 ---
 
+## Prior art this builds on
+
+The spine of this design is not new in general: it is the published answer to prompt injection, applied to a wallet.
+These are the sources, what each one contributed, and what this repository changed. The citations were checked
+against the papers' own pages on 2026-11-28.
+
+| Idea here | Prior work | What MP2 does with it |
+|---|---|---|
+| The planner never sees untrusted values, only symbols for them (§1) | S. Willison, ["The Dual LLM pattern for building AI assistants that can resist prompt injection"](https://simonwillison.net/2023/Apr/25/dual-llm-pattern/), blog post, 25 April 2023: a privileged LLM that sees only variables such as `$VAR1`, a quarantined LLM that reads untrusted content and has no tools | The symbols are typed wallet slots (`$addr_1`, `$amt_1`, `$doc_1.PAYEE`) in a strict schema, and the planner also never sees values the *user* typed. An amount the model writes must be number words found in the user's own text (`corroborateLiteralWords`) |
+| Values carry their origin, and code decides what may flow into an action (§2) | E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini et al., ["Defeating Prompt Injections by Design"](https://arxiv.org/abs/2503.18813) (CaMeL), arXiv:2503.18813, 2025: control flow from the trusted query, capabilities on every value, policies enforced by an interpreter. Information-flow labels for agent planners: M. Costa, B. Köpf et al., ["Securing AI Agents with Information-Flow Control"](https://arxiv.org/abs/2505.23643) (FIDES), arXiv:2505.23643, 2025 | No interpreter and no general programs: one action per request, a closed provenance set (`USER`, `ADDRESS_BOOK`, `UNTRUSTED_EXTERNAL`, `AGENT_PROPOSED`, …), and a policy (R3, R4, R9) whose verdict, and so the confirmation screen the user gets, depends on that origin |
+| Once untrusted content is read, it cannot choose the action (§1, reader) | L. Beurer-Kellner, B. Buesser, A.-M. Creţu, E. Debenedetti et al., ["Design Patterns for Securing LLM Agents against Prompt Injections"](https://arxiv.org/abs/2506.08837), arXiv:2506.08837, 2025 (plan-then-execute, dual LLM, context minimisation and others) | The action comes from the user's words before any document is read; the document reader can only object to a candidate, never pick one: deterministic rules P1–P6 choose (`candidates/src/rules.ts`) |
+| Untrusted text marked as data inside the reader's prompt | K. Hines, G. Lopez, M. Hall, F. Zarfati, Y. Zunger, E. Kiciman, ["Defending Against Indirect Prompt Injection Attacks With Spotlighting"](https://arxiv.org/abs/2403.14720), arXiv:2403.14720, 2024 (delimiting, datamarking, encoding) | ±160-character datamarked windows around each candidate (`reader.ts` `buildSpotlightingWindow`); used as one layer, not relied on: the reader's answer cannot select a value |
+| Hidden instructions in documents and web pages as an attack (§7) | K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, M. Fritz, ["Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection"](https://arxiv.org/abs/2302.12173), AISec 2023, arXiv:2302.12173 | Text is judged by how it renders (PDF operator replay, CSS and presentational attributes), and hidden text is kept with its reasons and is never selectable |
+| Look-alike addresses planted in the history (§8) | T. Tsuchiya, J.-D. Dong, K. Soska, N. Christin, ["Blockchain Address Poisoning"](https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya), USENIX Security 2025, arXiv:2501.16681: look-alikes that match the first and last characters of an address the victim uses | Shared ends counted in any split with leading zeros capped at 3, checked against contacts, past payees, allowlisted spenders and registry tokens (R15) |
+| Measuring attack success with and without each defence (§16) | E. Debenedetti, J. Zhang, M. Balunović, L. Beurer-Kellner, M. Fischer, F. Tramèr, ["AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents"](https://arxiv.org/abs/2406.13352), NeurIPS 2024 Datasets and Benchmarks, arXiv:2406.13352 | Not AgentDojo itself: our own cases and harness, a judge that decodes the signed bytes, a worst-case model, and the bounded exhaustive sweep of every planner output |
+
+Wallet standards and tools used as they are (ERC-7710/7715, the Delegation Framework, EIP-1153, EIP-7702, viem,
+Foundry, pdf.js, jsdom, llama.cpp) are listed in §15 and in the README's component table.
+
 ## 15. What is ours, and what is assembled
 
 | Component | Our contribution |
 |---|---|
-| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **New design.** Structural, type-enforced; the model cannot hold a value. |
+| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **Our adaptation** of the Dual LLM pattern and CaMeL ([Prior art](#prior-art-this-builds-on)) to a wallet: typed, schema-enforced slots, and the model cannot hold a value, including the ones the user typed. |
 | Number-word amounts that must corroborate the user's own text (`resolver.ts` `corroborateLiteralWords`) | **New.** A literal amount is re-derived from the user's words and re-stamped `USER`; the other model strings (symbol, chain, expiry, period) are checked against registries or the user's text. |
-| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **New.** Origin-based authorisation and a dedicated confirm screen. |
+| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **Adapted** from CaMeL's capabilities and information-flow labels (FIDES). Ours: the closed set of wallet origins, the dedicated `REQUIRE_EXPLICIT_TAINT_CONFIRM` verdict and its own confirm screen. |
 | Three policy passes, one at the confirmation boundary (`pipeline.ts` `prepareAndVerify`, `verify`, `confirm`) | **Standard practice** (re-check before acting). Specific here: the confirm-time pass uses the current settings and preferences and denies `POLICY_CHANGED` when the verdict is stricter than the screen the user saw. |
 | Digest over call list + assertion spec + render model (`digest.ts:64`) | **New composition.** Each element is ordinary; binding all three is not. |
 | `OutcomeAssertions`: EIP-1153 pre/post, atomicity clause, fail-closed task kinds | **New contract.** Reuses known checks; the atomicity clause and spec-keyed slots are ours. Used only for smart-account batches; its `ICaveatEnforcer` hooks are not used by any grant (§5). |
@@ -760,6 +793,7 @@ file ran in this working copy (all passing, re-verified 2026-11-27).
 | A missing binary is labelled; a lying second decoder fails the check | `verifier.ts:99` | `k1.test.ts:41,54` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts` `verifyK1TypedDataDigest` | `packages/harness/test/blockchain-harness.test.ts:216` |
 | PDF text judged by render state (invisible, hidden, covered, alpha, clip) | `pdf.ts:173-197,320-325` | `packages/docnorm/test/docnorm.test.ts` |
+| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (22 tricks, 22 controls); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
 | A Tier-2 read is verified against a state root two providers agreed on (account proofs on) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
