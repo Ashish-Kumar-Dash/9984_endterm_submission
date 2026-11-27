@@ -33,12 +33,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,823
-  passed, 21 skipped, 0 failed across 235 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-28, Node 26, plain `pnpm test`: 7,502
+  passed, 21 skipped, 0 failed across 236 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
-  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,350 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 90 files (2026-11-28, Node 26, no Foundry: 6,029 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
   CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -100,6 +100,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
+| The whole app in one container, nothing else installed | Docker (linux/amd64) and the GGUF | "Everything in Docker" in §6 |
 
 ### 2. Install
 
@@ -306,6 +307,7 @@ To switch networks from the page's header instead, start the server with
 
 | What | How |
 |---|---|
+| **Everything in Docker**: the API server and its network switch, the UI, Anvil, `llama-server`, Helios and Tor in one container (linux/amd64, CPU only) | `$env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its file name>"`, then `docker compose -f docker/compose.yml up --build`, and open the `#token=` link from `docker logs mp2-acl`. An Ollama blob is a GGUF file, so `D:/ollama/models/blobs` with `sha256-<the model layer's digest from its manifest>` works; with no model it starts with `--stub`. Starts on Anvil; `ACL_NETWORK=sepolia` for Sepolia. Vault, settings, Anvil state and the audit log are kept in the `acl-data` volume. Only 5173 (UI) and 8545 are published, on the host's 127.0.0.1; on Anvil, 8545 is Anvil itself, on Sepolia it is the gateway [13]. Each service still binds 127.0.0.1 inside the container (`docker/entrypoint.sh`). Tool versions: the `ARG` lines in the [`Dockerfile`](Dockerfile) |
 | **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
 | **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
 | **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
@@ -491,6 +493,7 @@ their argument (`sepolia`/`anvil`).
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
+| `Dockerfile`, `docker/` | The whole app in one image: `docker/compose.yml` runs it, `docker/entrypoint.sh` starts each service (§6, "Everything in Docker") |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
 | `architecture_v3.md` | The system as built, component by component |
 
@@ -526,6 +529,11 @@ written as `\uXXXX` escapes.
 | `devtui` | dev tool | A terminal UI for testing by hand |
 
 ## Existing components vs what we built
+
+**Published designs this builds on** (ideas, not code): the handle-only planner and the quarantined reader follow the
+Dual LLM pattern (S. Willison, 2023) and CaMeL (Debenedetti et al., 2025); provenance as a policy input follows CaMeL's
+capabilities and information-flow control (FIDES); the reader's datamarked windows are Spotlighting (Hines et al.,
+2024). Full citations, and what each one changed here: [`MP2-novelty.md`, Prior art](MP2-novelty.md#prior-art-this-builds-on).
 
 **Existing components**, and what each can see and sign. No row here is run by this team: every row is software on
 your computer or a third party you can replace. The one thing this team did put on a public network is the
@@ -715,5 +723,10 @@ preferences were checked in the page only (`/api/confirm` now refuses a single p
 `packages/ui/src/confirm-gate.ts`); under Tor the read, verify and broadcast providers shared one circuit and so one
 exit (each role now has its own SOCKS credentials, `CentralEgress.credentialsFor`); and `AUTO` skipped pre-sign
 simulation on your own node as well as on public ones (it now runs there, `upstreamIsUsersOwn` in
-`packages/egress/src/rpcBackendManager.ts`).
+`packages/egress/src/rpcBackendManager.ts`). On 2026-11-28 ([`test/BUGS.md`](test/BUGS.md) #68): a payee hidden in an
+HTML invoice with `<font color="white">`, SVG `fill="white"`, `transform: scaleX(0.001)`, `letter-spacing: -1em`, a
+blur, a zero-area `clip-path` or an opaque box laid over it counted as visible text, so an invoice whose only payee was
+hidden that way could be signed after the "I checked the recipient" confirm; it now asks, as CSS white-on-white always
+did (`packages/docnorm/src/html.ts`; tests in `packages/docnorm/test/html-hidden-layout.test.ts`). Without layout, a
+cover sized in px or one over part of a line is still not seen.
 

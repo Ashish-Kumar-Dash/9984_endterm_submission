@@ -1,0 +1,26 @@
+# The whole app in one container (see ../Dockerfile):
+#
+#   docker compose -f docker/compose.yml up --build
+#
+# Model: ACL_MODELS_DIR is a host folder holding the .gguf, ACL_MODEL_NAME its file name (default model.gguf).
+# An Ollama blob is a GGUF file too: ACL_MODELS_DIR=D:/ollama/models/blobs, ACL_MODEL_NAME=sha256-<model layer digest>.
+# Without a model the app starts with --stub. ACL_NETWORK=sepolia starts on Sepolia instead of Anvil.
+services:
+  acl:
+    build: { context: .., platforms: [linux/amd64] }
+    platform: linux/amd64
+    image: mp2-acl
+    container_name: mp2-acl
+    init: true
+    environment:
+      ACL_NETWORK: ${ACL_NETWORK:-anvil}
+      ACL_LLAMA_MODEL: /models/${ACL_MODEL_NAME:-model.gguf}
+    ports:
+      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:8545:8545"
+    volumes:
+      - acl-data:/home/node/.acl
+      - ${ACL_MODELS_DIR:-./models}:/models:ro
+
+volumes:
+  acl-data:

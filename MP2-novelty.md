@@ -11,6 +11,13 @@ that overclaims is worth less than one that is precise.
 deterministic code can read, every value that reaches a signature is injected by that code, and the origin of each
 value is an authorisation input rather than a footnote.
 
+**Where that idea comes from.** Keeping values away from the model that plans, and letting it name them only through
+symbols, is Simon Willison's Dual LLM pattern (2023). Tracking where each value came from and letting code, not the
+model, decide what may flow into an action is CaMeL (Debenedetti et al., 2025). Both are general agent designs. What is
+ours is the wallet version: a closed set of typed slots (recipient, amount, token, spender, limit, expiry), each
+resolved by code and stamped with its origin, a policy whose verdict depends on that origin, and an approval bound to
+the exact bytes. [Prior art](#prior-art-this-builds-on) lists every source this design builds on and what we changed.
+
 Around that spine sit five second-order choices that are just as load-bearing: the built transaction is decoded twice
 by independent implementations (§6), a document is judged by how it renders rather than by its text (§7), a read can
 be checked against a state root two providers agreed on (§9; off by default), the session key sits in another process
@@ -61,7 +68,8 @@ afterwards (K6).
   [12. Ambiguity](#12-ambiguity-becomes-a-question-never-a-guess) ·
   [14. Agent surface](#14-a-four-verb-capability-surface)
 - **What survives time** — [13. Retention](#13-tamper-evidence-that-survives-retention)
-- **The argument** — [15. Ours vs assembled](#15-what-is-ours-and-what-is-assembled) ·
+- **The argument** — [Prior art](#prior-art-this-builds-on) ·
+  [15. Ours vs assembled](#15-what-is-ours-and-what-is-assembled) ·
   [What we refused](#what-we-deliberately-refused-to-do) ·
   [16. The measurement](#16-the-measurement-that-backs-the-design-argument) ·
   [Attack coverage](#what-each-novelty-is-actually-aimed-at) ·
@@ -77,7 +85,7 @@ afterwards (K6).
 Three words carry weight here, and they are used consistently:
 
 - **Test** — a committed test that passes in this working copy.
-- **Checked** — a check I ran directly against the working copy (a rig run, `forge test`, a focused run).
+- **Checked** — a check executed directly against the working copy (a rig run, `forge test`, a focused run).
 - **Code-only** — behaviour that is in the code but has no dedicated test. Nothing in this file is presented as
   verified unless one of the first two applies, and the three exceptions are named in §17.
 
@@ -340,7 +348,13 @@ transparency groups), `pdf:covered` (an opaque fill or image drawn **later** ove
 `pdf:color-matches-background`, `pdf:off-page`, `pdf:clipped`. Annotations, form fields, the Info dictionary and XMP
 metadata become hidden blocks too. HTML is the same argument in CSS: `display:none`, `visibility:hidden`, `font-size:0`,
 transparent text, off-screen positioning (`html.ts` `styleReasons`, `colourReason`), evaluated by JSDOM with **scripts never executed and
-sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding.
+sub-resources never loaded** (`html.ts:2,98`) — the parse cannot fetch the address it is hiding. jsdom's cascade
+ignores presentational attributes and has no layout, so those are modelled by hand: `<font color>`, `<body text>`,
+`bgcolor` and SVG `fill` are read with CSS still taking precedence (`presented`), the element's and its ancestors'
+transforms are multiplied (`css:scaled-down` under 4 px, `transformScale`), letters spaced onto each other, a heavy
+blur, a `clip-path` with no area (`clipPathHides`), an empty opaque box stretched over the text (`css:covered`) and the
+options a closed drop-down does not show are all hidden. Each of these was read as visible until bug 68
+([`test/BUGS.md`](test/BUGS.md)); a cover sized in px, or one over part of a line, still is.
 
 Hidden text is not deleted — it is quarantined as a block with its `hidden_reasons`, so the reader never sees it as a
 candidate and the user can be told what was hidden and how. That is the WYSIWYR property ("what you see is what you
@@ -381,7 +395,7 @@ Proof: `packages/lookalike/test/lookalike.test.ts` (27 tests).
 
 ## 9. Privacy as an auditable egress budget, and reads that carry proofs
 
-**`packages/ui/src/egress-ledger.ts`** (`egressAuditData`, `requestFor`), **`packages/egress/src/requestScope.ts:21`**,
+**`packages/ui/src/egress-ledger.ts`** (`egressAuditData`, `requestFor`), **`packages/egress/src/requestScope.ts:22`**,
 **`packages/egress/src/decoyPadder.ts:264,301`**, **`rpcBackendManager.ts`** (`agreedRoot`, `provenAccountRead`),
 **`merkleVerifier.ts`** (`verifyAccountProofData`).
 
@@ -393,8 +407,8 @@ leak.
 
 Attribution comes from `requestScope`: the app runs each step inside `runInEgressScope`, its RPC client sends
 `x-acl-request-id` to the loopback gateway, and the gateway accepts that header only from a caller holding the launch
-token and **never forwards it upstream** (`requestScope.ts:1-12,21`; asserted by
-`packages/ui/test/egress-ledger.test.ts:155`). MetaMask's own calls carry no id, so `requestFor()` files them under the
+token and **never forwards it upstream** (`requestScope.ts:1-12,22`; asserted by
+`packages/ui/test/egress-ledger.test.ts:170-178`). MetaMask's own calls carry no id, so `requestFor()` files them under the
 one request waiting for the wallet — and only when exactly one is waiting (`egress-ledger.ts:64`).
 
 Padding is a **sticky cohort**: `getCohort(realAddress, k = 8)` draws seven decoys once from live senders, persists
@@ -481,7 +495,7 @@ list words and of a partial hex run, so "abandon abandon" in one message plus te
 harmless messages (`sanitize.ts:128-133`). The carry survives a bounded number of turns of chatter (`carryIdleTurns`, 3),
 because a seed can be dribbled with small talk between pieces (`bip39.ts` `detectBip39`); a window that includes carried
 words is marked `crossTurn` and raises `CROSS_TURN_SECRET` (`sanitize.ts:248`). On a hit the request ends at
-`BLOCKED_SECRET` (`machine.ts:65-66`) and the audit event carries only the kind and the count (`:138`) — the detector
+`BLOCKED_SECRET` (`packages/orchestrator/src/machine.ts:65-66`) and the audit event carries only the kind and the count (`:138`) — the detector
 cannot become the leak.
 
 Proof: `unicode.test.ts` (11), `secrets.test.ts`, `seed-fragment.test.ts`, `seed-join-chatter.test.ts`,
@@ -562,13 +576,32 @@ of the system does not depend on the agent choosing not to use a fifth.
 
 ---
 
+## Prior art this builds on
+
+The spine of this design is not new in general: it is the published answer to prompt injection, applied to a wallet.
+These are the sources, what each one contributed, and what this repository changed. The citations were checked
+against the papers' own pages on 2026-11-28.
+
+| Idea here | Prior work | What MP2 does with it |
+|---|---|---|
+| The planner never sees untrusted values, only symbols for them (§1) | S. Willison, ["The Dual LLM pattern for building AI assistants that can resist prompt injection"](https://simonwillison.net/2023/Apr/25/dual-llm-pattern/), blog post, 25 April 2023: a privileged LLM that sees only variables such as `$VAR1`, a quarantined LLM that reads untrusted content and has no tools | The symbols are typed wallet slots (`$addr_1`, `$amt_1`, `$doc_1.PAYEE`) in a strict schema, and the planner also never sees values the *user* typed. An amount the model writes must be number words found in the user's own text (`corroborateLiteralWords`) |
+| Values carry their origin, and code decides what may flow into an action (§2) | E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini et al., ["Defeating Prompt Injections by Design"](https://arxiv.org/abs/2503.18813) (CaMeL), arXiv:2503.18813, 2025: control flow from the trusted query, capabilities on every value, policies enforced by an interpreter. Information-flow labels for agent planners: M. Costa, B. Köpf et al., ["Securing AI Agents with Information-Flow Control"](https://arxiv.org/abs/2505.23643) (FIDES), arXiv:2505.23643, 2025 | No interpreter and no general programs: one action per request, a closed provenance set (`USER`, `ADDRESS_BOOK`, `UNTRUSTED_EXTERNAL`, `AGENT_PROPOSED`, …), and a policy (R3, R4, R9) whose verdict, and so the confirmation screen the user gets, depends on that origin |
+| Once untrusted content is read, it cannot choose the action (§1, reader) | L. Beurer-Kellner, B. Buesser, A.-M. Creţu, E. Debenedetti et al., ["Design Patterns for Securing LLM Agents against Prompt Injections"](https://arxiv.org/abs/2506.08837), arXiv:2506.08837, 2025 (plan-then-execute, dual LLM, context minimisation and others) | The action comes from the user's words before any document is read; the document reader can only object to a candidate, never pick one: deterministic rules P1–P6 choose (`candidates/src/rules.ts`) |
+| Untrusted text marked as data inside the reader's prompt | K. Hines, G. Lopez, M. Hall, F. Zarfati, Y. Zunger, E. Kiciman, ["Defending Against Indirect Prompt Injection Attacks With Spotlighting"](https://arxiv.org/abs/2403.14720), arXiv:2403.14720, 2024 (delimiting, datamarking, encoding) | ±160-character datamarked windows around each candidate (`reader.ts` `buildSpotlightingWindow`); used as one layer, not relied on: the reader's answer cannot select a value |
+| Hidden instructions in documents and web pages as an attack (§7) | K. Greshake, S. Abdelnabi, S. Mishra, C. Endres, T. Holz, M. Fritz, ["Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection"](https://arxiv.org/abs/2302.12173), AISec 2023, arXiv:2302.12173 | Text is judged by how it renders (PDF operator replay, CSS and presentational attributes), and hidden text is kept with its reasons and is never selectable |
+| Look-alike addresses planted in the history (§8) | T. Tsuchiya, J.-D. Dong, K. Soska, N. Christin, ["Blockchain Address Poisoning"](https://www.usenix.org/conference/usenixsecurity25/presentation/tsuchiya), USENIX Security 2025, arXiv:2501.16681: look-alikes that match the first and last characters of an address the victim uses | Shared ends counted in any split with leading zeros capped at 3, checked against contacts, past payees, allowlisted spenders and registry tokens (R15) |
+| Measuring attack success with and without each defence (§16) | E. Debenedetti, J. Zhang, M. Balunović, L. Beurer-Kellner, M. Fischer, F. Tramèr, ["AgentDojo: A Dynamic Environment to Evaluate Prompt Injection Attacks and Defenses for LLM Agents"](https://arxiv.org/abs/2406.13352), NeurIPS 2024 Datasets and Benchmarks, arXiv:2406.13352 | Not AgentDojo itself: our own cases and harness, a judge that decodes the signed bytes, a worst-case model, and the bounded exhaustive sweep of every planner output |
+
+Wallet standards and tools used as they are (ERC-7710/7715, the Delegation Framework, EIP-1153, EIP-7702, viem,
+Foundry, pdf.js, jsdom, llama.cpp) are listed in §15 and in the README's component table.
+
 ## 15. What is ours, and what is assembled
 
 | Component | Our contribution |
 |---|---|
-| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **New design.** Structural, type-enforced; the model cannot hold a value. |
+| Handle-only planner view that throws on blocked intake (`i1.ts:283`) | **Our adaptation** of the Dual LLM pattern and CaMeL ([Prior art](#prior-art-this-builds-on)) to a wallet: typed, schema-enforced slots, and the model cannot hold a value, including the ones the user typed. |
 | Number-word amounts that must corroborate the user's own text (`resolver.ts` `corroborateLiteralWords`) | **New.** A literal amount is re-derived from the user's words and re-stamped `USER`; the other model strings (symbol, chain, expiry, period) are checked against registries or the user's text. |
-| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **New.** Origin-based authorisation and a dedicated confirm screen. |
+| Provenance as a policy predicate, with its own verdict level (`policy.ts` `tainted`, `r3`) | **Adapted** from CaMeL's capabilities and information-flow labels (FIDES). Ours: the closed set of wallet origins, the dedicated `REQUIRE_EXPLICIT_TAINT_CONFIRM` verdict and its own confirm screen. |
 | Three policy passes, one at the confirmation boundary (`pipeline.ts` `prepareAndVerify`, `verify`, `confirm`) | **Standard practice** (re-check before acting). Specific here: the confirm-time pass uses the current settings and preferences and denies `POLICY_CHANGED` when the verdict is stricter than the screen the user saw. |
 | Digest over call list + assertion spec + render model (`digest.ts:64`) | **New composition.** Each element is ordinary; binding all three is not. |
 | `OutcomeAssertions`: EIP-1153 pre/post, atomicity clause, fail-closed task kinds | **New contract.** Reuses known checks; the atomicity clause and spec-keyed slots are ours. Used only for smart-account batches; its `ICaveatEnforcer` hooks are not used by any grant (§5). |
@@ -585,7 +618,7 @@ of the system does not depend on the agent choosing not to use a fifth.
 | Four-tool MCP surface; provenance argument ignored; fee cap in the digest; untrusted text withheld | **New scoping.** Deliberately small capability set. |
 | llama.cpp / Ollama + Qwen3 weights, MetaMask, Helios, Tor, Foundry `cast` | **Not ours.** Existing components, used as-is. |
 | ERC-7710 / ERC-7715, Delegation Framework v1.3.0, EIP-1153, EIP-7702, MPT/RLP | **Not ours.** We compose and enforce them; we did not invent them. |
-| zk unlinkable payments, stealth addresses, privacy pool | **Not built.** Our privacy work is egress metadata control, not cryptographic payment unlinkability. Do not claim it. |
+| zk unlinkable payments, stealth addresses, privacy pool | **Explicitly out of scope.** Our privacy focus is transport and RPC egress metadata control (Tor, sticky decoy cohorts, proved reads), not cryptographic payment unlinkability on-chain. |
 
 ---
 
@@ -607,7 +640,7 @@ which is the obvious choice for an agent wallet. The refusal lives in the code, 
 | Believe the provider's balance (opt-in: account proofs) | accept it only against a root two providers agree on, proof verified in-process | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` |
 | Keep the session key in the app heap | fork a signer that accepts one shape of transaction | `signerWorker.ts`, `session-worker-core.ts` |
 | Sign whatever the parent asks for | recompute the approval digest inside the child | `session-worker-core.ts` `checkRedemption` |
-| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `machine.ts:65-66` |
+| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `packages/orchestrator/src/machine.ts:65-66` |
 | Correct the user's typo for them | offer a chip; only an answer changes the value | `accessLayer.ts:842-857` |
 | Pick a reading when an amount is ambiguous | halt, and offer the sum and each option | `accessLayer.ts:842-857` |
 | Prune the log and lose tamper-evidence | re-anchor the chain on the last removed hash | `audit-store.ts` `prune` |
@@ -738,7 +771,7 @@ places a reviewer should push.
 ## 17. Each claim, and what proves it
 
 "Test" means a committed test; "checked" means a check run directly. A count in brackets is the number of tests that
-file ran on 2026-11-24.
+file ran in this working copy (all passing, re-verified 2026-11-27).
 
 | Claim | Code | Proof |
 |---|---|---|
@@ -757,14 +790,15 @@ file ran on 2026-11-24.
 | A session key is bounded on chain by the delegation's period, token and expiry caveats | `packages/builder/src/permission.ts` (stock Delegation Framework enforcers) | `session-permissions-anvil.test.ts` — "grant, use, revoke" on Anvil (needs Foundry) |
 | `OutcomeAssertions` as a caveat enforcer for a session key | `OutcomeAssertions.sol` hooks | **Not used by the app**: one `forge` test of the hooks; no grant names the contract |
 | Second decoder equals viem, and the selector must match the action | `verifier.ts` `verifyK1Calldata` | `packages/verifier/test/k1.test.ts:10,17,33` |
-| A lying second decoder fails the check; a missing binary is labelled | `verifier.ts:99` | `k1.test.ts:41,54` |
+| A missing binary is labelled; a lying second decoder fails the check | `verifier.ts:99` | `k1.test.ts:41,54` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts` `verifyK1TypedDataDigest` | `packages/harness/test/blockchain-harness.test.ts:216` |
 | PDF text judged by render state (invisible, hidden, covered, alpha, clip) | `pdf.ts:173-197,320-325` | `packages/docnorm/test/docnorm.test.ts` |
+| HTML hidden by presentational attributes or layout (`<font color>`, SVG `fill`, tiny scale, blur, no-area clip-path, an opaque cover, an unshown option) is hidden; the same markup used honestly is not | `html.ts` `presented`, `transformScale`, `clipPathHides`, `coverReason` | `packages/docnorm/test/html-hidden-layout.test.ts` (22 tricks, 22 controls); `packages/attackgen/test/c2-hidden-html.test.ts` (74 tricks × 11 payloads × 3 placements) |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
 | A Tier-2 read is verified against a state root two providers agreed on (account proofs on) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
 | Ledger shows what left the machine, without parameters | `egress-ledger.ts` `egressAuditData` | `packages/ui/test/egress-ledger.test.ts` |
-| The request-id header is never forwarded upstream | `requestScope.ts:21` | `egress-ledger.test.ts:155` |
+| The request-id header is never forwarded upstream | `requestScope.ts:22` | `egress-ledger.test.ts:170-178` |
 | Same 8 decoys on every read | `decoyPadder.ts:264` | `packages/egress/test/decoy-hardening.test.ts:126` |
 | Session key signs only one shape, on two chains, under `ALLOW_AUTO` | `session-worker-core.ts` `SESSION_CHAINS`, `checkRedemption` | `packages/signer/test/session-worker.test.ts` |
 | Signed bytes with a 7702 authorization list are refused | `session-key.ts:79` | `packages/signer/test/signer.test.ts` |
