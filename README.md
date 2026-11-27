@@ -530,6 +530,11 @@ written as `\uXXXX` escapes.
 
 ## Existing components vs what we built
 
+**Published designs this builds on** (ideas, not code): the handle-only planner and the quarantined reader follow the
+Dual LLM pattern (S. Willison, 2023) and CaMeL (Debenedetti et al., 2025); provenance as a policy input follows CaMeL's
+capabilities and information-flow control (FIDES); the reader's datamarked windows are Spotlighting (Hines et al.,
+2024). Full citations, and what each one changed here: [`MP2-novelty.md`, Prior art](MP2-novelty.md#prior-art-this-builds-on).
+
 **Existing components**, and what each can see and sign. No row here is run by this team: every row is software on
 your computer or a third party you can replace. The one thing this team did put on a public network is the
 `OutcomeAssertions` contract on Sepolia (`0x1495188052DeeF78c8772e438173419c7534bD21`, `outcomeAssertionsAddress` in
