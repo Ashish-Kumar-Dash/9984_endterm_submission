@@ -12,8 +12,8 @@ when it sent the transaction.
 | Account | Sent through the app | ETH moved | Source of the list |
 |---|---|---|---|
 | A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 10, plus 1 incoming funding | 0.0151002 | Account history on Blockscout, matched against the session log and the app's payment log |
-| B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23), every hash rechecked on chain |
-| C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export (16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
+| B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23, [raw](exports/account-B-0x5310.txt)), every hash rechecked on chain |
+| C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export ([raw](exports/account-C-0x799b.txt); 16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
 
 ## Account A
 
