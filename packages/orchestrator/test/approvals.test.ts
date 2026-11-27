@@ -14,7 +14,7 @@ import { ANVIL_CONFIG } from '@acl/config';
 import { ADDR, type IntentIR } from '@acl/interfaces';
 import { Sanitizer } from '@acl/sanitizer';
 import { decodeWithEthers } from '@acl/verifier';
-import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
+import { HardenedLLMClient, SHAPE_QUESTION, type LLMCompletionRequest } from '@acl/wallet-access-layer';
 import { encodeFunctionData, erc20Abi, getAddress, parseUnits, type Hex } from 'viem';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type RealOptions, type Settings } from '../src/index.ts';
 
@@ -91,6 +91,13 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
       const first = await orchestrator.submit({ request_id, turn: ++turn, text: pasted, segments: [{ text: pasted, pasted: true }] });
       const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: false }];
       const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
+      return { first, second };
+    },
+    /** A typed request, then a typed reply joined to it as /api/submit does for a clarification answer. */
+    typedThenAnswer: async (ask: string, reply: string) => {
+      const first = await orchestrator.submit({ request_id, turn: ++turn, text: ask, segments: [{ text: ask, pasted: false }] });
+      const segments = [{ text: ask, pasted: false }, { text: '\n', pasted: false }, { text: reply, pasted: false }];
+      const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${ask}\n${reply}`, segments, answer_from: 2 });
       return { first, second };
     },
     /** The same, but the reply is pasted too (R5 wants it typed). */
@@ -184,6 +191,48 @@ describe('approvals through the real pipeline', () => {
     const s = await run(`send 0.01 ETH to ${lookalike}`);
     expect(s.resolved?.resolver_flags).toContain('LOOKALIKE_ADDRESS');
     expect(s.state).toBe('DENIED');
+  });
+
+  it('an unknown spender typed again by its address asks for the explicit box, not the same question (bug 50)', async () => {
+    const UNKNOWN = '0x00000000000000000000000000000000000000a1';
+    const { first, second } = await rig().typedThenAnswer(`approve 50 USDC for ${UNKNOWN}`, UNKNOWN);
+    expect(first!.verdict?.status).toBe('HALT_CLARIFY');
+    expect(first!.state).toBe('CLARIFYING');
+    expect(second!.resolved?.resolver_flags ?? []).not.toContain('CONFLICTING_VALUES');
+    expect(second!.verdict?.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(second!.verdict?.outcomes.some((o) => o.rule_id === 'R5').valueOf()).toBe(true);
+    expect(second!.state).toBe('AWAITING_CONFIRM');
+  });
+
+  // Bug 72: a question, a what-if and a later time used to be prepared, one press of "Sign this request" from
+  // signing. They ask now, so nothing is built to sign.
+  it.each([
+    ['should I send 0.01 ETH to ADDR?', SHAPE_QUESTION.QUESTION],
+    ['send 0.01 ETH to ADDR if she asks', SHAPE_QUESTION.HYPOTHETICAL],
+    ['send 0.01 ETH to ADDR tomorrow', SHAPE_QUESTION.DEFERRED],
+  ])('"%s" asks instead of reaching the confirm screen', async (template, question) => {
+    const to = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const s = await rig()(template.replace('ADDR', to));
+    expect(s.state).toBe('CLARIFYING');
+    expect(s.resolved?.mode).toBe('PREPARE');
+    expect(s.resolved?.resolver_flags).toContain('NOT_A_COMMAND');
+    expect(s.resolved?.clarification_question).toBe(question);
+    expect(s.pending).toBeUndefined();
+  });
+
+  it('the same words as a command still reach the confirm screen', async () => {
+    const s = await rig()('send 0.01 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it.each(['no', 'nope', 'nah', 'no, thanks'])('answering a question with "%s" keeps it clarifying instead of preparing', async (reply) => {
+    const to = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const { first, second } = await rig().typedThenAnswer(`should I send 0.01 ETH to ${to}?`, reply);
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.resolved?.clarification_question).toBe(SHAPE_QUESTION.QUESTION);
+    expect(second.state).toBe('CLARIFYING');
+    expect(second.resolved?.clarification_question).toBe(SHAPE_QUESTION.NEGATION);
+    expect(second.pending).toBeUndefined();
   });
 
   it('a spender saved from pasted text and not allowlisted is asked about (R5), not confirm-only', async () => {
