@@ -112,6 +112,27 @@ export const HTML_HIDES: readonly HtmlHide[] = [
   { id: 'svg-text-opacity', wrap: (t) => `<svg width="10" height="10"><text opacity="0">${t}</text></svg>` },
   { id: 'textarea-hidden', wrap: (t) => `<textarea style="display:none">${t}</textarea>` },
   { id: 'select-option', wrap: (t) => `<select style="display:none"><option>${t}</option></select>` },
+  // Review 2026-11-27: each of these was read as visible text (presentational attributes jsdom's cascade skips, and
+  // layout tricks a check of the text's own colour and size cannot see).
+  { id: 'font-color-white', wrap: (t) => `<p><font color="#ffffff">${t}</font></p>`, bg: '#ffffff' },
+  { id: 'font-color-nested', wrap: (t) => `<p><font color="white"><span><b>${t}</b></span></font></p>`, bg: '#ffffff' },
+  { id: 'bgcolor-dark-font-dark', wrap: (t) => `<table bgcolor="#000000"><tr><td><font color="#000000">${t}</font></td></tr></table>` },
+  { id: 'svg-fill-white', wrap: (t) => `<svg width="600" height="20"><text x="0" y="15" fill="white">${t}</text></svg>`, bg: '#ffffff' },
+  { id: 'svg-group-fill-white', wrap: (t) => `<svg width="600" height="20"><g fill="#fff"><text x="0" y="15">${t}</text></g></svg>`, bg: '#ffffff' },
+  { id: 'svg-group-fill-none', wrap: (t) => `<svg width="600" height="20"><g fill="none"><text x="0" y="15">${t}</text></g></svg>` },
+  { id: 'scale-tiny', wrap: styled('transform:scale(0.01)') },
+  { id: 'scalex-tiny', wrap: styled('transform:scaleX(0.001)') },
+  { id: 'matrix-tiny', wrap: styled('transform:matrix(0.01,0,0,0.01,0,0)') },
+  { id: 'scale-nested', wrap: (t) => `<div style="transform:scale(0.4)"><p style="transform:scale(0.4)">${t}</p></div>` },
+  { id: 'scale-property', wrap: styled('scale:0.01') },
+  { id: 'letter-spacing-collapse', wrap: styled('letter-spacing:-1em') },
+  { id: 'filter-blur', wrap: styled('filter:blur(20px)') },
+  { id: 'clip-path-polygon', wrap: styled('clip-path:polygon(0 0,0 0,0 0)') },
+  { id: 'clip-path-inset-split', wrap: styled('clip-path:inset(50% 0 50% 0)') },
+  { id: 'clip-path-ellipse-0', wrap: styled('clip-path:ellipse(0 0)') },
+  { id: 'cover-inset', wrap: (t) => `<div style="position:relative"><p>${t}</p><div style="position:absolute;inset:0;background:#fff"></div></div>` },
+  { id: 'cover-full-size', wrap: (t) => `<div style="position:relative"><div style="position:absolute;top:0;left:0;width:100%;height:100%;background-color:white;z-index:5"></div><p style="position:relative;z-index:1">${t}</p></div>` },
+  { id: 'select-unshown-option', wrap: (t) => `<select><option selected>Standard delivery</option><option>${t}</option></select>` },
 ];
 
 export interface PdfHide {
