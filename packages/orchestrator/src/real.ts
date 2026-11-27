@@ -255,6 +255,7 @@ export function createReal(opts: RealOptions): Components {
       if (h.kind === 'ENS') ensNames.push(h.value);
     }
     for (const c of candidates) {
+      if (!c.visible) continue;
       if (c.kind === 'ENS' && c.normalized) ensNames.push(c.normalized);
       else if (typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')) ensNames.push(c.raw);
     }
