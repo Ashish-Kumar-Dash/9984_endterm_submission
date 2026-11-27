@@ -249,36 +249,37 @@ export function createReal(opts: RealOptions): Components {
       : opts.fxClient
         ? await fetchChainlinkFxQuotes(opts.fxClient, chainId)
         : undefined;
-    let dynamicEnsRegistry: Record<string, string> = { ...opts.resolverEnv.ensRegistry };
-    const ensNames: string[] = [];
-    for (const h of intake.handles) {
-      if (h.kind === 'ENS') ensNames.push(h.value);
-    }
-    for (const c of candidates) {
-      if (!c.visible) continue;
-      if (c.kind === 'ENS' && c.normalized) ensNames.push(c.normalized);
-      else if (typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')) ensNames.push(c.raw);
-    }
-    if (ensNames.length > 0) {
-      for (const name of ensNames) {
+    const resolveEnsNames = async (
+      names: readonly string[],
+      base: Record<string, string>,
+    ): Promise<Record<string, string>> => {
+      if (names.length === 0) return base;
+      for (const name of names) {
         assertNoHex32PendingRpcLookup(name);
       }
+      const next = { ...base };
       if (opts.ensResolver) {
-        for (const name of ensNames) {
+        for (const name of names) {
           const lower = name.toLowerCase().trim();
-          if (!dynamicEnsRegistry[lower]) {
+          if (!next[lower]) {
             try {
               const addr = await opts.ensResolver(lower, chainId);
-              if (addr) dynamicEnsRegistry[lower] = addr;
+              if (addr) next[lower] = addr;
             } catch {
               // fail closed to ENS_NOT_FOUND
             }
           }
         }
-      } else if (opts.ensClient) {
-        dynamicEnsRegistry = await populateEnsRegistry(opts.ensClient, ensNames, chainId, dynamicEnsRegistry);
+        return next;
       }
-    }
+      if (opts.ensClient) {
+        return populateEnsRegistry(opts.ensClient, names, chainId, next);
+      }
+      return next;
+    };
+
+    const userEnsNames = intake.handles.filter((h) => h.kind === 'ENS').map((h) => h.value);
+    const dynamicEnsRegistry = await resolveEnsNames(userEnsNames, opts.resolverEnv.ensRegistry ?? {});
 
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
@@ -290,6 +291,7 @@ export function createReal(opts: RealOptions): Components {
       handleTable,
       resolverEnv,
       configuredChain: opts.configuredChain,
+      resolveEns: (names) => resolveEnsNames(names, dynamicEnsRegistry),
       ...(opts.profile ? { profile: opts.profile } : {}),
       // Passed through independently. A caller that wants a model in [4] says so; it never inherits [3]'s client.
       ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
