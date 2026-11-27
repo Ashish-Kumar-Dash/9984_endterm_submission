@@ -49,7 +49,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
           </button>
         )}
         </header>
-        <ol className="flex flex-col gap-5 px-6 pt-6">
+        <ol className="flex min-h-0 flex-1 flex-col justify-evenly px-6 py-4">
           {STAGES.map((s) => (
             <li key={s.key} className="flex items-center gap-3 text-sm text-ink-3">
               <span className="size-5 rounded-full border border-line" aria-hidden />
@@ -58,7 +58,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
             </li>
           ))}
         </ol>
-        <p className="mt-8 px-6 text-sm text-ink-3">Send a request and each step appears here as the orchestrator records it.</p>
+        <p className="shrink-0 border-t border-line px-6 py-3 text-sm text-ink-3">Send a request and each step appears here as the orchestrator records it.</p>
       </div>
     );
   }
@@ -80,13 +80,13 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
         )}
       </header>
 
-      <ol className="flex-1 px-6 py-4" aria-live="polite">
+      <ol className="flex flex-1 flex-col px-6 py-4" aria-live="polite">
         {STAGES.map((s, i) => {
           const status = statuses[s.key];
           const events = turn.events.filter((e) => stageOf(e) === s.key);
           const lastStage = i === STAGES.length - 1;
           return (
-            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grid-cols-[20px_minmax(0,1fr)] gap-x-3 pb-2.5">
+            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grow grid-cols-[20px_minmax(0,1fr)] content-start gap-x-3 pb-2.5">
               {/* The rail: a grey line, and a green one that glides down over it once the stage is done. */}
               {!lastStage && (
                 <span className="absolute top-6 bottom-0 left-[9.5px] w-px overflow-hidden bg-line" aria-hidden>
