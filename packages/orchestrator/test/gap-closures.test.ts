@@ -228,6 +228,40 @@ describe('Phase 4 gap closures', () => {
       expect(resumed.auto).toBeUndefined();
       expect(resumed.pending?.payload).toMatchObject({ from: ADDR.user });
     });
+
+    it('the Fund button under the session preset waits for the wallet (was stuck in AUTO_REDEEM, audit 2026-11-28)', async () => {
+      // An open-recipient ETH grant made "fund the session key" look like a transfer inside the delegation, so R9 said
+      // ALLOW_AUTO. The server runs the session signer only for chat requests, so the button never finished; and paying
+      // the session key's gas out of the delegation it spends from is not what the button asks for.
+      const dir = mkdtempSync(join(tmpdir(), 'gap-close-'));
+      dirs.push(dir);
+      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
+      logs.push(log);
+      const session = '0x00000000000000000000000000000000000000aa' as Address;
+      const rec = {
+        id: `0x${'12'.repeat(32)}` as Hex, chain_id: 31337, account: ADDR.user as Address, via: 'TYPED_DATA' as const, recipient_onchain: false,
+        request_id: 'grant', status: 'ACTIVE' as const, granted_at: '', delegation: {} as never,
+        scope: { delegate: session, delegator: ADDR.user, token: 'ETH', recipient: null, period_amount: parseEther('1'), period_seconds: 86_400, start: 0, expiry: 9_999_999_999, chain_id: 31337 } as never,
+      };
+      const orch = new Orchestrator({
+        registry: createRegistry({ sanitizer: 'stub', understand: 'stub', assertions: 'stub', builder: 'stub', verifier: 'stub', postVerify: 'stub' }, createStubs(WORLD)),
+        log,
+        settings: { ...SETTINGS, path: 'SESSION', act_mode: true },
+        permissions: {
+          sessionAddress: () => session, grantVia: 'TYPED_DATA', delegatorReady: () => true,
+          store: { active: () => rec, activeAll: () => [rec], add: () => rec, markRevoked: () => {} },
+          available: async () => parseEther('1'),
+        },
+      });
+      const fund = await orch.submitAppRequest({ request_id: 'fund-1', kind: 'FUND_SESSION_KEY', amount_wei: parseEther('0.005') });
+      expect(fund.verdict?.status).not.toBe('ALLOW_AUTO');
+      expect(fund.state).toBe('AWAITING_CONFIRM');
+      expect(fund.auto).toBeUndefined();
+      expect(fund.pending?.payload).toMatchObject({ from: ADDR.user });
+      // A typed command in the same setup still auto-signs: only the button changed.
+      const typed = await orch.submit({ request_id: 'typed-1', turn: 1, text: 'Send 0.05 ETH to Alice' });
+      expect(typed.state).toBe('AUTO_REDEEM');
+    });
   });
 
   describe('4c: K5 relocation to RequestFlow', () => {
