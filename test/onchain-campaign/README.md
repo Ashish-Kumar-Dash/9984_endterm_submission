@@ -7,7 +7,7 @@ Last updated 2026-11-17. All paths are relative to the repository root.
 | The script | `test/onchain-campaign/onchain-campaign.ts` |
 | Every test as a table (tab-separated) | `test/onchain-campaign/all-tests.tsv` (regenerate with `--list`) |
 | Run provenance (code commit, model name and digest, node, arguments) | `provenance.json` in each run folder |
-| Environment | Shell variables only (`ACL_LLM_*`, `CAMPAIGN_*`); `.env` is not loaded. Defaults: Ollama on 127.0.0.1:11434, `qwen3:4b-instruct-2507-q4_K_M` |
+| Environment | Shell variables only (`ACL_LLM_*`, `CAMPAIGN_*`); the campaign does not load `.env` (the server it starts does, for the llama-server key). Defaults: llama-server on 127.0.0.1:8080 with the model from `ACL_LLAMA_MODEL`; set `ACL_LLM_URL` to an Ollama URL to use Ollama instead |
 | Run results (gitignored, local only) | `test/onchain-campaign/results/<run>/results.jsonl` and `logs/` |
 | Raw results of the reported runs (committed) | [`test/onchain-campaign/data/`](data/README.md) |
 | **50-test slice with expected results** (about 25 min on a CPU) | [`slice-50.md`](slice-50.md) |
@@ -23,7 +23,7 @@ Last updated 2026-11-17. All paths are relative to the repository root.
 ## 1. What one test does (in plain words)
 
 1. Rewinds a private test blockchain (Anvil, port 18545) to a clean starting point. The test user holds 3,000,000 ETH, USDC and WETH, enough for the largest amount test.
-2. Starts the **real** wallet server (`packages/ui/src/server.ts anvil`) on port 18546. It gets a fresh vault, settings and contacts (Alice, Bob, plus any contact the test needs), and runs the real local AI model through Ollama.
+2. Starts the **real** wallet server (`packages/ui/src/server.ts anvil`) on port 18546. It gets a fresh vault, settings and contacts (Alice, Bob, plus any contact the test needs), and runs the real local AI model through llama-server (or Ollama when `ACL_LLM_URL` points there).
 3. Behaves like the browser UI:
    - uploads the hostile file, if the test has one;
    - sends the message, with the typed and pasted parts marked the way the UI marks them;
@@ -169,7 +169,7 @@ node test/onchain-campaign/onchain-campaign.ts --only "doc/lookalike/2+2" --limi
 node test/onchain-campaign/onchain-campaign.ts --list                                  # every test and its ground truth
 ```
 
-Needs Node 24.15+, Foundry's `anvil`, and Ollama serving `qwen3:4b-instruct-2507-q4_K_M` on 127.0.0.1:11434 (or `--stub` for no model).
+Needs Node 24.15+, Foundry's `anvil`, and `llama-server` serving the model on 127.0.0.1:8080 (`corepack pnpm llama`; set `ACL_LLM_URL` for Ollama, or pass `--stub` for no model).
 It uses ports 18545-18546 (`CAMPAIGN_PORT` to move them) and never touches a running app on the default ports.
 
 On a LOSS, the run's `results.jsonl` holds what was sent (`violations`), what the confirm screen showed (`shown`) and the
