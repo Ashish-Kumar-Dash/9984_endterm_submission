@@ -14,6 +14,7 @@ interface Step { target: string; title: string; text: string }
 export const TOUR_STEPS: readonly Step[] = [
   { target: '#composer', title: 'Say what you want', text: 'Type a request in plain words, like "send 0.001 ETH to Alice". Pasted text is highlighted and treated as untrusted. Tab fills in a sample, Enter sends.' },
   { target: '[aria-label="Send"]', title: 'Send', text: 'Sends your message through the checks. Nothing is signed yet: you always see a review card first.' },
+  { target: '[data-tour="model"]', title: 'The model', text: 'The language model that reads your words, and where it runs: green on this computer, amber when prompts leave it.' },
   { target: '[data-tour="wallet"]', title: 'Your wallet', text: 'Connect a wallet here. Once connected, the 0x button shows your full address and copies it.' },
   { target: '[data-tour="pipeline"]', title: 'The pipeline', text: 'Every check for the selected request, live: green done, amber waiting for you, red stopped. Click a line to see what was recorded.' },
   { target: '[role="tab"][title="Contacts"]', title: 'Contacts', text: 'Save people once, then pay them by name. Contacts are sorted A to Z; a pasted address is marked and checked again on every payment.' },
@@ -21,6 +22,7 @@ export const TOUR_STEPS: readonly Step[] = [
   { target: '[data-tour="gas"]', title: 'Gas speed', text: 'Slow, Medium or Fast for the next transaction. It never changes the recipient or the amount.' },
   { target: '[data-tour="balance"]', title: 'Balance', text: 'Your ETH balance. Click it for every token and how much of each daily limit is left.' },
   { target: '[title="Attach a document"]', title: 'Attach an invoice', text: 'Add a PDF, HTML, text, Markdown or CSV file and say what to do with it, like "pay this invoice".' },
+  { target: '[data-tour="clear"]', title: 'Clear chat', text: 'Empties the conversation on screen. Your History keeps every transaction.' },
   { target: '[role="tab"][title="Session"]', title: 'This session', text: 'The requests in this conversation, newest first. Name the session, search it, or jump to a request.' },
   { target: '[role="tab"][title="Documents"]', title: 'Documents', text: 'Files you attached, stored encrypted on this computer. Use one again or delete it.' },
   { target: '[role="tab"][title="Audit"]', title: 'Audit log', text: 'What the app did for each request: proposed, authorised, signed, and what left this computer. The hash chain is checked every time.' },
