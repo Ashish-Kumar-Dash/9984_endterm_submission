@@ -579,6 +579,10 @@ export class Orchestrator {
         slots: { recipient: { value: session!, ...slot }, amount: { value: r.amount_wei, ...slot }, asset: { symbol: 'ETH', decimals: 18 }, chain: { chainId: this.settings.chain_id } },
         fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED',
       };
+    // A button press always goes to the user's wallet, never to the session signer. R9's automatic path is for typed
+    // commands; under an open-recipient ETH grant "fund the session key" fell inside the delegation, got ALLOW_AUTO,
+    // and stayed in AUTO_REDEEM (the server runs [S] only for chat requests), paying gas out of the delegation itself.
+    this.imperative.set(request_id, false);
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: resolved.action } });
     flow.interpreted('EXECUTE');
     return this.prepareAndVerify(out, flow, resolved, [], []);
