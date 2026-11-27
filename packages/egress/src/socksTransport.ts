@@ -43,7 +43,7 @@ export async function connectViaSocks5(
   targetHost: string,
   targetPort: number,
   auth?: { username: string; password?: string },
-  timeoutMs = 5000
+  timeoutMs = 15000
 ): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
     const socket = new net.Socket();
