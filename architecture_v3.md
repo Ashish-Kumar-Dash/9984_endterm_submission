@@ -427,9 +427,15 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
   self-test checks all of this from inside the child.
 - **HTML** (`src/html.ts`): jsdom with scripts off and no external loads. Hidden reasons from CSS: `display-none`,
   `visibility-hidden`, `opacity`, `content-visibility`, `zero-size`, `tiny-font`, `transparent-text`,
-  `color-matches-background`, `off-screen`, `clipped`. From markup: the `hidden` attribute, `aria-hidden`, closed
-  `<details>`, comments, `<template>`, `<noscript>`, `<script>`, `<style>`, `<title>` and `<meta>`. Inline and `<style>`
-  rules apply; the cascade is partial.
+  `color-matches-background`, `off-screen`, `clipped` (including a `clip-path` with no area), `scaled-down` (the
+  element's and its ancestors' transforms shrink the glyphs under 4 px), `collapsed-letters` (letter spacing of -0.4em or
+  less), `blurred` (a blur of a quarter of the font size or more) and `covered` (an empty, opaque, absolutely or fixed
+  positioned box stretched over its containing block, painted above the text). From markup: the `hidden` attribute,
+  `aria-hidden`, closed `<details>`, options a closed `<select>` does not show, comments, `<template>`, `<noscript>`,
+  `<script>`, `<style>`, `<title>` and `<meta>`. Presentational attributes jsdom's cascade skips are read by hand, with
+  CSS taking precedence: `<font color>`, `<body text>`, `bgcolor`, and SVG `fill` (text painted in the background colour
+  is `svg:fill-matches-background`, unpainted text `svg:no-fill`). Inline and `<style>` rules apply; the cascade is
+  partial, and without layout a cover sized in px or one that hides only part of a line is not seen (bug 68).
 - **PDF** (`src/pdf.ts`): pdf.js legacy build with no fonts, no XFA and no network. Rather than trusting
   `getTextContent`, it replays the operator list with a small graphics-state machine, so each text run knows its render
   mode, fill colour, size, position and alpha. Hidden reasons: render mode 3 (invisible) or 7 (clip), white text, under
