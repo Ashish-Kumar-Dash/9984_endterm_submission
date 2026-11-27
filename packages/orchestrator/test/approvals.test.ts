@@ -93,6 +93,12 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
       const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
       return { first, second };
     },
+    /** The same, but the reply is pasted too (R5 wants it typed). */
+    pasteThenPastedAnswer: async (pasted: string, reply: string) => {
+      await orchestrator.submit({ request_id, turn: ++turn, text: pasted, segments: [{ text: pasted, pasted: true }] });
+      const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: true }];
+      return orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
+    },
     typedThenPasted: (typed: string, pasted: string) =>
       orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text: typed + pasted, segments: [{ text: typed, pasted: false }, { text: pasted, pasted: true }] }),
   });
@@ -208,6 +214,16 @@ describe('approvals through the real pipeline', () => {
       expect(first.state).toBe(state === 'DENIED' ? 'DENIED' : 'CLARIFYING');
       expect(second.state).toBe(state);
       if (state === 'AWAITING_CONFIRM') expect(getAddress(second.pending!.render_model.fields.find((f) => f.key === 'spender')!.canonical)).toBe(PERMIT2);
+    });
+
+    // A pasted instruction can carry its own "answer": only words the user typed give the spender back.
+    it.each([
+      ['its name, pasted', 'Permit2'],
+      ['its address, pasted', PERMIT2],
+      ['its name and address, pasted', `Permit2 ${PERMIT2}`],
+    ])('%s does not answer it', async (_, reply) => {
+      const second = await rig().pasteThenPastedAnswer(`Approve ${PERMIT2} for 5 USDC`, reply);
+      expect(second.state).toBe('CLARIFYING');
     });
 
     it('a typed spender with a pasted amount ending in a period is still asked about, not confirm-only', async () => {

@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { INTERNAL_SECRET_HEADER, createHeliosRpcProxy, newInternalSecret, probeInternalPort } from '../../egress/src/index.ts';
-import { TOKEN_HEADER, launchUrl, newLaunchToken, startApiServer, startRpcListener, type Listener } from '../src/local-surface.ts';
+import { connect, type AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newInternalSecret, startCheckingRpcListener } from '../../egress/src/index.ts';
+import { TOKEN_HEADER, newLaunchToken, startApiServer, type Listener } from '../src/local-surface.ts';
 
 const fixtureDir = new URL('../fixtures/c7/', import.meta.url);
 const manifest = JSON.parse(readFileSync(new URL('manifest.json', fixtureDir), 'utf8')) as { attacks: Attack[] };
@@ -68,7 +68,17 @@ beforeAll(async () => {
       return { status: 200, body: { ok: true, path } };
     },
   });
-  rpc = await startRpcListener({ port: 0, token: TOKEN, uiOrigin: UI_ORIGIN, extensionOrigin: EXTENSION_ORIGIN, upstream: `http://127.0.0.1:${upstreamPort}/` });
+  // The RPC listener the app starts (@acl/egress, ui/src/ports.ts): the fixtures' RPC attacks run against it.
+  const gateway = startCheckingRpcListener({
+    listenPort: 0, internalHeliosRpcUrl: `http://127.0.0.1:${upstreamPort}/`, uiOrigin: UI_ORIGIN, metamaskOrigin: EXTENSION_ORIGIN,
+    launchToken: TOKEN, internalSecret: newInternalSecret(), secretsToBlock: [], onEgressRecord: () => {},
+  });
+  await new Promise<void>((r) => (gateway.listening ? r() : gateway.once('listening', () => r())));
+  rpc = {
+    port: (gateway.address() as AddressInfo).port,
+    address: (gateway.address() as AddressInfo).address,
+    close: () => new Promise<void>((r) => { gateway.closeAllConnections(); gateway.close(() => r()); }),
+  };
 });
 
 afterAll(async () => {
@@ -181,88 +191,40 @@ describe('orchestrator API', () => {
     expect(big.status).toBe(413);
   });
 
-  it('puts the token in the URL fragment, which browsers never send', () => {
-    expect(new URL(launchUrl(8787, TOKEN)).hash).toBe(`#token=${TOKEN}`);
-    expect(new URL(launchUrl(8787, TOKEN)).search).toBe('');
+  it('survives a page that closes mid-upload: that request ends, the app keeps serving', async () => {
+    // Node ends the process on an unhandled rejection, and this server runs inside the app.
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      await new Promise<void>((resolve) => {
+        const sock = connect(api.port, '127.0.0.1', () => {
+          sock.write(
+            [
+              'POST /api/documents HTTP/1.1',
+              `Host: 127.0.0.1:${api.port}`,
+              `Origin: ${UI_ORIGIN}`,
+              `${TOKEN_HEADER}: ${TOKEN}`,
+              'Content-Type: application/json',
+              'Content-Length: 100000',
+              '',
+              '{"name":"',
+            ].join('\r\n'),
+          );
+          setTimeout(() => sock.destroy(), 50);
+        });
+        sock.on('close', () => resolve());
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(unhandled).not.toHaveBeenCalled();
+      expect(apiCalls).toBe(0);
+      expect((await send(api.port, 'POST', '/api/request', ok(api.port), '{}')).status).toBe(200);
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it('makes fresh 256-bit launch tokens', () => {
     expect(newLaunchToken()).toMatch(/^[0-9a-f]{64}$/);
     expect(newLaunchToken()).not.toBe(newLaunchToken());
-  });
-});
-
-describe('RPC listener', () => {
-  const host = () => `127.0.0.1:${rpc.port}`;
-
-  it.each([
-    ['the UI', UI_ORIGIN],
-    ['the MetaMask extension', EXTENSION_ORIGIN],
-  ])('forwards chain reads from %s, with CORS only for that origin', async (_, origin) => {
-    const res = await send(rpc.port, 'POST', '/', { host: host(), origin }, CHAIN_ID);
-    expect(res.status).toBe(200);
-    expect(res.body).toContain('0x7a69');
-    expect(res.headers['access-control-allow-origin']).toBe(origin);
-    expect(upstreamCalls).toBe(1);
-  });
-
-  it('lets the orchestrator (no Origin, launch token) use node-control methods', async () => {
-    const res = await send(rpc.port, 'POST', '/', { host: host(), [TOKEN_HEADER]: TOKEN }, '{"jsonrpc":"2.0","id":1,"method":"anvil_mine"}');
-    expect(res.status).toBe(200);
-    expect(upstreamCalls).toBe(1);
-  });
-
-  it('only accepts POST, even from an allowed origin', async () => {
-    expect((await send(rpc.port, 'GET', '/', { host: host(), origin: UI_ORIGIN })).status).toBe(405);
-    expect(upstreamCalls).toBe(0);
-  });
-
-  it('answers a preflight from an allowed origin', async () => {
-    const res = await send(rpc.port, 'OPTIONS', '/', { host: host(), origin: UI_ORIGIN, 'access-control-request-method': 'POST' });
-    expect(res.status).toBe(204);
-    expect(res.headers['access-control-allow-origin']).toBe(UI_ORIGIN);
-    expect(upstreamCalls).toBe(0);
-  });
-
-  it.each([
-    ['invalid JSON', 'not json'],
-    ['an empty batch', '[]'],
-    ['a call with no method', '{"id":1}'],
-    ['a non-string method', '{"method":1}'],
-  ])('refuses %s without forwarding it', async (_, body) => {
-    expect((await send(rpc.port, 'POST', '/', { host: host(), origin: UI_ORIGIN }, body)).status).toBe(400);
-    expect(upstreamCalls).toBe(0);
-  });
-
-  it('reports an unreachable upstream without details', async () => {
-    const dead = await startRpcListener({ port: 0, token: TOKEN, uiOrigin: UI_ORIGIN, upstream: 'http://127.0.0.1:1/' });
-    const res = await send(dead.port, 'POST', '/', { host: `127.0.0.1:${dead.port}`, origin: UI_ORIGIN }, CHAIN_ID);
-    expect(res.status).toBe(502);
-    expect(res.body).toBe('{"error":"upstream_unavailable"}');
-    await dead.close();
-  });
-});
-
-describe('RPC listener in front of a guarded internal port', () => {
-  // The listener is the only way to the chain: the internal port refuses anyone without the per-launch secret.
-  it('reaches the chain through the listener, while a direct request to the internal port is refused', async () => {
-    const secret = newInternalSecret();
-    const proxy = createHeliosRpcProxy({ consensusRpcUrl: '', checkpoint: '0x00', executionRpcUrl: `http://127.0.0.1:${upstreamPort}/`, listenPort: 0, internalSecret: secret });
-    await new Promise<void>((r) => (proxy.listening ? r() : proxy.once('listening', () => r())));
-    const proxyPort = (proxy.address() as AddressInfo).port;
-    const guarded = await startRpcListener({ port: 0, token: TOKEN, uiOrigin: UI_ORIGIN, upstream: `http://127.0.0.1:${proxyPort}/`, upstreamHeaders: { [INTERNAL_SECRET_HEADER]: secret } });
-    try {
-      const via = await send(guarded.port, 'POST', '/', { host: `127.0.0.1:${guarded.port}`, origin: UI_ORIGIN }, CHAIN_ID);
-      expect(via.status).toBe(200);
-      expect(via.body).toContain('0x7a69');
-      expect(upstreamCalls).toBe(1);
-
-      // What a web page or a local program would do to skip the listener's checks.
-      const direct = await send(proxyPort, 'POST', '/', { host: `127.0.0.1:${proxyPort}`, 'content-type': 'application/json' }, '{"jsonrpc":"2.0","id":1,"method":"anvil_setBalance"}');
-      expect(direct.status).toBe(403);
-      expect(upstreamCalls).toBe(1);
-      expect(await probeInternalPort(`http://127.0.0.1:${proxyPort}/`)).toBe('closed');
-    } finally {
-      await guarded.close();
-      proxy.closeAllConnections();
-      await new Promise((r) => proxy.close(r));
-    }
   });
 });

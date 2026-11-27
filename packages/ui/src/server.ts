@@ -21,13 +21,14 @@
  * the repo's .env (see .env.example), and pass `--profile qwen3-4b-2507` (or your own id). [3] and [4] get one client
  * each, never a shared one.
  */
+import './load-env.ts'; // first: the repo's .env before any module reads process.env (load-env.ts)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
-import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, type EgressRecord } from '@acl/egress';
+import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, walletOriginsFromEnv, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
@@ -38,7 +39,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, containsSecret, redactSecrets } from '@acl/sanitizer';
+import { Sanitizer, holdsKeyMaterial, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
@@ -49,11 +50,14 @@ import { AnvilTestSigner } from '@acl/signer/anvil-test';
 import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
-import { loadRepoEnv, unreadEnvWarning } from './env.ts';
+import { unreadEnvWarning } from './env.ts';
+import { admissionGate } from './admission.ts';
+import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
-import { entriesFor, historyRoutes, type ReceiptCheck } from './history.ts';
+import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
+import { lookalikeNotes } from './lookalike-notes.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
@@ -65,7 +69,7 @@ import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
-import { contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
+import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 
 /**
  * One step of a request: its developer trace (a no-op when the page is off), and its egress scope, so every RPC call
@@ -77,8 +81,7 @@ const inRequest = <T,>(request_id: string, kind: string, run: () => Promise<T>):
 /** An agent's proposal shows on the developer trace page like a chat request (a no-op when the page is off). */
 const agentTrace = <T,>(request_id: string, run: () => Promise<T>): Promise<T> => inRequest(request_id, 'agent_proposal', run);
 
-// ACL_LLM_* and the ports from the repo's .env (see .env.example); the shell's own variables win.
-loadRepoEnv();
+// The repo's .env (see .env.example) was loaded by the first import (load-env.ts); the shell's own variables win.
 const unreadEnv = unreadEnvWarning(process.env);
 if (unreadEnv) console.warn(unreadEnv);
 import { feesFor, GAS_MODES, withGasPrice, type GasMode } from '../app/gas.ts';
@@ -125,8 +128,9 @@ const GATEWAY_INTERNAL_SECRET = newInternalSecret();
 
 /**
  * Every request [13] lets out, for the Privacy Table (§5.13). Logged once each; a dropped record is an unaudited egress,
- * which is why the gateway refuses to start without a sink. A record made for a request also goes to the audit log
- * (`egressToAudit`, set once the log exists), which is what the Audit panel's "Left this computer" shows.
+ * which is why the gateway refuses to start without a sink. Every record also goes to the audit log (`egressToAudit`, set
+ * once the log exists): under its request, or outside one under `background:<hour>`, once per kind of call per hour.
+ * That is what the Audit panel's "Left this computer" shows.
  */
 let egressCount = 0;
 let egressToAudit: ((rec: EgressRecord) => void) | null = null;
@@ -179,12 +183,18 @@ const ownAccounts = { list: (): string[] => [] };
 const walletRoute = new WalletRouteProbe();
 /** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
 const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+/** Wallets besides MetaMask's Chrome Web Store build (Firefox installs, other wallets). Web Origins are dropped. */
+const walletOrigins = walletOriginsFromEnv(process.env);
+if (walletOrigins.rejected.length > 0) {
+  console.warn(`[ui-server] Ignored in ACL_WALLET_ORIGINS, not a browser extension Origin: ${walletOrigins.rejected.join(', ')}.`);
+}
 
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
   anvilPort,
   uiOrigin: UI_ORIGIN,
+  walletOrigins: walletOrigins.origins,
   launchToken: GATEWAY_TOKEN,
   internalSecret: GATEWAY_INTERNAL_SECRET,
   // Nothing beyond the @acl/sanitizer detectors: this server holds no seed phrase of its own to name here.
@@ -377,25 +387,14 @@ const preferences = new PreferencesApi({
   model: prefsModel
     ? async ({ messages, schema, sensitiveTerms }) => (await prefsModel.complete({ messages, schema, schemaName: 'preferences', channel: 'PREFERENCES_COMPILER', sensitiveTerms, temperature: 0 })).data
     : undefined,
-  containsSecret: (text) => containsSecret(text, { knownAddresses: account ? [account] : [] }),
+  // The stricter check: a preference has no hash question, so a bare 32-byte value or part of a phrase is refused too.
+  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: account ? [account] : [] }),
 });
 console.log(`[ui-server] preferences: ${preferences.describe()}`);
 
 /** Before any request: settings and preferences must both be readable, or nothing starts. */
 function beginRequest() {
   return userSettings.beginRequest() ?? preferences.beginRequest();
-}
-
-/** Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot. */
-async function withAdmission<T = Reply>(
-  run: () => T | Promise<T>,
-  opts: { checkChain?: boolean; stateOk?: boolean } = {},
-): Promise<Reply | T> {
-  if (busy || opts.stateOk === false) return conflict;
-  if (opts.checkChain !== false && !(await onConfiguredChain())) return wrongChain;
-  const refused = beginRequest();
-  if (refused) return refused;
-  return run();
 }
 
 let logKeepsText = auditLogOptions(userSettings.privacy()).keepRawText;
@@ -490,19 +489,15 @@ const config: ComponentConfig = {
   postVerify: 'real',
 };
 
-
-/** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 /**
- * Counterparties this account reached before, from the vault's own history: what this app sent, never incoming
- * transfers (address-poisoning dust would otherwise vouch for the attacker). Mined only (CONFIRMED or UNVERIFIED):
- * a pending or failed send never made anyone known. Read on every request, so a payment counts from the next one.
+ * Counterparties this account reached before, from the vault's own history (`knownCounterparties`: CONFIRMED sends
+ * only). Read on every request, so a payment counts from the next one.
  */
 function sentBefore(from: string, actions: readonly string[]): Array<{ label: string; address: string }> {
-  return vault.history.list(network.chainId, from, 500)
-    .filter((e) => actions.includes(e.action) && (e.status === 'CONFIRMED' || e.status === 'UNVERIFIED'))
-    .map((e) => ({ label: e.counterparty_label ?? 'an address you paid before', address: e.counterparty }));
+  return knownCounterparties(vault.history.list(network.chainId, from, 500), actions);
 }
 
+/** One orchestrator per account: the account is a setting [7]/[8] build from (I-E2), and a new one starts a new conversation. */
 function orchestratorFor(from: string): Orchestrator {
   // path, act_mode, limits and privacy come from the user's settings, read per request (settings-api.ts).
   const settings: Settings = userSettings.liveSettings({
@@ -750,6 +745,22 @@ function stopQueues(): void {
 // ponytail: one conversation per account and jobs kept in memory; persist when the UI gets more than one conversation.
 const jobs = new Map<string, Job>();
 let lastJobId: string | null = null;
+/** How many requests the page can still open. A long session no longer holds every request's documents in memory. */
+const MAX_JOBS = 200;
+/**
+ * Adds a job, dropping the oldest ones past MAX_JOBS. Kept regardless: the newest, a running one, one waiting for
+ * MetaMask, one that failed while MetaMask can still report it late (/api/signed), and the current step of an open queue.
+ */
+function addJob(id: string, job: Job): void {
+  jobs.set(id, job);
+  dropOldest(jobs, MAX_JOBS, (key, j) =>
+    key === id
+    || key === lastJobId
+    || j.running
+    || Boolean(j.wallet?.pending)
+    || (j.walletApproved !== undefined && !j.walletApproved.late && j.submission?.flow.state === 'FAILED')
+    || (j.queue !== undefined && queues.has(j.queue.q.id)));
+}
 
 /** Contracts whose reads the Audit panel names: the registry's tokens, the chain's price feeds, the ENS resolver. */
 const egressLabels = contractLabels({
@@ -759,11 +770,14 @@ const egressLabels = contractLabels({
 });
 /** Requests waiting for MetaMask: its calls through the gateway in that time are filed under the one waiting, if one. */
 const waitingForWallet = () => [...jobs.values()].filter((j) => j.wallet?.pending).map((j) => j.logicalRequestId);
+/** Egress outside any request: once per kind of call per hour, under `background:<hour>` (egress-ledger.ts). */
+const background = backgroundFiler();
 egressToAudit = (rec) => {
-  const request_id = requestFor(rec, waitingForWallet);
+  const data = egressAuditData(rec, egressLabels);
+  const request_id = requestFor(rec, waitingForWallet) ?? background(data);
   if (!request_id) return;
   try {
-    log.append({ request_id, event: 'egress', data: egressAuditData(rec, egressLabels) });
+    log.append({ request_id, event: 'egress', data });
   } catch (e) {
     console.error('[ui-server] egress record not written to the audit log:', e instanceof Error ? e.message : String(e));
   }
@@ -787,7 +801,6 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
     .finally(() => { busy = false; job.running = false; });
 }
 
-/** What the screen needs from a submission. Everything else stays on the server. */
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
 function firedPreferences(v: NonNullable<Submission['verdict']>) {
   return v.outcomes.flatMap((o) => {
@@ -797,6 +810,7 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+/** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
@@ -812,6 +826,9 @@ function view(job: Job) {
     // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
     prepared_because: because ? SHAPE_NOTE[because] : null,
+    // R15/R17: which saved contact or known site this resembles, in the resolver's fixed sentence (contact labels are
+    // the user's own; a document's host is never in it). Only when the matching rule fired.
+    lookalike: lookalikeNotes(s),
     verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
@@ -876,7 +893,7 @@ function startRequest(
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
   const queue = opts?.queue ?? continueJob?.queue;
   const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}), ...(queue ? { queue } : {}) };
-  jobs.set(jobId, job);
+  addJob(jobId, job);
   lastJobId = jobId;
   turn += 1;
   const t = turn;
@@ -926,7 +943,7 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
 function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permission_id?: Hex } | { kind: 'FUND_SESSION_KEY'; amount_wei: bigint }): string {
   const request_id = randomUUID();
   const job: Job = { o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
-  jobs.set(request_id, job);
+  addJob(request_id, job);
   turn += 1;
   runInBackground(job, request_id, 'submit', async () => {
     await refreshChainTime();
@@ -1051,10 +1068,10 @@ const receipt: ReceiptCheck = async (hash) => {
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
 
 /**
- * True when the node behind [13] serves this server's chain. When every public Sepolia node fails its check, the
- * gateway falls back to a fresh local chain (Tier 3); reading balances, estimating fees or simulating a request there
- * would answer about the wrong chain. So retry the public nodes (at most every 30 s, the checks take seconds), and say
- * no rather than answer from the fallback.
+ * True when the node behind [13] serves this server's chain. The Sepolia tier order has no local tier ([1, 2], or [2]
+ * with the user's own node: ports.ts), so this guards against an upstream that reports another chain, or none after
+ * every node failed its check; reading balances, estimating fees or simulating a request there would answer about the
+ * wrong chain. So retry the nodes (at most every 30 s, the checks take seconds), and say no rather than answer.
  */
 let lastChainRetry = 0;
 async function onConfiguredChain(): Promise<boolean> {
@@ -1069,6 +1086,12 @@ async function onConfiguredChain(): Promise<boolean> {
   return backendManager.getStatus().chainId === network.chainId;
 }
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
+
+/**
+ * Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot.
+ * A route changes its state (queues, pending questions) only inside `run`, so a refused request leaves it as it was.
+ */
+const withAdmission = admissionGate({ busy: () => busy, onConfiguredChain, beginRequest, conflict, wrongChain });
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
@@ -1433,25 +1456,39 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!attachments) return notFound;
     const o = orchestrator;
     if (!o) return conflict;
+    // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
+    // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
-      // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
-      stopQueues();
-      // Several payments in one typed message, for an account that cannot batch (transfer-queue.ts). Typed text only,
-      // no document: each payment then runs exactly as if the user had typed it alone, starting with the first.
-      const only = input.segments.length === 1 ? input.segments[0]! : undefined;
-      const steps = only && !only.pasted && docIds.length === 0 && batchAccount === null ? splitTransfers(only.text) : null;
-      if (steps) {
-        const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
-        queues.set(q.id, q);
-        return withAdmission(() => ({
-          status: 200,
-          body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: false }], [], attachments, [], false, { queue: { q, index: 0 } }) },
-        }));
+      // Several payments in one message, for an account that cannot batch (transfer-queue.ts), with no document. Each
+      // payment runs through the whole pipeline on its own, starting with the first; if any of the message was pasted,
+      // every step is marked pasted (provenance is never upgraded by the split).
+      const fullText = input.segments.map((s) => s.text).join('');
+      const anyPasted = input.segments.some((s) => s.pasted);
+      const rawSteps = docIds.length === 0 && batchAccount === null ? splitTransfers(fullText) : null;
+      if (rawSteps) {
+        const steps = rawSteps.map((s) => ({ ...s, pasted: anyPasted }));
+        return withAdmission(() => {
+          // A new request: any list still running stops here, so a later "next" never starts a payment the user moved on from.
+          stopQueues();
+          const q: TransferQueue = { id: randomUUID(), steps, current: 0, stopped: false };
+          queues.set(q.id, q);
+          return {
+            status: 200,
+            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+          };
+        });
       }
     }
     // A short typed reply to a clarifying question completes the earlier request rather than losing its context.
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } }));
+    return withAdmission(
+      () => {
+        if (!continueJob) stopQueues();
+        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } };
+      },
+      // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
+      continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
+    );
   }
 
   // The next payment of a typed list, once this one was sent and checked on chain (K6). Only from the step running now,
@@ -1463,20 +1500,29 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const o = orchestrator;
     const at = job.queue;
-    if (!o || !at || at.q.stopped || !queues.has(at.q.id) || at.q.current !== at.index) return conflict;
-    if (job.running || job.submission?.flow.state !== 'POST_VERIFIED') return conflict;
+    if (!o || !at) return conflict;
+    const stepIsCurrent = () =>
+      !at.q.stopped && queues.has(at.q.id) && at.q.current === at.index && !job.running && job.submission?.flow.state === 'POST_VERIFIED';
+    if (!stepIsCurrent()) return conflict;
     const index = at.index + 1;
     const step = at.q.steps[index];
     if (!step) {
       queues.delete(at.q.id);
       return conflict;
     }
-    at.q.current = index;
-    if (index === at.q.steps.length - 1) queues.delete(at.q.id);
-    return withAdmission(() => ({
-      status: 200,
-      body: { request_id: startRequest(o, [{ text: step.text, pasted: false }], [], [], [], false, { queue: { q: at.q, index } }) },
-    }));
+    // The queue moves on only once admitted: a refused "next" (busy, wrong chain) can be sent again. Checked again in
+    // the same tick, so a second "next" sees `current` moved (and `busy` set) and is refused.
+    return withAdmission(
+      () => {
+        at.q.current = index;
+        if (index === at.q.steps.length - 1) queues.delete(at.q.id);
+        return {
+          status: 200,
+          body: { request_id: startRequest(o, [{ text: step.text, pasted: Boolean(step.pasted) }], [], [], [], false, { queue: { q: at.q, index } }) },
+        };
+      },
+      { stateOk: stepIsCurrent },
+    );
   }
 
   if (path === '/api/answer-hash') {
@@ -1487,12 +1533,18 @@ async function handler(path: string, body: string): Promise<Reply> {
     const q = job.hashQuestion;
     const o = orchestrator;
     if (busy || !o || !q) return conflict;
-    delete job.hashQuestion;
-    // "No": the value is treated as a private key. Nothing runs, and the message holding it is already forgotten.
-    if (!input.is_tx_hash) return { status: 200, body: { request_id: null } };
+    // "No": the value is treated as a private key. Nothing runs, and the message holding it is forgotten now.
+    if (!input.is_tx_hash) {
+      delete job.hashQuestion;
+      return { status: 200, body: { request_id: null } };
+    }
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } }));
+    // "Yes": the question stays until the re-run is admitted (startRequest drops it), so a refused answer can be sent again.
+    return withAdmission(
+      () => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, q.refs, false, { continueJob: job }) } }),
+      { stateOk: () => job.hashQuestion === q },
+    );
   }
 
   if (path === '/api/answer-fx') {
@@ -1503,11 +1555,17 @@ async function handler(path: string, body: string): Promise<Reply> {
     const q = job.fxQuestion;
     const o = orchestrator;
     if (busy || !o || !q || job.submission?.flow.state !== 'CLARIFYING') return conflict;
-    delete job.fxQuestion;
-    if (!input.confirm) return { status: 200, body: { request_id: null } };
+    if (!input.confirm) {
+      delete job.fxQuestion;
+      return { status: 200, body: { request_id: null } };
+    }
     const attachments = attachmentsFor(vault.documents, q.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }));
+    // Kept until the re-run is admitted (startRequest drops it), so a refused confirmation can be sent again.
+    return withAdmission(
+      () => ({ status: 200, body: { request_id: startRequest(o, q.segments, q.documents, attachments, [], true, { continueJob: job }) } }),
+      { stateOk: () => job.fxQuestion === q && job.submission?.flow.state === 'CLARIFYING' },
+    );
   }
 
   if (path === '/api/answer-clarification') {
@@ -1519,15 +1577,18 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!o || job.submission?.flow.state !== 'CLARIFYING') return conflict;
     const attachments = attachmentsFor(vault.documents, job.documents);
     if (!attachments) return notFound;
-    return withAdmission(() => ({
-      status: 200,
-      body: {
-        request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
-          clarifications: [{ slot: input.slot, candidate_id: input.candidate_id }],
-          continueJob: job,
-        }),
-      },
-    }));
+    return withAdmission(
+      () => ({
+        status: 200,
+        body: {
+          request_id: startRequest(o, job.segments, job.documents, attachments, [], false, {
+            clarifications: [{ slot: input.slot, candidate_id: input.candidate_id }],
+            continueJob: job,
+          }),
+        },
+      }),
+      { stateOk: () => job.submission?.flow.state === 'CLARIFYING' },
+    );
   }
 
   if (path === '/api/cancel-clarification') {
@@ -1560,7 +1621,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     return withAdmission(() => {
       runInBackground(job, input.request_id, 'resume', () => o.resume(s!));
       return { status: 200, body: { ok: true } };
-    }, { stateOk: Boolean(s && s.flow.state === 'VERIFIED') });
+    }, { stateOk: () => Boolean(s && s.flow.state === 'VERIFIED') });
   }
 
   // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says
@@ -1605,7 +1666,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       }
       return { status: 200, body: { ok: true } };
     }
-    return withAdmission(async () => {
+    return withAdmission(() => {
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };
@@ -1614,24 +1675,25 @@ async function handler(path: string, body: string): Promise<Reply> {
       const rawFeeCap = s?.pending?.render_model.max_fee_cap_wei;
       const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
       const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
-      const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
+      // Nothing awaited before runInBackground: `busy` is set in the same tick the gate admitted this confirm.
       runInBackground(job, job.logicalRequestId, 'confirm', async () => {
+        const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
         // Anything mined before this block cannot be the transaction this approval sends. Read inside the background
         // step, so `busy` is already set and a second click cannot slip in while it is fetched.
         if (job.wallet) job.minBlock = await client.getBlockNumber();
         const agent = isAgentProposal && proposalSink ? await proposalSink.confirm(input.request_id, signer) : undefined;
         if (isAgentProposal && !agent) throw new Error('Agent proposal is no longer awaiting confirmation.');
         const done = agent ? (agent as Submission) : await o.confirm(s!, signer);
-      const sender = account;
-      if (sender) {
-        // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
-        const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
-        for (const entry of entries) vault.history.record(entry);
-      }
-      return done;
-    });
-    return { status: 200, body: { ok: true } };
-    }, { stateOk: Boolean(s && s.flow.state === 'AWAITING_CONFIRM') });
+        const sender = account;
+        if (sender) {
+          // A batch is one entry per action, so each transfer counts toward today's limit for its own token.
+          const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
+          for (const entry of entries) vault.history.record(entry);
+        }
+        return done;
+      });
+      return { status: 200, body: { ok: true } };
+    }, { stateOk: () => Boolean(s && s.flow.state === 'AWAITING_CONFIRM') });
   }
 
   if (path === '/api/signed') {
@@ -1727,16 +1789,27 @@ const apiListener = await startApiServer({ port: API_PORT, token, uiOrigin: UI_O
 
 const bridgeSink: ProposalSink = {
   async submit(proposal: PendingProposal) {
-    if (!proposalSink) throw new Error('WALLET_NOT_CONNECTED');
-    const refused = await withAdmission(() => null);
+    const sink = proposalSink;
+    if (!sink) throw new Error('WALLET_NOT_CONNECTED');
+    // The agent's proposal runs the same pipeline as a typed request, so it holds the same lock for as long: `busy` is
+    // set in the tick it is admitted and cleared when the proposal is prepared or fails. A UI request meanwhile gets 409.
+    const refused = await withAdmission(() => {
+      busy = true;
+      return null;
+    });
     if (refused) {
       const code = refused === conflict ? 'BUSY' : refused === wrongChain ? 'WRONG_CHAIN' : String((refused.body as { error?: string }).error ?? 'ADMISSION_REFUSED').toUpperCase();
       throw new Error(code);
     }
-    const res = await proposalSink.submit(proposal);
-    const queued = proposalSink.pending().find((p) => p.proposal.request_id === res.request_id);
+    let res: Awaited<ReturnType<typeof sink.submit>>;
+    try {
+      res = await sink.submit(proposal);
+    } finally {
+      busy = false;
+    }
+    const queued = sink.pending().find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
-      jobs.set(res.request_id, {
+      addJob(res.request_id, {
         o: orchestrator,
         logicalRequestId: res.request_id,
         eventOffset: 0,

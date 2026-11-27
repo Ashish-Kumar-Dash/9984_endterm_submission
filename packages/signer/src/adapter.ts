@@ -47,7 +47,8 @@ export type SignOutcome =
   | { status: 'REJECTED' }
   /**
    * The wallet cannot run the batch atomically, so nothing was sent. Dropping the assertions here would change what was
-   * approved: the orchestrator must rebuild in simulation-only mode, re-verify, ask again, and record the fallback (§5.9).
+   * approved, so the orchestrator ends the request as FAILED (pipeline.ts `confirm`); the §5.9 fallback (rebuild
+   * simulation-only, re-verify, ask again) is not built.
    */
   | { status: 'ATOMIC_UNSUPPORTED'; capability: 'unsupported' };
 
@@ -78,32 +79,11 @@ export interface SignerAdapter {
   sign(request: SignRequest): Promise<SignOutcome>;
 }
 
-/** K6 post-verification (BC1): after mining, do the security fields equal the verified payload? */
-export type PostVerify = (payload: UnsignedPayload, outcome: SignOutcome) => Promise<boolean>;
-
-/**
- * @internal Test-only convenience wrapper (runtime orchestrator uses `confirm()` + `settle()`).
- * Signs, then runs K6 on anything sent to the chain. `post_verified` is null when there is no transaction to check.
- * A K6 hook that throws counts as a failed check.
- */
-export async function signAndVerify(adapter: SignerAdapter, request: SignRequest, k6: PostVerify): Promise<{ outcome: SignOutcome; post_verified: boolean | null }> {
-  const outcome = await adapter.sign(request);
-  if (outcome.status !== 'SUBMITTED') return { outcome, post_verified: null };
-  let post_verified = false;
-  try {
-    post_verified = await k6(request.payload, outcome);
-  } catch {
-    // Fails closed.
-  }
-  return { outcome, post_verified };
-}
-
 export const isHash = (x: unknown): x is Hex => typeof x === 'string' && /^0x[0-9a-fA-F]{64}$/.test(x);
 export const isHexBytes = (x: unknown): x is Hex => typeof x === 'string' && /^0x(?:[0-9a-fA-F]{2})+$/.test(x);
 export const chainHex = (chainId: number): Hex => toHex(chainId);
 export const rpcCall = (c: { to: string; value: string; data: string }) => ({ to: c.to, value: toHex(BigInt(c.value)), data: c.data });
 
-/** Refuses to sign if the provider is on a different chain than the payload. */
 /** The wallet must hold the account the payload is from; otherwise it rejects without a prompt and only a generic error comes back. */
 export async function assertAccount(rpc: Eip1193, from: string): Promise<void> {
   const accounts = await rpc.request({ method: 'eth_accounts' }).catch(() => {
@@ -112,6 +92,7 @@ export async function assertAccount(rpc: Eip1193, from: string): Promise<void> {
   if (!Array.isArray(accounts) || !accounts.some((a) => typeof a === 'string' && a.toLowerCase() === from.toLowerCase())) throw new SignerError('ACCOUNT_MISMATCH');
 }
 
+/** Refuses to sign if the provider is on a different chain than the payload. */
 export async function assertChain(rpc: Eip1193, chainId: number): Promise<void> {
   const reported = await rpc.request({ method: 'eth_chainId' }).catch(() => {
     throw new SignerError('WALLET_ERROR');

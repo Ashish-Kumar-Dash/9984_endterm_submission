@@ -2,7 +2,7 @@
 
 **Owner:** H2
 
-[6] policy engine R1–R16 (TypeScript, pure functions). Rule spec owned by H1: `@acl/interfaces` invariants + the C4 kit in `@acl/harness` (§5.7).
+[6] policy engine R1–R18 (TypeScript, pure functions). Rule spec owned by H1: `@acl/interfaces` invariants + the C4 kit in `@acl/harness` (§5.7).
 
 - **Produces:** I4 PolicyVerdict
 - **Consumes:** PolicyInput (resolved slots, D-011)
@@ -24,7 +24,9 @@ invariant registry.
 Signing rules run only in PREPARE and EXECUTE, so T3 can explain a permit without blocking. R6 applies in every mode.
 R11 is a warning only. Warnings also cover hidden payment details (P1) and addresses saved from external content.
 
-The state machine calls this twice: before the build, and after verification with `verifier_passed` set (R9).
+The orchestrator calls this before the build, after verification with `verifier_passed` set (R9), and once more in
+`Orchestrator.confirm()` with the current settings (`packages/orchestrator/src/pipeline.ts`). A batch is checked with
+`evaluatePolicies`: one input per item plus the request as a whole, and the strictest status wins.
 
 ## Tests
 
@@ -54,5 +56,5 @@ Here this engine is stricter than `referencePolicy`. D-008 makes the kit the def
    against DAI limits would otherwise send 1000 ETH. The resolver already flags this (`CONFLICTING_VALUES`); this is
    the policy's own check. Found by the Z3 proof of bounded authority.
 
-Two interface gaps are written up in `docs/INTERFACE_CHANGES.md`: `pasted` is not in `PolicyInput` (R9, v2.1 M3), and
-R15 cannot name the known address (v2.1 M9).
+`docs/INTERFACE_CHANGES.md` records the `PolicyInput` changes. `pasted` and `pasted_text` are now in `PolicyInput` (R9,
+v2.1 M3). One gap is open: R15 cannot name the known address, because `lookalike_of_known` is a boolean (v2.1 M9).

@@ -20,7 +20,6 @@ import {
   rlpEncodeBytes,
   rlpEncodeList,
   rlpEncodeUint,
-  verifyAccount,
   verifyAccountProofData,
   verifyMptProof,
 } from '../src/merkleVerifier.ts';
@@ -139,17 +138,6 @@ describe('account proofs (Tier 2)', () => {
       expect(verifyMptProof([bytesToHex(leafRlp), bytesToHex(leafRlp)], root, keccak256(other))).toBeNull();
     });
 
-    it('verifyAccount uses trustedStateRoot without calling Helios', async () => {
-      const { leafRlp, root } = buildLeafNode(keccak256(addr), buildAccountRlp({ balance: 12345n }));
-      const res = await verifyAccount(addr, {
-        trustedStateRoot: root,
-        dispatcher: async (_url, method) => {
-          if (method !== 'eth_getProof') throw new Error(`unexpected ${method}`);
-          return { accountProof: [bytesToHex(leafRlp)], balance: hex(12345n), nonce: '0x0', storageHash: EMPTY_TRIE_ROOT, codeHash: EMPTY_CODE };
-        },
-      });
-      expect(res).toMatchObject({ verified: true, balance: 12345n });
-    });
   });
 
   describe('the gateway', () => {

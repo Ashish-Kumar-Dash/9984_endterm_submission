@@ -21,8 +21,10 @@ Run everything from the repo root.
 | `pnpm test:canary` | Secret-leak canaries across encodings; compares its report with the committed `results/canary_tests.{json,md}` (#155) | — |
 | `pnpm repro-small` | `packages/harness/test/blockchain-harness.test.ts` and `packages/policy/test/policy.test.ts` | — |
 | `pnpm repro-full` | `forge test`, then `vitest run` | Foundry |
-| `forge test` | The `OutcomeAssertions` Solidity tests (`foundry.toml`) | Foundry |
-| `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}` | — |
+| `forge test` | The Solidity tests in `packages/assertions/test` (`foundry.toml`): 12 test functions in `OutcomeAssertions.t.sol`, 7 gas measurements in `OutcomeAssertionsGas.t.sol` | Foundry |
+| `pnpm ablation` | Layer-by-layer attack table → `results/ablation.{md,json}`; with `--snapshot` also the committed `docs/samples/ablation.md` | — |
+| `pnpm ablation:exhaustive`, `pnpm ablation:exhaustive-batch` | The exhaustive adversary on the 38 cases and on batches → `results/ablation-exhaustive*.{md,json}` (see [Campaigns](#campaigns-outside-vitest)) | — |
+| `pnpm run doctor` | `scripts/doctor.ts`: what this machine has for each way of running the app, and what is missing. Not `pnpm doctor`, which is pnpm's own built-in command | — |
 
 `results/*` is gitignored except `results/canary_tests.*` and `results/linkability.*`, which are committed reports
 (#155). A test run never writes into the repo: the canary test compares its report with the committed one and fails
@@ -38,8 +40,8 @@ if they differ. After an intended change, rewrite them with
   (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout.
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
-- **Largest suites** by file count: `ui` 34, `orchestrator` 28, `wallet-access-layer` 23, `sanitizer` 19, `egress` 17,
-  `attackgen` 14, `harness` 11 (counted 2026-11-21).
+- **Largest suites** by file count: `ui` 39, `orchestrator` 29, `wallet-access-layer` 28, `sanitizer` 25, `egress` 19,
+  `attackgen` 14, `harness` 12 (`*.test.ts` under each package's `test/`, counted 2026-11-24).
 - **Fixtures:** `schemas/examples/` holds schema-valid I1–I5 examples. Each package keeps its own fixtures, e.g.
   `packages/orchestrator/fixtures/c7/` (browser-attack pages) and `packages/builder/fixtures/delegation-framework-v1.3.0.json`.
 
@@ -86,8 +88,8 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 | Workflow | Trigger | Steps |
 |---|---|---|
-| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
-| `golden.yml` | PRs touching `orchestrator`, `policy`, `resolver-bridge` (#157), `signer`, `config` | `pnpm vitest run packages/orchestrator/test/golden packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
+| `ci.yml` | every push and PR | Node 24: `pnpm install --frozen-lockfile`, `pnpm typecheck` (the packages and the UI app, `packages/ui/tsconfig.app.json`), `pnpm test`, generated-files check. Separate job: `pnpm fuzz-ci` on Node 24 |
+| `golden.yml` | every push to `main`; PRs touching `packages/`, `config/`, `foundry.toml` or the lockfile | With Foundry: `forge test` (the `OutcomeAssertions` contract tests, which also build `out/`), then `pnpm vitest run packages/orchestrator/test/golden packages/orchestrator/test/anvil-backstop.test.ts packages/signer` (vitest treats the path as a filter, so it runs `golden.test.ts`) |
 | `sqlcipher.yml` | changes under `orchestrator` | `pnpm vitest run packages/orchestrator/test/audit` on an OS matrix |
 
 ## Property tests and fuzzing
@@ -108,7 +110,7 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 ## Adversarial tests
 
-88 test files attack the system. They stay next to their code in `packages/*/test`.
+89 test files attack the system. They stay next to their code in `packages/*/test`.
 [`test/adversarial/`](../test/adversarial/README.md) organises them by target: a manifest
 ([`targets.ts`](../test/adversarial/targets.ts)) states what every file attacks, and a runner runs any group of them.
 A test fails if a listed file disappears, and the folder's README is generated from the manifest.
@@ -123,7 +125,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 
 | Target | Component | Files | What it attacks |
 |---|---|---:|---|
-| `sanitiser` | [1a] | 24 | Seed phrases and keys in every format and split across turns, pastes acting as instructions, odd characters in values |
+| `sanitiser` | [1a] | 25 | Seed phrases and keys in every format and split across turns, pastes acting as instructions, odd characters in values |
 | `documents` | [1b] | 7 | Hidden text in HTML and PDF, visible injections, file-type lies, secrets inside documents |
 | `reader-rules` | [1c] [4] | 3 | Two payees, hidden-only payees, vendor impersonation, conflicting totals, USD vs USDC, EIP-681 mismatch |
 | `planner-resolver` | [2]–[5] | 9 | A model writing values it should only point at, drift reset by the model, provenance upgrades, 31 attacker probes |
@@ -145,11 +147,16 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `pnpm ablation` | The layer-by-layer table in [`security.md`](security.md) | — |
 | `pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
-| `node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts` | Exhaustive planner/reader enumeration ([samples](samples/ablation-exhaustive.md)) | — |
-| `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md)) | — |
-| `node test/api-probe/probe.ts` | 22 hostile requests against the local API and RPC listener | — |
+| `pnpm ablation:exhaustive` / `pnpm ablation:exhaustive-batch` (`node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts`) | Exhaustive planner/reader enumeration; `--snapshot` also rewrites the committed samples ([single action](samples/ablation-exhaustive.md), [batches](samples/ablation-exhaustive-batch.md)) | — |
+| `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes: 9 decisions, 29 patches in `packages/ablation/fixes/` ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md), [sample](samples/fix-comparison.md)). It applies each patch to the working tree with `git apply`, runs, and reverts it | A git checkout with no uncommitted changes in the files the patches touch (it refuses otherwise) |
+| `node packages/ablation/scripts/live-gaps.ts` | The live approval campaign's HARM shapes, swept by the exhaustive adversary ([`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md)) | — |
+| `node packages/ablation/scripts/ablation-approvals.ts --snapshot` | The layer table on the 21 approval and document-payee cases ([sample](samples/ablation-approvals.md)) | — |
+| `node packages/ablation/scripts/layer-cost.ts` | Time per request of each defence layer, scripted models ([`test/COSTS.md`](../test/COSTS.md)) | — |
+| `forge test --match-contract OutcomeAssertionsGas -vv` | Gas of the on-chain outcome assertions, with and without ([`test/COSTS.md`](../test/COSTS.md)) | Foundry |
+| `node test/api-probe/probe.ts` | 37 hostile requests against the local API and the checking RPC gateway (`startCheckingRpcListener`) | — |
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
-| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 3,110 attacks against the real server and model, judged only from the blockchain | Anvil, Ollama |
+| `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 50 of the 3,110 attacks against the real server and model, judged only from the blockchain (the default `--limit` is 20; `--sample rerun` runs the 393-test sample in `samples/rerun.txt`). The script lists 3,342 tests since 232 secret chat tests were added on 2026-11-21 | Anvil, a local model server (llama-server on port 8080 by default; Ollama with `ACL_LLM_PROVIDER=ollama` and `ACL_LLM_URL`) |
+| `node test/onchain-campaign/approval-campaign.ts` | The 90-case approve / revoke campaign against the real server and model ([`reproducing.md`](reproducing.md) §3) | Anvil, `cast`, Ollama |
 | `pnpm experiment:linkability` | Unlinkability benchmark → `results/linkability.md` ([`PRIVACY.md`](PRIVACY.md)) | — |
 | `pnpm test:helios-live` | Live Sepolia consensus and state check with Helios | Helios at `HELIOS_BINARY_PATH` or `~/.helios/bin/`, network |
 
@@ -171,7 +178,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | Symptom | Fix |
 |---|---|
 | Out of memory in attackgen tests | `NODE_OPTIONS=--max-old-space-size=4096` |
-| `verifier/test/batch.test.ts` fails with K1 `FAIL` | Install Foundry or set `ACL_CAST_PATH` |
+| `verifier/test/batch.test.ts` fails with K1 `FAIL` | A `cast` was found but failed (timeout or unexpected output): run `cast --version`, or check `ACL_CAST_PATH`. With no `cast` at all, K1 uses the ethers decoder and passes |
 | Anvil tests all skipped | Install Foundry; for `anvil-backstop`, also run `forge build` |
 | `pnpm` on Windows fails against a WSL-installed `node_modules` | Linux symlinks don't resolve on Windows; reinstall natively or run inside WSL |
 | `h1-invariants` or `manifest` test fails after an edit | Regenerate the file (see [Files that tests keep in sync](#files-that-tests-keep-in-sync)) |

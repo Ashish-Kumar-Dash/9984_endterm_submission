@@ -147,19 +147,6 @@ export class AuditLog {
   /** Audit sink for `RequestFlow`. */
   readonly sink: AuditSink = (e) => this.append(flowEventToAudit(e));
 
-  /**
-   * For the egress gateway's DLP (BC1): true means the body holds a registered secret and must not be sent.
-   * A honeytoken hit is logged and raises the alert.
-   */
-  scanOutbound(body: string, request_id: string): boolean {
-    const { kinds } = this.registry.scrub(body);
-    if (kinds.has('honeytoken')) {
-      this.append({ request_id, event: 'alert.honeytoken', data: { source: 'egress' } });
-      this.onAlert({ source: 'egress', request_id });
-    }
-    return kinds.size > 0;
-  }
-
   head(): string {
     const row = this.db.prepare('SELECT row_hash FROM audit ORDER BY seq DESC LIMIT 1').get() as { row_hash: string } | undefined;
     return row?.row_hash ?? this.meta('anchor') ?? GENESIS_HASH;

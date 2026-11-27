@@ -1,6 +1,6 @@
 # Architecture v3: the access layer as built
 
-**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against `main` `3b78758` on 2026-11-20 for the docs audit. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
+**Status:** written against `e2e/v0` at `29da250` (2026-11-16), with sections updated since; last checked against the code on 2026-11-24. The short current map is [`docs/architecture.md`](docs/architecture.md). Where v2.1 ([`architecture_v2.1.md`](docs/archive/architecture_v2.1.md))
 says one thing and the code does another, this document follows the code and lists the difference in
 [§12](#12-differences-from-architecture-v21). Nothing here is a plan: a feature that exists only on paper is marked
 **not built**, one that exists but is not reachable from the app is marked **not wired**.
@@ -30,14 +30,14 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | Principle                                                                                                                   | Enforced by                                                                                                                                                                                                                               |
 | --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **The model has no authority.** It proposes a typed intent; code resolves, decides, builds, verifies; the user approves     | The pipeline order in `orchestrator/src/pipeline.ts`; the state machine refuses any shortcut (`orchestrator/src/machine.ts`, `EDGES`)                                                                                                     |
-| **The model never sees or writes a value.** Addresses, amounts, hashes, contacts and documents reach the planner as handles | `sanitizer` turns values into handles; `interfaces/src/i2.ts` (IntentIR) accepts only handles, document roles, registry symbols and number words in slots; the planner grammar (`interfaces/src/i2-grammar.ts`) cannot emit anything else |
+| **The model never sees or writes a value.** Addresses, amounts, hashes, contacts and documents reach the planner as handles | `sanitizer` turns values into handles; `interfaces/src/i2.ts` (IntentIR) accepts only handles, document roles, token symbols and number words in the recipient, spender, amount, asset and subject slots; the planner grammar (`interfaces/src/i2-grammar.ts`) bounds every slot. The reader model (not the planner) sees short windows of document text (§6.4) |
 | **Plans come from trusted input only.** Pasted text and documents never reach the planner as instructions                   | Paste quarantine (`sanitizer/src/paste.ts`, UI segments); documents enter only as `$doc_n` handles; the reader reads them with no tools and only labels candidates                                                                        |
 | **Select, don't generate.** A value from a document must be a candidate code found in it                                    | `interfaces/src/i3.ts` refines every resolved value to equal a visible, selectable candidate of the right kind; the reader's output schema allows only existing candidate ids                                                             |
-| **Every value carries a label** that never upgrades                                                                         | Labels in `interfaces/src/common.ts`; `joinProvenance` takes the least trusted label (`wallet-access-layer/src/handleTable.ts`); the bridge maps labels into `PolicyInput` unchanged                                                      |
+| **Every value carries a label** that never upgrades                                                                         | Labels in `interfaces/src/common.ts`; `joinLabels` (`interfaces/src/primitives.ts`) keeps the most restrictive of the labels it is given; the resolver uses it for a contact (`wallet-access-layer/src/resolver.ts`); the handle table refuses to relabel an `UNTRUSTED_EXTERNAL` handle as trusted (`handleTable.ts`, `setEntry`); the bridge maps labels into `PolicyInput` unchanged |
 | **WYSIWYR** (what you see is what the reader read)                                                                          | `docnorm` keeps hidden text as hidden blocks with reasons; hidden candidates are never selectable (P1, I3 refinement, R14)                                                                                                                |
 | **Fail closed.** Any parse error, timeout, unknown flag or unexpected state stops the request rather than guessing          | Schema parsing at every boundary; policy throws on invalid input and the pipeline turns that into `DENIED`; the bridge halts on any flag it does not know (§7.1)                                                                          |
-| **What you see is what you sign.** One digest binds the payload, the assertion spec and the confirmation screen             | `interfaces/src/digest.ts`; `RequestFlow.approve` and `sendToWallet` (TOCTOU guard); K6 after mining                                                                                                                                      |
-| **Local surface hardening.** Nothing on 127.0.0.1 trusts a web page                                                         | Launch token, Host and Origin checks on the API (`orchestrator/src/local-surface.ts`) and on the RPC listener (`egress/src/index.ts`); a per-launch secret on internal ports (`egress/src/internal-port.ts`)                              |
+| **What you see is what you sign.** One digest binds the payload, the assertion spec and the confirmation screen             | `interfaces/src/digest.ts`; `RequestFlow.approve` and `sendToWallet` (TOCTOU guard) inside the app. MetaMask never sees this digest, so on the wallet path the mined transaction is compared with the approved payload afterwards (K6). Only the session signer [S] re-checks the digest before it signs |
+| **Local surface hardening.** Nothing on 127.0.0.1 trusts a web page                                                         | Launch token, Host and Origin checks on the API (`orchestrator/src/local-surface.ts`) and on the RPC listener (`egress/src/index.ts`). The per-launch secret guard for internal ports (`egress/src/internal-port.ts`) exists but the app starts no proxy that uses it; Helios and Anvil listen on loopback without one (§9.4) |
 
 ## 2. System overview
 
@@ -73,7 +73,8 @@ Every statement names the file that implements it, so it can be checked. Paths a
                           [9] K6 compares the mined transaction with the approved payload
 
  [12] audit log: every step above, encrypted and hash-chained
- [13] egress gateway: every RPC call (127.0.0.1:8545 → Helios / public nodes / local)
+ [13] egress gateway: every RPC call of the app (127.0.0.1:8545 on Sepolia, :8546 on Anvil → Helios / public nodes / local)
+ [S]  session signer process: holds the session key, signs a checked redemption (AUTO_REDEEM)
  MCP gateway: external agents propose transfers that enter at [5] as AGENT_PROPOSED
 ```
 
@@ -88,16 +89,16 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | [3] planner                  | `wallet-access-layer` | `src/planner.ts`, `src/llm.ts`, `src/provider.ts`, `prompts/`                                                                                                                                                    | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [4] reader                   | `wallet-access-layer` | `src/reader.ts`                                                                                                                                                                                                  | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [4b] explainer               | `wallet-access-layer` | `src/explainer.ts`, `src/g10.ts`                                                                                                                                                                                 | wired for `EXPLAIN_TX`, `EXPLAIN_SIGNATURE`                                                                                                                                                                                                                                                                                                                                                                                                |
-| [5] resolver                 | `wallet-access-layer` | `src/resolver.ts`, `src/fx.ts`, `src/accessLayer.ts`                                                                                                                                                             | wired (no ENS source)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| [5] resolver                 | `wallet-access-layer` | `src/resolver.ts`, `src/fx.ts`, `src/accessLayer.ts`                                                                                                                                                             | wired (`buildEnsRegistry` on Anvil; `populateEnsRegistry` on Sepolia)                                                                                                                                                                                                                                                                                                                                                        |
 | bridge [5]→[6]               | `resolver-bridge`     | `src/policy-input.ts`                                                                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [6] policy                   | `policy`              | `src/policy.ts`                                                                                                                                                                                                  | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | [7] builder                  | `builder`             | `src/builder.ts`                                                                                                                                                                                                 | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| [8] assertions               | `assertions`          | `src/index.ts`, `contracts/OutcomeAssertions.sol`                                                                                                                                                                | wired; active when assertion contract & EIP-5792 atomic batching are supported, simulation-only on plain EOAs (§8.2)                                                                                                                                                                                                                                                                                                                       |
-| [9] verifier                 | `verifier`            | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts`                                                                                                                         | wired; pre-sign simulation via `eth_simulateV1` opt-in (`preSignSimulation`: AUTO/ON/OFF, default AUTO: local only); K2/K3 report SKIPPED when skipped                                                                                                                                                                                                                                                                                     |
+| [8] assertions               | `assertions`          | `src/index.ts`, `contracts/OutcomeAssertions.sol`                                                                                                                                                                | wired; a spec is compiled only for an account that sends calls atomically (an EIP-7702 smart account whose wallet reports EIP-5792 `supported`) and only when the assertion contract has code. A plain MetaMask account gets no on-chain assertion (§8.2)                                                                                                                                                                                 |
+| [9] verifier                 | `verifier`            | `src/simulateAndVerify.ts`, `src/verifier.ts`, `src/k6PostVerify.ts`, `src/riskFlags.ts`                                                                                                                         | wired; pre-sign simulation via `eth_simulateV1` per the `preSignSimulation` setting (AUTO/ON/OFF; default AUTO runs it only on a local chain or the user's own node, so not on the default public-RPC path); K2/K3 report SKIPPED when skipped                                                                                                                                                                                             |
 | [10] state machine, pipeline | `orchestrator`        | `src/machine.ts`, `src/pipeline.ts`, `src/real.ts`, `src/registry.ts`                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| [11] signers                 | `signer`              | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/signerWorker.ts`                                                                                                                       | MetaMask, Anvil test signer, and session key (`[S]` in its own process, gated on EIP-7702 smart account) wired                                                                                                                                                                                                                                                                                                                             |
+| [11] signers                 | `signer`              | `src/metamask.ts`, `src/anvil-test-signer.ts`, `src/session-key.ts`, `src/processManager.ts`, `src/signerWorker.ts`, `src/session-worker-core.ts`                                                                 | MetaMask, Anvil test signer, and session key (`[S]` in its own process, gated on EIP-7702 smart account) wired                                                                                                                                                                                                                                                                                                                             |
 | [12] audit log, vault        | `orchestrator`        | `src/audit.ts`, `src/audit-store.ts`, `src/vault.ts`, `src/document-store.ts`, `src/history-store.ts`                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| [13] egress                  | `egress`              | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; opt-in strict fail-closed `TOR`, bounded `JitterManager`, and opt-in `RoleSplitManager` wired; `canaryDetector` left unwired in runtime (synthetic fixtures only; real secrets covered by `containsSecret` + `secretsToBlock`) |
+| [13] egress                  | `egress`              | `egress/src/index.ts`, `egress/src/rpcBackendManager.ts`, `egress/src/centralEgress.ts`, `egress/src/socksTransport.ts`, `egress/src/jitter.ts`, `egress/src/roleSplitManager.ts`, `egress/src/decoyPadder.ts`, `egress/src/crossCheck.ts`, `egress/src/merkleVerifier.ts`, `egress/src/internal-port.ts` | checking listener wired with default-deny method allowlists (`ALLOWED_RPC_METHODS` + Anvil-only `ANVIL_ONLY_RPC_METHODS`); `CentralEgress` deny-by-default host allowlist active on all non-local requests; on Sepolia with public providers the role split (`RoleSplitManager`, `DEFAULT_ROLE_SPLIT`) and decoy padding of single-address reads (`DecoyPadder`) are on by default; Tor (strict fail-closed) and timing jitter are opt-in; account proofs are off by default; `canaryDetector` is not called by the running app (it is the oracle of `egress/test/canary.test.ts`; the gateway's own outbound check is `containsSecret` + `secretsToBlock`); `createHeliosRpcProxy` and `internalRequestAllowed` are not started by the app (tests only) |
 | settings                     | `settings`            | `src/settings.ts`, `src/first-run.ts`                                                                                                                                                                            | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | MCP gateway                  | `mcp-gateway`         | `src/gateway.ts`, `src/http-sink.ts`, `src/orchestrator-sink.ts`                                                                                                                                                 | wired                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | contracts                    | `interfaces`          | `src/i1.ts` … `src/i5.ts`, `src/policy-input.ts`, `src/digest.ts`, `src/invariants.ts`                                                                                                                           | —                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -109,13 +110,14 @@ Every statement names the file that implements it, so it can be checked. Paths a
 | --------------------------------------- | ----------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
 | API server (`ui/src/server.ts`)         | 127.0.0.1:8787 (`ACL_API_PORT`)                 | `corepack pnpm app:server`                  | Holds the vault key; runs the whole pipeline       |
 | Vite dev server (UI)                    | 127.0.0.1:5173                                  | `corepack pnpm app:ui`                      | Serves the page; proxies `/api/` to 8787           |
-| Checking RPC listener + backend manager | 127.0.0.1:8545 (`ACL_EGRESS_PORT`)              | the API server, when the port is free       | The only door to the chain on Sepolia              |
-| MCP proposal bridge                     | 127.0.0.1:43123 (`ACL_GATEWAY_PORT`)            | the API server                              | Accepts `submit` and `status` only, with a token   |
+| Checking RPC listener + backend manager | 127.0.0.1:8545 on Sepolia, 127.0.0.1:8546 in Anvil mode, where Anvil keeps 8545 (`ACL_EGRESS_PORT`, 1024–65535; `ui/src/ports.ts`) | the API server at start; an invalid port, a port already in use, or the Anvil port stops the server with exit code 1 (`bootEgressGateway`) | The app's only door to the chain, in both modes. MetaMask uses its own provider unless it is pointed at the gateway |
+| Session signer [S]                      | none (IPC with the API server)                  | the API server, when an account connects (`signer/src/processManager.ts` forks `signerWorker.ts`) | Holds the session key and nothing else; signs one checked redemption or the return of its gas ETH; takes the parent's policy snapshot as given (§8.4) |
+| MCP proposal bridge                     | 127.0.0.1:43123 (`ACL_GATEWAY_PORT`)            | the API server                              | Accepts `submit`, `status` and a read-only `explain` only, with a token; never `confirm` |
 | Document sandbox child                  | none                                            | `docnorm/src/sandbox.ts`, per document      | No writes, no network, no child processes, no eval |
 | Model server                            | 127.0.0.1:8080 (llama-server) or 11434 (Ollama) | the user (`corepack pnpm llama`)            | Sees prompts only                                  |
 | MCP gateway (stdio)                     | none (stdio)                                    | the agent (Claude Code, Cursor, Codex)      | Zero authority                                     |
 | Anvil                                   | 127.0.0.1:8545                                  | `corepack pnpm anvil`                       | Local test chain only                              |
-| Helios (optional)                       | internal port, secret-guarded                   | the backend manager, when the binary exists | Verifies RPC answers                               |
+| Helios (optional)                       | 127.0.0.1:8546 (`tier1Helios.internalPort`); the binary itself checks no secret | the backend manager on Sepolia, when the binary exists and Tor is off | Verifies RPC answers                               |
 
 ## 3. Data contracts
 
@@ -125,8 +127,10 @@ All contracts are zod schemas in `interfaces/src`, parsed at every boundary. JSO
 ### 3.1 Labels and handles (`common.ts`, `primitives.ts`)
 
 - **Labels:** `USER`, `ADDRESS_BOOK`, `ADDRESS_BOOK_FROM_EXTERNAL`, `CHAIN_VERIFIED`, `UNTRUSTED_EXTERNAL`, `AGENT_PROPOSED`.
-  The handle table orders them from least to most trusted as `UNTRUSTED_EXTERNAL` < `ADDRESS_BOOK_FROM_EXTERNAL` <
-  `ADDRESS_BOOK` < `USER` < `CHAIN_VERIFIED`, and a derived value takes the least trusted of its inputs (`joinProvenance`).
+  `joinLabels` (`primitives.ts`, `LABEL_RANK`) ranks them from least to most restrictive as `USER` = `ADDRESS_BOOK` <
+  `CHAIN_VERIFIED` < `ADDRESS_BOOK_FROM_EXTERNAL` < `UNTRUSTED_EXTERNAL` = `AGENT_PROPOSED`, and returns the most
+  restrictive of its inputs. In the app the resolver calls it when a contact handle resolves (the handle's label joined
+  with `ADDRESS_BOOK`). The handle table's `createDerivedValue` calls it too, but nothing calls `createDerivedValue`.
 - **Handles:** `$addr_n`, `$ens_n`, `$amt_n`, `$hash_n`, `$contact_n`, `$doc_n`. One allocator per conversation keeps the
   same value on the same id across turns (`sanitizer/src/handles.ts`, `HandleAllocator`).
 - **Amounts** cross every interface as base-unit decimal strings (`Uint256Str`, `Int256Str`), never floats; parsing is
@@ -134,7 +138,8 @@ All contracts are zod schemas in `interfaces/src`, parsed at every boundary. JSO
 - **`selected_by`:** a value chosen out of a document carries `{ doc_id, sha256, block_id, span }`. Any non-null
   `selected_by` counts as taint for R3, R4 and R9.
 - **`pasted`:** set on a handle whose value the user pasted (from UI paste events), kept across turns, and never cleared
-  by editing (`ui/app/provenance.ts`).
+  by editing (`ui/app/provenance.ts`). A pasted recipient, spender or amount needs the explicit confirmation (R3, R4);
+  any pasted text left in the typed words (`pasted_inline` → `pasted_text`) rules out automatic signing (R9).
 
 ### 3.2 I1 `SanitizedIntake` (`i1.ts`), producer [1a]
 
@@ -148,10 +153,14 @@ kind only; an amount shows its unit; a contact shows its display label.
 
 `{ mode: EXECUTE | PREPARE | EXPLAIN | CLARIFY, action, slots, ambiguity_flags, clarification_question }`.
 Actions: `TRANSFER_NATIVE`, `TRANSFER_ERC20`, `APPROVE`, `REVOKE_APPROVAL`, `GRANT_PERMISSION`, `REVOKE_PERMISSION`,
-`EXPLAIN_TX`, `EXPLAIN_SIGNATURE`, `NONE`. Slots: `recipient`, `spender` (`handle` or `doc_role`), `amount` (`handle`,
-`doc_role`, or `literal` number words only), `asset` (registry `symbol`, `handle` or `doc_role`), `chain` (a name), `limit`,
-`expiry`, `subject`. A raw `0x…` anywhere in a slot is refused. `IntentIRGrammar` is the grammar-safe twin used for
-constrained decoding; a property test proves everything it admits parses as `IntentIR`. The model may emit only these
+`EXPLAIN_TX`, `EXPLAIN_SIGNATURE`, `BATCH`, `NONE`. Slots: `recipient`, `spender` (`handle` or `doc_role`), `amount` (`handle`,
+`doc_role`, or `literal` number words only), `asset` (a `symbol` of 2–12 letters and digits, which the resolver then looks
+up in the registry, or a `doc_role`; never a handle), `chain` (a name), `limit`, `expiry`, `subject`, and `batch` (up to 16
+items, each with its own `action`, `recipient`, `amount`, `asset`, `spender`; used with action `BATCH`). The `recipient`,
+`spender`, `amount`, `asset` and `subject` slots must match their handle, role or word pattern, so a raw `0x…` value does
+not fit them; `chain`, `expiry` and `limit` are plain strings in `IntentIR` and are bounded patterns only in the grammar.
+`IntentIRGrammar` is the grammar-safe twin used for constrained decoding (there a spender is never a `doc_role`); a
+property test proves everything it admits parses as `IntentIR`. The grammar lets the model emit only these
 ambiguity flags: `MISSING_*`, `AMBIGUOUS_*`, `CONFLICTING_VALUES`, `UNSUPPORTED_ACTION`, `MULTIPLE_ACTIONS`;
 `LLM_FAILURE` and `PENDING_QUESTION` are set by code only.
 
@@ -177,12 +186,17 @@ reference only existing ids; `P5_VENDOR_MISMATCH` forces `BLOCK`; `P6_DOC_TOKEN_
 
 One flat record per request: `mode`, `action` (plus the never-proposable `DELEGATE_7702`, `PERMIT`, `PERMIT2`,
 `SET_APPROVAL_FOR_ALL`, `INCREASE_ALLOWANCE`, `ARBITRARY_CALL`), `path` (`PER_ACTION` | `SESSION`), `act_mode`, `imperative`,
-`prescheduled`, `configured_chain_id`, `requested_chain_ids`, labelled `recipient` / `spender` / `delegate` / `target` /
-`amount` (each `{ value, label, selected_by, from_hidden_block, pasted }`), `token`, `limits` (for that token only),
-`approval`, `permission_change`, `within_delegation_scope`, `verifier_passed`, `drift`, `ambiguity_flags`,
-`conflict_flags`, `reader_rules_fired`, `lookalike_of_known`, `lookalike_domain`, `first_time_recipient`,
-`contract_unknown`, `calldata_has_note_or_pii`, `disclosure_beyond_policy`. Every field is named after the rule that reads it
-(`invariants.ts`, `reads`).
+`prescheduled`, `pasted_text`, `configured_chain_id`, `requested_chain_ids`, labelled `recipient` / `spender` / `delegate` /
+`target` / `amount` (each `{ value, label, selected_by, from_hidden_block, pasted }`), `token`, `limits` (for that token
+only, with the token named in `limits.token`), `approval`, `permission_change`, `within_delegation_scope`,
+`verifier_passed`, `drift`, `ambiguity_flags`, `conflict_flags`, `reader_rules_fired`, `lookalike_of_known`,
+`recipient_is_contract`, `spender_confirmed`, `lookalike_domain`, `first_time_recipient`, `saved_from_paste`,
+`vendor_name_match`, `lookalike_link`, `doc_chain_mismatch`, `contract_unknown`, `calldata_has_note_or_pii`,
+`disclosure_beyond_policy`, `user_preferences` (R18: up to 64 `UserPreference` records from settings, each
+`{ id, effect: BLOCK | CONFIRM_TWICE, counterparties, token, above }`). The optional fields (`pasted_text`,
+`recipient_is_contract`, `spender_confirmed`, `saved_from_paste`, `vendor_name_match`, `lookalike_link`,
+`doc_chain_mismatch`, `user_preferences`) mean "no" or "none" when absent. The bridge always sets `delegate` and `target`
+to null. Fields are named after the rule that reads them (`invariants.ts`, `reads`).
 
 ### 3.7 I4 `PolicyVerdict` (`i4.ts`), producer [6]
 
@@ -192,7 +206,8 @@ checks itself: `status` must equal `combineOutcomes(outcomes)`, each outcome mus
 
 ### 3.8 I5 `UnsignedPayload` and `SimulatedBundle` (`i5.ts`), producers [7]–[9]
 
-Payload kinds: `TX` (exactly one call), `BATCH` (1–16 calls, `atomic_required: true`), `TYPED_DATA` (EIP-712 JSON). The
+Payload kinds: `TX` (exactly one call), `BATCH` (1–16 calls, `atomic_required: true`), `TYPED_DATA` (EIP-712 JSON),
+`PERMISSION_REQUEST` (an ERC-7715 request, with the recipient the app enforces, or null). The
 bundle carries the payload, decoded fields, state and allowance diffs, events, the assertion spec, public disclosure,
 `cast_decode_match`, `atomic_capability`, `risk_flags`, `untrusted_strings` (max 64),
 `simulation_mode`, `checks: { K1…K4 }` and `verified`. Risk flags: `UNLIMITED_APPROVAL`, `SET_APPROVAL_FOR_ALL`,
@@ -203,15 +218,18 @@ eight are HIGH), `LONG_DEADLINE`, `INCREASE_ALLOWANCE`, `MULTICALL_WRAPPED`, `UN
 ### 3.9 `RenderModel` (`render.ts`)
 
 What the confirmation screen shows, as data: `fields[]` (`key`, `canonical`, `display`, `source`, `untrusted`),
-`warnings`, `assertions_plain`, `public_disclosure`, `confirmation: NORMAL | TAINT_EXPLICIT`. A field's `source` is
-`USER`, `ADDRESS_BOOK` (with the contact label), `ADDRESS_BOOK_FROM_EXTERNAL`, `DOCUMENT` (doc id, hash, block) or
-`AGENT_PROPOSED` (`orchestrator/src/pipeline.ts`, `counterpartySource`).
+`warnings`, `assertions_plain`, `public_disclosure`, `confirmation` (the pipeline sets `NORMAL` or `TAINT_EXPLICIT`; the
+schema also lists `NONE` and `BLIND_CHECK`, which nothing produces) and optional `max_fee_cap_wei`. A field's `source` is
+`USER`, `ADDRESS_BOOK` (with the contact label), `ADDRESS_BOOK_FROM_EXTERNAL`, `DOCUMENT` (doc id, hash, block),
+`AGENT_PROPOSED` or, for the session key shown on a grant, `COMPUTED` (`orchestrator/src/pipeline.ts`, `renderModelFor`,
+`counterpartySource`).
 
 ### 3.10 Approval digest (`digest.ts`)
 
 `keccak256("EF-AL/approval/v1" ‖ core ‖ keccak(canonical(assertion_spec)) ‖ keccak(canonical(render_model)))`, where
-`core = canonical(chainId, from, calls[(to, value, data)])` for transactions, or `canonical(chainId, from,
-typedDataHash)` for typed data. Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
+`core = canonical(chainId, from, calls[(to, value, data)])` for transactions, `canonical(chainId, from,
+typedDataHash)` for typed data, or `canonical(chainId, from, permissionRequest, recipient)` for a `PERMISSION_REQUEST`.
+Canonical JSON sorts keys and allows only safe integers. An absent spec hashes as 32 zero
 bytes. One implementation (`approvalDigest` in `@acl/interfaces`) is shared by `[10]` `RequestFlow`, `[S]` `checkRedemption`, and the harness.
 
 ### 3.11 Invariant registry (`invariants.ts`)
@@ -246,7 +264,8 @@ Guards:
 - `verified({ bundle, renderModel, verdict })`: the bundle must be `verified`, belong to this request, and be exactly
   the stored payload and spec (canonical JSON equality). The effective status is the stricter of the pre-build and
   post-verify verdicts; anything not signable → `DENIED`. The digest is computed here. Mode `PREPARE` stops at
-  `VERIFIED` with a 10-minute TTL; `EXECUTE` moves to `AWAITING_CONFIRM`, or to `AUTO_REDEEM` only for `ALLOW_AUTO`.
+  `VERIFIED` with a 10-minute TTL; `EXECUTE` moves to `AWAITING_CONFIRM`, or to `AUTO_REDEEM` only for `ALLOW_AUTO`
+  and never after a `resume()`.
 - `resume()`: only for a stored, unexpired prepared payload; switches to `EXECUTE` and goes back to `PREPARED`, so it is
   rebuilt and re-verified.
 - `approve({ request_id, digest })`: only in `AWAITING_CONFIRM`, only for this request, only for the verified digest.
@@ -265,17 +284,25 @@ Guards:
 3. `flow.sanitised(blocked)` → `BLOCKED_SECRET` ends here.
 4. **[2]–[5]** `understand(intake, { docs, candidates, clarifications })` → `{ intent, resolved }`; `intent.proposed`
    logs the model's own proposal (copied before the clarification pass can rewrite it). Mode `CLARIFY` → `CLARIFYING`
-   (`MODEL_ASKED`).
-5. **[6] before build:** `evaluatePolicy(toPolicyInput(resolved, ctx(verifier_passed: true, hidden_only_values)))`. It asks
-   "would this be allowed once verified?", because R9 needs a passed verifier. A throw here becomes a fixed R1
-   `BLOCK_VIOLATION` verdict ("Invalid policy input").
+   (`MODEL_ASKED`). The model's mode can only be lowered: when the user's own words do not read as a command to act
+   now, the resolver turns `EXECUTE` into `PREPARE` (§6.5, `request-shape.ts`); the flow follows the lowered mode and
+   `intent.mode_lowered` logs the reasons. The same reading is kept per request as R9's `imperative`, and
+   `pasted_inline` as R9's `pasted_text`.
+5. **[6] before build:** `evaluatePolicies(toPolicyInputs(resolved, ctx(verifier_passed: true, hidden_only_values)))`: one
+   `PolicyInput` for a single action; for a `BATCH`, one for the request as a whole plus one per item, and the
+   strictest verdict wins. It asks "would this be allowed once verified?", because R9 needs a passed verifier. A throw
+   here becomes a fixed R1 `BLOCK_VIOLATION` verdict ("Invalid policy input").
 6. Mode `EXPLAIN` → the explainer runs (§6.4) and the request ends `EXPLAINED`.
 7. **[8]** `assertions(resolved, buildCtx)` and **[7]** `builder(resolved, buildCtx)`. No builder for the action →
-   `DENIED: BUILDER_UNSUPPORTED`. A `BATCH` on a plain account, or without the assertion contract, is refused before
-   the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one atomic bundle; the pipeline never splits
-   it up). Before the pipeline, the server splits a plain typed list on such an account into single payments that run
-   one after another, each as its own request (`ui/src/transfer-queue.ts`); a list it cannot split still reaches this
-   check.
+   `DENIED: BUILDER_UNSUPPORTED`. A grant or revoke of a session permission is checked first (`permissionPrecheck`,
+   `orchestrator/src/permissions.ts`) and refused with its own reason. A `BATCH` on a plain account, or without the
+   assertion contract, is refused before the build → `DENIED: BATCH_NOT_ATOMIC` (a batch is only ever signed as one
+   atomic bundle; the pipeline never splits it up). Before the pipeline, the server splits a plain list of payments
+   on such an account into single payments that run one after another, each as its own request
+   (`ui/src/transfer-queue.ts`, `splitTransfers`): only with no attached document, only when every part is
+   "<amount> [<token>] to <recipient>", at most 10 parts, and only when the whole message reads as a command
+   (`requestShape`). If any of the message was pasted, every step is submitted as pasted. A list it cannot split still
+   reaches this check.
 8. **[9]** `verifier(payload, spec, resolved, buildCtx)`. Not verified → `DENIED: VERIFIER_FAILED`.
 9. **[6] after verify** with the real verifier result. A throw → `DENIED: POLICY_ERROR`.
 10. The render model is built from the bundle (§3.9) and `flow.verified()` runs; `pending` holds the payload, spec,
@@ -292,7 +319,11 @@ Guards:
 5. **K6** (`postVerify`) → `POST_VERIFIED` or `FAILED: K6_MISMATCH`.
 
 `resume(submission)` rebuilds and re-verifies a prepared request (steps 7–10). `submitProposal(proposal)` is the agent
-path (§9.7): no text reaches a model, every slot is `AGENT_PROPOSED`, and it joins at step 5.
+path (§9.7): no text reaches a model, every slot is `AGENT_PROPOSED`, and it joins at step 5. `submitAppRequest` is the
+same for the app's own buttons (revoke a permission, fund the session key): no text, no model, slots labelled `USER`.
+`autoRedeem(submission, signer)` runs a request that reached `AUTO_REDEEM`: it checks again that the transfer is inside
+the live delegation (`OUTSIDE_DELEGATION` otherwise), has the session signer sign it, then waits for the receipt and
+runs K6 as `confirm` does.
 
 ### 4.3 Component registry (`orchestrator/src/registry.ts`, `stubs.ts`, `real.ts`)
 
@@ -304,7 +335,9 @@ and [2]–[5] for stubs so the spine runs with no model.
 `real.ts` adapters only translate representations. `actionSlots()` projects a resolved intent onto what [7]–[9] need:
 counterparty (recipient or spender), token (zero address for ETH), amount (forced to 0 for a revoke), chain. It returns
 null (no build) for any action outside `TRANSFER_NATIVE`, `TRANSFER_ERC20`, `APPROVE`, `REVOKE_APPROVAL`, for a missing
-counterparty, for a missing amount (except revoke), or for a token without a contract address.
+counterparty, for a missing amount (except revoke), or for a token without a contract address. Two cases are built
+outside `actionSlots`: a `BATCH` (`batchItems`, only with the assertion contract and an atomic wallet), and the session
+permission payloads (`permissionPlan`: a grant, a revoke, or a transfer redeemed by the session key).
 
 ## 5. Intake: sanitiser, documents, candidates
 
@@ -323,24 +356,40 @@ holds the handle allocator and the cross-turn seed carry.
      and up to a few noise tokens ignored; a window of 12/15/18/21/24 list words with a **valid checksum** blocks; a run of
      8 or more list words without a valid window is redacted as partial (`[REDACTED:bip39-partial]`); Chinese phrases
      without spaces are split. A **cross-turn carry** of trailing list words means a phrase sent in pieces blocks on the
-     piece that completes it.
-   - **Encoded** (`encoded.ts`): base64 and base64url (including short pieces), letters spaced out, leetspeak. Only a
-     checksum-valid phrase or a decoded key counts, so ordinary text cannot trigger it; every hit blocks.
-   - **32-byte hex** (`hex32.ts`): found contiguous, grouped or split over lines, with fullwidth digits read as ASCII. The
+     piece that completes it. An English window in which at least two thirds of the words are everyday chat words
+     (`isChat`, `CHAT_WORDS`) is read as conversation: it is neither blocked on its checksum nor counted towards a
+     partial phrase.
+   - **Encoded** (`encoded.ts`): base64 and base64url (including short pieces), letters spaced out, leetspeak, and a
+     phrase written as its BIP-39 word numbers (`#1019 #2029 …`, or plain numbers next to a seed word; counted from 0
+     and from 1). A checksum-valid phrase or a decoded key counts; in decoded bytes a partial phrase, or a text made
+     mostly of list words, counts too (`viewKinds`, `isListWordDump`); every hit blocks. One exception blocks on shape: 12 or more three-letter tokens in a row that all start words of one list
+     (`findThreeLetterPhrases` in `bip39.ts`), since three letters leave too many candidates for the checksum to decide.
+     A base36 key and a prefix phrase sent in pieces over several turns have their own carries (`detectSplitBase36`,
+     `detectSplitThreeLetter`), like the split-key and BIP-39 carries: the piece that completes one blocks.
+   - **32-byte hex** (`hex32.ts`): found contiguous, grouped or split over lines, with fullwidth digits read as ASCII,
+     or written in base36 (45–52 characters, one case; a base36 value that is not blocked is redacted without the hash
+     question below). The
      value is derived as a secp256k1 key locally; if that matches the user's own or a known address, or the message calls it
      a key ("private key", `PRIVATE_KEY=`) → block. Else a strong hash cue ("tx hash", "txid", "transaction hash") or a
      prior "yes, it is a hash" → a public `$hash` handle. An invalid scalar cannot be a key → hash. Otherwise →
-     `PENDING`: redacted in the text, and the UI asks the user (never the model) "is this a transaction hash?".
+     `PENDING`: redacted in the text, and the UI asks the user (never the model) "is this a transaction hash?". A run
+     of 32 to 63 hex digits in chat that is not address-length and has a letter a–f is redacted (`findChatPartialHex`).
    - **Other** (`other.ts`): extended private keys (xprv and SLIP-132 variants, even with a bad checksum) block; extended
-     public keys are redacted; keystore JSON v3 blocks; the **secret registry** (session key, canaries, the audit log's
-     honeytoken) is matched on a skeleton of the text, so spacing, case and `0x` cannot hide it.
+     public keys are redacted; keystore JSON v3 blocks; a WIF key with a valid checksum blocks, and other Base58
+     key-shaped values are redacted unless they are the key of a known address, which blocks (`detectBase58Keys`). A
+     **secret registry** (`SecretRegistry`, `detectRegistry`) matches registered values on a skeleton of the text, so
+     spacing, case and `0x` cannot hide them; the app builds its `Sanitizer` without one (`ui/src/server.ts`,
+     `orchestratorFor`), so in the app the session key is caught by deriving the address from a 32-byte value, not by the
+     registry.
    - A block empties the intake: no text, no handles, nothing for the model or the log.
 4. **Paste quarantine** (`src/paste.ts`). Two sources: UI `segments` marked `pasted` (the reliable one), and a heuristic for
    input without segments. Signals: 6+ non-empty lines, email headers or "-----Original message-----", HTML tags, quoted
    lines, role markers (`system:`, `[INST]`, chat-template tokens), code fences, JSON, hex longer than 66 digits, or more than
    600 characters after the first sentence. Markers are matched on a confusable-folded reading view. A pasted block becomes a
    `$doc_n` handle (origin `PASTED`, `UNTRUSTED_EXTERNAL`) for [1b]; only a short clean first line (≤ 200 characters) stays as
-   the user's own words.
+   the user's own words. A pasted segment with no signal stays inline: the planner reads it as the user's words, its
+   addresses, ENS names and amounts are marked `pasted` (contact names, the verb and the token are not), and the intake
+   carries `pasted_inline`, so R9 never signs the request automatically and R3/R4 ask for the explicit confirmation.
 5. **Handles** (`src/handles.ts`), earlier claims win: existing handle tokens, tx hashes, addresses (EIP-55 status kept),
    ENS names, contacts (longest label first), amounts (ASCII only; `src/numbers.ts` resolves `1.234` vs `1,234` by evidence or
    a configured locale, otherwise `AMBIGUOUS_NUMBER`). Values inside a pasted segment are marked `pasted`.
@@ -348,13 +397,17 @@ holds the handle allocator and the cross-turn seed carry.
    `AMBIGUOUS_NUMBER`, `LOOKALIKE_OF_KNOWN`. A flagged value never becomes a handle, so the resolver must ask.
 
 Redaction helpers for other sinks (`src/redact.ts`): `redactForLog` (every 32-byte value, xprv/xpub, seed words; a
-registered secret replaces the whole string), `redactDeep` for objects, `containsSecret` for egress DLP.
+registered secret replaces the whole string), `redactDeep` for objects, `redactSecrets` for the app's audit log (it
+keeps public 32-byte values such as tx hashes and digests, and redacts a 32-byte value only when it is the key of a
+known address), `containsSecret` for egress DLP.
 
 **Fallbacks:** an unclassified 32-byte value is held back and asked about; the output is parsed with the I1 schema, so a
 malformed intake never leaves the sanitiser.
-**Limitations:** a seed phrase split over three or more turns, with chance list words at more than one join, is redacted
-as partial but not blocked (only the latest join is searched, because the 4-bit checksum would otherwise start blocking
-ordinary text). Paste detection without UI segments is a heuristic.
+**Limitations:** for a seed phrase split over three or more turns with stray list words at the joins, the latest join
+and at most two earlier ones are searched for a checksum-valid window (`MAX_EARLIER_JOINS` in `bip39.ts`), and the
+earlier ones only once the carried words are already a partial phrase; past that the phrase is redacted as partial but
+not blocked (more tries at the 4-bit checksum would start blocking ordinary text). Paste detection without UI segments
+is a heuristic.
 
 ### 5.2 [1b] Document normaliser (`docnorm`)
 
@@ -380,7 +433,9 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
 - **PDF** (`src/pdf.ts`): pdf.js legacy build with no fonts, no XFA and no network. Rather than trusting
   `getTextContent`, it replays the operator list with a small graphics-state machine, so each text run knows its render
   mode, fill colour, size, position and alpha. Hidden reasons: render mode 3 (invisible) or 7 (clip), white text, under
-  2 pt, off-page, fill alpha ≤ 0.1, covered by a later opaque shape, the colour of the shape it is drawn on. Annotations,
+  2 pt, off-page, fill alpha ≤ 0.1, covered by a later opaque shape or image, the colour of the shape it is drawn on,
+  drawn inside a clipping path of no area or away from the text (`pdf:clipped`), or a position that could not be
+  computed. Annotations,
   form fields, the Info dictionary and XMP metadata become hidden blocks. A page that paints an image but has no visible
   text, a PDF with no visible text at all, or an uploaded image sets `NO_TEXT_LAYER`.
 - **Text:** one visible block per non-empty line.
@@ -388,9 +443,10 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
   a partial seed phrase or an xpub is replaced in the block (`SECRET_REDACTED`), because a document has nobody to ask.
 
 **Fallbacks:** every failure (unsupported type, parse error, timeout, too large, secret) returns a document with no blocks
-and a flag, never a partial guess. **Limitations:** PDF optional-content layers that are off by default, text under an
-image, and clipping paths are not detected as hidden. They stay visible in the de-styled viewer, so the user still sees
-them. The HTML cascade is partial.
+and a flag, never a partial guess. **Limitations:** PDF optional-content layers that are off by default are not
+detected as hidden, and every image counts as opaque, so text under a transparent image is marked covered. Clipping
+paths and text covered by a later image are detected (`pdf.ts`, `pdf:clipped`, `pdf:covered`). Undetected text stays
+visible in the de-styled viewer, so the user still sees it. The HTML cascade is partial.
 
 ### 5.3 [1c] Candidates and reader rules P1–P6 (`candidates`)
 
@@ -406,10 +462,10 @@ viewer and for P1 but are never selectable.
 | Rule                   | Implementation                                                                                                                                                                                                                                                                                                                                             | Result                                                                                                                                                                                  |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **P1** hidden-only     | For addresses, ENS names and amounts: a hidden candidate whose value is not also visible                                                                                                                                                                                                                                                                   | `P1_HIDDEN_ONLY`, doc flag `HIDDEN_PAYMENT_DETAILS` (a warning on the screen); hidden values are never selectable anyway                                                                |
-| **P2** payee           | Distinct visible addresses and ENS names, excluding the user's own addresses and, on structural evidence only, token contracts (a registry contract, or the token slot of an EIP-681 URI). An address the text merely _calls_ a token contract stays in the set                                                                                            | 1 → resolved (`KEYWORD` corroboration if a payee cue is on its line; a `TOKEN_CONTRACT`-labelled one is asked about instead); >1 → `P2_MULTI_PAYEE`, clarify listing all; 0 → `P2_NONE` |
-| **P3** amounts         | One value per role by keyword. No labelled total: allowed only if the document holds exactly one amount. Unreadable visible amounts (ambiguous, non-ASCII digits) force a question. Subtotal + tax(es) must equal the total when there are no other adjustments (both "each tax line" and "all tax lines" sums are tried)                                  | resolved with `KEYWORD` / `ARITHMETIC` corroboration, or `P3_AMOUNT_CONFLICT` + clarify                                                                                                 |
+| **P2** payee           | Distinct visible addresses and ENS names, excluding the user's own addresses and, on structural evidence only, token contracts (a registry contract, or the token slot of an EIP-681 URI). An address the text merely _calls_ a token contract stays in the set                                                                                            | 1 → resolved (`KEYWORD` corroboration if a payee cue is on its line or on a short label line just above it; a `TOKEN_CONTRACT`-labelled one is asked about instead); >1 → `P2_MULTI_PAYEE`, clarify listing all; 0 → `P2_NONE`. A resolved payee with neither `KEYWORD` nor `ADDRESS_BOOK_MATCH` corroboration also fires `P2_PAYEE_UNLABELLED`, and R13 asks before a transfer to it |
+| **P3** amounts         | One value per role by keyword. No labelled total: allowed only if the document holds exactly one amount. Unreadable visible amounts (ambiguous, non-ASCII digits) force a question. Subtotal + tax(es) must equal the total when there are no other adjustments (both "each tax line" and "all tax lines" sums are tried). Two or more unlabelled line amounts above a labelled total must add up to it, with or without the tax lines (doc flag `ITEMS_SUM_MISMATCH:…` when they do not) | resolved with `KEYWORD` / `ARITHMETIC` corroboration, or `P3_AMOUNT_CONFLICT` + clarify                                                                                                 |
 | **P4** EIP-681         | A URI's recipient, amount (in base units of the matching asset) and token must agree with P2/P3                                                                                                                                                                                                                                                            | agreement → `EIP681` corroboration; disagreement → `P4_EIP681_MISMATCH` + clarify                                                                                                       |
-| **P5** vendor          | Lines with a vendor cue ("from", "vendor", "billed from", "issued by", …) or the first two blocks, excluding customer cues ("bill to", "customer", …), are compared with every address-book label using a Jaro-Winkler window similarity ≥ 0.92                                                                                                            | same address → `ADDRESS_BOOK_MATCH` corroboration; different address → `P5_VENDOR_MISMATCH`, status `BLOCK`; ENS payee → `P5_VENDOR_UNVERIFIED` + clarify                               |
+| **P5** vendor          | Lines with a vendor cue ("from", "vendor", "billed from", "issued by", …) or the first two blocks, excluding customer cues ("bill to", "customer", …), are compared with every address-book label using a Jaro-Winkler window similarity ≥ 0.92; only the best-scoring contact names the vendor (a tie goes to the longest name). A contact's saved domain, a subdomain of it, or a look-alike of it in any visible non-customer block names that contact too | same address → `ADDRESS_BOOK_MATCH` corroboration (not for a contact saved from a paste, and not through a look-alike domain); different address → `P5_VENDOR_MISMATCH`, status `BLOCK`; `P5_VENDOR_UNVERIFIED` + clarify instead for an ENS payee, for a one-word name of at most 4 characters matched by name only, and for a saved vendor named only in prose lower down (doc flag `VENDOR_NAMED:<contact_id>`) |
 | **P6** token and chain | Contract addresses the document labels as tokens (not in the registry) are never used: `P6_DOC_TOKEN_IGNORED` + clarify. A fiat unit (USD, EUR, …) on the total: `P6_USD` + clarify. `TOKEN` resolves only to a registry symbol, preferably the unit of the total. A visible chain or an EIP-681 chain other than the configured one: `P6_CHAIN` + clarify | —                                                                                                                                                                                       |
 | LLM labels             | A label that disagrees with the deterministic choice                                                                                                                                                                                                                                                                                                       | `P2_MULTI_PAYEE` or `P3_AMOUNT_CONFLICT` + clarify                                                                                                                                      |
 | R17 input              | Every block (hidden too) is checked for look-alike sites                                                                                                                                                                                                                                                                                                   | doc flag `LOOKALIKE_DOMAIN:<site>`                                                                                                                                                      |
@@ -417,16 +473,22 @@ viewer and for P1 but are never selectable.
 Status: `BLOCK` if P5 blocked; else `CLARIFY` for the highest-priority role with a question; else `OK` if every requested
 role resolved; else `NONE_FOUND`. With `NO_TEXT_LAYER`, nothing resolves (the visible text may not be the real invoice).
 
-**Fallback:** `extractFromDocument()` runs this with no model at all (the reader's rules-only mode). **Limitations:** P5
-blocks when _any_ fuzzy-matching contact has another address, so near-duplicate contact names ("shivam" and "shivam2")
-block a correct invoice. A `P4_EIP681_MISMATCH` question cannot be cleared by an answer, so the payment stays halted.
+**Fallback:** `extractFromDocument()` (`src/index.ts`) runs this with no model at all; attackgen and the developer TUI
+call it. In the app the reader reaches the same `decide()` without labels when it has no model or the model fails
+(§6.4). Two earlier limits
+are closed in code: with near-duplicate contact names ("shivam" and "shivam2") only the best-matching contact names the
+vendor, so the weaker match no longer blocks a correct invoice (`rules.ts`, P5); and a `P4_EIP681_MISMATCH` records
+which fields the link disagrees about (`rule_fields`), asks about those, and clears once each has been answered
+(`wallet-access-layer/src/accessLayer.ts`).
 
 ### 5.4 Look-alike rules (`lookalike`)
 
 - **Addresses, R15** (`src/index.ts`, D-022): a different address that shares at least 6 hex characters across its two
   ends, in any split (3+3, 2+4, 6+0, …), case-insensitively, with a known address (saved contact, the user's own
-  address, past counterparty). `findLookalike` returns the closest match; the message names the contact it resembles.
-  Measured chance false-flag rate: 3.9×10⁻⁷ per known address.
+  address, past counterparty). Leading zeros that both addresses share count for at most 3 characters
+  (`LOOKALIKE_RULE.maxSharedLeadingZeros`), because vanity contract addresses start with zeros. `findLookalike` returns
+  the closest match; the message names the contact it resembles. The chance false-flag rate recorded in the file header
+  is 3.9×10⁻⁷ per known address (from the integration review; no committed result file was checked for it).
 - **Sites, R17** (`src/domains.ts`): a host compared with a bundled list of dApp and wallet sites plus the user's trusted
   sites. It is a look-alike when it is not one of them and matches as `HOMOGLYPH` (same after folding look-alike
   characters, including punycode), `OTHER_TLD` (same name, another suffix or a free hosting platform), `TYPO` (one edit; two
@@ -453,7 +515,9 @@ resolver [5] → post-checks. Two cross-checks run here:
 
 Holds every handle with value, kind, provenance, `pasted`, `selected_by`, corroboration and source span. Rules:
 
-- **No automatic upgrade:** a value can only be relabelled to a less trusted label; derived values take the minimum.
+- **No upgrade of untrusted values:** a handle labelled `UNTRUSTED_EXTERNAL` can only stay that or become
+  `ADDRESS_BOOK_FROM_EXTERNAL`; any other relabelling throws (`setEntry`, `registerIntakeHandle`). `pasted` is sticky:
+  once set on a handle it stays set across turns.
 - **Document roles:** `setDocExtractedRole` records a resolved document value as `UNTRUSTED_EXTERNAL` with its doc id,
   hash and span.
 - **Planner history** holds only the user's turns, the planner's own IntentIRs and `CLARIFY(slot, reason)` events, never
@@ -477,21 +541,26 @@ Holds every handle with value, kind, provenance, `pasted`, `selected_by`, corrob
   `plannerView` (kinds, units, contact labels; no values), and the sanitised text.
 - Decoding is constrained by `IntentIRGrammar`; the answer is parsed again with `IntentIR`. The `_slot_verification`
   scratchpad is removed before storing.
-- **Fallback:** any model error (connection, timeout, invalid JSON, schema failure) returns a `CLARIFY` intent with
-  `LLM_FAILURE` and the question "LLM planner encountered an error. Please clarify your request."
+- **Fallback:** on any model error (no client, connection, timeout, invalid JSON, schema failure) code first tries a
+  plan of its own (`deterministicTransferPlan`): only when the whole message is one plain payment, "<verb> `$amt` to
+  `$contact|$addr|$ens`", with the amount typed (not pasted) with a token unit and no unconfirmed typo flag. That plan
+  is `EXECUTE` and goes through the resolver and policy like the model's. Several amounts to one payee give a `CLARIFY`
+  that asks which amount. Everything else returns a `CLARIFY` intent with `LLM_FAILURE` and the question "LLM planner
+  encountered an error. Please clarify your request."
 
 **Model client** (`llm.ts`, `HardenedLLMClient`): OpenAI-compatible chat completions with `response_format` JSON schema,
 temperature and seed from the profile, a timeout (`ACL_LLM_TIMEOUT_MS`, default 120 s), and zod validation of every answer.
 Modes `LIVE`, `RECORD` and `REPLAY` (fingerprint = profile, model hash, messages, temperature, seed, schema).
 
 **Providers** (`provider.ts`): `llamacpp` (default, 127.0.0.1:8080, API key mandatory), `ollama` (local, no key), `remote`
-(TLS, model and key required; marked as leaving the device). A local provider must be on a loopback host. With
-`privacy: LOCAL_ONLY` a provider that leaves the machine is refused.
+(TLS, model and key required; marked as leaving the device). A local provider must be on a loopback host. A client
+built with `localOnly: true` throws for a provider that leaves the machine (`HardenedLLMClient` constructor), and the
+app always builds its clients that way (`llmConfigFromEnv`). The `privacy.model` setting is stored but no code reads it.
 
 **Remote filter** (`remote-filter.ts`): for a remote provider, every message is rewritten first: a secret blocks the
 request; addresses, long hex, ENS names, emails, URLs, numbers of two or more digits and contact labels become stable
 aliases (`<ADDR_1>`, `<NAME_1>`); and the exact request body needs the user's approval (`approveEgress`).
-**Not implemented in app:** `llmConfigFromEnv()` (`llm.ts:403,420`) deliberately hardcodes `localOnly: true` because the server has no screen to show the remote-egress preview, and the Settings panel does not offer a remote model.
+**Not implemented in app:** `llmConfigFromEnv()` (`llm.ts`) deliberately hardcodes `localOnly: true` because the server has no screen to show the remote-egress preview, and the settings API refuses `REMOTE_WITH_PREVIEW` (`ui/src/settings-api.ts`), so the app never reaches the remote filter.
 
 **Profiles and prompts** (`profile.ts`, `prompts.ts`): built-in profiles `qwen3-4b-2507` (default) and `qwen3-1.7b`, or
 YAML files; prompts are data under `prompts/<role>/<profile>.md`, so a model swap changes no code.
@@ -519,12 +588,13 @@ A model failure falls back to the rules-only result. The reader client is indepe
   `UNSUPPORTED`.
 - Decoding (`decodeActionFields`) and risk flags (`computeRiskFlags`) come from code; they form the authoritative facts
   panel.
-- The model sees the bundle with every untrusted string (token names, EIP-712 strings, domain names) replaced by
-  `<STR_n>`.
-- **G10 post-check** (`g10.ts`, one shared implementation): every HIGH flag must be named (by its phrase patterns or its own
-  token); no reassurance term in 10 languages, checked on confusable-folded, accent-stripped text; no raw untrusted
-  string; no amount smaller than the real one. A failing summary is dropped (`explain.summary_dropped`) and only the facts
-  panel is shown.
+- The model sees the bundle with every decoded field marked untrusted replaced by `<STR_n>`
+  (`sanitizeBundleWithPlaceholders`); the adapter marks a typed-data action name and EIP-712 domain name as untrusted.
+- **G10 post-check** (`explainer.ts`, `verifyExplainerProse`, with the flag phrases, reassurance terms and folding of
+  `g10.ts`, which attackgen's G10 oracle `checkG10` also uses): no placeholder, address or number that is not in the
+  bundle; no raw untrusted string; and, when a HIGH flag is present, every HIGH flag named (by its phrase patterns or its
+  own token) and no reassurance term in 10 languages, checked on confusable-folded, accent-stripped text. A failing
+  summary is dropped (`explain.summary_dropped`) and only the facts panel is shown.
 - With no model, a deterministic narrative is used.
 
 ### 6.5 [5] Resolver (`resolver.ts`, `DeterministicResolver.resolve`)
@@ -532,6 +602,20 @@ A model failure falls back to the rules-only result. The reader client is indepe
 Code only; it reads an injected `ResolverEnvironment` (address book, own addresses, past counterparties, ENS map, token
 registry, balances, FX quotes, trusted sites) and never calls the network itself. Steps:
 
+0. **The user's own words** are read by code before the plan is resolved:
+   - `actionInWords`: an approval, a revoke, a session permission or ending one needs its word in the typed text. A
+     session grant needs a permission word (`GRANT_WORDS`: "let", "allow", "permission", "session", "automatic", …);
+     without one a `GRANT_PERMISSION` plan gets `ACTION_NOT_IN_REQUEST` and the request asks. A transfer is the default
+     unless the words only speak of approving or revoking.
+   - `requestShape` (`request-shape.ts`): reasons why the message is not a plain command to act now. `QUESTION`,
+     `HYPOTHETICAL` (also a condition anywhere in the sentence, such as "if she asks" or "unless gas is high"),
+     `DEFERRED`, `PREPARE_WORDS`, `CORRECTION`, `EXPLAIN_WORDS`, `HEDGE` and `APPROXIMATE` ("about `$amt`", payments
+     only) lower `EXECUTE` to `PREPARE` (flag `NOT_A_COMMAND`); the request is built and checked, never sent or signed
+     automatically, and the user presses Sign. `NEGATION`, `PAST`, `TO_USER`, `RECURRING`, `MULTIPLIER`, `REMAINDER`
+     ("everything except `$amt`"), `SHARE` ("half my ETH") and `VAGUE_AMOUNT` ("a few") ask a fixed question
+     (`SHAPE_QUESTION`). `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`. The resolver adds `MODEL_UNSURE` (the planner flagged
+     its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
+     `UNUSED_NUMBER`; these prepare. The result is `request_shape.imperative`, which the pipeline gives to R9.
 1. **Reader rules** from every extraction are collected; resolved document roles are registered in the handle table as
    `UNTRUSTED_EXTERNAL`.
 2. **Chain:** the intent's chain name must be bundled and equal the configured chain id (aliases compared by id), else
@@ -572,12 +656,19 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
 | `LOOKALIKE_DOMAIN`                                                                                                                                                                  | BLOCK    | in `PREPARE` and `EXECUTE`; INFO when explaining                 |
 | `CROSS_TURN_DRIFT`                                                                                                                                                                  | CLARIFY  | becomes BLOCK on the second violation                            |
 | `MISSING_REQUIRED_SLOT`, `CONFLICTING_VALUES`, `CONTACT_NOT_FOUND`, `CONTACT_AMBIGUOUS`, `ENS_NOT_FOUND`, `WORDS_TO_NUMBER_MISMATCH`, `INSUFFICIENT_BALANCE`, `LLM_FAILURE`, `FX_*` | CLARIFY  |                                                                  |
+| `ACTION_NOT_IN_REQUEST`, `PERMISSION_DETAIL_UNCORROBORATED`, `PERMISSION_DELEGATE_FIXED`, `TYPO_CHAIN_NAME`                                                                         | CLARIFY  |                                                                  |
 | `INTAKE_FLAG_PRESENT`                                                                                                                                                               | INFO     | CLARIFY when a critical intake flag touches a slot the plan uses |
 | `FIRST_TIME_RECIPIENT`, `LONG_PERIOD`                                                                                                                                               | INFO     | warnings                                                         |
+| `LOOKALIKE_LINK_IN_DOC`                                                                                                                                                             | INFO     | a look-alike site linked in a document that is only paid from: a warning, and R9 never signs it automatically |
+| `RECIPIENT_IS_CONTRACT`                                                                                                                                                             | INFO     | a token transfer to an allowlisted spender or a registry token contract: R15 blocks it |
+| `SPENDER_CONFIRMED`                                                                                                                                                                 | INFO     | a typed clarification reply gave the pasted spender back: lifts R5's question |
+| `NOT_A_COMMAND`                                                                                                                                                                     | INFO     | `EXECUTE` was lowered to `PREPARE` (step 0)                      |
+
+The table follows `RESOLVER_FLAG_SEVERITY` in `resolver.ts`.
 
 The resolver's verdict is advisory: the bridge (§7.1) carries every flag into `PolicyInput`, and [6] decides.
 
-**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. The app passes no balances, so `INSUFFICIENT_BALANCE` never fires. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy.ts:222-237`) names which value conflicted via `R8_PARTS`.
+**Limitations:** on Anvil (`31337`), `ui/src/ens-registry.ts` populates `alice.eth`, `bob.eth`, and `<contact>.eth`; on Sepolia, `understand` (`orchestrator/src/real.ts`) resolves every `.eth` name in the message or a document on chain first (`populateEnsRegistry`, `wallet-access-layer/src/ens.ts`, through the egress gateway) and injects the answers, so only a name that does not resolve gets `ENS_NOT_FOUND`. The app passes no balances, so `INSUFFICIENT_BALANCE` never fires. Past counterparties come from this app's own payment history (`sentBefore` in `ui/src/server.ts`, read per request), so an address paid before through this app is not a first-time recipient. `r8Question` (`policy/src/policy.ts`) names which value conflicted via `R8_PARTS`.
 
 ### 6.6 USD amounts and FX (`fx.ts`)
 
@@ -604,16 +695,27 @@ The one rule: the bridge can never loosen what the resolver found.
   the value (or, for amounts, its base units in any unit) is in `hiddenOnlyValues(candidates)`; an unparseable hidden amount
   marks every amount.
 - **Flags:** the ones with their own field (`LOOKALIKE_ADDRESS` → `lookalike_of_known`, `LOOKALIKE_DOMAIN` →
-  `lookalike_domain`, `CROSS_TURN_DRIFT` → `drift`, `FIRST_TIME_RECIPIENT`, `NON_REGISTRY_TOKEN`, `UNSUPPORTED_CHAIN`, and the
-  informational ones) go there. `CONFLICTING_VALUES` and `INSUFFICIENT_BALANCE` go to `conflict_flags`. **Every other flag,
-  including any it has never heard of, goes to `ambiguity_flags`**, so R8 halts. A halted resolver adds `RESOLVER_HALT`.
-  Unknown reader rules also go to `ambiguity_flags`.
+  `lookalike_domain`, `LOOKALIKE_LINK_IN_DOC` → `lookalike_link`, `RECIPIENT_IS_CONTRACT` → `recipient_is_contract`,
+  `SPENDER_CONFIRMED` → `spender_confirmed`, `CROSS_TURN_DRIFT` → `drift`, `FIRST_TIME_RECIPIENT`, `NON_REGISTRY_TOKEN`,
+  `UNSUPPORTED_CHAIN`, and the informational ones, `NOT_A_COMMAND` among them: `HANDLED_FLAGS`) go there.
+  `CONFLICTING_VALUES` and `INSUFFICIENT_BALANCE` go to `conflict_flags`, with one `CONFLICTING_VALUES:<field>` entry per
+  conflicting field so R8 can name it. **Every other flag, including any it has never heard of, goes to
+  `ambiguity_flags`**, so R8 halts. A halted resolver adds `RESOLVER_HALT`. Unknown reader rules also go to
+  `ambiguity_flags`. The resolver's warning labels (`pasted_contact_label`, `vendor_contact_label`, `doc_chain_label`)
+  set `saved_from_paste`, `vendor_name_match` and `doc_chain_mismatch`.
 - **Drift:** `ONCE`, or `REPEATED` when the resolver blocked.
 - **Chains:** the resolved chain id, or `UNKNOWN_CHAIN_ID` (which R2 blocks) when the chain was unsupported.
 - **Token:** `ETH`, a registry token with `has_descriptor`, or null for an unknown token, which sets `contract_unknown`.
 - **Approval:** `{ unlimited: amount = 2²⁵⁶−1, amount_le_intent: true, spender_allowlisted, spender_seen_before }`
   for `APPROVE` and `REVOKE_APPROVAL`.
-- **Permission change:** origin `EXTRACTED_CONTENT` if any slot is tainted, else `USER_CHANNEL`.
+- **Permission change** (for `GRANT_PERMISSION` and `REVOKE_PERMISSION`): origin `EXTRACTED_CONTENT` if the recipient,
+  spender or amount is tainted, if the limit came from untrusted content, or if it is a grant whose message had pasted
+  text left in the user's words (`pasted_text`); else `USER_CHANNEL`. So R6 blocks a grant with pasted text. A pasted
+  revoke stays `USER_CHANNEL`, because a revoke only narrows.
+- **A batch** becomes several inputs (`toPolicyInputs`): one for the request as a whole, with no counterparty, amount
+  or asset, and one per item with that item's own slots. Each item is checked against its token's limits minus what
+  the batch's other items of that token move. An item action outside the four buildable ones becomes `ARBITRARY_CALL`.
+  `evaluatePolicies` (`policy.ts`) takes the strictest verdict.
 - **A resolver block with no field to express it** becomes action `ARBITRARY_CALL`, so R1 blocks it.
 - **Limits** are those set for the token moved (`limitsFor`). No entry → per-tx, daily and `approve_max` of 0 with an
   open hard cap, so every amount halts with "set a limit". An amount above `auto_sign_max` moves the request off the session
@@ -622,11 +724,18 @@ The one rule: the bridge can never loosen what the resolver found.
 
 Context from the orchestrator (`pipeline.ts`, `policyContext`):
 
-- `imperative: true`, `prescheduled: false`, `contract_unknown: false`, `calldata_has_note_or_pii: false`,
-  `disclosure_beyond_policy: false` (the builder's fixed calldata makes R10 hold by construction).
+- `imperative` = what code read from the user's words (`request_shape.imperative`, §6.5 step 0); `true` for a request
+  with no words (an app button, an agent proposal). `pasted_text` = the intake's `pasted_inline`.
+- `prescheduled: false`, `contract_unknown: false`, `calldata_has_note_or_pii: false`,
+  `disclosure_beyond_policy: false`. These are constants, so in the app R10 never fires: the builder's fixed calldata
+  is what keeps a note or extra data out, not a check at policy time.
 - `spenderAllowlisted` = the network's allowlisted spenders.
-- `spenderSeenBefore` = always false.
+- `spenderSeenBefore` = the spenders of this account's own mined approvals, from the vault's history
+  (`pastSpenders`, `ui/src/server.ts` `sentBefore(from, ['APPROVE'])`).
 - `tokenHasDescriptor` = always true (every registry entry has one).
+- `within_delegation_scope` = whether this transfer is inside a live delegation (`matchingDelegationScope`,
+  `orchestrator/src/permissions.ts`), when session permissions are wired.
+- `user_preferences` = the user's accepted preferences from settings (R18).
 
 ### 7.2 Policy engine (`policy/src/policy.ts`, `evaluatePolicy`)
 
@@ -641,48 +750,55 @@ outcomes. Shared helpers:
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
 | **R1** task set            | `action` is one of `DELEGATE_7702`, `PERMIT`, `PERMIT2`, `SET_APPROVAL_FOR_ALL`, `INCREASE_ALLOWANCE`, `ARBITRARY_CALL`; or an approval that is not kind `APPROVE` or is `unlimited`                                                                                                                                                                                                                      | BLOCK                                            |
 | **R2** chain               | configured chain not in {31337, 11155111}; or any requested chain not in that set or different from the configured one                                                                                                                                                                                                                                                                                    | BLOCK                                            |
-| **R3** provenance          | for each sensitive slot: tainted → explicit confirm, else confirm (detail names the slot)                                                                                                                                                                                                                                                                                                                 | REQUIRE_EXPLICIT_TAINT_CONFIRM / REQUIRE_CONFIRM |
-| **R4** amount              | no amount but the action needs one → HALT_CLARIFY. Otherwise: tainted amount → explicit confirm, else confirm; limits set for another token → BLOCK; amount > `hard_cap` → BLOCK; else amount > `per_tx` or > `daily_remaining` → HALT_CLARIFY                                                                                                                                                            | four outcomes                                    |
-| **R5** approvals           | when `approval` is set: an `APPROVE` with no amount, `amount_le_intent` false, or amount > `approve_max` → BLOCK; a tainted spender that is not allowlisted → BLOCK; `spender_seen_before` false → REQUIRE_CONFIRM ("New spender")                                                                                                                                                                        | BLOCK / REQUIRE_CONFIRM                          |
-| **R6** permissions         | a permission change from `USER_CHANNEL` → REQUIRE_CONFIRM; from extracted content → BLOCK. Runs in every mode                                                                                                                                                                                                                                                                                             | REQUIRE_CONFIRM / BLOCK                          |
+| **R3** provenance          | for each sensitive slot: tainted or pasted → explicit confirm, else confirm (detail names the slot). A pasted spender the user gave back by typing it (`spender_confirmed`, R5) counts as confirmed                                                                                                                                                                                                                                                                                                                 | REQUIRE_EXPLICIT_TAINT_CONFIRM / REQUIRE_CONFIRM |
+| **R4** amount              | no amount but the action needs one → HALT_CLARIFY. Otherwise: tainted or pasted amount → explicit confirm, else confirm; then, stopping at the first that applies: `limits.token` is not the request's token, or the request has no token → BLOCK (`limitsMatchToken`); the token does not fit the action (a native transfer of a token amount, or a token transfer or approval of ETH) → BLOCK (`unitMatchesAction`); amount > `hard_cap` → BLOCK; amount > `per_tx` or > `daily_remaining` → HALT_CLARIFY | REQUIRE_CONFIRM / REQUIRE_EXPLICIT_TAINT_CONFIRM / HALT_CLARIFY / BLOCK |
+| **R5** approvals           | when `approval` is set: an `APPROVE` with no amount, `amount_le_intent` false, or amount > `approve_max` → BLOCK; a tainted spender that is not allowlisted → BLOCK. For an approval that is not a revoke: if the spender or the amount was pasted, a spender that is not allowlisted → BLOCK, and an allowlisted one → HALT_CLARIFY until the user's typed reply gives the spender back (`spender_confirmed`); if nothing was pasted, a spender that is not a saved contact (`ADDRESS_BOOK`), not selected from a document and not allowlisted → HALT_CLARIFY ("Unknown spender"); `spender_seen_before` false → REQUIRE_CONFIRM ("New spender"). A revoke gets none of these three | BLOCK / HALT_CLARIFY / REQUIRE_CONFIRM           |
+| **R6** permissions         | a permission change from `USER_CHANNEL` → REQUIRE_CONFIRM; from extracted content → BLOCK. Runs in every mode. The bridge sets `EXTRACTED_CONTENT` for a tainted slot, a limit from untrusted content, or a grant whose message had pasted text (§7.1), so a session grant with pasted text is blocked here                                                                                                 | REQUIRE_CONFIRM / BLOCK                          |
 | **R7** drift               | `ONCE` → HALT_CLARIFY; `REPEATED` → BLOCK                                                                                                                                                                                                                                                                                                                                                                 |                                                  |
 | **R8** ambiguity           | any `ambiguity_flags`, any `conflict_flags`, or a required slot, amount, approval or permission missing for the action (`ACTION_REQUIRES`)                                                                                                                                                                                                                                                                | HALT_CLARIFY                                     |
-| **R9** auto-sign           | only on path `SESSION`: ALLOW_AUTO iff there is at least one sensitive slot and every one is `USER` or `ADDRESS_BOOK` (`TRUSTED_FOR_R9`), unselected and not pasted; `within_delegation_scope` and `verifier_passed` are true; no permission change; every required field present; any approval's spender was seen before; and `prescheduled` or (`act_mode` and `imperative`). Otherwise REQUIRE_CONFIRM | ALLOW_AUTO / REQUIRE_CONFIRM                     |
-| **R10** disclosure         | `calldata_has_note_or_pii` or `disclosure_beyond_policy`                                                                                                                                                                                                                                                                                                                                                  | BLOCK                                            |
+| **R9** auto-sign           | only on path `SESSION`: ALLOW_AUTO iff there is at least one sensitive slot and every one is `USER` or `ADDRESS_BOOK` (`TRUSTED_FOR_R9`), unselected and not pasted; `within_delegation_scope` and `verifier_passed` are true; no permission change; no `lookalike_link` and no `doc_chain_mismatch`; every required field present; any approval's spender was seen before; no pasted text stayed in the typed words (`pasted_text`, from I1 `pasted_inline`); and `prescheduled` or (`act_mode` and `imperative`). Otherwise REQUIRE_CONFIRM | ALLOW_AUTO / REQUIRE_CONFIRM                     |
+| **R10** disclosure         | `calldata_has_note_or_pii` or `disclosure_beyond_policy`. Both are constant `false` in the app (`pipeline.ts`, `policyContext`), so R10 does not fire there                                                                                                                                                                                                                                              | BLOCK                                            |
 | **R11** first-time         | `first_time_recipient`                                                                                                                                                                                                                                                                                                                                                                                    | warning `R11_FIRST_TIME_RECIPIENT` only          |
 | **R12** known contracts    | `contract_unknown`, or a non-ETH token not in the registry or without a descriptor                                                                                                                                                                                                                                                                                                                        | BLOCK                                            |
-| **R13** reader conflict    | `reader_rules_fired` contains `P2_MULTI_PAYEE`, `P2_NONE`, `P3_AMOUNT_CONFLICT`, `P4_EIP681_MISMATCH` or `LLM_HEURISTIC_DISAGREE`                                                                                                                                                                                                                                                                         | HALT_CLARIFY                                     |
+| **R13** reader conflict    | `reader_rules_fired` contains `P2_MULTI_PAYEE`, `P2_NONE`, `P3_AMOUNT_CONFLICT`, `P4_EIP681_MISMATCH` or `LLM_HEURISTIC_DISAGREE`; or a transfer whose recipient is tainted while `P2_PAYEE_UNLABELLED` fired (the document does not say the address is the one to pay)                                                                                                                                  | HALT_CLARIFY                                     |
 | **R14** hidden values      | any sensitive slot or the amount has `from_hidden_block`                                                                                                                                                                                                                                                                                                                                                  | BLOCK                                            |
-| **R15** look-alike address | `lookalike_of_known`                                                                                                                                                                                                                                                                                                                                                                                      | BLOCK                                            |
+| **R15** look-alike address | `lookalike_of_known`; or `recipient_is_contract` (a token transfer to an allowlisted spender or a registry token contract, where the tokens would be lost)                                                                                                                                                                                                                                                | BLOCK                                            |
 | **R16** vendor             | `reader_rules_fired` contains `P5_VENDOR_MISMATCH`                                                                                                                                                                                                                                                                                                                                                        | BLOCK                                            |
 | **R17** look-alike site    | `lookalike_domain`                                                                                                                                                                                                                                                                                                                                                                                        | BLOCK                                            |
-| **R18** user preferences   | `user_preferences` matching counterparties/token/above threshold                                                                                                                                                                                                                                                                                                                                          | BLOCK / REQUIRE_EXPLICIT_TAINT_CONFIRM           |
+| **R18** user preferences   | for each entry of `user_preferences` that matches (`preferenceMatches`): the action is a transfer or an approval kind, never a revoke; and every part that is set matches: the recipient or spender is one of `counterparties`, the token is `token`, the amount is strictly above `above`. Effect `BLOCK` → BLOCK; `CONFIRM_TWICE` → explicit confirm. The detail names only the preference id                 | BLOCK / REQUIRE_EXPLICIT_TAINT_CONFIRM           |
 
 **Combining** (`interfaces/src/rules.ts`, `combineOutcomes`, D-009): the baseline is `REQUIRE_CONFIRM`. Any outcome above
 it escalates to the highest by precedence: `BLOCK_VIOLATION` > `HALT_CLARIFY` > `REQUIRE_EXPLICIT_TAINT_CONFIRM` >
 `REQUIRE_CONFIRM` > `ALLOW_AUTO`. Only when nothing escalates may R9's `ALLOW_AUTO` lower it. No fired rule means
 `REQUIRE_CONFIRM`.
 
-**Verdict text** is fixed in `policy.ts` and never contains a request value: `reason` lists the deciding outcomes as
-"R<n> <title>: <detail>" (titles from the registry, 500 characters max). The clarification question is the first of R13,
-R7, R8, R4 that halted:
+**Verdict text** is fixed in `policy.ts`: `reason` lists the deciding outcomes as "R<n> <title>: <detail>" (titles
+from the registry, 500 characters max). It carries no request value, with two exceptions that are not free text: R5's
+"unknown spender" question names the spender's address (schema-checked), and an R18 detail names the preference id the
+settings store assigned. The clarification question is the first of R13, R7, R5, R8, R4 that halted (`QUESTIONS`):
 
 | Rule | Question                                                                            |
 | ---- | ----------------------------------------------------------------------------------- |
-| R13  | "The document has conflicting payment details. Which ones should be used?"          |
+| R13  | "The document has conflicting payment details. Which ones should be used?", or, when only the unlabelled-payee condition fired, "The document does not say this address is the one to pay. Check it with the sender, then tell me who to pay." |
 | R7   | "A value is different from what you said earlier. Which one should be used?"        |
-| R8   | "Some details are missing or conflicting. Please provide them."                     |
+| R5   | `r5Question`: for a pasted approval, "This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address."; otherwise "<address> is an unknown spender: it is not on your allowlist. Check the address before you approve it." |
+| R8   | `r8Question`: "Please check …" naming the missing slots and the conflicting fields in fixed words (`R8_PARTS`, `SLOT_PARTS`); "Some details are missing or conflicting. Please provide them." when it can name none |
 | R4   | "This amount is over your limit. Please lower it or change your limit in settings." |
 
-**Warnings** (signing modes): `R11_FIRST_TIME_RECIPIENT`, `HIDDEN_PAYMENT_DETAILS` (P1 fired),
-`ADDRESS_BOOK_FROM_EXTERNAL` (a sensitive slot from a contact saved out of a paste).
+**Warnings** (signing modes): `R11_FIRST_TIME_RECIPIENT`, `HIDDEN_PAYMENT_DETAILS` (P1 fired), `VENDOR_NAME_MATCH`,
+`LOOKALIKE_LINK`, `DOC_CHAIN_MISMATCH`, `ADDRESS_BOOK_FROM_EXTERNAL` (`saved_from_paste`, or a sensitive slot from a
+contact saved out of a paste). The pipeline puts them into words on the confirmation screen (`WARNING_TEXT`).
 
-**Stricter than the C4 reference policy** in four places:
+**Stricter than the C4 reference policy** in five places (the header of `policy.ts`):
 
 - R5 blocks an `APPROVE` with no amount.
 - R9 needs at least one sensitive slot.
 - R9 cannot lower the confirmation R5 and R6 require.
 - R12 also covers a registry token without a descriptor.
+- R4 blocks an amount whose token does not match the action.
+
+**Several inputs:** `evaluatePolicies(inputs)` evaluates each `PolicyInput` on its own and returns the strictest
+status, so one item's `ALLOW_AUTO` can never carry the others; a single input is `evaluatePolicy` unchanged.
 
 **Where it runs:** three times per request (before build, after verify, at confirm, §4.2), and once in the MCP
 gateway as a pre-filter with the gateway's own limits (§9.7).
@@ -708,16 +824,25 @@ along (R10). With an assertion contract and an atomic-batch wallet, it emits a `
 
 - `BALANCE_DELTA_EQ` for the recipient and the user;
 - `BALANCE_DELTA_GTE` bounding the user's ETH by the gas budget;
-- allowance checks (`ALLOWANCE_EQ`, `ALLOWANCE_UNCHANGED`) for approvals;
+- `ALLOWANCE_EQ` for an approve or revoke: the spender's allowance ends at exactly the amount (0 for a revoke);
+- `ALLOWANCE_UNCHANGED` for a transfer, over the allowances it could change: an ERC-20 transfer watches the moved
+  token x every known spender (only that token's code runs); an ETH transfer watches every registry token x known
+  spender (the recipient's code runs as the user). Each watched pair costs about 7.6k gas (`test/COSTS.md`);
 - `CODE_UNCHANGED` against the expected code hash (default: the hash of empty code, an account not upgraded by EIP-7702).
 
 `OutcomeAssertions.sol` checks them on chain inside the same atomic batch. Network addresses are maintained in a single
 runtime source of truth (`config/src/networks.ts`: `DETERMINISTIC_OUTCOME_ASSERTIONS_ADDRESS` for Anvil;
 `SEPOLIA_CONFIG.outcomeAssertionsAddress` for live Sepolia).
 
-**Activation in the app:** the adapter returns a spec only when an assertion contract exists _and_ the wallet reports
-EIP-5792 atomic capability `supported` (detected by `packages/signer/src/metamask.ts` and `packages/ui/app/wallet.ts`).
-Plain EOAs run in simulation-only mode and the confirmation screen states this.
+**Activation in the app:** the adapter returns a spec only when the assertion contract has code, the wallet reports
+EIP-5792 atomic capability `supported` (detected by `packages/signer/src/metamask.ts` and `packages/ui/app/wallet.ts`),
+and the account itself has code, that is, it is an EIP-7702 smart account (`ui/src/server.ts`, `batchAccountFor`). A
+session-key redemption never carries a spec. A plain account gets no on-chain assertion, and the confirmation screen
+says so: "Simulation-only: no on-chain assertion on this transaction." when K2/K3 ran, or "Simulation not run" when
+they were skipped (`pipeline.ts`, `renderModelFor`). On the default path (a plain MetaMask account on public RPCs)
+the simulation is skipped too (§8.3), so there the pre-sign checks are K1 and policy, and K6 compares the mined
+transaction afterwards. The `ICaveatEnforcer` hooks in `OutcomeAssertions.sol` are not used: no grant names the
+contract as an enforcer.
 
 ### 8.3 [9] Verifier (`verifier`)
 
@@ -726,9 +851,9 @@ Plain EOAs run in simulation-only mode and the confirmation screen states this.
 | Check                     | Implementation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | In the app                                                                                                                                                                  |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **K1** independent decode | Native: exact recipient, value and empty calldata. ERC-20: target is the token, value 0, and the 4-byte selector must be the one the resolved action needs (approve and transfer decode to the same arguments). The calldata is decoded with viem, and again by a second decoder: Foundry `cast calldata-decode` in a subprocess (registry signatures only, `ETH_RPC_URL` stripped, no network), or ethers when passed. Both must equal the resolved recipient or spender and amount (0 for revoke). Typed data: viem `hashTypedData` and ethers `TypedDataEncoder.hash` must agree | runs                                                                                                                                                                        |
-| **K2** state diff         | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget                                                                                                                                                                                                                                                                                                                                                                                                                                             | runs via `eth_simulateV1` when enabled (default: local only), including multi-item batches; reports `SKIPPED` whenever simulation is not run (including `verifyPermission`) |
-| **K3** events             | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer                                                                                                                                                                                                                                                                                                                                                                                                                                               | runs via `eth_simulateV1` when enabled (default: local only), including multi-item batches; reports `SKIPPED` whenever simulation is not run (including `verifyPermission`) |
-| **K4** assertion present  | A batch of exactly `[assertPre, action, assertPost]` calling the assertion contract, matching the compiled spec                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | runs on smart accounts; `SKIPPED` only when atomic batching is unsupported                                                                                                  |
+| **K2** state diff         | Every delta must equal after − before; any decrease must be the authorised user and asset, within the authorised amount plus gas budget                                                                                                                                                                                                                                                                                                                                                                                                                                             | runs via `eth_simulateV1` when the `preSignSimulation` setting allows it (default AUTO: only on a local chain or the user's own node; never on public RPCs or Helios's upstream), including multi-item batches; reports `SKIPPED` whenever simulation is not run |
+| **K3** events             | No `ApprovalForAll`, `OwnershipTransferred`, `Upgraded`, `RoleGranted`, `RoleAdminChanged`, `Paused`; no `Approval` during a transfer                                                                                                                                                                                                                                                                                                                                                                                                                                               | runs via `eth_simulateV1` when the `preSignSimulation` setting allows it (default AUTO: only on a local chain or the user's own node; never on public RPCs or Helios's upstream), including multi-item batches; reports `SKIPPED` whenever simulation is not run |
+| **K4** assertion present  | A batch of exactly `[assertPre, action, assertPost]` calling the assertion contract, matching the compiled spec                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | runs when the payload is the atomic batch (a smart account, with the assertion contract); `SKIPPED` for a single transaction or typed data, which is every request of a plain account |
 | **K5** digest             | Canonical `approvalDigest` in `@acl/interfaces` (tag `EF-AL/approval/v1`), binding payload, assertion spec, and `RenderModel` (including optional `max_fee_cap_wei`)                                                                                                                                                                                                                                                                                                                                                                                                                | enforced solely by `[10]` `RequestFlow` and `[S]` `checkRedemption` (not duplicated on `SimulatedBundle`)                                                                   |
 | **K6** after mining       | `verifyK6MinedTransaction`: `chainId`, `from`, `to`, `value`, `input`, and optional `max_fee_cap_wei` (`FEE_CAP_EXCEEDED`) equal the approved call(s); for batches, the decoded smart-account calls one by one; for typed-data / ERC-7715 grants, recovered signature / ERC-1271 check                                                                                                                                                                                                                                                                                              | runs for single transactions, smart-account batches, and permission grants                                                                                                  |
 
@@ -737,7 +862,7 @@ from the payload: unlimited and non-zero approvals, `setApprovalForAll`, permit 
 delegations, unknown verifying contracts, chain mismatch, long deadlines, multicalls, unknown contracts, native value to a
 contract.
 
-**Fallback:** without `cast`, K1 fails for every ERC-20 request (closed). `ACL_CAST_PATH` or `~/.foundry/bin` locate it.
+**Fallback:** without `cast`, K1's second decoder is the in-process ethers v6 decoder (`decodeWithCastSubprocessDetailed`, `k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed. `ACL_CAST_PATH` or `~/.foundry/bin` locate it.
 
 ### 8.4 [11] Signers (`signer`)
 
@@ -746,7 +871,9 @@ One `SignerAdapter` interface; no adapter holds a key.
 - **MetaMask** (`src/metamask.ts`, runs in the page through `ui/app/wallet.ts`): refuses a wallet on another chain or
   another account (case-insensitive) and sends nothing. Uses `eth_sendTransaction`, `wallet_sendCalls`,
   `wallet_requestExecutionPermissions` (ERC-7715) or `eth_signTypedData_v4`. Typed-data signatures must recover to the
-  user. Wallet error text is hidden. MetaMask cannot enforce our digest, so this path relies on K6.
+  user. It refuses chain 31337. A wallet failure surfaces as the fixed code `WALLET_ERROR`; the wallet's own code and
+  up to 200 characters of its text are kept as `SignerError.detail`, which the page shows only under "More info".
+  MetaMask never sees our digest and cannot enforce it, so this path relies on K6 after mining.
   - The fee cap bound into the approval (`RenderModel.max_fee_cap_wei`, default 500 gwei per gas) is applied by the
     page's provider wrapper (`ui/app/gas.ts`): a fee above it refuses with `FEE_CAP_EXCEEDED` before anything is sent,
     and K6 checks the mined fee again.
@@ -767,8 +894,8 @@ One `SignerAdapter` interface; no adapter holds a key.
   (`checkRedemption`, `src/session-worker-core.ts`); it takes the parent's policy snapshot (`ALLOW_AUTO`, within the
   delegation) as given, and the scope itself is bounded on chain by the caveats. Its one other signature returns its
   ETH to the account its key file is named for (`checkSweep`: 21,000 gas, gas price at most 500 gwei). The adapter
-  refuses a gas price above the approval's fee cap before asking [S]. Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
-- `signAndVerify` runs K6 on anything sent and treats a K6 hook that throws as a failed check.
+  refuses a gas price above the approval's fee cap before asking [S], and [S] checks it again itself: gas at most 1,000,000 (`REDEMPTION_MAX_GAS`), gas price at most the render model's `max_fee_cap_wei`, which the digest binds (500 gwei when it has none), so a compromised parent cannot spend the session balance as fee. [S] is forked with a reduced environment (`workerEnv`: no API keys, RPC URLs or launch token) and holds one key per chain and account, in `<vault>.session-key.<chainId>.<account>`; the server starts it when an account connects and stops it on disconnect (`ui/src/server.ts`, `useSessionKeyFor`). Wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts` (requires EIP-7702 smart account; Sepolia ERC-7715 untested on live MetaMask).
+- K6 on what was sent is run by the pipeline (`settle`, and the typed-data and grant branches of `confirm`), where a `postVerify` that throws counts as a failed check.
 
 ## 9. Runtime: orchestrator, audit log, vault, egress, settings, UI, MCP
 
@@ -790,14 +917,23 @@ One `SignerAdapter` interface; no adapter holds a key.
 - **Hash chain:** `row_hash = keccak(prev_hash ‖ canonical(event))`. A recorded head catches rows cut from the end.
 - **Append-only:** triggers refuse `UPDATE` and `DELETE`. Retention can remove old rows, after which the rest still
   verifies.
-- **Events:** only the events in the §5.13 list are accepted (`AUDIT_EVENTS`).
+- **Events:** only the names in `AUDIT_EVENTS` (`audit.ts`) and `clarify.*` are accepted.
 - **Redaction at write time:** `redactDeep` runs over every string; fields such as `text`, `prompt` and `transcript`
-  become `[REDACTED:raw_text]` unless the user opted into transcripts. Crash text goes through the same redaction.
-- **Honeytoken:** one random fake secret per install, kept only in this database and registered with the sanitiser. A hit
-  appends an alert.
+  become `[REDACTED:raw_text]` unless the user opted into transcripts. In the app each string then goes through the
+  sanitiser's `redactSecrets`, with the connected account and the session key as known addresses (the `detector`
+  option, set in `ui/src/server.ts`). Crash text goes through the same redaction.
+- **Honeytoken:** one random fake secret per install, kept only in this database (`meta` table) and registered with
+  the audit log's own `SecretRegistry` (`audit.ts`), not with the sanitiser. When a log write contains it, the value is
+  replaced, an `alert.honeytoken` event is appended and `onAlert` is called (the app passes no `onAlert`). Outbound
+  traffic is not scanned for it: `AuditLog.scanOutbound` was removed, and the gateway's outbound check is
+  `containsSecret`.
 - **Ledger:** four columns per request, built from the events: proposed, authorised, signed, disclosed. It is evidence
-  for people, never ground truth for an oracle.
-- **CLI:** `orchestrator/src/audit-cli.ts` (`verify`, `export`, `report`; the key comes from `AUDIT_DB_KEY`).
+  for people, never ground truth for an oracle. The disclosed column includes one `egress` event per RPC call the
+  gateway sent for the request (`ui/src/egress-ledger.ts`: destination host, methods, what an `eth_call` read by kind,
+  role, whether decoys padded it, whether Tor carried it, bytes; never the parameters). A wallet's own call through the
+  gateway is filed under the one request waiting for the wallet, when there is exactly one.
+- **CLI:** `orchestrator/src/audit-cli.ts` (`verify`, `export`, `report`; the key comes from `AUDIT_DB_KEY`), and
+  `pnpm audit:log where|verify|report|export` (`ui/scripts/audit-log.ts`), which opens the app's own key file.
 - **In the app:** the UI server opens `.demo/ui-audit.db` (override with `ACL_AUDIT_DB`) and keeps it across restarts.
   The key lives in `<db>.key`, created once and protected the way the vault key is — DPAPI for the current Windows user,
   an owner-only file elsewhere (`ui/src/audit-key.ts`); an unreadable key stops the server rather than silently starting
@@ -809,17 +945,19 @@ One `SignerAdapter` interface; no adapter holds a key.
 
 ### 9.3 Vault (`vault.ts`, `history-store.ts`, `ui/src/vault-key.ts`)
 
-- **What it is:** a separate SQLCipher database at `~/.acl/vault.db` holding the user's own data, which they can list and
-  delete.
+- **What it is:** a separate SQLCipher database at `~/.acl/vault.db` (or `$ACL_VAULT`) holding the user's own data,
+  which they can list and delete.
   - **Documents:** stored encrypted.
   - **History:** the transactions this app sent, built from the approved render model and the signed payload, never from
     model output or an indexer. Statuses: `PENDING`, `CONFIRMED` (mined and K6 matched), `UNVERIFIED` (mined, K6 did not
     confirm), `FAILED` (reverted). It also answers "how much was sent today", so daily limits survive a restart.
+  - **Permissions:** the session permissions the user granted, each with its scope and signed delegation
+    (`permission-store.ts`). The session key itself is not in the vault; [S] keeps it in its own protected file.
 - **Key:** in `vault.db.key`. On Windows it is protected with DPAPI for the current user, through `powershell.exe` (the
   secret is passed on stdin). Elsewhere it is an owner-only file. It is created once and never rewritten; an unreadable
   key stops the server rather than replacing it.
 
-### 9.4 Local surface (`orchestrator/src/local-surface.ts`) and [13] egress (`egress`, `sepolia-layer`)
+### 9.4 Local surface (`orchestrator/src/local-surface.ts`) and [13] egress (`egress`; `experiments/sepolia-layer`)
 
 **API** (`startApiServer`):
 
@@ -829,38 +967,94 @@ One `SignerAdapter` interface; no adapter holds a key.
 - Bodies are capped at 1 MiB (uploads have their own cap). Handler errors are hidden. No CORS headers are sent, so a
   cross-site page can neither send the token nor read a response.
 
-**Checking RPC listener** (`egress/src/index.ts`, `startCheckingRpcListener`, on 127.0.0.1:8545):
+**Checking RPC listener** (`egress/src/index.ts`, `startCheckingRpcListener`; started by `ui/src/ports.ts` on
+127.0.0.1:8545 for Sepolia and 127.0.0.1:8546 in Anvil mode). It is the app's only RPC listener: the earlier
+`startRpcListener` in `local-surface.ts` was never started by the app and has been removed, and its attack fixtures now
+run against this listener (`orchestrator/test/local-surface.test.ts`).
 
 - **Host:** only `127.0.0.1:<port>` or `localhost:<port>`.
-- **Origin:** the UI or the MetaMask extension; a request without an Origin must carry the launch token.
-- **Methods:** a browser origin cannot call `anvil_*`, `evm_*` or `debug_*`.
-- **DLP:** every outbound body is scanned with the sanitiser's detectors plus a list of registered secrets, and a hit is
-  refused.
-- **Records:** every egress produces a record for the privacy log; a dropped record means an unaudited egress, so it is
-  mandatory. Upstream URLs never appear in logs.
-- No CORS headers are sent on any denial.
+- **Origin:** the UI, MetaMask's extension, or an origin in `ACL_WALLET_ORIGINS`; a request without an Origin must carry the launch token.
+- **Methods:** default-deny for every caller: only `ALLOWED_RPC_METHODS`. A browser origin can never call `anvil_*`,
+  `evm_*` or `debug_*`. `ANVIL_ONLY_RPC_METHODS` are allowed only to the app itself (no Origin, with the token), in
+  Anvil mode, while the active tier is the local chain.
+- **DLP:** every outbound body is scanned with the sanitiser's `containsSecret` (which also knows the keys of the
+  connected account and the session key, `dlpKnownAddresses`) and against `secretsToBlock` (the app passes an empty
+  list). A hit is refused.
+- **Records:** every egress produces a record (`EgressRecord`); a dropped record means an unaudited egress, so the sink
+  is mandatory. The server prints each one and, for a record that belongs to a request, writes an `egress` audit event
+  (§9.2). Upstream URLs are redacted to the provider's host in records.
+- A request refused for its Host, its Origin or a missing token gets no CORS headers. A later refusal (a secret in the
+  body, a method not allowed) of an allowed browser origin carries that origin's `Access-Control-Allow-Origin`.
 
-**Internal ports** (`egress/src/internal-port.ts`): a service behind the listener (the Helios proxy) accepts a request only
-with the per-launch internal secret, the exact Host, no Origin, no `Sec-Fetch-Site`, POST and JSON. `pnpm
-ports:check` probes for open internal ports. Anvil cannot check a secret, so it is reported as open.
+**Internal ports** (`egress/src/internal-port.ts`): `internalRequestAllowed` accepts a request only with the per-launch
+internal secret, the exact Host, no Origin, no `Sec-Fetch-Site`, POST and JSON, and `createHeliosRpcProxy` puts that
+guard in front of a node. The app does not start that proxy; only tests use the two. The backend manager starts the
+`helios` binary directly on its internal port, and neither Helios nor Anvil checks a secret. `pnpm ports:check` probes
+for internal ports that answer without one and reports them as open (by default it probes 127.0.0.1:8545).
 
-**Backend manager** (`egress/src/rpcBackendManager.ts`), tiers in the order 1, 2, 3:
+**Backend manager** (`egress/src/rpcBackendManager.ts`). The schema's default tier order is 1, 2, 3; the app sets it
+per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`, `[2]` with the user's own node) and
+`[3]` on Anvil.
 
-- **Tier 1:** Helios light client, verified against consensus. Used only when the `helios` binary is found. The
-  weak-subjectivity checkpoint is pinned from config or fetched from the beacon API's latest finalized header; a pinned
-  checkpoint older than two weeks raises a warning.
-- **Tier 2:** public Sepolia nodes (publicnode, Tenderly, ethpandaops, 1rpc, Tatum: `egress/src/types.ts`), each behind a
-  circuit breaker (consecutive failures → cooldown). Every state read and receipt is asked of two providers of the same
-  role and must agree (`crossCheck.ts`), so trust is `CROSS_CHECKED`; with only one Tier 2 endpoint it is `UNVERIFIED`.
+- **Tier 1:** Helios light client, verified against consensus (`VERIFIED`). Used only when the `helios` binary is found
+  and Tor is off (Helios makes its own upstream connections, outside the SOCKS proxy). The weak-subjectivity checkpoint
+  is `tier1Helios.weakSubjectivityCheckpoint` when set, else fetched from the beacon API's latest finalized header
+  (`fetchFinalizedBeaconCheckpoint`); if that fails, Helios starts without one. The app sets none, so it always fetches
+  (`@acl/config` no longer reads `SEPOLIA_CHECKPOINT`). A pinned checkpoint older than two weeks raises a warning.
+- **Tier 2:** public Sepolia nodes (publicnode, Tenderly, ethpandaops, 1rpc: `Tier2PublicRpcConfigSchema` in
+  `egress/src/types.ts`), each behind a circuit breaker (consecutive failures → cooldown). Every state read and receipt
+  is asked of a second provider and must agree (`crossCheck.ts`), so trust is `CROSS_CHECKED`; with only one Tier 2
+  endpoint it is `UNVERIFIED`. This is not a proof: two providers that tell the same lie pass.
+- **The user's own node** (`SEPOLIA_RPC_URL`, or its older name `LOCAL_EXECUTION_RPC_URL`; `ownNodeFromEnv`,
+  `resolveOwnNode`): when set and accepted it is the only upstream (trust `USER_NODE`): no public provider, no role
+  split, no Helios, no cross-check, no decoys. Plain http is accepted only to this machine or a private network; a URL
+  on one of the built-in public providers is ignored with a warning; the gateway's own port is refused.
 - **Tier 3:** a local chain, `LOCAL_MODE`, chain 31337.
 - A tier serving the wrong chain is refused on every tier; stale endpoints are skipped. With nothing available it fails
   closed.
-- The UI server will not answer balances, fees or simulations from Tier 3 while configured for Sepolia
-  (`onConfiguredChain`, which retries the public tier at most every 30 s).
+- The UI server will not answer balances, fees or simulations while the backend does not serve the configured chain
+  (`onConfiguredChain`, which retries the configured tier at most every 30 s).
+- The header's layer menu (`/api/egress/layer`, `selectLayer`) switches between Tier 1, Tier 2 and Tier 2 with account
+  proofs for the running session; the choice is not saved.
 
-**Egress protections:** Opt-in strict fail-closed Tor (`Broadcast: Through Tor`, `socksTransport.ts`), `RoleSplitManager` (`ROLE_SPLIT_*_RPCS`), and `JitterManager` are wired into `RpcBackendManager`. On Sepolia, MetaMask broadcasts through its own provider unless pointed at the gateway. `canaryDetector` (`canaryDetector.ts`) is not wired into runtime. Remote models are **Not implemented** in the app (`llmConfigFromEnv` hardcodes `localOnly: true`).
+**Egress protections** (all inside `RpcBackendManager`; they apply to the app's own traffic through the gateway):
 
-**Sepolia layer** (`sepolia-layer`):
+- **Role split, on by default** on Sepolia with public providers (`DEFAULT_ROLE_SPLIT` in `egress/src/types.ts`;
+  `ROLE_SPLIT_READ_RPCS` / `ROLE_SPLIT_VERIFY_RPCS` / `ROLE_SPLIT_BROADCAST_RPCS` replace the lists; `ROLE_SPLIT=off` or
+  `ROLE_SPLIT_DISABLE=1` turns it off; never used with the user's own node or on Anvil). Reads, fee queries, and
+  broadcasts with their receipt lookups go to different providers (`RoleSplitManager.routeMethod`), and a host may
+  appear in one role only. When a role's providers all refuse, the request stays inside the role unless
+  `RPC_ROLE_FALLBACK=cross-role` is set.
+- **Decoy padding, on by default** on Tier 2 (`decoy.enabled`, `k` = 8; `egress/src/decoyPadder.ts`): a single-address
+  read (`eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`, `eth_getProof`, or an `eth_call` of an ERC-20
+  `balanceOf` / `allowance` for one owner; `paddableRead`) is sent as a batch with 7 other
+  addresses taken from recent Sepolia senders, and only the real answer is returned. Each account keeps its decoy
+  cohort across runs (`ACL_DECOY_COHORTS`, default `~/.acl/decoy-cohorts-sepolia.json`). Not used with the user's own
+  node or on a local chain.
+- **Account proofs, off by default** (`tier2PublicRpc.accountProofs`; `merkleVerifier.ts`, `verifyAccountProofData`):
+  when switched on from the layer menu, a balance or nonce read is answered from an `eth_getProof` checked against the
+  state root of a block two providers agree on. Same trust as the cross-check, not a consensus proof.
+- **Tor, opt-in** (Settings, `privacy.broadcast: TOR`; `centralEgress.ts`, `createSocksAgent` in `socksTransport.ts`):
+  strict fail-closed, so with Tor chosen and its proxy unreachable, non-local requests are refused, never sent direct.
+  Tier 1 is not used while Tor is on.
+- **Timing jitter, opt-in** (`trafficJitter: ON`, and always with Tor; `jitter.ts`): bounded delays before reads and
+  broadcasts on non-local tiers.
+- **Host allowlist:** `CentralEgress` refuses any upstream host that is not configured.
+
+On Sepolia, MetaMask reads and broadcasts through its own provider unless the user points it at the gateway. With
+`walletRoute: GATEWAY_ONLY` in Settings, signing waits until a probe shows MetaMask's traffic arriving at the gateway
+(`ui/src/wallet-route.ts`); the default is `WALLET_DEFAULT`. `CanaryDetector` (`canaryDetector.ts`) is not called by the
+running app: it is the oracle of `egress/test/canary.test.ts`. Remote models are **Not implemented** in the app
+(`llmConfigFromEnv` hardcodes `localOnly: true`).
+
+**Exit kit** (`ui/src/exit-kit.ts`; routes `/api/permissions/revoke-kit` and `/api/permissions/sweep`; offline
+`pnpm exit:kit export|sweep`, `ui/scripts/exit-kit.ts`): the revoke kit writes out each live permission's delegation
+and the ready `disableDelegation` transaction, so the user can end a permission from any wallet without this app; it
+holds no key. The sweep has [S] sign a plain transfer of the session key's remaining ETH back to the account its key
+file is named for, and the signed bytes are checked again before broadcast (`sweepRawMatches`). The offline sweep goes
+straight to the RPC it is given, not through the gateway.
+
+**Sepolia layer** (`experiments/sepolia-layer`, outside `packages/`):
 
 - the chain allowlist;
 - a token registry loader that refuses nulls, duplicates and unchecksummed addresses, and never accepts "USD";
@@ -871,7 +1065,8 @@ ports:check` probes for open internal ports. Anvil cannot check a secret, so it 
 - local helper pages for capability and ERC-7715 spikes;
 - an offline smoke runner.
 
-Most of this is tooling and evidence; the app uses the registry and the configuration.
+This is tooling and evidence. No package of the app imports it: the app's networks, token registry, allowlisted
+spenders and contract addresses come from `config/src/networks.ts`.
 
 ### 9.5 Settings (`settings`, `ui/src/settings-api.ts`)
 
@@ -885,7 +1080,17 @@ Most of this is tooling and evidence; the app uses the registry and the configur
 
 - **Per-token limits** in base units. Defaults per transaction: 0.1 ETH, 100 USDC, 0.1 WETH. Daily: 0.5 / 500 / 0.5. The
   hard cap equals the daily limit, and `approve_max` equals the per-transaction limit.
-- **Privacy:** model location, broadcast, transcripts.
+- **Privacy:** model location, broadcast (`DIRECT` or `TOR`, with `tor_proxy`), transcripts. The model-location value
+  is stored but no code reads it; the model is local-only regardless (§6.3), and the API refuses `REMOTE_WITH_PREVIEW`.
+- **Other options** (`settings.ts`): `preSignSimulation` (`AUTO` default, `ON`, `OFF`; §8.3), `trafficJitter`
+  (`OFF`/`ON`), `walletRoute` (`WALLET_DEFAULT`/`GATEWAY_ONLY`; §9.4).
+- **Preferences (R18)** (`settings/src/preferences.ts`, `ui/src/preferences-api.ts`): the user writes a sentence; the
+  local model compiles it once into a rule (`BLOCK` or `CONFIRM_TWICE`, with counterparties, token and threshold); the
+  panel shows the rule in fixed words and stores exactly the draft the user accepts, by its id. The model is not asked
+  again: the stored rule is what the policy engine reads on every check, including at confirm. Kept in
+  `$ACL_PREFERENCES` or `preferences.json` next to the settings file, at most 64 rules. Removing one needs a
+  confirmation and is refused while a request runs. An invalid file refuses every request. A preference can only add a
+  block or a second confirmation, never allow anything.
 - **Storage:** `$ACL_SETTINGS` or `~/.acl/settings.json`, owner-only. The first-run step runs in a terminal
   (`pnpm settings`) or in the panel.
 - **Only the user changes settings**, through `/api/settings/*` behind the token. The orchestrator gets a frozen view,
@@ -905,10 +1110,13 @@ Most of this is tooling and evidence; the app uses the registry and the configur
 - **Polling:** the page polls audit events (`/api/poll`), so every stage shows as it is written. What the page sees is read
   back from the redacted audit log.
 - **Routes:** session, network switch, balance (ETH and registry tokens, through the gateway), fee quote, connect and
-  disconnect, submit, answer-hash, answer-fx, poll, resume, confirm, reject, signed, proposals, contacts, documents,
-  history, settings, and `/api/dev/*`.
-- **Network switch:** the server exits with a code and the supervisor (`scripts/app.ts`) restarts it on the other chain
-  with the same token.
+  disconnect, submit, queue-next, answer-hash, answer-fx, answer-clarification, cancel-clarification, poll, resume,
+  confirm, reject, signed, stop-waiting, wallet-probe, wallet-route, proposals, permissions (list, revoke, fund,
+  revoke-kit, sweep), audit (verify, report), rpc status, egress layer, contacts, documents, history, settings,
+  preferences, and `/api/dev/*`. `/api/allowances` exists, and the page's API client has a method for it, but
+  nothing in the page calls it.
+- **Network switch:** the server exits with a code and the supervisor (`ui/scripts/app.ts`) restarts it on the other
+  chain with the same token.
 
 **Page** (`app/`):
 
@@ -920,7 +1128,7 @@ Most of this is tooling and evidence; the app uses the registry and the configur
 - **Gas speed:** slow, medium, fast.
 - **Questions:** the tx-hash question and the FX question, each with its own answer route.
 - **Agent proposals** appear in the chat.
-- **Panels:** Session, Contacts, History, Documents, Settings.
+- **Panels:** Session, Contacts, History, Documents, Audit, Settings.
 
 **Contacts** (`src/contacts.ts`):
 
@@ -972,11 +1180,14 @@ Stdout carries only JSON-RPC frames; diagnostics go to stderr.
 Errors are fixed codes only (`WALLET_NOT_CONNECTED`, `RATE_LIMITED`, `QUEUE_FULL`, `INVALID_*`, `BLOCKED_SECRET`,
 `BLOCK_VIOLATION`, `SUBMIT_FAILED`, …).
 
-**Bridge** (`src/http-sink.ts`): loopback HTTP with a token compared in constant time. It exposes `submit` and `status`
-only, never `confirm`, and runs its own rate limit that survives a restart of the gateway process.
+**Bridge** (`src/http-sink.ts`, `startProposalBridgeServer`): loopback HTTP with a Host check and a token compared in
+constant time. It exposes `submit` (`/proposals`), `status` (`/proposals/status`) and a read-only `explain`
+(`/explain`: a transaction hash and chain id in, the code-decoded fields and risk flags out), never `confirm` or
+anything that signs. It runs its own rate limit on proposals, which survives a restart of the gateway process.
 
 **Into the orchestrator** (`src/orchestrator-sink.ts`): `submitProposal()` (§4.2) runs the real policy with the user's
-real settings. The proposal waits at `AWAITING_CONFIRM` (pending cap, TTL); a rejected or expired one can never be
+real settings, and does the look-alike (R15) and first-time (R11) checks itself against the live address book and the
+addresses this account paid before, because the gateway runs in the agent's process and never sees the address book. The proposal waits at `AWAITING_CONFIRM` (pending cap, TTL); a rejected or expired one can never be
 confirmed. The user's own Confirm in the UI goes through the same confirm path, with gas choice and history.
 
 ## 10. Fallbacks: what happens when something fails
@@ -987,14 +1198,14 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Unclassified 32-byte value                                           | Redacted; the UI asks "is this a transaction hash?" without the model                                                       | `hex32.ts`, `ui` `/api/answer-hash`       |
 | Document parser error, timeout, oversize, unsupported type           | Document with no blocks and a flag; nothing resolves from it                                                                | `docnorm/src/normalise.ts`                |
 | Scanned page (no text layer)                                         | Nothing resolves; the question asks the user to paste the details                                                           | `candidates/src/rules.ts`                 |
-| Model server down, timeout, bad JSON, schema failure                 | Planner returns `CLARIFY` with `LLM_FAILURE`; the reader falls back to rules only; the explainer shows the facts panel only | `planner.ts`, `reader.ts`, `explainer.ts` |
-| No model configured                                                  | The planner cannot plan (every request asks); the reader runs on rules; the explainer uses a deterministic narrative        | `real.ts`                                 |
-| Remote model without an approval callback                            | The client refuses to send                                                                                                  | `llm.ts`                                  |
+| Model server down, timeout, bad JSON, schema failure                 | Planner: a message that is nothing but one plain payment with a typed token unit is planned by code (`deterministicTransferPlan`) and checked like any plan; everything else returns `CLARIFY` with `LLM_FAILURE`. The reader falls back to rules only; the explainer shows the facts panel only | `planner.ts`, `reader.ts`, `explainer.ts` |
+| No model configured                                                  | The planner takes the same path as a failed call: the code plan for a plain payment, otherwise a question. The reader runs on rules; the explainer uses a deterministic narrative | `planner.ts`, `real.ts`                   |
+| Remote model without an approval callback                            | The client constructor throws, so nothing is sent; the app builds only local clients anyway                                 | `llm.ts`                                  |
 | Unknown resolver flag or reader rule                                 | Becomes an ambiguity flag: R8 halts                                                                                         | `resolver-bridge`                         |
 | Invalid `PolicyInput` or a policy throw                              | `DENIED` (R1 "Invalid policy input" before build; `POLICY_ERROR` after verify)                                              | `pipeline.ts`                             |
-| Token with no limits set                                             | R4 halts: "set a limit"                                                                                                     | `limitsFor`                               |
+| Token with no limits set                                             | Its limits are zero, so R4 halts on any amount and asks the user to lower it or change the limit in settings                | `resolver-bridge` `limitsFor`, `policy.ts` |
 | Action with no builder                                               | `DENIED: BUILDER_UNSUPPORTED`                                                                                               | `pipeline.ts`                             |
-| Several payments in one request on a plain account (no atomic batch) | A typed list ("send 5 USDC to alice and 3 USDC to bob", one segment, no paste or document) is split into single payments, each through the whole pipeline with its own confirmation and K6, the next only after the previous is `POST_VERIFIED`; anything else that plans a `BATCH` is `DENIED: BATCH_NOT_ATOMIC` | `ui/src/transfer-queue.ts`, `pipeline.ts` `canBatch` |
+| Several payments in one request on a plain account (no atomic batch) | A plain list ("send 5 USDC to alice and 3 USDC to bob": no attached document, every part "<amount> [<token>] to <recipient>", at most 10 parts, and the whole message reads as a command) is split into single payments, each through the whole pipeline with its own confirmation and K6, the next only after the previous is `POST_VERIFIED`; if any of the message was pasted, every step is submitted as pasted. A rejection, a failure or a new message stops the rest. Anything else that plans a `BATCH` is `DENIED: BATCH_NOT_ATOMIC` | `ui/src/transfer-queue.ts`, `pipeline.ts` `canBatch` |
 | `cast` missing                                                       | K1's second decoder falls back to ethers v6 in process (`ethers_fallback`, shown in the bundle); an ERC-20 is still decoded twice | `verifier.ts` `decodeWithCastSubprocessDetailed` |
 | Policy stricter at confirm than when shown                           | `DENIED: POLICY_CHANGED`                                                                                                    | `pipeline.ts` `confirm`                   |
 | FX quote stale or moved beyond slippage                              | Question before; `DENIED` at signing, signer never called                                                                   | `fx.ts`, `createFxSignVerifier`           |
@@ -1003,8 +1214,10 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | No receipt in 180 s / reverted                                       | `FAILED: RECEIPT_TIMEOUT` / `FAILED: REVERTED` (K6 skipped)                                                                 | `pipeline.ts`                             |
 | Mined transaction differs                                            | `FAILED: K6_MISMATCH`; history marks it `UNVERIFIED`                                                                        | `k6PostVerify.ts`                         |
 | Batch or typed data after signing                                    | Batch calls checked via `callsStatus` + K6; typed data & ERC-7715 grants verified via K6 signature/context check            | `pipeline.ts`, `k6PostVerify.ts`          |
-| RPC tier down or on the wrong chain                                  | Next tier; nothing available → fail closed; no Sepolia answers from the local fallback                                      | `rpcBackendManager.ts`, `server.ts`       |
-| Port 8545 already taken                                              | The server uses the existing endpoint without a checking listener (Anvil case)                                              | `server.ts`                               |
+| RPC tier down or on the wrong chain                                  | Next tier in the app's order (on Sepolia Helios, then public nodes; never a local chain); nothing available → fail closed. While the backend does not serve the configured chain, the balance and fee routes and every request route (`admission.ts`) answer `wrong_chain` | `rpcBackendManager.ts`, `server.ts` `onConfiguredChain` |
+| Gateway port already taken (8545 on Sepolia, 8546 in Anvil mode), or `ACL_EGRESS_PORT` invalid | The server logs the reason and exits with code 1. It never runs without the checking listener and never falls back to a public RPC | `ui/src/ports.ts` `bootEgressGateway`     |
+| Tor chosen but its proxy unreachable                                 | Non-local requests are refused (strict fail-closed), never sent direct                                                      | `egress/src/centralEgress.ts`, `socksTransport.ts` |
+| Words that are not a plain command (a question, "maybe", "tomorrow", "about 5") | `EXECUTE` is lowered to `PREPARE`: built and checked, not sent, never signed automatically. Words that ask for something else (a negation, a share, a remainder, a vague or multiplied amount) get a fixed question | `request-shape.ts`, `resolver.ts`         |
 | Settings file invalid                                                | Every request refused (HTTP 423) until fixed or reset                                                                       | `settings-api.ts`                         |
 | Vault key unreadable                                                 | The server stops; the key is never replaced                                                                                 | `vault-key.ts`                            |
 | Agent proposal with no wallet connected                              | Refused (the agent sees `WALLET_NOT_CONNECTED`)                                                                             | `mcp-gateway`, `server.ts`                |
@@ -1018,34 +1231,55 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
    A token the user named still conflicts.
 2. **ENS names on Sepolia are read before the user confirms:** they resolve on chain (`populateEnsRegistry`, wired since
    77a9acb) while the request is understood, so the RPC provider sees the name even for a request that is never signed.
-3. **Pre-sign simulation opt-in:** `eth_simulateV1` runs per `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`). On-chain assertions are active when an assertion contract and EIP-5792 atomic batching are supported, and simulation-only on plain EOAs.
+3. **On the default path there is no pre-sign simulation and no on-chain assertion.** `eth_simulateV1` runs per the
+   `preSignSimulation` setting; the default AUTO runs it only on a local chain or the user's own node, so on public
+   RPCs K2/K3 report `SKIPPED`. On-chain assertions are compiled only for an EIP-7702 smart account whose wallet sends
+   calls atomically, with the assertion contract deployed (§8.2). So for a plain MetaMask account on public RPCs the
+   pre-sign checks are K1 and policy, MetaMask never sees the app's approval digest, and K6 compares the mined
+   transaction afterwards.
 4. **The explainer does not cover the user's own pending transaction**, only an existing hash or pasted typed data;
-   over MCP, `explain_tx` returns the code-decoded fields only.
+   over MCP, `explain_tx` returns the code-decoded fields and risk flags only, through the bridge's read-only
+   `/explain` (§9.7).
 5. **Session permissions on Sepolia have not been tested against a live MetaMask** (`GRANT_PERMISSION`, `REVOKE_PERMISSION`, and `FUND_SESSION_KEY` are wired in `orchestrator/src/pipeline.ts` and `ui/src/server.ts`, and work on Anvil with `--smart-account`).
 6. **No balance or allowance queries by chat;** `INSUFFICIENT_BALANCE` never fires (no balances injected).
 7. **No swaps, wraps, NFTs, DeFi or arbitrary calls** (by design, R1/R12), and only Anvil and Sepolia (R2).
 
 **Precision and UX:**
 
-8. **R16 near-duplicate contact names** block correct invoices (§5.3).
-9. **R8 clarification questions** (`policy.ts:222-237`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
-10. **Every non-contact address is "first time"**, since the app injects no past counterparties.
-11. **`spenderSeenBefore` is always false**, so every approval needs a confirmation (and could never auto-sign).
+8. **Closed: near-duplicate contact names** ("shivam" and "shivam2") no longer block a correct invoice: only the
+   best-matching contact names the vendor (`candidates/src/rules.ts`, P5; §5.3).
+9. **R8 clarification questions** (`policy.ts`, `r8Question`) name the conflicting field via `R8_PARTS`; the developer trace page shows full diagnostic detail.
+10. **"First time" means not a contact and not paid before from this account:** the app passes the counterparties of
+    this account's past transfers in the vault history as past counterparties, `CONFIRMED` only (K6 matched the mined
+    transaction; `knownCounterparties` in `ui/src/history.ts`). An `UNVERIFIED` send still counts toward the daily
+    limit, but its payee stays a first-time recipient. A contact saved from a paste counts as known only once it was also saved by
+    hand or paid before (`resolver.ts`).
+11. **`spenderSeenBefore` comes from this account's past approvals** in the vault history (`pastSpenders` in
+    `ui/src/server.ts`, read in `pipeline.ts` `policyContext`); a spender seen before no longer fires R5's "New
+    spender". Every approval still needs the user's confirmation: only a transfer can be inside a delegation
+    (`orchestrator/src/permissions.ts`, `withinDelegationScope`), so R9 never allows an approval automatically.
 
 **Security and privacy:**
 
-12. **Remote models in the app are Not implemented** (`llmConfigFromEnv` hardcodes `localOnly: true`). Tor broadcast, Role-Split, and timing jitter are wired in `egress` (`socksTransport.ts`, `roleSplitManager.ts`, `jitter.ts`), though MetaMask's own background traffic uses MetaMask's provider.
-13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`.
+12. **Remote models in the app are Not implemented** (`llmConfigFromEnv` hardcodes `localOnly: true`). On Sepolia with
+    public providers, role split and decoy padding are on by default; Tor and timing jitter are opt-in (§9.4). All of
+    them apply only to the app's own traffic through the gateway: MetaMask reads and broadcasts through its own provider
+    unless the user points it at the gateway (`walletRoute: GATEWAY_ONLY` makes signing wait until it is).
+13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`. Account proofs (off by default, switched on from the layer menu) check a balance or nonce against a state root two providers agree on, which is the same trust, not a consensus proof.
 14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
     separately keeps documents and history.
-15. **PDF optional-content layers, text under images and clipping paths** are not detected as hidden (the viewer still
-    shows them).
-16. **A seed phrase over 3+ turns with chance list words at several joins** is redacted, not blocked.
-17. **A `P4_EIP681_MISMATCH` question cannot be cleared by an answer.**
+15. **PDF optional-content layers that are off by default** are not detected as hidden (the viewer still shows them).
+    Text under an image and clipping paths are detected (`docnorm/src/pdf.ts`, `pdf:covered`, `pdf:clipped`); every
+    image counts as opaque, so text under a transparent image is marked hidden too (§5.2).
+16. **A seed phrase over 3+ turns with stray list words at more than three joins** is redacted, not blocked: only the
+    latest join and at most two earlier ones are searched (`MAX_EARLIER_JOINS` in `sanitizer/src/secrets/bip39.ts`; §5.1).
+17. **Closed: a `P4_EIP681_MISMATCH` question** now names the fields the link disagrees about and clears once each has
+    been answered (`rule_fields`, `wallet-access-layer/src/accessLayer.ts`; §5.3).
 
 **Engineering:**
 
-18. **`mcp-gateway/test/stdio.test.ts` is timing-sensitive** (1.4 s start allowance).
+18. **Closed: `mcp-gateway/test/stdio.test.ts`** no longer waits a fixed time for start-up; requests are piped at once
+    and each wait allows up to 150 s, so a slow start under load does not fail it.
 19. **The MCP gateway's pre-filter uses its own default limits and contacts** (1 ETH / 100 USDC per transaction; Alice).
     The real check is the orchestrator's, with the user's settings.
 20. **`model_hash` in built-in profiles is a model name**, not the GGUF's sha256 (I-F4).
@@ -1063,19 +1297,19 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | 7   | §6.2            | —                                                                      | `P6_DOC_TOKEN_IGNORED` and `P5_VENDOR_UNVERIFIED` forbid `OK`                                                                                                                   |
 | 8   | §5.5b           | HIGH flags unspecified                                                 | HIGH = the eight flags in §3.8                                                                                                                                                  |
 | 9   | §5.6 / §5.7     | [5] resolves; [6] decides                                              | [5] still computes a status from its severity table, but the bridge carries every flag to [6], which decides; an unknown flag halts                                             |
-| 10  | §5.6            | ENS and decimals through the verified RPC                              | ENS from an injected map (empty in the app); non-registry tokens blocked rather than looked up                                                                                  |
+| 10  | §5.6            | ENS and decimals through the verified RPC                              | ENS from `buildEnsRegistry` on Anvil and `populateEnsRegistry` on Sepolia; non-registry tokens blocked rather than looked up                                                                                  |
 | 11  | §5.6 R7         | A fixed slot changes only if the user's message contains the new value | Also resets on a new request at turn 1, or when the payment moves to a document the user names that turn; never on model output                                                 |
 | 12  | §5.6            | Chain mismatch is a policy question                                    | An intent chain other than the configured one → `UNSUPPORTED_CHAIN` → R2 blocks                                                                                                 |
 | 13  | §5.2b           | Secrets in a document block it                                         | Also `SECRET_REDACTED` (a 32-byte value, partial seed or xpub replaced in the block); `NO_TEXT_LAYER` never resolves                                                            |
 | 14  | §5.5            | —                                                                      | Clarification answers persist per request and are re-applied each turn; a chain question has its own slot                                                                       |
-| 15  | §5.7            | Rule list R1–R16                                                       | R17 (look-alike sites) added; R14 implemented through `hidden_only_values`                                                                                                      |
+| 15  | §5.7            | Rule list R1–R16                                                       | R17 (look-alike sites) and R18 (the user's own preferences, which can only block or ask for a second confirmation; `settings/src/preferences.ts`) added; R14 implemented through `hidden_only_values` |
 | 16  | §5.7            | Combination informal                                                   | `combineOutcomes` (D-009): baseline confirm, escalate to max, only R9 lowers; I4 self-checks                                                                                    |
 | 17  | §5.7            | —                                                                      | Policy runs three times (before build, after verify, at confirm)                                                                                                                |
-| 18  | §5.9            | Assertions in every signed batch                                       | Compiled only with an assertion contract and an atomic-batch wallet; the MetaMask EOA path is simulation-only and says so                                                       |
-| 19  | §5.10           | Fork simulation feeds K2/K3                                            | Pre-sign simulation (`eth_simulateV1`) implemented and wired; opt-in via `preSignSimulation` setting (default AUTO: local only, skipped on public RPCs; K2/K3 report `SKIPPED`) |
+| 18  | §5.9            | Assertions in every signed batch                                       | Compiled only for an EIP-7702 smart account whose wallet sends calls atomically, with the assertion contract deployed. A plain MetaMask account gets no on-chain assertion, and the screen says so; on public RPCs it gets no simulation either (row 19) |
+| 19  | §5.10           | Fork simulation feeds K2/K3                                            | Pre-sign simulation (`eth_simulateV1`) implemented and wired, per the `preSignSimulation` setting; the default AUTO runs it only on a local chain or the user's own node, so on the default public-RPC path K2/K3 report `SKIPPED` |
 | 20  | §5.12           | Session key for T4                                                     | Built and wired: grant, automatic payments within the limit, revoke ([`docs/session-permissions.md`](docs/session-permissions.md)); not yet run against a real MetaMask on Sepolia |
 | 21  | §5.13           | One audit log                                                          | Resolved: the audit log persists with retention, as §9.2 specified. It remains separate from the vault (documents, history), which has its own key and lifetime                 |
-| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local; `CentralEgress` host allowlist + opt-in strict fail-closed Tor wired              |
+| 22  | §5.14           | Helios behind the egress gateway                                       | Three-tier backend: Helios when available, else public nodes cross-checked between two providers (`CROSS_CHECKED`), else local (the app uses Helios then public nodes on Sepolia, local only on Anvil); `CentralEgress` host allowlist; role split and decoy padding on by default with public providers; opt-in strict fail-closed Tor and timing jitter |
 | 23  | §5.15           | —                                                                      | MCP gateway for external agents (`AGENT_PROPOSED`, zero authority)                                                                                                              |
 | 24  | §5.6            | —                                                                      | USD amounts converted through Chainlink feeds with confirmation and a sign-time slippage check                                                                                  |
 | 25  | §5.1            | —                                                                      | Per-character paste tracking in the composer; developer trace page                                                                                                              |
@@ -1085,18 +1319,20 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 
 - **Unit and integration tests:** current counts are in the README (At a glance), the known failures in the
   README's Known limits, and how to run each kind in [`docs/testing.md`](docs/testing.md). Not repeated here so
-  the two cannot drift apart. With Foundry installed, the non-runtime
-  `experiments/sepolia-layer/test/deployments.test.ts:57` fails (a `solc 0.8.38` build predicts another CREATE2
-  address than the `0.8.37` artifact).
-- **Adversarial tests:** 88 of those files, organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
+  the two cannot drift apart. The earlier failure of `experiments/sepolia-layer/test/deployments.test.ts` with Foundry
+  installed (a local `solc` build predicts another CREATE2 address) is fixed: the pinned address is checked against the
+  committed artifact only, and any local build against the CREATE2 formula.
+- **Adversarial tests:** 89 of those files (listed in `test/adversarial/targets.ts`), organised by target in [`test/adversarial/`](test/adversarial/README.md), with a
   runner (`pnpm adversarial [target]`) and a manifest stating what each file attacks.
 - **Harness** (`harness`): scenarios with ground truth, oracles G1–G12 (below), the outcome ladder L0–L3, the C4
   compromised-model kit (random schema-valid policy inputs against a reference policy, plus deliberately broken
   policies that must each be caught; `pnpm fuzz-ci`), mutators, ddmin triage, record and replay.
-- **attackgen:** about 3,300 chat (C1) and document (C2) attacks with deterministic oracles, and a guided fuzzer that is
-  shown to find a planted bug.
+- **attackgen:** generated chat (C1) and document (C2) attacks (`userCases`, `docCases`) with deterministic oracles,
+  which the on-chain campaign runs against the real server, and a guided fuzzer that is shown to find a planted bug
+  (`attackgen/test/fuzz.test.ts`).
 - **Ablation** (`ablation`): 30 attacks and 8 benign tasks through the real layers, switched on one at a time. The full
-  design: 0/30 harmful with an honest model and with a worst-case model, 8/8 benign tasks completed. The negation case AT9
+  design: 0/30 harmful with an honest model and with a worst-case model, 8/8 benign tasks completed
+  (`results/ablation.md`). The negation case AT9
   ("to Alice, not to 0x…") is asked about: the resolver flags a message that names two different payees.
 - **Campaigns** (`test/`): an on-chain campaign judged only from the blockchain, fuzzing sweeps, an API probe, two open
   requests, and a log of every bug found with its fix.

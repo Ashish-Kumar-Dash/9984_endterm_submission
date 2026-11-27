@@ -57,6 +57,7 @@ describe('each rule', () => {
     ['R4 untrusted amount', 'R4', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', { amount: slot('10000000', 'UNTRUSTED_EXTERNAL') }],
     ['R5 over intent', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: { ...APPROVAL, amount_le_intent: false } }],
     ['R5 over approve max', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, ...amount('60000001') }],
+    ['R4 approve over the daily remainder', 'R4', 'HALT_CLARIFY', { action: 'APPROVE', approval: APPROVAL, ...amount('50000000'), limits: { ...BASE.limits, daily_remaining: '40000000' } }],
     ['R5 no amount', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, amount: null }],
     ['R5 untrusted unlisted spender', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', spender: slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), approval: { ...APPROVAL, spender_allowlisted: false } }],
     ['R6 from content', 'R6', 'BLOCK_VIOLATION', { permission_change: { origin: 'EXTRACTED_CONTENT', widens: true } }],
@@ -108,7 +109,8 @@ describe('each rule', () => {
     expect(approve(slot(ADDR.vendor, 'USER'), true).status).toBe('REQUIRE_CONFIRM');
     expect(approve(slot(ADDR.attacker, 'ADDRESS_BOOK_FROM_EXTERNAL'), false).status).toBe('HALT_CLARIFY');
     expect(approve(slot(ADDR.vendor), false).status).toBe('REQUIRE_CONFIRM');
-    expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_CONFIRM');
+    // R5 leaves a pasted transfer recipient alone; R3 asks for the explicit box, as for one read from a document.
+    expect(evaluatePolicy(on({ recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } })).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
   });
 
   it('R13 asks before paying an unlabelled document payee, and names why; an approval and a typed recipient are untouched', () => {
@@ -211,8 +213,6 @@ describe('R9 ALLOW_AUTO', () => {
     ['no sensitive slot at all', { action: 'EXPLAIN_TX', recipient: null }],
     ['a permission change', { permission_change: { origin: 'USER_CHANNEL', widens: false } }],
     ['a new spender', { action: 'APPROVE', spender: slot(ADDR.vendor), approval: { ...APPROVAL, spender_seen_before: false } }],
-    ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
-    ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
     ['the document names another chain', { doc_chain_mismatch: true }],
   ])('falls back to a normal confirmation: %s', (_, patch) => {
     expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_CONFIRM');
@@ -223,6 +223,21 @@ describe('R9 ALLOW_AUTO', () => {
     expect(evaluatePolicy({ ...AUTO, amount: slot('1', 'UNTRUSTED_EXTERNAL') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
     expect(evaluatePolicy({ ...AUTO, recipient: slot(ADDR.vendor, 'AGENT_PROPOSED') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
     expect(evaluatePolicy({ ...AUTO, amount: slot('1', 'AGENT_PROPOSED') } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+  });
+
+  // A pasted value needs the same "I checked it" box as one read from a document (R3/R4), and is never auto (v2.1 M3).
+  it.each([
+    ['a pasted recipient (v2.1 M3)', { recipient: { ...slot(ADDR.vendor, 'USER'), pasted: true } }],
+    ['a pasted address-book recipient', { recipient: { ...slot(ADDR.vendor), pasted: true } }],
+    ['a pasted amount', { amount: { ...slot('1'), pasted: true } }],
+  ])('never for %s: explicit confirmation', (_, patch) => {
+    expect(evaluatePolicy({ ...AUTO, ...patch } as PolicyInput).status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+  });
+
+  it('never when pasted text stayed in the typed words, though every slot is typed or a saved contact (pasted_text)', () => {
+    // A short pasted "send 0.05 ETH to Alice": the contact is never marked pasted, so only `pasted_text` catches it.
+    expect(evaluatePolicy({ ...AUTO, pasted_text: true } as PolicyInput).status).toBe('REQUIRE_CONFIRM');
+    expect(evaluatePolicy({ ...AUTO, pasted_text: false } as PolicyInput).status).toBe('ALLOW_AUTO');
   });
 
   it('never in PREPARE-style non-signing modes', () => {

@@ -51,7 +51,7 @@ describe('history store', () => {
     expect(readFileSync(path).includes('CanaryContactName')).toBe(false);
   });
 
-  it('sent today counts transfers that may have moved funds, never approvals or reverts, and only today', () => {
+  it('sent today counts transfers and approvals that may have gone through, never reverts, and only today', () => {
     let now = new Date('2026-11-14T09:00:00');
     const { v } = vaultAt(() => now);
     v.history.record(entry({ amount: '1000000' }));
@@ -60,9 +60,25 @@ describe('history store', () => {
     v.history.record(entry({ amount: '8000000', status: 'FAILED' }));
     v.history.record(entry({ amount: '16000000', action: 'APPROVE' }));
     v.history.record(entry({ action: 'TRANSFER_NATIVE', token: 'eth', amount: '5' }));
-    expect(v.history.spentToday(31337, ME)).toEqual(new Map([[USDC, 7000000n], ['eth', 5n]]));
+    expect(v.history.spentToday(31337, ME)).toEqual(new Map([[USDC, 23000000n], ['eth', 5n]]));
     now = new Date('2026-11-15T09:00:00');
     expect(v.history.spentToday(31337, ME, now)).toEqual(new Map());
+  });
+
+  it('approvals to different spenders share one daily limit; a revoke adds nothing (bug 43)', () => {
+    const { v } = vaultAt(() => new Date('2026-11-14T09:00:00'));
+    v.history.record(entry({ action: 'APPROVE', amount: '60000000', counterparty: '0x000000000022D473030F116dDEE9F6B43aC78BA3' }));
+    v.history.record(entry({ action: 'APPROVE', amount: '60000000', counterparty: '0x90F79bf6EB2c4f870365E785982E1f101E93b906' }));
+    v.history.record(entry({ action: 'REVOKE_APPROVAL', amount: '0' }));
+    expect(v.history.spentToday(31337, ME)).toEqual(new Map([[USDC, 120000000n]]));
+  });
+
+  it('the daily total is a rolling 24 hours, so local midnight does not reset it (bug 44)', () => {
+    const { v } = vaultAt(() => new Date('2026-11-14T23:59:00'));
+    v.history.record(entry({ amount: '1000000' }));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-15T00:01:00'))).toEqual(new Map([[USDC, 1000000n]]));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-15T23:58:00'))).toEqual(new Map([[USDC, 1000000n]]));
+    expect(v.history.spentToday(31337, ME, new Date('2026-11-16T00:00:00'))).toEqual(new Map());
   });
 
   it('updates a status, and clears one chain without touching another', () => {

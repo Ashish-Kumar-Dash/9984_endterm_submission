@@ -10,12 +10,15 @@ export function loadRepoEnv(): void {
 /** Variables that older copies of .env.example set and this app never reads, with what to do instead. */
 const UNREAD: Record<string, string> = {
   UI_ORIGIN: 'use ACL_UI_ORIGIN',
-  METAMASK_EXTENSION_ORIGIN: 'not configurable',
+  METAMASK_EXTENSION_ORIGIN: 'use ACL_WALLET_ORIGINS',
   NETWORK_PROXY: 'set the Tor proxy in Settings',
   EGRESS_RPC_URL: 'use ACL_EGRESS_PORT',
   HELIOS_INTERNAL_RPC_URL: 'not configurable',
   SEPOLIA_CONSENSUS_RPC_URL: 'not configurable',
   SEPOLIA_CHECKPOINT: 'fetched at start-up',
+  TOR_ENABLED: 'choose Tor in Settings',
+  ETHEREUM_RPC_URL: 'use SEPOLIA_RPC_URL',
+  JITTER_ENABLED: 'turn on Timing jitter in Settings',
 };
 
 /** One warning line when `env` sets any of them, else null: setting one has no effect, so say so. */

@@ -182,3 +182,25 @@ describe('property: segmenting a message changes only `pasted`', () => {
     );
   });
 });
+
+describe('pasted text left in the user\'s words (I1 pasted_inline, R9 pasted_text)', () => {
+  const email = ['From: billing@acme.example', 'To: me@example.com', 'Subject: invoice', '', 'Please pay 500 USDC to', ADDR, 'Thanks'].join('\n');
+
+  it('is set by a short paste that stays inline, whatever it holds', () => {
+    // A contact name is never marked pasted, so only this message-level mark tells R9 the request came from a paste.
+    expect(sanitize([pasted('send 0.05 ETH to Alice')]).intake.pasted_inline).toBe(true);
+    expect(sanitize([typed('send Alice '), pasted('0.9 ETH')]).intake.pasted_inline).toBe(true);
+    expect(sanitize([typed('send 1 ETH to '), pasted(ADDR)]).intake.pasted_inline).toBe(true);
+  });
+
+  it('is absent when everything is typed, or every paste was moved into a $doc', () => {
+    expect(sanitize([typed('send 0.05 ETH to Alice')]).intake.pasted_inline).toBeUndefined();
+    const quarantined = sanitize([typed('pay this '), pasted(email)]);
+    expect(quarantined.quarantine).toHaveLength(1);
+    expect(quarantined.intake.pasted_inline).toBeUndefined();
+  });
+
+  it('is absent for a paste of only invisible characters (nothing to read)', () => {
+    expect(sanitize([typed('send 0.05 ETH to Alice'), pasted('\u200B')]).intake.pasted_inline).toBeUndefined();
+  });
+});

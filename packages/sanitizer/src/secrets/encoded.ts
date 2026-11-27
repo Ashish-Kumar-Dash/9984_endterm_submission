@@ -8,7 +8,8 @@
  * base64 only, a text made mostly of list words (isListWordDump), so ordinary text with a few list words cannot trigger
  * them.
  */
-import { detectBip39, expandWordPrefixes, isJoinedPhrase, isListWordDump, type Bip39Carry, type Bip39Result } from './bip39.ts';
+import { wordlist as english } from '@scure/bip39/wordlists/english.js';
+import { detectBip39, expandWordPrefixes, findThreeLetterPhrases, isJoinedPhrase, isListWordDump, type Bip39Carry, type Bip39Result } from './bip39.ts';
 import { findHex32, findPartialHex } from './hex32.ts';
 import { detectExtendedKeys, detectKeystore } from './other.ts';
 import type { Finding } from './types.ts';
@@ -221,6 +222,7 @@ function decodedViews(text: string, top: boolean): View[] {
     }
   }
   out.push(...byteViews(text));
+  if (top && text.length <= TRANSFORM_MAX) for (const t of wordNumberViews(text)) out.push(whole(t, false));
   if (top && text.length <= TRANSFORM_MAX && /\p{L}{3}/u.test(text)) {
     for (const v of expandWordPrefixes(text)) out.push({ ...whole(v.text, false), prefixes: v.expanded });
     out.push(whole([...text].reverse().join(''), false));
@@ -229,6 +231,25 @@ function decodedViews(text: string, top: boolean): View[] {
     out.push(whole(text.replace(/[a-z]/gi, (c) => String.fromCharCode(((c.toLowerCase().charCodeAt(0) - 97 + 13) % 26) + (c <= 'Z' ? 65 : 97))), false));
   }
   return out;
+}
+
+/** A number that may be a word's place in the list: up to 4 digits, alone ("#1019", "1019,"), never part of a decimal. */
+const WORD_NUMBER = /(?<![\p{L}\p{N}_.])(#?)(\d{1,4})(?![\p{L}\p{N}_]|\.\d)/gu;
+const SEED_CUE = /\b(?:seed|mnemonic|phrase|recovery|backup|bip[\s-]?39|words?)\b/i;
+
+/**
+ * A phrase written as the places of its words in the list (bug 45): "#1019 #2029 …", or plain numbers next to a seed
+ * word. Each number becomes the English word at that place, counted from 0 and from 1 (wordlist files number lines from
+ * 1); the checksum does not depend on the list. Only a checksum-valid phrase blocks (viewKinds), and plain numbers need
+ * a cue: 12 numbers of 0..2047 pass the checksum one time in 16, and amounts, ports and years are numbers too.
+ * With "#" anywhere, only the "#" numbers are read, so "1. #56 2. #449" keeps its numbering.
+ */
+function wordNumberViews(text: string): string[] {
+  const nums = [...text.matchAll(WORD_NUMBER)];
+  const hashed = nums.some((m) => m[1]);
+  const read = hashed ? nums.filter((m) => m[1]) : nums;
+  if (read.filter((m) => Number(m[2]) <= 2048).length < 12 || (!hashed && !SEED_CUE.test(text))) return [];
+  return [0, 1].map((base) => text.replace(WORD_NUMBER, (m, h: string, d: string) => (hashed && !h ? m : (english[Number(d) - base] ?? m))));
 }
 
 /** Secrets in a view that the text it came from did not already show (a tx hash survives percent-decoding unchanged). */
@@ -245,6 +266,22 @@ function viewKinds(view: View, parent: string): Block['kind'][] {
     if (detectKeystore(view.text).length && !detectKeystore(parent).length) kinds.add('KEYSTORE');
   }
   return [...kinds];
+}
+
+/**
+ * Every base64 / base64url run that decodes to exactly 32 bytes: the shape of a raw private key, and of a content hash.
+ * Chat blocks these (`bare32`); a document redacts them, as it does a bare 32-byte hex value, so the key never reaches
+ * the reader and an integrity hash in an invoice does not refuse the whole document.
+ */
+export function findBase64Bytes32(text: string): Array<{ start: number; end: number }> {
+  const out: Array<{ start: number; end: number }> = [];
+  for (const m of text.matchAll(B64_TOKEN)) {
+    const tok = m[0];
+    if (tok.length !== 43 && tok.length !== 44) continue;
+    if ((tok.match(/[0-9a-fA-F]/g)?.length ?? 0) / tok.length > 0.95) continue; // plain hex is findHex32's job
+    if (Buffer.from(tok.replace(/-/g, '+').replace(/_/g, '/'), 'base64').length === 32) out.push({ start: m.index, end: m.index + tok.length });
+  }
+  return out;
 }
 
 /** `bare32`: treat any 32-byte base64 value as a key. On for chat; off for documents and DLP, where content
@@ -295,6 +332,9 @@ function detectEncodedAt(text: string, opts: { bare32?: boolean }, depth: number
   for (const m of text.matchAll(/\p{L}{36,288}/gu)) {
     if (isJoinedPhrase(m[0])) out.push({ kind: 'BIP39', action: 'BLOCK', start: m.index, end: m.index + m[0].length });
   }
+
+  // 6. A phrase cut to three-letter prefixes ("alp dea scr …"): shape alone, see findThreeLetterPhrases.
+  for (const s of findThreeLetterPhrases(text)) out.push({ kind: 'BIP39', action: 'BLOCK', ...s });
 
   // 3. Leetspeak inside words that mix letters and digits (never touches 0x values or plain numbers).
   if (/\p{L}[0-9@$]|[0-9@$]\p{L}/u.test(text)) {

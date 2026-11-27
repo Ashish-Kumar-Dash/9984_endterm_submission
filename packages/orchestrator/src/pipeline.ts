@@ -102,11 +102,6 @@ const RECEIPT_POLL_MAX_MS = 2_000;
 /** Sepolia blocks are 12 s and a busy block can be skipped, so 30 s was too short to call a transaction lost. */
 const RECEIPT_TIMEOUT_MS = 180_000;
 
-/**
- * How a decoded field reads on the screen. The canonical value is never touched; only `display` gets human units:
- * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
- * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
- */
 /** Placeholders [1a] leaves where it removed something from the user's text (sanitize.ts). */
 const REDACTION_MARK = /\[(?:PENDING_HEX32_\d+|REDACTED:[a-z0-9-]+)\]/i;
 
@@ -149,6 +144,11 @@ function batchItemWords(canonical: string, display: string, item: ReturnType<typ
   return a.kind === 'approve' ? `Allow ${party} to spend ${amount}` : `Send ${amount} to ${party}`;
 }
 
+/**
+ * How a decoded field reads on the screen. The canonical value is never touched; only `display` gets human units:
+ * "0.05 ETH (50000000000000000 base units)". Decimals come from the resolved asset, and only when the decoded call is
+ * on that same token (or is a native transfer for ETH), so a payload for another token keeps its raw number.
+ */
 function displayFor(key: string, canonical: string, display: string, bundle: SimulatedBundle, resolved: Resolved, permissionAsset?: { symbol: string; decimals?: number | undefined }): string {
   if (key.startsWith('item_')) return batchItemWords(canonical, display, batchSlotFor(key, resolved));
   // Session permissions: every value here is a decoded field from [9], put in words by code.
@@ -249,7 +249,13 @@ export function plainAssertions(spec: AssertionSpec): string[] {
       lines.push("Your account's code does not change.");
     }
   }
-  if (spec.postconditions.some((p) => p.kind === 'ALLOWANCE_UNCHANGED')) lines.push('No token approval you have given changes.');
+  const unchanged = spec.postconditions.filter((p) => p.kind === 'ALLOWANCE_UNCHANGED');
+  if (unchanged.length) {
+    // With ETH sent every registry token is watched; an ERC-20 transfer watches only the token it moves.
+    const ethSent = spec.postconditions.some((p) => (p.kind === 'BALANCE_DELTA_EQ' || p.kind === 'BALANCE_DELTA_GTE') && p.asset === 'ETH');
+    const tokens = new Set(unchanged.map((p) => p.token.toLowerCase())).size;
+    lines.push(ethSent ? 'No token approval you have given changes.' : `No approval you have given for the token${tokens > 1 ? 's' : ''} sent changes.`);
+  }
   return lines;
 }
 
@@ -320,6 +326,8 @@ export class Orchestrator {
   private readonly within = new Map<string, boolean | null>();
   /** Per request: do the user's own words read as a command to act now (R9 `imperative`, request-shape.ts)? */
   private readonly imperative = new Map<string, boolean>();
+  /** Per request: did pasted text stay in the user's words (I1 `pasted_inline`)? R9 never signs those automatically. */
+  private readonly pastedText = new Set<string>();
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
   private readonly verifyFxQuoteBeforeSign:
@@ -374,7 +382,7 @@ export class Orchestrator {
     return {
       // R9: act_mode is user-settings-only. `imperative` is read by code from the user's words (request-shape.ts), never
       // from the model; requests with no words (an app button, an agent proposal, which never auto-signs) count as commands.
-      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
+      path: s.path, act_mode: s.act_mode, imperative: this.imperative.get(request_id) ?? true, pasted_text: this.pastedText.has(request_id), prescheduled: false, configured_chain_id: s.chain_id, limits: s.limits,
       // R10/R12: builder only emits fixed transfer/approve/0x calldata; no action targets a non-token contract.
       within_delegation_scope: this.permissions ? within : s.within_delegation_scope, verifier_passed, contract_unknown: false, calldata_has_note_or_pii: false, disclosure_beyond_policy: false,
       // R8/R12: spender allowlist from settings; every registry entry requires a descriptor (TokenEntrySchema).
@@ -484,6 +492,8 @@ export class Orchestrator {
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
     if (shape) this.imperative.set(request_id, shape.imperative);
+    if (intake.pasted_inline) this.pastedText.add(request_id);
+    else this.pastedText.delete(request_id);
     if (lowered) this.log.append({ request_id, event: 'intent.mode_lowered', data: { from: 'EXECUTE', to: 'PREPARE', reasons: [...shape!.reasons] } });
     flow.interpreted(lowered ? 'PREPARE' : intent.mode);
     out.intent = intent;
@@ -588,6 +598,7 @@ export class Orchestrator {
         this.hiddenOnly.delete(request_id);
         this.within.delete(request_id);
         this.imperative.delete(request_id);
+        this.pastedText.delete(request_id);
       }
     };
     return new RequestFlow(request_id, sink);

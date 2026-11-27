@@ -26,17 +26,23 @@ The session presets only auto-sign when R9 holds:
 - an active delegation (`within_delegation_scope`);
 - a passed verifier;
 - every address typed or picked from the address book, so not pasted, not from a document, and not saved from external content;
-- a message that reads as a plain command to act now (`requestShape`, `packages/wallet-access-layer/src/request-shape.ts`).
+- a message that reads as a plain command to act now (`requestShape`, `packages/wallet-access-layer/src/request-shape.ts`);
+- no pasted text left in the message's own words (`pasted_text`, R9 in `packages/policy/src/policy.ts`).
 
 When any of these fails, the request gets a normal wallet confirmation.
 
-The command check is open to known gaps (external audit, 2026-11-23, not fixed). Some messages read as plain commands
-that are not: past tense ("I already sent 10 USDC to Alice"), recurrence ("every week", "monthly"), a chain name in
-the words ("on mainnet"), "Alice should send me 10 USDC", "in 2 hours", "after lunch", "refrain from", "avoid sending",
-and multipliers ("2 USDC for each of the 5 coffees", "3 x 4 USDC"). When a reason does fire, `EXECUTE` is only lowered
-to `PREPARE`: one "Sign this request" press from signing, not a stop. The opposite error also exists: "send 10 USDC to
-Alice, not to Acme" and "send 50 USDC to Alice, no wait, 5 USDC" never complete (nothing was signed across the whole
-sweep). Without a delegation, the session presets behave
+The command check asks a question, rather than preparing, when the words ask for something other than one payment now:
+a negation ("never send", "refrain from", "avoid sending", "cancel that"), already sent ("I already sent 10 USDC to
+Alice"), money to the user ("Alice should send me 10 USDC"), a repeating payment ("every week", "monthly"), a
+multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC") and, since 2026-11-24, an amount to keep rather
+than send ("everything except 5 USDC"), a share of a balance ("half my ETH") and a vague amount ("a few USDC")
+(`SHAPE_QUESTION`). A network other than the configured one named in
+the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). A question, a condition anywhere in the sentence ("if she
+asks", "unless gas is high"), a later time ("in 2 hours", "after lunch"), an approximate amount ("about 5 USDC", "at
+most 5 USDC") or a correction still only lowers `EXECUTE` to `PREPARE`: one "Sign this request" press from signing, not a
+stop (external audit, 2026-11-23, test/BUGS.md #41, that part open). Clear corrections ("send 10 USDC to Alice, not to Acme", "send 50 USDC to Alice, no wait, 5 USDC") complete: the
+taken-back value is set aside (`corrections.ts`) and the request is prepared with the correction note (test/BUGS.md
+#42). Without a delegation, the session presets behave
 like `CONFIRM_ALL`.
 
 The auto-sign threshold is applied in the bridge (`@acl/resolver-bridge`). A request above it is moved off the session
@@ -57,25 +63,20 @@ so an amount is never compared against a limit in another unit (1 USDC = 10^6 ba
 A token with no limits gets a zero per-transaction limit (`packages/resolver-bridge/src/policy-input.ts`): every amount is over the limit, R4 halts, and the clarification asks the user
 to set a limit in settings.
 
-`daily_remaining` is the daily limit minus what was already sent today in that token (`policySettings(settings, spentToday)`).
+`daily_remaining` is the daily limit minus what was already sent in that token in the last 24 hours (`policySettings(settings, spentToday)`), a rolling window as in the MCP gateway.
 
-Two limits of the daily limit, both open findings (external audit, 2026-11-23, not fixed):
-
-- **Approvals never count toward it.** `spentToday` (`packages/orchestrator/src/history-store.ts`) adds up only
-  `TRANSFER_NATIVE` and `TRANSFER_ERC20` rows. An approval is checked against `approve_max` alone, so N approvals at
-  `approve_max` to N different spenders are each allowed, and none of them lowers `daily_remaining`.
-- **"Today" is a calendar day in local time.** `spentToday` compares year, month and day of the machine's clock, so the
-  budget resets at local midnight, not 24 hours after the first send. The MCP gateway's early check is a rolling 24
-  hours instead (`mcp-gateway.md`), so the two windows differ.
+Approvals count toward it too (`spentToday` in `packages/orchestrator/src/history-store.ts`): an allowance is money the
+spender can take, so approving several spenders in one day cannot give each a fresh limit. A revoke counts as 0. The
+cost: after a large approval, fewer payments fit in the same 24 hours.
 
 ## 3. Privacy level
 
 | Setting | Options | Where it is enforced |
 | --- | --- | --- |
-| Model | `LOCAL_ONLY` (default), `REMOTE_WITH_PREVIEW` | `HardenedLLMClient({ localOnly })` refuses any provider whose prompts leave this machine. That includes a local relay to a remote model (see `model-providers.md`). |
-| Broadcast | `DIRECT` (default), `TOR` | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). One set of SOCKS credentials serves the read, verify and broadcast roles, so they share an exit. |
+| Model | `LOCAL_ONLY` (default). `REMOTE_WITH_PREVIEW` is in the schema; the Settings panel refuses a change to it (`NOT_AVAILABLE`, `ui/src/settings-api.ts`), and the terminal step (`pnpm settings`) does not ask and saves `LOCAL_ONLY` | No code reads `privacy.model`. The app is local-only whatever the file says: `llmConfigFromEnv` (`packages/wallet-access-layer/src/llm.ts`) always sets `localOnly: true`, and `HardenedLLMClient` then refuses any provider whose prompts leave this machine, including a local relay to a remote model (see `model-providers.md`). A file that says `REMOTE_WITH_PREVIEW` changes nothing; the panel shows a note. |
+| Broadcast | `DIRECT` (default), `TOR` (privacy mode, off by default because it slows every request and Helios is not used; [why](PRIVACY.md)) | `RpcBackendManager` + `CentralEgress` (`socksTransport` `socks5h://127.0.0.1:9050` by default). When `TOR` is selected, this app's non-local RPC traffic goes through SOCKS5 with strict fail-closed (`fallbackOnUnreachable: false`): if the proxy is unreachable, requests fail closed and never fall back to direct. Not covered: MetaMask's traffic unless MetaMask's network points at the gateway, and Helios, which is stopped while Tor is on (reads are then UNVERIFIED). Each role (read, verify, broadcast) gets SOCKS credentials of its own, so Tor gives each its own circuits and the read and broadcast providers do not see the same exit (`CentralEgress.credentialsFor`); all of them change on each account connection. |
 | Timing jitter | `OFF` (default for `DIRECT`), `ON` | `trafficJitter`: adds bounded pre-read (`20`–`150 ms`) and pre-broadcast (`100`–`600 ms`) delays on non-local tiers (`JitterManager`). Automatically enabled when `TOR` is selected; never delays local Anvil calls. |
-| MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway with an extension Origin. The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
+| MetaMask's traffic | `WALLET_DEFAULT` (default, field absent), `GATEWAY_ONLY` | `walletRoute`. Under `GATEWAY_ONLY`, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY` for MetaMask until a `WalletRouteProbe` check under two minutes old has passed (`packages/ui/src/wallet-route.ts`): a random address read by MetaMask has to reach the gateway from a listed wallet Origin (MetaMask's, or one in `ACL_WALLET_ORIGINS`). The page runs the check and retries once by itself. `WALLET_DEFAULT` never waits. MetaMask's built-in Sepolia has to be pointed at `http://127.0.0.1:8545` by hand, because MetaMask refuses `wallet_addEthereumChain` for it. |
 | Transcripts | `OFF` (default), `ON` | `auditLogOptions(privacy)` gives `keepRawText` for the audit log. When off, only a keyed hash of the request text is stored. When on, the text is kept in the encrypted log; secrets are still scrubbed. |
 | Pre-sign simulation | `AUTO` (default), `ON`, `OFF` | `preSignSimulation`: under `AUTO`, `upstreamIsUsersOwn(tier, trust)` (`packages/egress/src/rpcBackendManager.ts`) allows `eth_simulateV1` only when the active upstream is the user's: a local chain (`tier === 3`, local Anvil) or the user's own node (`trust === 'USER_NODE'`, from `SEPOLIA_RPC_URL`, which then serves every request and fails closed rather than fall back to public providers). Helios (`tier === 1`) and public RPCs (`tier === 2`) are classified non-local because Helios forwards `eth_simulateV1` to an untrusted upstream node, which would send transaction details externally before confirmation. `ON` always simulates; `OFF` never simulates. When skipped, K2 and K3 report "not run" and the confirmation screen displays "Simulation not run". |
 
@@ -99,8 +100,12 @@ stored rule.
    - threshold: none, or an amount found in step 1;
    - effect: block or ask twice.
 
-   The model sees contact names, never contact addresses. It cannot write an address, a number or a name. A seed
-   phrase or private key in the sentence is refused before any model call.
+   The model sees contact names, never contact addresses. It cannot write an address, a number or a name. It does see
+   the sentence as typed, with any address or amount written in it: the handle pass that the planner's text goes
+   through is not applied here. Any key material in the sentence is refused before any model call
+   (`holdsKeyMaterial`, `packages/sanitizer/src/redact.ts`): a seed phrase or part of one, an extended key, a keystore,
+   a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
+   or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
    ETH to Shivam 2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
@@ -164,8 +169,8 @@ hard-coded limits. The Settings panel (gear icon) edits it through `packages/ui/
 - No file: the safe defaults apply until the first save. An invalid file is reported and requests are refused until the
   user fixes or resets it; it is never reset silently.
 - Limits are typed per token in whole units. Lowering saves at once; raising needs a confirm that shows old and new.
-- `daily_remaining` uses what this account sent today (local calendar day), read from the encrypted history in the vault
-  (`HistoryStore.spentToday`): transfers this app sent, including pending ones, not failed ones. Approvals are not counted. It survives restarts;
+- `daily_remaining` uses what this account sent in the last 24 hours (a rolling window), read from the encrypted history in the vault
+  (`HistoryStore.spentToday`): transfers and approvals this app sent, including pending ones, not failed ones. It survives restarts;
   sends made outside this app are not counted.
 - Offered only with a live session permission (the API refuses them otherwise, with the reason): `CONFIRM_ABOVE_LIMIT`
   and `SESSION_AUTO`. Never offered: `REMOTE_WITH_PREVIEW` (the app's model client is local-only). `TOR` is offered;

@@ -959,7 +959,6 @@ const amount = (base: string, decimals: number) => {
   return n < 0.0001 ? '<0.0001' : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 };
 
-/** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
 /** Native modal <dialog>: focus stays inside, Escape closes it. */
 function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; onPick: (rdns: string) => void; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -981,6 +980,7 @@ function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; o
   );
 }
 
+/** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
 function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
   const menu = useRef<HTMLDetailsElement>(null);
   // <details> stays open on its own; close it on a click elsewhere or Escape.
@@ -1006,7 +1006,7 @@ function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
             <li key={t.symbol} className="flex justify-between"><span>{t.symbol}</span><span>{t.amount === null ? 'n/a' : amount(t.amount, t.decimals)}</span></li>
           ))}
         </ul>
-        <p className="mb-1 font-medium text-ink-2">Left today</p>
+        <p className="mb-1 font-medium text-ink-2">Left in the last 24 h</p>
         <ul className="space-y-2">
           {wallet.today.map((l) => {
             const daily = BigInt(l.daily);

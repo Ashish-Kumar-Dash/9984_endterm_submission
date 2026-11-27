@@ -35,11 +35,11 @@ export {
   ANVIL_CHAIN_ID,
 } from './rpcBackendManager.ts';
 
-export const PACKAGE = '@acl/egress' as const;
-
 /** Header carrying the per-launch token on requests that have no Origin (same name as the orchestrator's). */
 export const LAUNCH_TOKEN_HEADER = 'x-ef-token';
 const MAX_BODY_BYTES = 1024 * 1024;
+/** How long a forward to the internal node may take before the caller gets a 502 instead of a request that never ends. */
+const FORWARD_TIMEOUT_MS = 30_000;
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
 const sameSecret = (given: unknown, secret: string) => typeof given === 'string' && timingSafeEqual(sha256(given), sha256(secret));
@@ -53,6 +53,11 @@ export interface EgressGatewayConfig {
   internalHeliosRpcUrl?: string;
   uiOrigin: string; // e.g., "http://127.0.0.1:5173"
   metamaskOrigin: string; // e.g., "chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn"
+  /**
+   * Further wallet extension Origins, matched exactly like `metamaskOrigin` (`walletOriginsFromEnv`). Firefox gives
+   * each install its own `moz-extension://<uuid>`, and other wallets have their own ids. Any other extension is refused.
+   */
+  walletOrigins?: readonly string[];
   /**
    * A request with no Origin (the orchestrator, or any local program) must carry this in LAUNCH_TOKEN_HEADER.
    * Mandatory: "no Origin" is not proof of being the orchestrator, because any local program can omit the header.
@@ -81,13 +86,27 @@ export interface EgressGatewayConfig {
    */
   allowAnvilMethods?: boolean;
   /**
-   * Called for each allowed request whose Origin is a browser extension: the wallet's own RPC traffic. A web page cannot
-   * send an extension Origin, so this is how the app learns that the wallet really reads through this gateway.
+   * Called for each allowed request whose Origin is a listed wallet (`metamaskOrigin`, `walletOrigins`): the wallet's
+   * own RPC traffic. A web page cannot send an extension Origin and other extensions are refused, so this is how the app
+   * learns that the wallet really reads through this gateway.
    */
   onExtensionRpc?: (method: string, params: unknown) => void;
 }
 
 const FORBIDDEN_BROWSER_METHODS = /^(anvil_|evm_|debug_|trace_)/i;
+
+/** A browser extension's Origin: `chrome-extension://<32 letters a-p>` or `moz-extension://<uuid>`. Nothing else. */
+const WALLET_ORIGIN = /^(chrome-extension:\/\/[a-p]{32}|moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const isExtensionOrigin = (origin: string) => origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://');
+
+/**
+ * `ACL_WALLET_ORIGINS`: comma-separated extension Origins the gateway accepts besides MetaMask's Chrome Web Store id.
+ * Only extension Origins are taken: a web Origin here would let that page pass as the wallet (wallet-route.ts).
+ */
+export function walletOriginsFromEnv(env: Readonly<Record<string, string | undefined>>): { origins: string[]; rejected: string[] } {
+  const items = (env.ACL_WALLET_ORIGINS ?? '').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+  return { origins: items.filter((o) => WALLET_ORIGIN.test(o)), rejected: items.filter((o) => !WALLET_ORIGIN.test(o)) };
+}
 
 /**
  * Exact-match allowlist of JSON-RPC methods permitted through the egress checking listener (§5.14, §5.15).
@@ -97,6 +116,9 @@ export const ALLOWED_RPC_METHODS: ReadonlySet<string> = new Set<string>([
   // Network and chain identification
   'eth_chainId', // RpcBackendManager health checks (rpcBackendManager.ts); viem client.getChainId; MetaMask network checks
   'net_version', // MetaMask extension network verification
+  'web3_clientVersion', // MetaMask client version / node health check
+  'net_listening', // MetaMask node network status check
+  'eth_syncing', // MetaMask node sync check
 
   // Block information
   'eth_blockNumber', // RpcBackendManager sync check; viem client.getBlockNumber; MetaMask block polling
@@ -163,7 +185,16 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
   // Same for the DLP's known addresses: the manager scans bodies it sends on its own (decoys, cross-check witnesses).
   if (config.dlpKnownAddresses) config.backendManager?.attachDlpKnownAddresses(config.dlpKnownAddresses);
 
-  const allowedBrowserOrigins = new Set([config.uiOrigin, config.metamaskOrigin]);
+  // Exact Origins only. Matching every `chrome-extension://` would let any installed extension use the gateway and
+  // pass the wallet-route check (wallet-route.ts) as if it were the wallet.
+  const walletOrigins = new Set([config.metamaskOrigin, ...(config.walletOrigins ?? [])]);
+  const allowedBrowserOrigins = new Set([config.uiOrigin, ...walletOrigins]);
+  const hinted = new Set<string>();
+  const hintUnlisted = (origin: string) => {
+    if (hinted.has(origin) || hinted.size >= 16) return;
+    hinted.add(origin);
+    console.warn(`[egress] Refused extension Origin ${origin}. If this is your wallet, add it to ACL_WALLET_ORIGINS in .env and restart.`);
+  };
 
   /**
    * The scope every egress record of this call carries (requestScope.ts). The request id is taken only from the app:
@@ -177,7 +208,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       const id = sameSecret(req.headers[LAUNCH_TOKEN_HEADER], config.launchToken) && isRequestId(header) ? header : undefined;
       return { caller: 'app', ...(id ? { request_id: id } : {}) };
     }
-    return { caller: origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://') ? 'wallet' : 'page' };
+    return { caller: walletOrigins.has(origin) ? 'wallet' : 'page' };
   };
 
   const handle = async (req: http.IncomingMessage, res: http.ServerResponse): Promise<void> => {
@@ -191,10 +222,11 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       return;
     }
 
-    // 2. Origin Check: Only UI, MetaMask extension, or Orchestrator (no Origin header)
+    // 2. Origin Check: only the UI, a listed wallet extension, or the orchestrator (no Origin header, launch token below)
     const origin = req.headers.origin;
-    const isExtension = origin ? (origin.startsWith('chrome-extension://') || origin.startsWith('moz-extension://')) : false;
-    if (origin !== undefined && !allowedBrowserOrigins.has(origin) && !isExtension) {
+    const isWallet = origin !== undefined && walletOrigins.has(origin);
+    if (origin !== undefined && !allowedBrowserOrigins.has(origin)) {
+      if (isExtensionOrigin(origin)) hintUnlisted(origin);
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'FORBIDDEN_ORIGIN_CSRF_GUARD' }));
       return;
@@ -202,11 +234,12 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // 3. Handle CORS Preflight (OPTIONS) for Extension & UI (v2.1 M4)
     if (req.method === 'OPTIONS') {
-      if (origin !== undefined && (allowedBrowserOrigins.has(origin) || isExtension)) {
+      if (origin !== undefined && allowedBrowserOrigins.has(origin)) {
+        const reqHeaders = req.headers['access-control-request-headers'];
         res.writeHead(204, {
           'Access-Control-Allow-Origin': origin,
           'Access-Control-Allow-Methods': 'POST, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ef-token',
+          'Access-Control-Allow-Headers': (typeof reqHeaders === 'string' && reqHeaders) || 'Content-Type, Authorization, x-ef-token',
           'Access-Control-Max-Age': '86400',
         });
         res.end();
@@ -232,7 +265,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
 
     // Set CORS header on valid browser origin responses
     const corsHeaders: Record<string, string> = {};
-    if (origin !== undefined && (allowedBrowserOrigins.has(origin) || isExtension)) {
+    if (origin !== undefined && allowedBrowserOrigins.has(origin)) {
       corsHeaders['Access-Control-Allow-Origin'] = origin;
     }
 
@@ -337,7 +370,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
       }
     }
 
-    if (isExtension && config.onExtensionRpc) {
+    if (isWallet && config.onExtensionRpc) {
       for (const item of requests) config.onExtensionRpc(item.method, item.params);
     }
 
@@ -401,6 +434,7 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
         method: 'POST',
         headers: { 'Content-Type': 'application/json', [INTERNAL_SECRET_HEADER]: config.internalSecret },
         body: bodyStr,
+        signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
       const upstreamText = await upstreamRes.text();
       res.writeHead(upstreamRes.status, { ...corsHeaders, 'Content-Type': 'application/json' });
@@ -411,7 +445,20 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
     }
   };
   const server = http.createServer((req, res) => {
-    void runInEgressScope(scopeOf(req), () => handle(req, res));
+    // Nothing a caller sends may reject unhandled: this listener runs inside the app, and Node ends the process on an
+    // unhandled rejection. A client that hangs up mid-body, or a backend that throws, ends this one request only.
+    runInEgressScope(scopeOf(req), () => handle(req, res)).catch(() => {
+      if (res.headersSent || req.socket.destroyed) {
+        res.destroy();
+        return;
+      }
+      const origin = req.headers.origin;
+      res.writeHead(502, {
+        ...(origin !== undefined && allowedBrowserOrigins.has(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
+        'Content-Type': 'application/json',
+      });
+      res.end(JSON.stringify({ error: 'GATEWAY_ERROR' }));
+    });
   });
 
   // Never bind 0.0.0.0 (§5.15)
@@ -457,6 +504,7 @@ export function createHeliosRpcProxy(config: HeliosConfig & { listenPort: number
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: bodyStr,
+        signal: AbortSignal.timeout(FORWARD_TIMEOUT_MS),
       });
       const data = await upstreamRes.text();
       res.writeHead(upstreamRes.status, { 'Content-Type': 'application/json' });

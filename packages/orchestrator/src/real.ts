@@ -1,6 +1,6 @@
 /**
  * Real components (§15). One adapter per owner's package, in the shape `createRegistry` expects, so
- * `config/components.json` can switch any of them on without touching the pipeline.
+ * callers (e.g. `server.ts` or tests) can switch any of them on without touching the pipeline.
  *
  * An adapter only translates: it changes representation (bigint vs base-unit string, `Address` vs `string`) and
  * supplies settings the component cannot know. It never makes a policy decision and never relaxes one — anything that
@@ -50,6 +50,7 @@ import {
 import { getAddress, type Address, type Hex } from 'viem';
 import { withAttachmentHandles } from './documents.ts';
 import { grantJustification, grantSalt, grantScope } from './permissions.ts';
+import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
 /** How the builder and the assertion compiler address native ETH. */
@@ -410,7 +411,7 @@ export function createReal(opts: RealOptions): Components {
         knownContracts: opts.knownContracts.map((c) => getAddress(c)),
         atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
         renderModelJson: '',
-        publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+        publicDisclosure: publicDisclosureFor('BATCH', payload),
         batchItems: batchVerifierItems,
         ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
       });
@@ -434,7 +435,7 @@ export function createReal(opts: RealOptions): Components {
       knownContracts: opts.knownContracts.map((c) => getAddress(c)),
       atomicCapability: payload.kind === 'BATCH' ? 'supported' : 'unsupported',
       renderModelJson: '',
-      publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+      publicDisclosure: publicDisclosureFor(slots.action, payload),
       ...(opts.secondDecoder ? { secondDecoder: opts.secondDecoder } : {}),
     });
   };
@@ -620,23 +621,6 @@ export function createFxSignVerifier(
     };
     const slip = checkQuoteSlippage(confirmedQuote, liveDerived, maxSlippageBps);
     return slip.ok ? { ok: true } : { ok: false, reason: 'FX_SLIPPAGE_EXCEEDED' };
-  };
-}
-
-/** Settings and build context derived from a network config, so the demo and the harness agree on both. */
-export function settingsFromNetwork(network: NetworkConfig, from: string, limits: readonly TokenLimits[]) {
-  return {
-    from,
-    chain_id: network.chainId,
-    limits,
-    path: 'PER_ACTION' as const,
-    act_mode: false,
-    within_delegation_scope: null,
-    assertion_contract: network.outcomeAssertionsAddress,
-    atomic_supported: false,
-    eth_gas_budget_wei: 0n,
-    registry_tokens: Object.values(network.registryTokens).map((t) => t.address),
-    known_spenders: Object.values(network.allowlistedSpenders).map((s) => s.address),
   };
 }
 

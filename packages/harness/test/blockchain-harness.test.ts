@@ -30,11 +30,7 @@ import {
   checkK4AssertionPresent,
 } from '../../verifier/src/verifier.ts';
 import { verifyK6MinedTransaction } from '../../verifier/src/k6PostVerify.ts';
-import {
-  assertNoHex32PendingRpcLookup,
-  getEnsResolutionConfig,
-  verifyConstantQuerySet,
-} from '../../resolver-bridge/src/query-hygiene.ts';
+import { assertNoHex32PendingRpcLookup } from '../../resolver-bridge/src/query-hygiene.ts';
 
 describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15, §7.2)', () => {
   const SENDER: Address = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
@@ -188,24 +184,12 @@ describe('Blockchain & Smart Contract Hardening Integration Suite (§5.6-§5.15,
   // 2. Channel C5: Resolver Query Hygiene & CCIP-Read Disabling (§5.6, I-E8)
   // =========================================================================
   describe('Channel C5: Resolver Query Hygiene (§5.6, I-E8)', () => {
-    it('disables off-chain CCIP-Read gateways for ENS resolution', () => {
-      const cfg = getEnsResolutionConfig();
-      expect(cfg.gatewayUrls).toEqual([]);
-    });
 
     it('asserts unclassified 32-byte hex values (HEX32_PENDING) are rejected from RPC lookups', () => {
       const unclassifiedHex32 = '0x1111111111111111111111111111111111111111111111111111111111111111';
       expect(() => assertNoHex32PendingRpcLookup(unclassifiedHex32)).toThrow(/QUERY_HYGIENE_VIOLATION/);
     });
 
-    it('verifies balance queries cover the constant query set of bundled registry tokens', () => {
-      const bundled = [
-        '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238',
-        '0x7b79995e5f793A07Bc00c21412e50Ecae098E7f9',
-      ];
-      expect(verifyConstantQuerySet(bundled, bundled)).toBe(true);
-      expect(verifyConstantQuerySet([bundled[0]!], bundled)).toBe(false);
-    });
   });
 
   // =========================================================================

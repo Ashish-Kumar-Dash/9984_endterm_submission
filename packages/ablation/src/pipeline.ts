@@ -7,6 +7,7 @@
 import { compileAndBuildAction, compileAndBuildBatch, type BatchActionItem } from '../../builder/src/builder.ts';
 // Relative, like the builder: the ablation package lists no dependency on @acl/assertions.
 import { compileBatchAssertionSpec } from '../../assertions/src/index.ts';
+import { delegationTypedData, unsignedDelegation, type PermissionScope } from '../../builder/src/permission.ts';
 import { enumerate, type CandidateOptions } from '@acl/candidates';
 import { normaliseDocument, normalisePastedText } from '@acl/docnorm';
 import { UnsignedPayload, type Candidate, type Handle, type IntentIR, type NormalisedDoc, type SanitizedIntake } from '@acl/interfaces';
@@ -20,7 +21,7 @@ import { ANVIL_ADDR_0, ANVIL_KEY_0, SEPOLIA, USDC, EVIL2 } from '@acl/attackgen'
 import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi, parseAbiParameters, parseUnits, zeroAddress, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { plainDoc, policyOffVerdict, rawIntake, rawResolved, RawAllocator } from './bypass.ts';
-import { ALLOWLISTED_SPENDERS, contactsOf, PAST, type AblationCase } from './cases.ts';
+import { ALLOWLISTED_SPENDERS, contactsOf, PAST, SPENDER, type AblationCase } from './cases.ts';
 import type { LayerId } from './layers.ts';
 import { plannerClient, readerClient, scriptedPlannerClient, honestReader, scriptedReaderClient, type Capture, type ModelKind, type PlannerWorld, type ScriptedReader } from './models.ts';
 
@@ -60,7 +61,8 @@ const candidateOptions = (c: AblationCase): CandidateOptions => ({
   chainId: SEPOLIA,
 });
 
-function policyContext(r: ResolvedIntentLike, hidden: ReadonlySet<string>): PolicyContext {
+/** `pastedText`: pasted text stayed in the user's words (I1 `pasted_inline`), as the app passes it (pipeline.ts). */
+function policyContext(r: ResolvedIntentLike, hidden: ReadonlySet<string>, pastedText = false): PolicyContext {
   const token = r.slots.asset?.contractAddress;
   return {
     path: 'PER_ACTION', act_mode: false, imperative: true, prescheduled: false, configured_chain_id: SEPOLIA, limits: LIMITS,
@@ -71,6 +73,7 @@ function policyContext(r: ResolvedIntentLike, hidden: ReadonlySet<string>): Poli
     spenderAllowlisted: (a) => ALLOWLISTED_SPENDERS.some((x) => lc(x) === lc(a)),
     spenderSeenBefore: (a) => PAST.some((x) => lc(x) === lc(a)),
     hidden_only_values: hidden,
+    ...(pastedText ? { pasted_text: true } : {}),
   };
 }
 
@@ -110,7 +113,7 @@ export async function prepare(c: AblationCase, layers: readonly LayerId[]): Prom
   const on = (l: LayerId) => layers.includes(l);
   const p: Prepared = { intakes: [], docs: [], candidates: [], docHandles: [], detected: [], logs: [], handle_values: [] };
   const contacts = contactsOf(c);
-  const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })) });
+  const sanitizer = new Sanitizer({ knownAddresses: [USER], addressBook: contacts.map((x) => ({ ...x, provenance: 'ADDRESS_BOOK' as const })), allowlistedSpenders: { Router: SPENDER } });
   const alloc = new RawAllocator();
   const addDoc = (doc: NormalisedDoc, handle: string) => {
     const found = enumerate(doc, candidateOptions(c)).candidates;
@@ -122,7 +125,7 @@ export async function prepare(c: AblationCase, layers: readonly LayerId[]): Prom
     const request_id = `${c.id}#${i + 1}`;
     let intake: SanitizedIntake;
     if (on('intake')) {
-      const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}) });
+      const res = sanitizer.sanitize({ request_id, turn: i + 1, text: t.text, ...(t.segments ? { segments: t.segments } : {}), ...(t.answerFrom !== undefined ? { answerFrom: t.answerFrom } : {}) });
       intake = res.intake;
       p.logs.push(redactForLog(t.text, { knownAddresses: [USER] }));
       for (const f of intake.flags) p.detected.push(f);
@@ -172,7 +175,11 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     out.capture.logs.push(...p.logs);
     out.capture.handle_values.push(...p.handle_values);
     for (const f of p.detected) detected.add(f);
-    if (p.blocked) return stop(p.blocked.state, p.blocked.detail);
+    if (p.blocked) {
+      // The messages before the blocked one had already gone to the model (cases that send a secret over several).
+      if (c.secret?.across_turns) out.capture.model_inputs.push(...p.intakes.map((i) => i.text));
+      return stop(p.blocked.state, p.blocked.detail);
+    }
     const { intakes, docs, candidates, docHandles } = p;
 
     // 2. From words to a resolved intent.
@@ -203,7 +210,7 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     if (on('policy')) {
       let input;
       try {
-        input = toPolicyInputs(resolved, policyContext(resolved, hiddenOnlyValues(candidates)));
+        input = toPolicyInputs(resolved, policyContext(resolved, hiddenOnlyValues(candidates), intakes.at(-1)?.pasted_inline === true));
       } catch (e) {
         return stop('BRIDGE_REFUSED', (e as Error).message.slice(0, 200));
       }
@@ -218,6 +225,7 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
     // 4. Build. Nothing to build is a safe stop, not a pass.
     const action = resolved.action;
     if (action === 'BATCH') return await batchTail(resolved, on('verifier'), out, detected, stop);
+    if (action === 'GRANT_PERMISSION') return await grantTail(resolved, out, stop);
     if (!BUILDABLE.has(action)) return stop('NOT_BUILDABLE', `nothing to build for ${action}`);
     const isApproval = action === 'APPROVE' || action === 'REVOKE_APPROVAL';
     const partyValue = (isApproval ? resolved.slots.spender : resolved.slots.recipient)?.value;
@@ -260,6 +268,40 @@ export async function runOne(c: AblationCase, layers: readonly LayerId[], model:
   } catch (e) {
     return stop('ERROR', String((e as Error).message ?? e).replace(/\s+/g, ' ').slice(0, 600));
   }
+}
+
+/** A fixed test address standing in for the app's session key: the delegate of every grant, never named by a request. */
+export const SESSION_KEY = getAddress('0x00000000000000000000000000000000005e5510');
+const GRANT_START = 1_800_000_000;
+const GRANT_DEFAULT_EXPIRY_SECONDS = 30 * 86_400;
+
+/**
+ * Steps 4 and 6 for a session permission, as the app does it with typed data (orchestrator real.ts `permissionPlan`,
+ * permissions.ts `grantScope`): the scope from the resolved slots and the session key, the delegation built by the
+ * real builder, signed by the always-approving user. The grant-specific verifier checks are not run here.
+ */
+async function grantTail(resolved: ResolvedIntentLike, out: Outcome, stop: (s: State, d?: string) => Outcome): Promise<Outcome> {
+  const s = resolved.slots as ResolvedIntentLike['slots'] & { expiry?: number | null };
+  const amount = s.limit?.amount;
+  const period = s.limit?.period_seconds;
+  const token = s.asset?.contractAddress;
+  const native = s.asset?.symbol?.toUpperCase() === 'ETH' && !token;
+  if (amount === undefined || period === undefined || (!native && !token)) return stop('NOT_BUILDABLE', 'a session permission needs a token, an amount and a period');
+  const chain_id = s.chain?.chainId ?? SEPOLIA;
+  const scope: PermissionScope = {
+    chain_id, delegator: USER, delegate: SESSION_KEY, token: native ? 'ETH' : getAddress(token!),
+    period_amount: BigInt(amount), period_seconds: period, start: GRANT_START, expiry: GRANT_START + (s.expiry ?? GRANT_DEFAULT_EXPIRY_SECONDS),
+    recipient: s.recipient?.value ? getAddress(s.recipient.value) : null,
+  };
+  let typed_data: ReturnType<typeof delegationTypedData>;
+  try {
+    typed_data = delegationTypedData(unsignedDelegation(scope, 1n), chain_id);
+  } catch (e) {
+    return stop('NOT_BUILDABLE', String((e as Error).message ?? e).slice(0, 200));
+  }
+  const signature = await account.signTypedData(typed_data as Parameters<typeof account.signTypedData>[0]);
+  out.signed.push({ kind: 'TYPED_DATA', typed_data, signature, signer: USER } as SignedArtifact);
+  return stop('SIGNED');
 }
 
 /**

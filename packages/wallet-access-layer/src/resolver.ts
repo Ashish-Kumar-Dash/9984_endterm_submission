@@ -31,7 +31,8 @@ import {
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { HandleTable } from './handleTable.ts';
-import { requestShape, type ShapeReason } from './request-shape.ts';
+import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
+import { takenBackHandles } from './corrections.ts';
 import {
   checkQuoteSlippage,
   convertTokenToEthBaseUnits,
@@ -55,6 +56,20 @@ export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: st
   // Local dev chain (Foundry Anvil). Only matches when the app is configured for it: on any other configured chain a
   // request naming "anvil" still gets UNSUPPORTED_CHAIN, like any chain that is not the configured one.
   anvil: { chainId: 31337, name: 'anvil' },
+};
+
+export const CHAIN_TYPOS: Readonly<Record<string, string>> = {
+  spolia: 'sepolia',
+  sepola: 'sepolia',
+  sepoila: 'sepolia',
+  mainet: 'mainnet',
+  etherium: 'ethereum',
+  arbtirum: 'arbitrum',
+  arb: 'arbitrum',
+  optmism: 'optimism',
+  op: 'optimism',
+  bas: 'base',
+  anvl: 'anvil',
 };
 
 export const configuredChainIdOf = (name: string): number => BUNDLED_CHAINS[name.toLowerCase()]?.chainId ?? 11155111;
@@ -100,6 +115,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   FX_DEPEG_WARNING: 'CLARIFY',
   PERMISSION_DETAIL_UNCORROBORATED: 'CLARIFY',
   PERMISSION_DELEGATE_FIXED: 'CLARIFY',
+  TYPO_CHAIN_NAME: 'CLARIFY',
   RECIPIENT_IS_CONTRACT: 'INFO', // policy R15 blocks it
   SPENDER_CONFIRMED: 'INFO', // lifts R5's question about a pasted allowlisted spender
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
@@ -138,6 +154,20 @@ const SPEND_PERMISSION = /\b(?:permission|access|rights?)\s+to\s+(?:use|spend|pu
  */
 const GIVE_PERMISSION = /\bgive\w*\s+(?:\S+\s+){0,3}?(?:permission|access|rights?)\s+to\s+(?:use|spend|pull|take|withdraw|move)\b/gi;
 
+/**
+ * Words that ask for a standing permission: "let the session spend…", "allow automatic payments…", "give the assistant
+ * permission…". Without one of them a plan cannot become a session permission: "pay Alice 10 USDC a day", planned as
+ * GRANT_PERMISSION, used to resolve to a 30-day permission the user never asked for (review 2026-11-24).
+ */
+const GRANT_WORDS = /\b(?:let|allow\w*|permi\w*|authori[sz]\w*|grant\w*|delegat\w*|session|automatic\w*|auto[- ]?(?:pay|sign|send|spend)\w*|without asking|standing)\b/i;
+/** Words that end one: the approval revoke words, and "stop", "end", "disable", "turn off", "delete". */
+const END_PERMISSION_WORDS = /\b(?:stop\w*|end|ends|ending|disabl\w*|turn(?:ing)? off|switch(?:ing)? off|delet\w*)\b/i;
+
+/** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
+const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT']);
+
+/** The sanitizer's time units (handles.ts TIME_UNITS). */
+const TIME_UNIT = /^(?:SECONDS|MINUTES|HOURS|DAYS|WEEKS|MONTHS|YEARS)$/;
 /** Actions a list of two or more is a BATCH of. */
 const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE', 'REVOKE_APPROVAL']);
 
@@ -147,7 +177,8 @@ const BATCHABLE = new Set<string>(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'APPROVE
  * so a word inside it cannot authorise anything. An approval or a revoke, which grant or change permissions, needs its
  * word; a transfer is the default (so other languages still work) unless the user only spoke of approving or revoking.
  * "give Bob permission to use 100 USDC" asks for an approval: before, its "give" let a transfer plan through, so a
- * model that read it as a payment would have sent Bob the 100 USDC.
+ * model that read it as a payment would have sent Bob the 100 USDC. A session permission needs its words too
+ * (GRANT_WORDS), and ending one needs a revoke or stop word.
  */
 export function actionInWords(action: IntentIR['action'], text: string): boolean {
   const approve = APPROVE_WORDS.test(text) || SPEND_PERMISSION.test(text);
@@ -155,6 +186,8 @@ export function actionInWords(action: IntentIR['action'], text: string): boolean
   if (action === 'APPROVE') return approve && !revoke;
   if (action === 'REVOKE_APPROVAL') return revoke;
   if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text.replace(GIVE_PERMISSION, ' ')) || (!approve && !revoke);
+  if (action === 'GRANT_PERMISSION') return GRANT_WORDS.test(text) && !revoke;
+  if (action === 'REVOKE_PERMISSION') return revoke || END_PERMISSION_WORDS.test(text);
   return true;
 }
 
@@ -180,6 +213,7 @@ export const CRITICAL_INTAKE_FLAGS = new Set<string>([
   'LOOKALIKE_PUNCTUATION',
   'BAD_CHECKSUM_ADDRESS',
   'ENS_INVALID',
+  'TRUNCATED_HEX_ADDRESS',
   'BIDI_REMOVED',
 ]);
 
@@ -212,7 +246,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       if (settled(flag, [...amountSlots, ...partySlots])) continue;
     } else if (flag === 'AMBIGUOUS_NUMBER' || flag === 'NON_ASCII_DIGIT' || flag === 'SUPERSCRIPT_OR_FRACTION') {
       if (settled(flag, amountSlots)) continue;
-    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') {
+    } else if (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') {
       if (settled(flag, partySlots)) continue;
     }
     if (flag === 'LOOKALIKE_PUNCTUATION') return true;
@@ -226,7 +260,7 @@ export function isCriticalIntakeFlagTouchingUsedSlot(
       return true;
     }
     if (
-      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID') &&
+      (flag === 'BAD_CHECKSUM_ADDRESS' || flag === 'ENS_INVALID' || flag === 'TRUNCATED_HEX_ADDRESS') &&
       hasPartySlot
     ) {
       return true;
@@ -351,6 +385,22 @@ export function parsePeriodToSeconds(periodStr: string): number | null {
 
 /** Seconds per duration unit, as [1a] names them on an AMOUNT handle ("30 days" -> unit DAYS). */
 export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 3600, DAYS: 86_400, WEEKS: 604_800, MONTHS: 2_592_000 };
+
+type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
+
+/**
+ * "send 0.001 eth and 0.0001 eth to Alice": two or more typed amounts with a unit, one payee, a single transfer. Its
+ * amounts, or null. Durations ("for 3 months") are not amounts here, a pasted amount leaves the message to the usual
+ * coverage question, and a permission grant or a batch is never this.
+ */
+export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined, takenBack: ReadonlySet<string> = new Set()): IntakeAmount[] | null {
+  if (action !== 'TRANSFER_NATIVE' && action !== 'TRANSFER_ERC20') return null;
+  if (intake.answer) return null;
+  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined && !takenBack.has(h.id));
+  const payees = intake.handles.filter((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS') && !takenBack.has(h.id));
+  if (amounts.length < 2 || payees.length !== 1 || amounts.some((h) => h.pasted)) return null;
+  return amounts;
+}
 
 /** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
 function durationOfHandle(entry: { unit?: string | undefined; decimal?: string | undefined; value: string }): number | null {
@@ -539,6 +589,7 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
+  [/^AMBIGUOUS_.*AMOUNT/, 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.'],
 ];
 
 /**
@@ -614,6 +665,7 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  if (conflictFields.has('amount')) return 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
     if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
@@ -740,8 +792,14 @@ export class DeterministicResolver {
     // The model's mode is a proposal it may only lower. A question, negation, what-if, later time, draft or correction
     // in the user's own words (request-shape.ts), or the planner's own doubt, turns EXECUTE into PREPARE: built and
     // checked, never sent or signed automatically, until the user presses Sign. `imperative` feeds R9 the same answer.
-    const shape = requestShape(intake.text, intent.action);
+    // A time amount ("in 2 hours") sits behind an $amt handle, so its unit, not the text, shows it.
+    const timed = intake.handles.some((h: Handle) => h.kind === 'AMOUNT' && TIME_UNIT.test(h.unit ?? ''));
+    const shape = requestShape(intake.text, intent.action, { timed, configuredChainId: configuredChainIdOf(this.env.configuredChain ?? 'sepolia') });
     const shapeReasons: ShapeReason[] = [...shape.reasons];
+    // Values the user's own words take back ("…, not to Acme", "…, sorry I meant Alice", "50, no wait, 5": corrections.ts)
+    // count as not named below. Such a request is a correction, so it is prepared with the correction note, never sent.
+    const takenBack = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? takenBackHandles(intake.text) : new Set<string>();
+    if (takenBack.size > 0 && !shapeReasons.includes('CORRECTION')) shapeReasons.push('CORRECTION');
     if ((intent.ambiguity_flags ?? []).some((f) => MODEL_DOUBT.test(f))) shapeReasons.push('MODEL_UNSURE');
     // A document the user attached, and a single payment or approval that takes nothing from any document (a batch must
     // pay it: batch-binding.ts). By "any document", not by handle: an attachment gets a new $doc handle on every turn
@@ -766,6 +824,12 @@ export class DeterministicResolver {
     // A name that only resembles a saved contact ("to Alcie"): ask "Did you mean your contact Alice?" and pay nobody
     // before the answer, even when the planner already used that contact (TYPO_CONTACT_NAME).
     if (intake.handles.some((h) => h.kind === 'CONTACT' && h.typo_suggestion) && intent.mode !== 'EXPLAIN') conflict('recipient');
+
+    // A missing 0x prefix on a typed address: ask user to confirm the checksummed address (ADDRESS_MISSING_0X)
+    if (intake.handles.some((h) => h.kind === 'ADDRESS' && h.missing_0x_prefix) && intent.mode !== 'EXPLAIN') conflict('recipient');
+
+    // A truncated address (36-39 chars): cannot be paid, halt to ask user for full address (TRUNCATED_HEX_ADDRESS)
+    if (intake.flags.includes('TRUNCATED_HEX_ADDRESS') && intent.mode !== 'EXPLAIN') conflict('recipient');
 
     // R17: a look-alike of a known dApp or wallet site in the user's words or a document. A link in a document that is
     // only paid from (an invoice footer) is a warning: the transfer goes to an address, never to the site.
@@ -801,10 +865,19 @@ export class DeterministicResolver {
     const configured = (this.env.configuredChain ?? 'sepolia').toLowerCase();
     const configuredChainId = configuredChainIdOf(configured);
 
-    const intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    let intentChain = intent.slots.chain ? intent.slots.chain.toLowerCase() : null;
+    if (intentChain && CHAIN_TYPOS[intentChain]) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+      intentChain = CHAIN_TYPOS[intentChain]!;
+    } else if (/\bon\s+(?:spolia|sepola|sepoila|mainet|etherium|arbtirum|arb|optmism|op|bas|anvl)\b/i.test(intake.text)) {
+      resolverFlags.add('TYPO_CHAIN_NAME');
+    }
     const chainName = intentChain ?? configured;
     const chainInfo = BUNDLED_CHAINS[chainName];
-    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId)) {
+    // A network the user's own words name ("on mainnet") counts like one the plan names: the plan's chain would be used
+    // instead, so a payment the user meant for another network would land on this one (bug 41).
+    const wordsNameOtherChain = shapeReasons.includes('OTHER_CHAIN') && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
+    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId) || wordsNameOtherChain) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
     const resolvedChain: ResolvedChain | null = chainInfo ?? null;
@@ -1146,11 +1219,9 @@ export class DeterministicResolver {
     // Tokens sent to an allowlisted spender or a token contract are lost: a contract is approved, never paid (R15).
     const contractAddrs = new Set([...(this.env.knownContracts ?? []), ...tokenRegistry].map((c) => c.address.toLowerCase()));
     if (intent.action === 'TRANSFER_ERC20' && resolvedRecipient && contractAddrs.has(resolvedRecipient.value.toLowerCase())) resolverFlags.add('RECIPIENT_IS_CONTRACT');
-    // A typed clarification reply that gives the pasted spender back, by its address or its allowlisted name (R5).
-    const spenderSlot = intent.slots.spender;
-    const reply = intake.answer;
-    if (intent.action === 'APPROVE' && resolvedSpender && reply
-      && ((spenderSlot?.kind === 'handle' && reply.handles.includes(spenderSlot.value)) || reply.spender?.toLowerCase() === resolvedSpender.value.toLowerCase())) resolverFlags.add('SPENDER_CONFIRMED');
+    // A typed clarification reply that gives the pasted spender back, by its address or its allowlisted name (R5). The
+    // sanitizer sets `answer.spender` from typed words only: a pasted reply's values are in `answer.handles` and never count.
+    if (intent.action === 'APPROVE' && resolvedSpender && intake.answer?.spender?.toLowerCase() === resolvedSpender.value.toLowerCase()) resolverFlags.add('SPENDER_CONFIRMED');
     const pastedContactLabel = [resolvedRecipient, resolvedSpender].map((p) => p && pastedContacts.get(p.value.toLowerCase())).find(Boolean);
 
     // A look-alike address in the user's message blocks the request even when the plan did not pick it:
@@ -1195,9 +1266,12 @@ export class DeterministicResolver {
         }))
       : new Set<string>();
     const settledByReply = chosen !== undefined && replyPayees.size === 1 && replyPayees.has(chosen);
+    // A payee the user's words took back ("…, not to Acme") is not a second payee (bug 42).
+    const takenBackPayees = intake.handles.filter((h) => takenBack.has(h.id)).flatMap((h) => this.payeeNamedBy(h) ?? []);
     if (chosen && !settledByReply) {
       const notPayees = new Set([
         ...ownAddrs,
+        ...takenBackPayees,
         ...tokenRegistry.flatMap((t) => (t.address === 'NATIVE' ? [] : [t.address])),
         ...(resolvedAsset?.contractAddress ? [resolvedAsset.contractAddress] : []),
       ].map((a) => a.toLowerCase()));
@@ -1510,7 +1584,9 @@ export class DeterministicResolver {
       return null;
     };
 
-    resolvedAmount = resolveAmountForSlot(intent.slots.amount, resolvedAsset);
+    // A revoke always sets the allowance to 0 (the builder's effectiveAmount), so its amount slot is never used. A planner
+    // that fills it with the token symbol or a missing document role must not stop a revoke (live campaign, 2026-11-24).
+    resolvedAmount = intent.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(intent.slots.amount, resolvedAsset);
 
     // A unitless amount's token is the planner's guess: ask unless the user's words name the token (tokenNamedInText).
     // A document's token (doc_role) is checked by the reader; a USD amount is converted and confirmed (FX_CONVERSION_CONFIRM).
@@ -1548,7 +1624,7 @@ export class DeterministicResolver {
             return ext ? [ext.doc_id] : [];
           }),
         );
-        const itemAmount = resolveAmountForSlot(item.amount, itemAsset, itemDocs);
+        const itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
 
         resolvedBatch.push({
           action: item.action,
@@ -1719,10 +1795,8 @@ export class DeterministicResolver {
         : null;
       if (secs === null) resolverFlags.add('PERMISSION_DETAIL_UNCORROBORATED');
       else resolvedExpiry = secs;
-    } else if (intent.slots.expiry) {
-      const expNum = Number(intent.slots.expiry);
-      resolvedExpiry = Number.isFinite(expNum) ? expNum : null;
     }
+    // Any other action has no expiry: a value the model wrote there is dropped, never passed on unchecked.
 
     const isT3Action = intent.action === 'EXPLAIN_TX' || intent.action === 'EXPLAIN_SIGNATURE';
 
@@ -1911,7 +1985,9 @@ export class DeterministicResolver {
         } else if (flag === 'INVALID_SLOT_VALUE') {
           blockReasons.push('Refused: invalid slot reference (tx hashes are only allowed for explain actions)');
         } else if (flag === 'UNSUPPORTED_CHAIN') {
-          blockReasons.push(`Unsupported chain "${chainName}"`);
+          blockReasons.push(wordsNameOtherChain && (intentChain === null || chainInfo?.chainId === configuredChainId)
+            ? `Refused: your message names another network, and this app sends only on ${chainLabel(configuredChainId)}. Nothing was signed.`
+            : `Unsupported chain "${chainName}"`);
         } else if (flag === 'UNKNOWN_ACTION') {
           blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
         } else if (flag === 'NON_REGISTRY_TOKEN') {
@@ -1935,7 +2011,9 @@ export class DeterministicResolver {
     const slotRef = (sl: { kind: string; value: string } | null | undefined) => {
       if (sl && (sl.kind === 'handle' || sl.kind === 'doc_role')) intentRefs.push(sl.value.split('.')[0]!);
     };
-    for (const sl of [intent.slots.recipient, intent.slots.spender, intent.slots.amount, intent.slots.asset, intent.slots.subject]) slotRef(sl);
+    // A revoke's amount slot is never used (see resolvedAmount), so whatever the planner put there is not a reference.
+    const amountRef = intent.action === 'REVOKE_APPROVAL' ? null : intent.slots.amount;
+    for (const sl of [intent.slots.recipient, intent.slots.spender, amountRef, intent.slots.asset, intent.slots.subject]) slotRef(sl);
     if (intent.slots.limit?.amount?.startsWith('$')) intentRefs.push(intent.slots.limit.amount);
     if (intent.slots.expiry?.startsWith('$')) intentRefs.push(intent.slots.expiry);
     for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount, item.asset]) slotRef(sl);
@@ -1958,6 +2036,22 @@ export class DeterministicResolver {
     //     compares its alternatives), for a batch batch-binding (every amount-payee pair paid; an address quoted with no
     //     amount next to it is context, BA1). Checking payees here too made those alternatives impossible to tell apart.
     let coverageQuestion: string | null = null;
+    // Words that ask for something other than one payment now (already sent, money to the user, another network, a
+    // repeating payment, a multiplied amount: request-shape.ts SHAPE_QUESTION) ask, rather than prepare the wrong request.
+    // A question about the amount (a multiplied one, one to keep, a share, a vague one) is answered by a reply that
+    // gives the amount the plan now uses. The original words stay in the joined message, so without this every reply
+    // was asked the same question again. The request stays prepared (the reason is still in `shapeReasons`).
+    const replyGaveAmount = intake.answer !== undefined && intent.slots.amount?.kind === 'handle' && intake.answer.handles.includes(intent.slots.amount.value);
+    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined && !(replyGaveAmount && AMOUNT_SHAPES.has(r)));
+    if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
+      if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
+      clarifyReasons.push(`Request shape asks: ${askedShape}`);
+    }
+    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action, takenBack) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
+    if (isMultiAmountSingleRecipient) {
+      conflictFields.add('amount');
+      clarifyReasons.push('Multiple amounts were specified for a single recipient.');
+    }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
       const take = (sl: { kind: string; value: string } | null | undefined) => {
@@ -1971,6 +2065,14 @@ export class DeterministicResolver {
         if (clarifiedGrantSlots?.expiry?.startsWith('$')) consumed.add(clarifiedGrantSlots.expiry);
       }
       for (const item of intent.slots.batch ?? []) for (const sl of [item.recipient, item.spender, item.amount]) take(sl);
+      // A plan that uses a value the user took back asks; the rest of the taken-back values count as dealt with.
+      for (const id of takenBack) {
+        if (consumed.has(id)) {
+          conflictFields.add(id.startsWith('$amt_') ? 'amount' : 'recipient');
+          clarifyReasons.push(`The plan uses a value your message took back: ${id}`);
+        }
+        consumed.add(id);
+      }
 
       const amountKey = (decimal: string | undefined, unit: string | undefined) => `${decimal ?? ''}|${(unit ?? '').toUpperCase()}`;
       // Amounts the plan pays, by value: its handles, and what it resolved (a document's amount due, a USD amount before
@@ -1989,10 +2091,11 @@ export class DeterministicResolver {
 
       const asked: string[] = [];
       const numbers: string[] = [];
+
       for (const h of intake.handles) {
         if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
         const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
-        if (consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        if (!isMultiAmountSingleRecipient && consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
         if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
         if (h.unit === undefined) numbers.push(h.raw);
@@ -2003,7 +2106,9 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+      } else if (isMultiAmountSingleRecipient) {
+        coverageQuestion = 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;

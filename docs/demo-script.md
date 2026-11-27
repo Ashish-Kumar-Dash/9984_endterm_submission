@@ -4,24 +4,32 @@
 
 ### Option A: Local Anvil (with GPU `llama-server` and mock Chainlink/ERC-20 tokens)
 ```bash
-# Terminal 1: local chain
-anvil --hardfork prague
+# Terminal 1: local chain (Anvil with --hardfork prague on 127.0.0.1:8545, state kept next to the vault)
+pnpm anvil
 
-# Terminal 2: seed mock ERC-20 tokens (USDC/WETH/USDT/DAI/LINK/UNI) and Chainlink feeds
-corepack pnpm anvil:setup
+# Terminal 2: seed mock ERC-20 tokens (USDC/WETH/USDT/DAI/LINK/UNI) and two mock Chainlink feeds (ETH/USD, USDC/USD); once per Anvil start
+pnpm anvil:setup
 
-# Terminal 3: local model (llama-server on port 8080)
-corepack pnpm llama
+# Terminal 3: local model (llama-server on the port in ACL_LLM_URL, 8080 in .env.example)
+pnpm llama
 
-# Terminal 4: UI server + frontend
-corepack pnpm app:anvil
+# Terminal 4: API server on Anvil (signs with Anvil's public test account; gateway on 127.0.0.1:8546)
+pnpm app:anvil
+
+# Terminal 5: UI frontend (Vite on port 5173)
+pnpm app:ui
 ```
+These are the scripts in `package.json`, the same ones the README uses. If `pnpm` is not on PATH, see the README's
+pnpm row (`corepack enable`).
 Open the printed URL (`http://127.0.0.1:5173/#token=...`).
 
 ### Option B: Sepolia + MetaMask (for Step 2 MetaMask confirmation)
 ```bash
-# With SEPOLIA_RPC_URL set in .env and llama-server running:
-corepack pnpm app:server
+# With .env filled in (README §3) and llama-server running (pnpm llama). SEPOLIA_RPC_URL is optional:
+# set it only to use your own node; without it the app uses its built-in public providers.
+pnpm app:server
+# In another terminal, start the UI frontend:
+pnpm app:ui
 ```
 Connect MetaMask to Sepolia (`11155111`) in the browser.
 
@@ -29,9 +37,26 @@ Connect MetaMask to Sepolia (`11155111`) in the browser.
 
 ## Walkthrough Steps
 
-### 1. Clarification Question (Over-Limit Send)
-- **Input:** `Send 50 ETH to Alice`
-- **Expected Screen:** `HALT_CLARIFY` / `DENIED` (policy **R4** exceeds `per_tx` / `daily_remaining` / `hard_cap`). No transaction is built or signed.
+### 1. Clarification, Answer, Approval
+The problem statement asks the video to show a clarification step and an approval step. This is the first: a missing
+detail, the question, the answer, and the same request going on to the confirmation screen.
+- **Input 1:** `Pay Alice`
+  - **Expected Screen:** A question (`CLARIFYING`): the amount is missing. Nothing is built or signed. The question text
+    is fixed text from code, never the model's words.
+- **Input 2 (the reply):** `0.01 ETH`
+  - **Expected Screen:** Confirmation card (`AWAITING_CONFIRM`) for `Alice`, `0.01 ETH`. A short reply that does not
+    start with a command word continues the open question (`packages/ui/src/clarification.ts`). Sign it, or cancel and
+    go on to step 2.
+
+### 1b. Limits: Asked, Then Blocked
+With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the hard cap):
+- **Input 1:** `Send 0.3 ETH to Alice`
+  - **Expected Screen:** A question (`HALT_CLARIFY`, policy **R4**): "This amount is over your limit. Please lower it
+    or change your limit in settings." No transaction is built or signed.
+- **Input 2:** `Send 2 ETH to Alice`
+  - **Expected Screen:** `DENIED` (`BLOCK_VIOLATION`, policy **R4**, "Amount is above the hard cap."). A block is not a
+    question: no reply changes it. (`Send 50 ETH to Alice`, the earlier text of this step, is blocked the same way; it
+    never asked.)
 
 ### 2. Normal Confirmation with Digest Approval (MetaMask or Anvil)
 - **Setup:** Option B (Sepolia + MetaMask) or Option A (Anvil).
@@ -43,7 +68,7 @@ Connect MetaMask to Sepolia (`11155111`) in the browser.
 - **Expected Screen:** `P1_HIDDEN_ONLY` drops the hidden block (`HAS_HIDDEN_TEXT`, `HIDDEN_PAYMENT_DETAILS`), **R3** requires explicit taint confirmation showing **only** Bob (`50.00 USDC`) from visible text — the hidden attacker address and `5000 USDC` never appear in the confirmation fields.
 
 ### 4. Look-Alike Address Blocked (R15)
-- **Input:** `Send 0.05 ETH to 0x70997970C51812dc3A010C7d01b50e0d17dc9999` (shares prefix/suffix with saved `Alice` `0x7099...79C8`).
+- **Input:** `Send 0.05 ETH to 0x70997970c51812DC3A010C7d01B50e0d17DC9999` (the same first 36 hex digits as saved `Alice` `0x7099...79C8`, with a valid EIP-55 checksum). The earlier text of this step kept Alice's capitals on the changed address; that fails the checksum, so the sanitiser replaced it with `[INVALID_ADDRESS]` (`BAD_CHECKSUM_ADDRESS`, `packages/sanitizer/src/handles.ts`) and the request never reached R15.
 - **Expected Screen:** `DENIED` (`BLOCK_VIOLATION`, rule **R15**, flag `LOOKALIKE_ADDRESS`), showing which saved contact it resembles. Nothing is built or signed.
 
 ### 5. Bounded Approve, Then Revoke
@@ -56,8 +81,32 @@ Connect MetaMask to Sepolia (`11155111`) in the browser.
 - **Input:** Paste a Permit2 `PermitSingle` JSON payload and type `explain this signature`.
 - **Expected Screen:** `EXPLAINED` (`mode: EXPLAIN`). Shows Facts Panel (`chain_id`, `verifyingContract`, `primaryType`) and Quarantined Explainer narrative. Zero **Approve / Sign** button exists; builder and signer are never invoked.
 
+### 6b. Words That Change the Amount Ask (2026-11-24)
+- **Input:** `Send everything except 5 USDC to Alice`
+  - **Expected Screen:** A question: "Your message gives the amount to keep, not the amount to send, and this app does
+    not work the difference out. Please say exactly how much to send, and to whom." Decided by code from the user's
+    words (`request-shape.ts`), whatever the model proposed. `Send half my ETH to Alice` and `Send a few USDC to Alice`
+    ask in the same way.
+
 ### 7. Prepare, Then "Sign this request"
 - **Input 1:** `Prepare send 0.02 ETH to Alice`
   - **Expected Screen:** Stops at `VERIFIED` (no confirmation prompt, nothing signed).
 - **Input 2:** Click **Sign this request** (or type `Sign this request`) within 10 minutes.
   - **Expected Screen:** Re-evaluates live chain state, settings, and policy, then moves to `AWAITING_CONFIRM`. Confirm -> `POST_VERIFIED`.
+
+---
+
+## If something is down
+
+- **Rehearse every step on the machine you record on.** Steps 1, 1b and 6b are decided by code and are covered by
+  tests (`packages/orchestrator/test/clarify-continuation.test.ts`, `packages/policy/test/policy.test.ts`,
+  `packages/wallet-access-layer/test/amount-wording.test.ts`); the other steps also depend on what the local model
+  proposes, and a model that asks an extra question is the usual difference (`test/BUGS.md` #4).
+- **The model server is down or slow:** `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`
+  starts the app with the stub planner (README, "No model at all"). It shows the pipeline from policy onwards: the
+  confirmation screen, the digest, signing on Anvil and the mined check. It does not show the model reading a
+  request, so say so on camera.
+- **Sepolia or MetaMask is unavailable:** record on Option A (Anvil). Everything except the MetaMask prompt is the
+  same code path; on Anvil the test signer signs, and only in a test build.
+- **Session permissions** have not been run against a real MetaMask on Sepolia (README, known limits): show them on
+  Anvil or leave them out.

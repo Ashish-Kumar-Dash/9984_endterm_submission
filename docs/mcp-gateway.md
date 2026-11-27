@@ -112,6 +112,7 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
 2. **`prepare_transfer`**:
    - Validates `0x` recipient format (ENS names are rejected with `ENS_UNSUPPORTED`), token/chain support, exact decimal precision, secrets (`@acl/sanitizer`), look-alikes (`@acl/lookalike`), and policy limits (`@acl/policy`).
    - Sends the proposal over loopback HTTP (`x-acl-gateway-token`) to `server.ts`, which queues it via `Orchestrator.submitProposal()` and returns `{ request_id, status: "AWAITING_CONFIRM" }`.
+   - One request runs at a time. A proposal sent while a request is running is refused with `BUSY`; send it again once that request finishes. While a proposal is being prepared, the UI's own requests are refused (409) in the same way.
 3. **Human confirmation in `@acl/ui`**:
    - The UI polls `/api/proposals`, displays the proposal in the chat thread with its `RenderModel`, explicit `AGENT_PROPOSED` taint warning (`REQUIRE_EXPLICIT_TAINT_CONFIRM`), and audit trace.
    - Click **Confirm** (signs via `AnvilTestSigner` or MetaMask) or **Reject**.
@@ -122,14 +123,18 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
 ## 5. Security Boundaries & Current Limits
 
 - **Zero agent authority**: There is no `sign`, `approve`, or raw RPC tool. `ALLOW_AUTO` is never permitted for `AGENT_PROPOSED` requests (R3/R9).
-- **Loopback + token isolation**: The HTTP proposal bridge binds `127.0.0.1` only, validates `x-acl-gateway-token` with constant-time comparison, and exposes only `submit` and `status` (never `confirm`).
+- **Loopback + token isolation**: The HTTP proposal bridge binds `127.0.0.1` only, validates `x-acl-gateway-token` with constant-time comparison, and exposes only submit (`/proposals`), status (`/proposals/status`) and the read-only lookup behind `explain_tx` (`/explain`); there is no confirm route.
 - **Rate limiting**: The bridge enforces a server-side rate limit (default 30 proposals per 60 seconds) that persists even if the MCP stdio process restarts.
 - **Daily budget**: `prepare_transfer` refuses (R4) a proposal that would take the agent past its rolling 24-hour
   allowance per token (`TokenLimits.daily`, default the hard cap). Proposals still waiting or sent count; ones the user
   rejected, that expired or that the app denied give their amount back. This is an early check held in the gateway's
   memory (a restart starts a new window); the binding limit is the user's own daily limit, which the app checks on every
-  proposal against what was actually sent today. That window is a calendar day in local time, not a rolling 24 hours, so
-  the two budgets reset at different moments.
+  proposal against what was actually sent in the last 24 hours (also a rolling window).
+- **The gateway's own early checks use built-in values, not your settings**: the stdio entry point
+  (`packages/mcp-gateway/src/index.ts`) passes no limits and no contacts, so `prepare_transfer`'s first policy check
+  runs with the defaults in `gateway.ts` (for example 1 ETH per transaction and a 10 ETH hard cap, 100 and 1,000 USDC)
+  and its look-alike check knows one built-in contact. Your own limits, contacts and preferences are applied by the app
+  when the proposal reaches the orchestrator.
 - **Current stubs / limits**:
   - `explain_tx` looks the hash up on the app's own node and returns the fields the verifier decodes (action, from, to,
     amount, risk flags). No model is called; any decoded text that is not an address, a number or the action label is

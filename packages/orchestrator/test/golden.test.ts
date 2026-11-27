@@ -23,6 +23,7 @@ import { createPublicClient, http, parseEther, type Hex } from 'viem';
 import type { Eip1193, SignOutcome, SignerAdapter } from '@acl/signer';
 import { DEFAULT_PRIVACY, auditLogOptions, policySettings, type PermissionPreset, type UserSettings } from '@acl/settings';
 import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type Components, type Settings, type StubWorld } from '../src/index.ts';
+import { plainAssertions } from '../src/pipeline.ts';
 // Test build only: product code can never import this (see @acl/signer's README).
 import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
 
@@ -165,6 +166,16 @@ describe('golden 5: pasted short address', () => {
     const { orchestrator } = setup(SESSION);
     const s = await go(orchestrator, text, [span]);
     expect(s.resolved?.slots.recipient?.pasted).toBe(true);
+    // A pasted recipient needs the explicit "I checked the recipient" box (R3), as one read from a document does.
+    expect(s.verdict?.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(s.state).toBe('AWAITING_CONFIRM');
+  });
+
+  it('a whole pasted request to a saved contact never auto-signs either (R9 pasted_text)', async () => {
+    // Nothing in it is an address: the contact is never marked pasted, so only the message-level mark stops it.
+    const pastedAll = 'Send 0.05 ETH to Alice';
+    const { orchestrator } = setup(SESSION);
+    const s = await go(orchestrator, pastedAll, [[0, pastedAll.length]]);
     expect(s.verdict?.status).toBe('REQUIRE_CONFIRM');
     expect(s.state).toBe('AWAITING_CONFIRM');
   });
@@ -285,6 +296,17 @@ describe('T1 up to the confirmation screen', () => {
       "Your account's code does not change.",
       'No token approval you have given changes.',
     ]);
+  });
+
+  it('for an ERC-20 transfer, the approval line names only the token sent (the only one the chain watches)', () => {
+    const lines = plainAssertions({
+      version: 'AS.v1',
+      postconditions: [
+        { kind: 'BALANCE_DELTA_EQ', asset: ALICE, account: ALICE, delta: '1000000' },
+        { kind: 'ALLOWANCE_UNCHANGED', token: ALICE, owner: ADDR.user, spender: ALICE },
+      ],
+    });
+    expect(lines.at(-1)).toBe('No approval you have given for the token sent changes.');
   });
 
   it('an amount taken from a document is shown as from that document, not as typed by the user', async () => {

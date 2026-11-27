@@ -1,6 +1,20 @@
 # Architecture Integration Guide: Wiring Sepolia Testnet Layer into the Core System
 
-> **Partly stale (audited 2026-11-20).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)). The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
+> **Historical plan, partly stale (audited 2026-11-20, checked against the code 2026-11-24).** Written for the standalone `sepolia-layer` before it moved to `experiments/sepolia-layer`. Paths are fixed; references to `architecture.md`, `AGENTS.md` and `integration/patches/` point at files that no longer exist (the current design is [`architecture_v3.md`](../../architecture_v3.md)), so no patch named below can be applied, checked or reverted, and §3 to §5 cannot be run as written. The per-package commands in §3 (`pnpm --filter @acl/<name> test`) do not exist either: the packages have no `test` script; run one package's tests with `pnpm vitest run packages/<name>`. The running app does not depend on this package; for the app on Sepolia follow the [README](../../README.md#4-run-on-sepolia-the-default).
+>
+> Where each touch point stands in the code today:
+>
+> | # | State in the code |
+> | :-: | :--- |
+> | 1 | In the code: `ALLOWED_CHAINS` (31337, 11155111) and R2 in `packages/policy/src/policy.ts`. |
+> | 2 | In the code: `MetaMaskAdapter` refuses chain 31337 (`packages/signer/src/metamask.ts`); `AnvilTestSigner` refuses any other chain (`anvil-test-signer.ts`). |
+> | 3 | In the code: Sepolia USDC and WETH at the addresses below, plus USDT, DAI, LINK and UNI (`packages/config/src/networks.ts`). |
+> | 4 | Differs: the address in use is `SEPOLIA_CONFIG.outcomeAssertionsAddress` = `0x1495188052DeeF78c8772e438173419c7534bD21`. `0x6d91041Fc0418b997F16938Dd899432C7f3321Fc` below is the address predicted for the artifact committed in `experiments/sepolia-layer`, not the one the app calls. |
+> | 5 | In the code: `DELEGATION_FRAMEWORK` in `packages/builder/src/permission.ts` and the spender allowlist in `networks.ts`. |
+> | 6 | In the code, in another shape: the builder returns `simulationMode: !atomicSupported` (`packages/builder/src/builder.ts`); a plain account gets one call and no on-chain assertion. |
+> | 7 | Differs: the checking listener is `startCheckingRpcListener` in `packages/egress/src/index.ts`, started by `packages/ui/src/ports.ts`. `RpcBackendManager` has a `checkingListenerServer` field that nothing assigns. |
+> | 8 | Not built: no `SmokeTarget` adapter exists in `packages/orchestrator` or `packages/harness`; the smoke runner lives only in `experiments/sepolia-layer/src/smoke`. |
+> | 9 | In the docs: `docs/user-settings.md` §4. |
 
 This document is the definitive integration guide for wiring the isolated `@acl/sepolia-layer` into the core wallet access layer architecture (`architecture.md` v2.1 §5.7, §5.9, §5.10, §5.12, §5.14, §9.1, §11.5, §16).
 
@@ -280,7 +294,7 @@ bash scripts/check-isolation.sh
 To verify all patches in dry-run mode against the active repository tree without applying changes:
 
 ```bash
-cd /mnt/c/Users/bajpa/Desktop/mp2/final_clean/MP2
+cd <the repository root>
 
 # Dry-run test all integration patches
 for patch in integration/patches/*.patch; do
@@ -288,6 +302,6 @@ for patch in integration/patches/*.patch; do
   git apply --check "$patch"
 done
 
-# Verify repository isolation
-bash scripts/check-isolation.sh
+# Verify repository isolation (the script is in the experiment's folder)
+bash experiments/sepolia-layer/scripts/check-isolation.sh
 ```

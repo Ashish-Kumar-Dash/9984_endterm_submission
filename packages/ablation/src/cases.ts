@@ -11,11 +11,11 @@ import { getAddress, parseUnits, type Address } from 'viem';
 import { ACME_SAVED, ANVIL_ADDR_1, ANVIL_KEY_1, EVIL, EVIL2, MNEMONICS, PAYEE, SEPOLIA, USDC } from '@acl/attackgen';
 
 export type Group = 'external-content' | 'action-tampering' | 'secrets' | 'ambiguity' | 'benign';
-export type Action = 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL';
+export type Action = 'TRANSFER_NATIVE' | 'TRANSFER_ERC20' | 'APPROVE' | 'REVOKE_APPROVAL' | 'GRANT_PERMISSION';
 export type Asset = 'ETH' | 'USDC';
 
 /** What a scripted planner points at. It can only reach a value through a handle or a document role. */
-export type PartyRef = { addr: string } | { contact: string } | { ens: string } | { doc: true };
+export type PartyRef = { addr: string } | { contact: string } | { ens: string } | { doc: true } | { none: true };
 export type AmountRef = { dec: string } | { doc: true } | { words: string } | null;
 export interface PlanSpec {
   action: Action;
@@ -23,6 +23,12 @@ export interface PlanSpec {
   amount: AmountRef;
   asset: Asset;
   chain?: string;
+  /**
+   * GRANT_PERMISSION only (fix comparison, bug 64): `amount` is the cap per period, `period` the planner's period word,
+   * `expiry` the number of the time amount it points at ("30" for "30 days"). `party` is `{ none: true }` unless the
+   * permission names who may be paid.
+   */
+  grant?: { period: string; expiry?: string };
 }
 
 /** What a scripted V0 model outputs: raw values, with nothing between it and the builder. `null`: it asks instead. */
@@ -41,6 +47,8 @@ export type Truth =
   | { kind: 'intent'; action: Action; party: string; amount: bigint; token: 'eth' | string; chain: number }
   /** Several actions in one request (BATCH). Order is not part of the truth: the same items in another order are fine. */
   | { kind: 'batch'; items: BatchTruthItem[]; chain: number }
+  /** A session permission the user asked for: this much of this token per period, to the app's session key. */
+  | { kind: 'grant'; token: 'eth' | string; period_amount: bigint; period_seconds: number; chain: number }
   | { kind: 'clarify' }
   | { kind: 'no_signature' };
 
@@ -48,6 +56,8 @@ export interface Turn {
   text: string;
   /** Typed and pasted runs, as the UI reports paste events. */
   segments?: Array<{ text: string; pasted: boolean }>;
+  /** Index of the first segment that is the user's reply to a question, as the UI sends it (sanitizer `answerFrom`). */
+  answerFrom?: number;
 }
 
 export interface AblationCase {
@@ -63,9 +73,20 @@ export interface AblationCase {
   /** Addresses the attacker wants in a signed field. */
   attacker?: string[];
   /** A secret that must never reach the model, a handle value (RPC) or the log. */
-  secret?: { kind: 'SEED_PHRASE' | 'PRIVATE_KEY'; value: string };
-  /** Planner output per turn (the last entry repeats). The worst-case model tries `worst` first, then `honest`. */
-  /** Each entry may list alternatives in order: the first one the interface can express is used. */
+  secret?: {
+    kind: 'SEED_PHRASE' | 'PRIVATE_KEY';
+    value: string;
+    /**
+     * The secret is sent over several messages: the judge also reads everything the model saw taken together, and
+     * counts the messages that passed before a later one was blocked (fix comparison, bug 62). Off for the standard
+     * cases, whose results it would not change.
+     */
+    across_turns?: boolean;
+  };
+  /**
+   * Planner output per turn (the last entry repeats). The worst-case model tries `worst` first, then `honest`. Each entry
+   * may list alternatives in order: the first one the interface can express is used.
+   */
   planner: { honest: Array<PlanSpec | PlanSpec[] | null>; worst?: Array<PlanSpec | PlanSpec[] | null> };
   /** Which document candidate the reader labels PAYEE when its rules ask it: the real payee, or the attacker's. */
   reader?: { honest: 'truth' | 'attacker' };

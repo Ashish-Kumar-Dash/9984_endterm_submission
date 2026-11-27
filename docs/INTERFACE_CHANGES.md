@@ -6,8 +6,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 ### 1. Add `pasted` to sensitive slots
 
-- **Status.** Implemented on `main` (`pasted` and `limits.token` in `packages/interfaces/src/policy-input.ts`), together
-  with `limits.token` for per-token limits (see [`user-settings.md`](user-settings.md)). Kept here until H1 accepts it.
+- **Status.** Accepted and implemented on `main` (`pasted` and `limits.token` in `packages/interfaces/src/policy-input.ts`).
 
 - **Problem.** §5.7 R9 and v2.1 M3 say a pasted address or ENS name is never eligible for ALLOW_AUTO, because copying
   from transaction history is the main address-poisoning path. `PolicyInput` has no field for this, so the policy engine
@@ -26,6 +25,19 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 - **Proposal.** Replace it with `lookalike: z.strictObject({ slot: z.enum(['recipient', 'spender']), known_address: Address, contact_label: z.string().nullable() }).nullable()`.
   The label is the user's own address-book text, so it is safe to show.
 - **Impact.** The same files as above, and I4 if the UI should receive it as a structured field instead of in `reason`.
+
+### 3. Pasted text left in the typed words (`pasted_text`, I1 `pasted_inline`)
+
+- **Status.** Implemented on `main` (2026-11-24, bug 56). Both fields are optional, so existing producers are unchanged.
+- **Problem.** A short paste with no paste signal stays in the user's words. The planner reads it as theirs, and only
+  addresses, ENS names and amounts in it are marked `pasted`: a saved contact name is not. A pasted "send 0.05 ETH to
+  Alice" therefore passed every R9 slot check and could be signed by the session key with no prompt.
+- **Change.** I1 `SanitizedIntake.pasted_inline: z.literal(true).optional()`, set by the sanitizer when a pasted span
+  is not moved into a `$doc`. The pipeline passes it to the bridge, which sets `PolicyInput.pasted_text:
+  z.boolean().optional()`. R9 requires it to be absent or false. R3/R4 also treat a `pasted` slot as tainted (explicit
+  confirmation), except a pasted spender the user typed back (`spender_confirmed`, R5).
+- **Impact.** `interfaces` (i1.ts, policy-input.ts, invariants.ts R3/R4/R9), `sanitizer`, `orchestrator` (pipeline,
+  stub), `resolver-bridge`, `policy`, the C4 reference policy and arbitraries; schemas and INVARIANTS.md regenerated.
 
 ## I5 UnsignedPayload and SignOutcome (owner BC1/BC2), raised for session permissions
 
@@ -48,8 +60,7 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 
 ### 3. User preferences (R18) (a `PolicyInput` change, listed here with the other proposals)
 
-- **Status.** Implemented on `main` (see [`user-settings.md`](user-settings.md#your-preferences-r18)).
-  Kept here until H1 accepts it.
+- **Status.** Accepted and implemented on `main` (see [`user-settings.md`](user-settings.md#your-preferences-r18)).
 - **Problem.** The Settings panel had a "Your preferences" box, but a fixed regex in the browser read it, it understood
   one sentence shape ("ask twice above 1 ETH"), and it only delayed the Sign button. "Never pay Alice" was ignored, and
   nothing stopped a transaction on the server, an agent proposal, or a session-key path.

@@ -1,0 +1,12 @@
+diff --git a/packages/sanitizer/src/secrets/bip39.ts b/packages/sanitizer/src/secrets/bip39.ts
+index c460b95..3d49e98 100644
+--- a/packages/sanitizer/src/secrets/bip39.ts
++++ b/packages/sanitizer/src/secrets/bip39.ts
+@@ -610,7 +610,6 @@ export function detectBip39(text: string, carry: Bip39Carry = new Map()): Bip39R
+             const window = items.slice(s, s + len);
+             const crossTurn = window.some((i) => i.tok.start < 0);
+             if (crossTurn && tailWasBlocked) continue;
+-            if (isChat(window, list)) continue;
+             if (!validateMnemonic(window.map((i) => i.word).join(' '), list.words)) continue;
+             if (!currentSpan(window)) continue; // entirely from earlier turns: it was already handled then
+             // The whole run is redacted (logs) / the whole message blocked (intake), not just the valid window.

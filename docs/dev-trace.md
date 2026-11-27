@@ -35,7 +35,8 @@ Open it in a second tab and use the chat as usual. Each request shows up in the 
   near-duplicate contact name tripping R16, limits set for another token, or the model server being down.
 - **State machine**. Every transition in order, with its detail (rule ids, reasons). A refused transition is struck through.
 - **Pipeline, stage by stage**. Sanitise [1a], Documents [1b–1c], Plan [3], Read documents [4], Resolve [5], Policy [6],
-  Build [7–8], Verify [9], Policy again, Your approval [U], Sign & broadcast [10–11]. Each card has its status, its time,
+  Build [7–8], Verify [9], Policy again, Your approval [U], Sign & broadcast [10–11] (which also holds the third policy
+  run, at Confirm; `packages/ui/app/dev/diagnose.ts`). Each card has its status, its time,
   the key facts it produced, the flags raised during it, and the raw JSON of every step. Model calls show the exact
   messages sent and the raw answer.
 - **Policy input** of the last evaluation, field by field, and **every rule outcome** of each policy run (the deciding

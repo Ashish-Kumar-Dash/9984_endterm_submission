@@ -7,14 +7,18 @@ which names the implementing file for each claim. Where that document and the co
 ## Trust model in one paragraph
 
 The local model only labels and points. It turns the user's words into an `IntentIR` made of handles (`$addr_1`,
-`$amt_1`, `$doc_1.PAYEE`) and never sees an address, an amount, a key or document text. Deterministic code resolves the
+`$amt_1`, `$doc_1.PAYEE`) and never sees an address, an amount, a key or document text. (The reader [4], a second quarantined model call, does
+see short windows of a document's text around the addresses and amounts code found in it, so it can say which one is
+the payee; it can only pick among those candidates and never sees a key.) Deterministic code resolves the
 handles, the policy engine decides, code builds the transaction, and an independent verifier decodes it again. The user
 then approves one exact digest in their own wallet. A wrong or hostile model answer can cause a refusal or a question.
 It cannot move funds the user did not approve.
 
 ## Request flow
 
-Every arrow is code except [3], [4] and [4b], which are the only model calls.
+Every arrow is code except [3], [4] and [4b], which are the only model calls in a request. The model is called once
+more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
+(`ui/src/preferences-api.ts`).
 
 ```
 [U] chat ─► [1a] sanitiser ─► [1b] documents ─► [1c] candidates ─► [2] handles ─► [3] planner (model)
@@ -38,10 +42,10 @@ Every arrow is code except [3], [4] and [4b], which are the only model calls.
 | bridge | `resolver-bridge` | Resolver output → `PolicyInput`, keeping taint (`selected_by`, `pasted`) |
 | [6] policy | `policy` | R1–R18 as pure functions. Runs three times: before build, after verify, and at confirm with current settings |
 | [7] builder | `builder` | viem builders: native transfer, ERC-20 transfer, bounded approve, revoke, session-permission grant/revoke/redeem |
-| [8] assertions | `assertions` | `OutcomeAssertions.sol` checks balance deltas in the same atomic batch. Only on a smart account; a plain account runs simulation-only |
-| [9] verifier | `verifier` | K1 decodes calldata twice (viem and Foundry `cast`), K2/K3 state diff and events, K4 assertions, K5 digest binding, K6 checks the mined transaction |
-| [10] state machine | `orchestrator` | `RequestFlow` in `machine.ts`; pipeline, component registry |
-| [11] signers | `signer` | MetaMask (EIP-1193), Anvil test signer (only under `--conditions=acl-test-build`), session key in its own process |
+| [8] assertions | `assertions` | `OutcomeAssertions.sol` checks balance deltas in the same atomic batch. Only for an account that sends its calls atomically (an EIP-7702 smart account). A plain account, the default, gets no on-chain assertion: the screen says "Simulation-only" and K6 compares the mined transaction afterwards |
+| [9] verifier | `verifier` | K1 decodes calldata twice (viem, then Foundry `cast`, or the in-process ethers decoder when `cast` is not installed) and hashes EIP-712 data twice (viem and ethers); K2/K3 state diff and events when a simulation result is given; K4 assertions; K6 checks the mined transaction |
+| [10] state machine | `orchestrator` | `RequestFlow` in `machine.ts`; pipeline, component registry. K5, the digest binding, is here and not in the verifier: `approvalDigest` (`packages/interfaces/src/digest.ts`) is computed at `verified()` and again in `sendToWallet()`, which refuses a payload that does not hash to the approved digest |
+| [11] signers | `signer` | MetaMask (EIP-1193), Anvil test signer (only under `--conditions=acl-test-build`), and the session key in its own process `[S]` (`processManager.ts`, `signerWorker.ts`), which signs only a redemption inside a granted session permission |
 | [12] audit log, vault | `orchestrator` | SQLCipher, hash-chained, append-only audit log; encrypted vault for documents and sent transactions |
 | [13] egress | `egress` | Checking RPC listener (Host, Origin, method allowlist, DLP) and the three-tier backend |
 | MCP gateway | `mcp-gateway` | Lets an outside agent propose a transfer (`AGENT_PROPOSED`). It stops at `AWAITING_CONFIRM` and has no confirm route |
@@ -83,6 +87,7 @@ All listeners bind 127.0.0.1.
 | Anvil | 8545 | `pnpm anvil` |
 | Helios (optional, Tier 1) | internal port, Sepolia only | the backend manager, when the binary is on `PATH` or in `~/.helios/bin/` |
 | Document sandbox | none | `docnorm/src/sandbox.ts`, once per document |
+| Session signer `[S]` (`packages/signer/src/signerWorker.ts`) | none (IPC with the API server) | the API server, when an account connects (`useSessionKeyFor` in `packages/ui/src/server.ts`, through `SessionSignerProcess.start` in `packages/signer/src/processManager.ts`); stopped when it disconnects. It holds the session key only and is given no API key, RPC URL or launch token (`workerEnv`) |
 | MCP gateway | stdio | the agent (Claude Code, Cursor, Codex); see [`mcp-gateway.md`](mcp-gateway.md) |
 
 ## RPC backend tiers
@@ -130,41 +135,43 @@ Valid examples are in [`schemas/examples/`](../schemas/examples), and llama.cpp 
 
 | Contract | Producer → consumer | Top-level fields (from the JSON schema) |
 |---|---|---|
-| I1 `SanitizedIntake` | [1a] → [2]/[3] | `version, request_id, turn, text, handles, blocked, pending_questions, flags, answer` |
+| I1 `SanitizedIntake` | [1a] → [2]/[3] | `version, request_id, turn, text, handles, blocked, pending_questions, flags, answer, pasted_inline` |
 | `NormalisedDoc` | [1b] → [1c]/[4] | `version, doc_id, sha256, origin, type, blocks, doc_flags, blocked` |
 | I2 `IntentIR` | [3] planner → [5] | `version, _slot_verification, mode, action, slots, ambiguity_flags, clarification_question` |
 | I3 `QuarantinedExtraction` | [4] reader → [5] | `version, doc_id, doc_sha256, origin, requested_roles, candidates, llm, resolved, rules_fired, rule_fields, status, clarify, doc_flags` |
-| `PolicyInput` | bridge → [6] | 36 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
+| `PolicyInput` | bridge → [6] | 39 fields: action, chain ids, recipient/spender/amount/token with provenance, limits, drift, ambiguity and conflict flags, look-alike flags, `verifier_passed`, `user_preferences`, … |
 | I4 `PolicyVerdict` | [6] → [10] | `version, request_id, status, rule_ids, outcomes, reason, clarification_question, warnings` |
 | I5 `SimulatedBundle` | [7]–[9] → [10]/[U] | `version, request_id, payload, decoded, state_diff, allowance_diff, events, assertion_spec, public_disclosure, cast_decode_match, k1_decoder, atomic_capability, risk_flags, untrusted_strings, simulation_mode, checks, verified` |
 | `RenderModel` | [10] → [U] confirmation screen | `version, request_id, fields, warnings, assertions_plain, public_disclosure, confirmation, max_fee_cap_wei` |
 
 **Approval digest** (`packages/interfaces/src/digest.ts`): this is the hash of the render model, the payload and the
-assertion spec. The payload handed to the wallet must match it (K5). **Verdict status** precedence:
+assertion spec. The payload handed to the wallet must match it (K5, checked in `RequestFlow.sendToWallet`,
+`packages/orchestrator/src/machine.ts`; the session signer `[S]` recomputes it too). MetaMask is given the payload, not
+the digest: it shows and signs the transaction in its own way. **Verdict status** precedence:
 `BLOCK_VIOLATION` > `HALT_CLARIFY` > `REQUIRE_EXPLICIT_TAINT_CONFIRM` > `REQUIRE_CONFIRM` > `ALLOW_AUTO`.
 
 ### Policy rules
 
 The rule registry is generated into [`INVARIANTS.md`](INVARIANTS.md), which is the source of truth. This summary was
-re-read against `packages/policy/src/policy.ts` on 2026-11-23.
+re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 
 | Rule | Checks | Outcome |
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste or the model's choice | explicit confirm |
-| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. Limit: the daily total counts transfers only, so approvals never use it up (N approvals at `approve_max` to N spenders are each allowed), and "today" is the local calendar day (`spentToday` in `packages/orchestrator/src/history-store.ts`), where the MCP gateway uses a rolling 24 h ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
-| R5 | Approvals bounded by the intent and `approve_max`; untrusted non-allowlisted spender | block; new spender confirm |
+| R3 | Recipient or spender from a document, a paste or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
+| R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap. The daily total counts transfers and approvals (an allowance uses up the limit like a payment, so N spenders share one daily limit); the window is a rolling 24 hours (`spentToday` in `packages/orchestrator/src/history-store.ts`), as in the MCP gateway ([`mcp-gateway.md`](mcp-gateway.md)) | clarify; block above the hard cap |
+| R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
 | R7 | A value fixed earlier in the request changed without you saying so | clarify; block when repeated |
 | R8 | Ambiguity or conflict flags; a required field is missing | clarify |
-| R9 | Automatic signing only on the session path with everything trusted, and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
+| R9 | Automatic signing only on the session path with everything trusted, no pasted text left in the typed words (`pasted_text`: a short pasted "send 0.05 ETH to Alice" names a saved contact, which is never marked pasted), and no document naming another chain (`doc_chain_mismatch`, warning `DOC_CHAIN_MISMATCH`) | otherwise confirm |
 | R10 | No notes or personal data in calldata (enforced by the builder, which has no free-form field; the rule's input is constant) | block |
 | R11 | First-time recipient | warning |
-| R12 | Unknown contracts | block |
-| R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch) | clarify |
+| R12 | Unknown contracts; a token outside the registry or without a descriptor | block |
+| R13 | Reader conflicts (several payees, conflicting amounts, EIP-681 mismatch); a document payee the document does not label as the one to pay | clarify |
 | R14 | A value only in hidden document text reached a slot | block |
-| R15 | Look-alike of a known address | block |
+| R15 | Look-alike of a known address; a transfer whose recipient is a known contract (a spender or a token) | block |
 | R16 | The document's vendor is a saved contact with another address | block |
 | R17 | A look-alike of a known site | block |
 | R18 | User preferences (`user_preferences` in settings: `BLOCK` or ask-twice `REQUIRE_EXPLICIT_TAINT_CONFIRM`) | block / explicit confirm |
@@ -181,6 +188,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | Model hardware choice | `~/.acl/model-compute.json` (`ACL_MODEL_COMPUTE`) | plain JSON |
 | Decoy cohorts | `~/.acl/decoy-cohorts-sepolia.json` (`ACL_DECOY_COHORTS`) | plain JSON |
 | Anvil state | `anvil-state.json` next to the vault (`ACL_ANVIL_STATE`) | — |
+| Session key | `<vault>.session-key.<chainId>.<account>`, one per chain and account (`sessionKeyPath` in `packages/ui/src/server.ts`) | DPAPI on Windows, owner-only file elsewhere (`packages/signer/src/key-protector.ts`); opened only by `[S]` |
 
 ## External dependencies
 
@@ -189,7 +197,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | Library | Used by | For |
 |---|---|---|
 | `viem` | most packages | ABI encoding, typed data, RPC types |
-| `ethers` | `verifier` | Second, independent decoder for session-permission calldata (`verifier/src/permission.ts`) |
+| `ethers` | `verifier` | Second, independent decoder for session-permission calldata (`verifier/src/permission.ts`); K1's second calldata decoder when `cast` is not installed (`decodeWithEthers`) and the second EIP-712 hasher (`verifyK1TypedDataDigest`), both in `verifier/src/verifier.ts` |
 | `zod` | `interfaces`, `orchestrator`, `egress`, `ui`, `settings`, `mcp-gateway`, `harness`, `wallet-access-layer` | Contracts and input validation |
 | `@scure/bip39`, `@noble/hashes`, `@adraffy/ens-normalize` | `sanitizer`, `candidates`, `docnorm`, `orchestrator`, `attackgen` | Seed-phrase detection, hashing, ENS normalisation |
 | `jsdom`, `pdfjs-dist` | `docnorm` | HTML and PDF parsing inside the sandbox |
@@ -202,7 +210,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-23.
 | Dependency | Required? | Failure behaviour |
 |---|---|---|
 | llama.cpp `llama-server` (or Ollama) | Yes, except with `--stub` | Planner errors; the request asks the user, nothing is signed |
-| Foundry `cast` | Yes, for ERC-20 | K1 fails closed: every ERC-20 request is denied |
+| Foundry `cast` | No | Without it, K1's second decoder is the in-process ethers v6 decoder (`k1_decoder: 'ethers_fallback'` in the bundle). A `cast` that is found but fails (timeout, bad output) fails K1 closed |
 | Foundry `anvil` | Anvil mode only | — |
 | Public Sepolia RPCs (Tier 2) | Sepolia, unless `SEPOLIA_RPC_URL` | Disagreement or outage → no answer, request stops |
 | Helios | Optional (Tier 1) | Skipped when absent |

@@ -1,6 +1,7 @@
 /**
- * Component registry (walking skeleton). `config/components.json` says, per component, "stub" or "real", so each owner can
- * swap in their package with one line and the pipeline keeps running. Anything a stub produced is logged with `stub: true`.
+ * Component registry (walking skeleton). `createRegistry` wires per-component "stub" or "real" implementations.
+ * `config/components.json` is tested in `golden.test.ts`; `packages/ui/src/server.ts` builds its `ComponentConfig` directly.
+ * Anything a stub produced is logged with `stub: true`.
  */
 import type { AssertionSpec, IntentIR, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
 import type { ResolvedIntentLike } from '@acl/resolver-bridge';
@@ -12,6 +13,8 @@ export type Resolved = ResolvedIntentLike & {
   /** What code read from the user's words about acting now; `lowered_from` when EXECUTE was lowered to PREPARE. */
   request_shape?: { imperative: boolean; reasons: readonly string[]; lowered_from?: string | undefined } | undefined;
   lookalike_details?: { resembled_label?: string | undefined; resembled_address: string; message?: string | undefined; address_book_link: string } | undefined;
+  /** R17: the real site a link imitates, as a fixed sentence (`domainLookalikeMessage` in @acl/lookalike). */
+  domain_lookalike_details?: { message: string } | undefined;
   clarification_question?: string | null | undefined;
   pending_clarification?: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';

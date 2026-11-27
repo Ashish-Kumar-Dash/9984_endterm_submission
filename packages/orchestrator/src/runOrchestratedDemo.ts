@@ -42,7 +42,10 @@ const argv = process.argv.slice(2);
 const useStubs = argv.includes('--stub');
 const networkName = argv.find((a) => a === 'anvil' || a === 'sepolia') ?? 'anvil';
 const request = argv.find((a) => !a.startsWith('--') && a !== 'anvil' && a !== 'sepolia') ?? 'Send 0.05 ETH to Alice';
-const network: NetworkConfig = networkName === 'sepolia' ? SEPOLIA_CONFIG : ANVIL_CONFIG;
+// Sepolia goes through a gateway listener: 127.0.0.1:8545 unless EGRESS_RPC_URL names another.
+const network: NetworkConfig = networkName === 'sepolia'
+  ? { ...SEPOLIA_CONFIG, rpcUrl: process.env.EGRESS_RPC_URL || SEPOLIA_CONFIG.rpcUrl }
+  : ANVIL_CONFIG;
 
 function show(label: string, value: unknown): void {
   console.log(`\n== ${label}`);

@@ -1,0 +1,30 @@
+diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet-access-layer/src/request-shape.ts
+index d5a0b75..e3ddaef 100644
+--- a/packages/wallet-access-layer/src/request-shape.ts
++++ b/packages/wallet-access-layer/src/request-shape.ts
+@@ -126,7 +126,7 @@ const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
+  * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
+  * unsaid. Payees are counted from the user's words (their handles), never from the plan.
+  */
+-const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach of (?:the |my |these |those )?\$amt_\d+|\b(?:twice|thrice)\b|\b(?:double|triple|quadruple)\s+(?!check)/;
++const MULTIPLIER = /\$amt_\d+\s*(?:x|×|\*)\s*\$amt_\d+|\$amt_\d+\s+times\b|\beach of (?:the |my |these |those )?\$amt_\d+/;
+ const PER_PAYEE = /\beach\b|\bapiece\b/;
+ /**
+  * The amount written is what to keep, not what to send: "everything except $amt_1", "all but $amt_1", "the rest of my
+@@ -155,7 +155,7 @@ const VAGUE_AMOUNT = /\b(?:(?:a )?few|several|a bit of|a little(?: bit)?(?: of)?
+  * one written, so this only prepares: the user sees it and signs. Not for an approval or a session permission, where
+  * "up to $amt_1" is the request itself.
+  */
+-const APPROXIMATE = /\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|at most|at least|up to|no more than|not more than|no less than|less than|more than|under|over|max(?:imum)? of|min(?:imum)? of)\s+\$amt_\d+|~\s*\$amt_\d+|\$amt_\d+\s+(?:or so|or less|or more|give or take|max|maximum|min|minimum|tops|at most|at least)\b|\$amt_\d+ish\b/;
++const APPROXIMATE = /\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|at most|at least|up to|no more than|not more than|no less than|less than|more than|under|over|max(?:imum)? of|min(?:imum)? of)\s+\$amt_\d+|~\s*\$amt_\d+|\$amt_\d+\s+(?:or so|or less|or more|give or take|max|maximum|min|minimum|tops|at most|at least)\b|\$amt_\d+ish\b|\b(?:twice|thrice)\b|\b(?:double|triple|quadruple)\s+(?!check)/;
+ /** Actions an approximate amount applies to: a payment. A cap is what an approval or a permission is made of. */
+ const PAYMENT_ACTIONS = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'BATCH']);
+ const PAYEE_HANDLE = /\$(?:contact|addr|ens)_\d+/g;
+@@ -244,7 +244,4 @@ export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
+   TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',
+   RECURRING: 'This app sends one payment now and cannot repeat it. For one payment now, say exactly what to send, and to whom.',
+   MULTIPLIER: 'Your message multiplies an amount. Please say the total to send, and to whom.',
+-  REMAINDER: 'Your message gives the amount to keep, not the amount to send, and this app does not work the difference out. Please say exactly how much to send, and to whom.',
+-  SHARE: 'Your message asks for a share of a balance, which this app does not work out. Please say exactly how much to send, and to whom.',
+-  VAGUE_AMOUNT: 'Your message does not give an exact amount. Please say exactly how much to send, and to whom.',
+ };

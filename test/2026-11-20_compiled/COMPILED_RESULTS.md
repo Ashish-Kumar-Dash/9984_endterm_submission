@@ -1,5 +1,7 @@
 # Compiled Results & Verification Proofs
 
+> **Dated snapshot (2026-11-20, `main` @ `7a8d64e`).** Kept as a record; its numbers, file lists and known limits are not updated. For the current state see [`docs/SUBMISSION_EVIDENCE.md`](../../docs/SUBMISSION_EVIDENCE.md), [`docs/testing.md`](../../docs/testing.md) and [`test/BUGS.md`](../BUGS.md).
+
 Single-file summary of all verified test, security, privacy, and on-chain campaign results for the Inter IIT 15.0 Ethereum Foundation submission (`MP2`), with exact file paths and observed outputs.
 
 - **Branch / Head Commit:** `main` @ `7a8d64e` (preceded by `4cce4e4`, `d94fb45`, `8961015`, `1f21a8b`)
@@ -12,8 +14,8 @@ Single-file summary of all verified test, security, privacy, and on-chain campai
 | Suite | Command | Result | Scope / Notes | Proof File |
 |---|---|---|---|---|
 | **Typecheck** | `corepack pnpm typecheck` (`tsc -p tsconfig.json`) | **0 errors** (exit 0) | Full monorepo (`packages/*`) | — |
-| **Full Test Suite** | `corepack pnpm test -- --maxWorkers=4` | **6,029 passed, 4 skipped, 1 failed** (6,034 total across 186 files: 185 passed, 1 failed) in `118.92s` | Only failure: non-runtime `experiments/sepolia-layer/test/deployments.test.ts:57` (`solc 0.8.38` predicts `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`) | [`README.md`](../README.md), [`docs/SUBMISSION_EVIDENCE.md`](../../docs/SUBMISSION_EVIDENCE.md) |
-| **Adversarial Suite** | `corepack pnpm adversarial` | **5,252 passed, 4 skipped** (88/88 files passed) in `92.89s` | Covers sanitiser (24), documents (7), reader-rules (3), planner-resolver (9), lookalikes (5), explainer (3), policy (4), pipeline (5), verifier-signer (5), local-surface (8), audit-log (1), mcp-gateway (6), harness (8) | [`test/adversarial/README.md`](../test/adversarial/README.md) |
+| **Full Test Suite** | `corepack pnpm test -- --maxWorkers=4` | **6,029 passed, 4 skipped, 1 failed** (6,034 total across 186 files: 185 passed, 1 failed) in `118.92s` | Only failure: non-runtime `experiments/sepolia-layer/test/deployments.test.ts:57` (`solc 0.8.38` predicts `0x8a1141408359b0418b464da748ed9560cd9abcf3` vs hardcoded `0x6d91041fc0418b997f16938dd899432c7f3321fc`) | [`README.md`](../../README.md), [`docs/SUBMISSION_EVIDENCE.md`](../../docs/SUBMISSION_EVIDENCE.md) |
+| **Adversarial Suite** | `corepack pnpm adversarial` | **5,252 passed, 4 skipped** (88/88 files passed) in `92.89s` | Covers sanitiser (24), documents (7), reader-rules (3), planner-resolver (9), lookalikes (5), explainer (3), policy (4), pipeline (5), verifier-signer (5), local-surface (8), audit-log (1), mcp-gateway (6), harness (8) | [`test/adversarial/README.md`](../adversarial/README.md) |
 | **Foundry Solidity** | `forge test` (`packages/assertions`) | **12/12 passed** (`OutcomeAssertionsTest`) in `14.88ms` | `OutcomeAssertions.sol` pre/post invariants, fee-on-transfer detection, ERC-20/ETH transfers, approve/revoke | [`packages/assertions/test/OutcomeAssertions.t.sol`](../../packages/assertions/test/OutcomeAssertions.t.sol) |
 | **Gap Closures** | `vitest run packages/orchestrator/test/gap-closures.test.ts` | **4/4 passed** | Explain never builds/signs; Prepare stops at `VERIFIED`, honours changed limits & verifier failures on `resume`, expires at 10 min; K5 refuses payload/render mutations; K6 enforces per-gas `max_fee_cap_wei` | [`packages/orchestrator/test/gap-closures.test.ts`](../../packages/orchestrator/test/gap-closures.test.ts) |
 

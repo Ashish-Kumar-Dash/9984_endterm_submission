@@ -2,8 +2,6 @@
 import type { Address } from 'viem';
 import { AssertionSpec, type Postcondition } from '@acl/interfaces';
 
-export const PACKAGE = '@acl/assertions' as const;
-
 export interface AssertionCompilerInput {
   taskKind: 'TRANSFER' | 'APPROVE' | 'REVOKE';
   user: Address;
@@ -63,8 +61,10 @@ export function compileAssertionSpec(input: AssertionCompilerInput): AssertionSp
       });
     }
 
-    // I-E2: enumerate (registryTokens x knownSpenders) — NEVER from simulation
-    for (const token of input.registryTokens) {
+    // I-E2: from intent + registry, NEVER from simulation. As the builder's `watchedAllowancesFor`: an ERC-20 transfer
+    // runs only the moved token's code, so only that token's allowances can change; ETH runs the recipient's code as
+    // the user, so every registry token x known spender is watched.
+    for (const token of isNative ? input.registryTokens : [input.token]) {
       for (const spender of input.knownSpenders) {
         postconditions.push({
           kind: 'ALLOWANCE_UNCHANGED',

@@ -32,7 +32,9 @@ pnpm app:ui
 
 Open the link the API server prints (`http://127.0.0.1:5173/#token=...`) in a browser with MetaMask, and press
 *Connect MetaMask*: on Sepolia MetaMask signs, the app never holds a key. The server starts the local checking gateway
-on 127.0.0.1:8545 and asks MetaMask to use it, so nothing else may hold that port (stop Anvil first). The account needs
+on 127.0.0.1:8545 (`ACL_EGRESS_PORT`), so nothing else may hold that port (stop Anvil first). MetaMask's built-in Sepolia
+keeps its own RPC provider until you edit the network to `http://127.0.0.1:8545` by hand (root README, "MetaMask on the
+gateway"); until then its reads and broadcasts bypass the gateway. The account needs
 Sepolia ETH. `SEPOLIA_RPC_URL` in `.env` names your own Sepolia node, which then serves every read and broadcast in place
 of the public endpoints (header: **Your node**); unset, the public endpoints are used, cross-checked. The token is new on
 every launch.
@@ -85,13 +87,10 @@ whether the audit log keeps the request text.
   (`src/settings-api.ts`). The orchestrator gets a frozen, read-only view, so neither the model nor a pipeline step can
   change one. Saving is refused while a request runs; a change applies from the next request.
 - Lowering a limit saves at once. Raising one shows the old and new values and saves only after the user confirms.
-- Shown but disabled, marked "Not available yet": the two automatic-signing presets (no session delegation is set up,
-  so R9 could never auto-sign), a remote model (the app's model client is local-only) and Tor broadcast (no Tor
-  transport exists). The API refuses them even when posted directly. If the file already holds one of them (set with
-  `pnpm settings`), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly.
+- Shown but disabled, marked "Not available yet": a remote model (`REMOTE_WITH_PREVIEW`; the app's model client is local-only), and the two automatic-signing presets (`CONFIRM_ABOVE_LIMIT`, `SESSION_AUTO`) when no session delegation is live (once a delegation is live, they are enabled). Tor broadcast (`TOR`) is enabled and routes non-local RPC traffic through local SOCKS5 (`socks5h://127.0.0.1:9050`, fail-closed). The API refuses unavailable presets even when posted directly. If the file already holds one of them (an automatic preset set with `pnpm settings`, or a remote model from an older copy of it), it is kept as it is; a Tor setting makes the server refuse requests rather than send directly if Tor is unreachable.
 - Changing the transcripts setting reopens the audit log and starts a new conversation.
-- "Sent today" (and so `daily_remaining`) is counted from the transaction history in the vault (see below): transfers
-  sent today that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
+- "Sent in the last 24 hours" (and so `daily_remaining`) is counted from the transaction history in the vault (see
+  below): transfers and approvals sent in the last 24 hours, a rolling window, that may have moved funds (confirmed, mined or still pending; a revert does not count). It survives a
   restart of the server.
 
 ## Contacts
@@ -157,7 +156,7 @@ the real sanitiser and resolver.
   not trust the UI's marks alone: an address or ENS name that overlaps pasted text across segments is pasted
   (`pastedValuesAcross`).
 - The confirmation card shows the render model as received and the approval digest it binds. Signing uses
-  `AnvilTestSigner` on Anvil only; Sepolia needs MetaMask, which is not wired yet.
+  `AnvilTestSigner` on Anvil (unless `--metamask` is passed) and MetaMask (`BrowserWallet` / `MetaMaskAdapter`) on Sepolia.
 - Fonts are bundled (`@fontsource`), so opening the UI makes no third-party request.
 
 ## Documents
@@ -195,7 +194,8 @@ browser only).
   your address is not sent anywhere to build the list; a pending entry's receipt is checked on the app's own node when
   the tab opens. On Anvil, which forgets its chain when it restarts, entries from an earlier chain are cleared at start.
 - **The vault** (`vault.ts` in `@acl/orchestrator`) is a SQLCipher database at `$ACL_VAULT`, else `~/.acl/vault.db`,
-  holding stored documents and the history. Unlike the audit log (new on every start), it is kept across restarts.
+  holding stored documents and the history. It is kept across restarts, as is the audit log (`$ACL_AUDIT_DB`, else
+  `.demo/ui-audit.db`; rows older than `ACL_AUDIT_RETENTION_DAYS`, 30 by default, are pruned at start; `src/audit-key.ts`).
   Its key is in `vault.db.key` next to it, created on first start (`src/vault-key.ts`): on Windows it is protected with
   DPAPI for the current user, so the file is useless on another machine or Windows account; elsewhere it is an
   owner-only file. A key that cannot be read stops the server with a message; it is never replaced, because a new key
@@ -210,4 +210,12 @@ browser only).
   dropped from the server and the page. The server holds the message in memory only until the answer or the next
   request (`/api/answer-hash`).
 
-Not built yet: answering a clarification with candidates, a production bundle served by the API.
+## HTTP API endpoints (`src/server.ts`)
+
+All routes require the launch token (`x-ef-token`), loopback `Host`, and allowed `Origin`:
+
+- **Session & network:** `/api/session`, `/api/connect`, `/api/disconnect`, `/api/network/switch`, `/api/rpc/status`, `/api/egress/layer`, `/api/balance`, `/api/allowances` (no page calls it), `/api/fee`, `/api/wallet-probe`, `/api/wallet-route`
+- **Requests & signing:** `/api/submit`, `/api/poll`, `/api/resume`, `/api/queue-next`, `/api/answer-hash`, `/api/answer-fx`, `/api/answer-clarification`, `/api/cancel-clarification`, `/api/confirm`, `/api/reject`, `/api/signed`, `/api/stop-waiting`, `/api/proposals`
+- **Permissions, state & debug:** `/api/permissions`, `/api/permissions/revoke`, `/api/permissions/fund`, `/api/permissions/revoke-kit`, `/api/permissions/sweep`, `/api/contacts/*`, `/api/documents/*`, `/api/history/list`, `/api/settings/*`, `/api/preferences/*`, `/api/model/compute/*`, `/api/audit/verify`, `/api/audit/report`, `/api/dev/*` (when `ACL_DEV_UI=1`)
+
+Not built yet: a production bundle served by the API.

@@ -36,20 +36,17 @@ The bridge can never loosen what the resolver found.
 
 ## A pasted address never auto-signs
 
-`PolicyInput` has no `pasted` field yet, but #7's output does. So a pasted recipient or spender leaves the session path and gets a
-wallet confirmation, which is what R9 and v2.1 M3 require. `TODO(decision)`: replace this with the real field if H1 accepts the
-proposal in #9.
+`PolicyInput` carries `pasted: z.boolean()` on sensitive slots (`packages/interfaces/src/policy-input.ts`), so a pasted recipient or spender leaves the session path and gets a wallet confirmation, as required by R9 and v2.1 M3.
 
-## Assumes #7 is merged
+## Consumes `@acl/wallet-access-layer`
 
-`ResolvedIntentLike` describes #7's `ResolvedIntent` by shape, so this works whatever name #7 lands under; switch to importing the
-real type once it is in. `test/fixtures/resolved-intents.json` is real output from #7's resolver (commit `ca3fd52`), so regenerate
-it if that output changes.
+`ResolvedIntentLike` describes the resolver's `ResolvedIntent` by shape. `test/fixtures/resolved-intents.json` is real output from the resolver (commit `ca3fd52`), so regenerate it if that output changes.
 
 ## Not in here
 
-- On-chain ENS and fetching the constant query set: #7 takes these as prefetched `ensRegistry` / `accountBalances` values. The
-  fetching comes with the walking skeleton, when there is a chain to read.
+- On-chain ENS lookups: the orchestrator does them (`populateEnsRegistry`, called from `packages/orchestrator/src/real.ts`)
+  and passes the result to #7 as `ensRegistry`. This package supplies only `assertNoHex32PendingRpcLookup`
+  (`src/query-hygiene.ts`), which `real.ts` calls so an unclassified 32-byte hex value is never sent to an RPC.
 - R15's message naming the known address: #7 already gives this in `lookalike_details`, for the UI to show.
 
 ## Tests

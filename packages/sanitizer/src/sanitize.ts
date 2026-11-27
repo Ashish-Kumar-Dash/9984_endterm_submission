@@ -27,10 +27,10 @@ import { findLookalike } from '@acl/lookalike';
 import { getAddress } from 'viem';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
-import { detectBip39 } from './secrets/bip39.ts';
-import { detectHex32, detectSplitHex32 } from './secrets/hex32.ts';
+import { detectBip39, detectSplitThreeLetter, NO_THREE_LETTER_CARRY, type ThreeLetterCarry } from './secrets/bip39.ts';
+import { detectHex32, detectSplitBase36, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
-import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
+import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { BLOCK_PRIORITY, type Finding } from './secrets/types.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy, type NormaliseResult } from './unicode.ts';
@@ -135,6 +135,11 @@ export class Sanitizer {
   #hexTail = '';
   /** Turns without hex the tail has been kept through. */
   #hexIdle = 0;
+  /** The same for a base36 value sent in pieces (bug 45). */
+  #b36Tail = '';
+  #b36Idle = 0;
+  /** Three-letter prefixes the last turns ended with (a prefix phrase sent in pieces, bug 45). */
+  #threeCarry: ThreeLetterCarry = NO_THREE_LETTER_CARRY;
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -154,6 +159,9 @@ export class Sanitizer {
     this.#carry = new Map();
     this.#hexTail = '';
     this.#hexIdle = 0;
+    this.#b36Tail = '';
+    this.#b36Idle = 0;
+    this.#threeCarry = NO_THREE_LETTER_CARRY;
   }
 
   /**
@@ -208,12 +216,20 @@ export class Sanitizer {
     const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts, this.#hexIdle);
     this.#hexTail = splitHex.tail;
     this.#hexIdle = splitHex.idle;
+    const splitB36 = detectSplitBase36(work, this.#b36Tail, hexOpts, this.#b36Idle);
+    this.#b36Tail = splitB36.tail;
+    this.#b36Idle = splitB36.idle;
+    const splitThree = detectSplitThreeLetter(work, this.#threeCarry);
+    this.#threeCarry = splitThree.carry;
     const findings: Finding[] = [
       ...detectRegistry(work, this.#ctx.registry),
       ...detectKeystore(work),
       ...detectExtendedKeys(work),
+      ...detectBase58Keys(work, this.#known),
       ...detectHex32(work, hexOpts),
       ...splitHex.findings,
+      ...splitB36.findings,
+      ...splitThree.findings,
       ...detectEncoded(work),
       ...bip.findings,
     ];
@@ -272,6 +288,8 @@ export class Sanitizer {
       } else if (f.kind === 'XPUB') {
         reps.push({ start: f.start, end: f.end, text: '[REDACTED:xpub]' });
         flags.add('XPUB_REDACTED');
+      } else if (f.kind === 'BASE58_KEY') {
+        reps.push({ start: f.start, end: f.end, text: '[REDACTED:base58]' });
       }
     }
     const redacted = applyReplacements(work, reps);
@@ -293,14 +311,20 @@ export class Sanitizer {
     //     whole-message signal), only less precisely.
     let beforeSplit = redacted;
     let unlocated = false;
+    // A pasted span that is not moved into a $doc stays in the user's words: the planner reads it as theirs (R9).
+    let pastedInline = false;
     for (const span of pastedSpans) {
       const seg = normaliseWorkingCopy(span).text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, '$1').trim();
       if (!seg) continue;
       const signals = pasteSignals(seg);
-      if (!signals.length) continue;
+      if (!signals.length) {
+        pastedInline = true;
+        continue;
+      }
       const at = beforeSplit.indexOf(seg);
       if (at < 0) {
         unlocated = true;
+        pastedInline = true;
         continue;
       }
       beforeSplit = `${beforeSplit.slice(0, at)}${quarantineBlob({ text: seg, signals })}${beforeSplit.slice(at + seg.length)}`;
@@ -343,8 +367,9 @@ export class Sanitizer {
     const livePending = pending.filter((p) => text.includes(p.placeholder));
     if (livePending.length === 0) flags.delete('HEX32_PENDING');
     const replyFrom = input.answerFrom;
-    const answer = input.segments && replyFrom !== undefined && replyFrom > 0 && replyFrom < input.segments.length
-      ? this.#answerFacts(input.segments.slice(replyFrom).map((s) => s.text).join(''), handles)
+    const replySegments = input.segments && replyFrom !== undefined && replyFrom > 0 && replyFrom < input.segments.length ? input.segments.slice(replyFrom) : undefined;
+    const answer = replySegments
+      ? this.#answerFacts(replySegments.map((s) => s.text).join(''), replySegments.filter((s) => !s.pasted).map((s) => s.text).join(' '), handles)
       : undefined;
     const intake = SanitizedIntake.parse({
       version: I1_VERSION,
@@ -355,6 +380,7 @@ export class Sanitizer {
       pending_questions: livePending,
       flags: [...flags],
       ...(answer ? { answer } : {}),
+      ...(pastedInline ? { pasted_inline: true as const } : {}),
     });
     return { intake, quarantine, audit };
   }
@@ -362,9 +388,11 @@ export class Sanitizer {
   /**
    * What the reply alone says: the same normalisation, value flags and handle extraction as the whole message, run on
    * the reply with a throwaway allocator (the conversation's handle ids and the secret carry are not touched; the
-   * whole message was already scanned for secrets). Its handles are matched to the message's by value.
+   * whole message was already scanned for secrets). Its handles are matched to the message's by value. `typed` is the
+   * part of the reply the user typed: only it can give an allowlisted spender back (R5), since a pasted instruction can
+   * carry its own "answer".
    */
-  #answerFacts(reply: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
+  #answerFacts(reply: string, typed: string, handles: readonly Handle[]): { handles: string[]; flags: IntakeFlag[]; spender?: string } {
     const norm = normaliseWorkingCopy(reply.slice(0, MAX_INPUT_CHARS));
     const own = norm.text.replace(HANDLE_SHAPED, (m) => m.slice(1)).replace(PLACEHOLDER_SHAPED, (_m, inner: string) => inner);
     const flags = new Set<IntakeFlag>(valueFlags(own));
@@ -377,11 +405,16 @@ export class Sanitizer {
     });
     for (const f of ext.flags) flags.add(f);
     const given = new Set(ext.handles.map(valueKey));
-    // Whole words only, compared exactly (case aside): "Permit 2" or "Perrnit2" names nothing.
-    // A refusal ("no", "not Permit2", "don't approve Permit2") names nothing.
-    const words = new Set(own.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+    // An allowlisted spender given back in the typed words, by its name or its address. Names are whole words, compared
+    // exactly (case aside): "Permit 2" or "Perrnit2" names nothing. A refusal ("no", "not Permit2", "don't approve
+    // Permit2") names nothing.
+    const typedText = normaliseWorkingCopy(typed.slice(0, MAX_INPUT_CHARS)).text.toLowerCase();
+    const words = new Set(typedText.match(/[\p{L}\p{N}]+/gu) ?? []);
     const refused = NEGATIONS.some((w) => words.has(w));
-    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {}).filter(([name]) => words.has(name.toLowerCase())).map(([, a]) => getAddress(a)));
+    const typedAddrs = new Set(typedText.match(/(?<![0-9a-z])0x[0-9a-f]{40}(?![0-9a-z])/g) ?? []);
+    const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {})
+      .filter(([name, a]) => words.has(name.toLowerCase()) || typedAddrs.has(a.toLowerCase()))
+      .map(([, a]) => getAddress(a)));
     return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }

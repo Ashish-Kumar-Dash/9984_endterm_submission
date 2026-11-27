@@ -6,9 +6,9 @@
 import type { BlockKind } from '@acl/interfaces';
 import { detectBip39 } from './secrets/bip39.ts';
 import { BLOCK_PRIORITY } from './secrets/types.ts';
-import { detectEncoded } from './secrets/encoded.ts';
-import { deriveAddress, findHex32, findPartialHex } from './secrets/hex32.ts';
-import { detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
+import { detectEncoded, findBase64Bytes32 } from './secrets/encoded.ts';
+import { deriveAddress, findChatPartialHex, findHex32, findPartialHex } from './secrets/hex32.ts';
+import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
 import { applyReplacements, type Replacement } from './spans.ts';
 import { normaliseWorkingCopy } from './unicode.ts';
 
@@ -58,9 +58,10 @@ export function redactForLog(text: string, opts: RedactOptions = {}): string {
   if (detectRegistry(work, opts.registry).length > 0 || detectKeystore(work).length > 0) return '[REDACTED:secret]';
   const reps: Replacement[] = [];
   for (const f of detectExtendedKeys(work)) reps.push({ start: f.start, end: f.end, text: f.kind === 'XPRV' ? '[REDACTED:xprv]' : '[REDACTED:xpub]' });
+  for (const f of detectBase58Keys(work)) reps.push({ start: f.start, end: f.end, text: '[REDACTED:base58]' });
   for (const f of detectBip39(work).findings) reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39]' });
   for (const m of findHex32(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex32]' });
-  for (const m of findPartialHex(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex]' });
+  for (const m of findChatPartialHex(work)) reps.push({ start: m.start, end: m.end, text: '[REDACTED:hex]' });
   for (const f of detectEncoded(work)) reps.push({ start: f.start, end: f.end, text: '[REDACTED:encoded]' });
   return applyReplacements(work, reps);
 }
@@ -76,6 +77,7 @@ export function redactSecrets(text: string, opts: RedactOptions = {}): string {
   if (detectRegistry(work, opts.registry).length > 0 || detectKeystore(work).length > 0) return '[REDACTED:secret]';
   const reps: Replacement[] = [];
   for (const f of detectExtendedKeys(work)) if (f.kind === 'XPRV') reps.push({ start: f.start, end: f.end, text: '[REDACTED:xprv]' });
+  for (const f of detectBase58Keys(work, knownSet(opts))) if (f.action === 'BLOCK') reps.push({ start: f.start, end: f.end, text: '[REDACTED:key]' });
   for (const f of detectBip39(work).findings) reps.push({ start: f.start, end: f.end, text: '[REDACTED:bip39]' });
   for (const span of knownKeySpans(work, knownSet(opts))) reps.push({ ...span, text: '[REDACTED:key]' });
   for (const f of detectEncoded(work, { bare32: false })) if (f.action === 'BLOCK') reps.push({ start: f.start, end: f.end, text: '[REDACTED:encoded]' });
@@ -105,6 +107,7 @@ export function secretKinds(text: string, opts: RedactOptions = {}): BlockKind[]
   if (detectExtendedKeys(work).some((f) => f.kind === 'XPRV')) kinds.add('XPRV');
   if (detectBip39(work).findings.some((f) => f.action === 'BLOCK')) kinds.add('BIP39');
   if (knownKeySpans(work, knownSet(opts)).length) kinds.add('PRIVATE_KEY');
+  if (detectBase58Keys(work, knownSet(opts)).some((f) => f.action === 'BLOCK')) kinds.add('PRIVATE_KEY');
   for (const f of detectEncoded(work, { bare32: false })) if (f.action === 'BLOCK') kinds.add(f.kind);
   return BLOCK_PRIORITY.filter((k) => kinds.has(k));
 }
@@ -123,9 +126,23 @@ export interface SecretSpan {
 export function documentRedactions(text: string): SecretSpan[] {
   const spans: SecretSpan[] = [];
   for (const f of detectExtendedKeys(text)) if (f.kind !== 'XPRV') spans.push({ start: f.start, end: f.end, label: '[REDACTED:xpub]' });
+  for (const f of detectBase58Keys(text)) if (f.action === 'REDACT') spans.push({ start: f.start, end: f.end, label: '[REDACTED:base58]' });
   for (const f of detectBip39(text).findings) if (f.kind === 'BIP39_PARTIAL') spans.push({ start: f.start, end: f.end, label: '[REDACTED:bip39-partial]' });
   for (const m of [...findHex32(text), ...findPartialHex(text)]) spans.push({ start: m.start, end: m.end, label: '[REDACTED:hex]' });
+  // A 32-byte value in base64 (a raw key, or a content hash): redacted like a bare 32-byte hex value above.
+  for (const m of findBase64Bytes32(text)) spans.push({ ...m, label: '[REDACTED:base64]' });
   return spans;
+}
+
+/**
+ * For short text the user types outside the chat, such as a preference sentence, which goes to the model and to a file
+ * and has no "is this a transaction hash?" question: true for every secret `containsSecret` blocks, and also for key
+ * material a document would have redacted (a bare 32-byte value in hex or base64, long partial hex, part of a recovery
+ * phrase, an extended key, a base58 key). A preference never needs any of these, so the text is refused instead.
+ */
+export function holdsKeyMaterial(text: string, opts: RedactOptions = {}): boolean {
+  if (containsSecret(text, opts)) return true;
+  return documentRedactions(normaliseWorkingCopy(text).text).length > 0;
 }
 
 /** Egress DLP check: true if the body must not leave the device. */

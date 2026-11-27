@@ -47,6 +47,9 @@ const COLUMNS: Array<{ key: keyof Omit<AuditLedgerRow, 'request_id' | 'first_ts'
   { key: 'disclosed', label: 'Left this computer', lines: disclosedLines, none: 'nothing sent for this request' },
 ];
 
+/** Egress outside any request is filed under `background:<UTC hour>` (server: src/egress-ledger.ts `backgroundFiler`). */
+const isBackground = (id: string) => id.startsWith('background:');
+
 function download(name: string, body: unknown): void {
   const url = URL.createObjectURL(new Blob([`${JSON.stringify(body, null, 2)}\n`], { type: 'application/json' }));
   const a = document.createElement('a');
@@ -124,10 +127,12 @@ export function Audit({ client, active }: { client: ReturnType<typeof api> | nul
                 <div className="flex items-baseline gap-2 text-xs text-ink-3">
                   <time dateTime={row.first_ts}>{new Date(row.first_ts).toLocaleString()}</time>
                   <span aria-hidden>·</span>
-                  <span className="font-mono" title={row.request_id}>{short(row.request_id)}</span>
+                  {isBackground(row.request_id)
+                    ? <span>Outside any request: balances, fees, the permissions panel, your wallet's polling. Each kind of call once per hour.</span>
+                    : <span className="font-mono" title={row.request_id}>{short(row.request_id)}</span>}
                 </div>
                 <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
-                  {COLUMNS.map((c) => {
+                  {(isBackground(row.request_id) ? COLUMNS.filter((c) => c.key === 'disclosed') : COLUMNS).map((c) => {
                     const lines = c.lines(row[c.key]);
                     return (
                       <div key={c.key} className="contents">

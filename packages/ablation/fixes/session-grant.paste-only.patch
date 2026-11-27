@@ -1,0 +1,13 @@
+diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
+index 193b812..5f806a9 100644
+--- a/packages/wallet-access-layer/src/resolver.ts
++++ b/packages/wallet-access-layer/src/resolver.ts
+@@ -186,8 +186,6 @@ export function actionInWords(action: IntentIR['action'], text: string): boolean
+   if (action === 'APPROVE') return approve && !revoke;
+   if (action === 'REVOKE_APPROVAL') return revoke;
+   if (action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20') return TRANSFER_WORDS.test(text.replace(GIVE_PERMISSION, ' ')) || (!approve && !revoke);
+-  if (action === 'GRANT_PERMISSION') return GRANT_WORDS.test(text) && !revoke;
+-  if (action === 'REVOKE_PERMISSION') return revoke || END_PERMISSION_WORDS.test(text);
+   return true;
+ }
+ 

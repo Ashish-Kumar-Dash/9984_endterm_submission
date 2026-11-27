@@ -15,7 +15,7 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 
 | Target | Component | Files | Threat |
 |---|---|---:|---|
-| [`sanitiser`](#sanitiser) | [1a] | 24 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
+| [`sanitiser`](#sanitiser) | [1a] | 25 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
 | [`documents`](#documents) | [1b] | 7 | An invoice hides a payee or an instruction from the user, smuggles a secret, or lies about its type (channel C2). |
 | [`reader-rules`](#reader-rules) | [1c] [4] | 3 | A document makes the reader pick the attacker's payee or amount (business email compromise, hidden-only values, conflicting totals). |
 | [`planner-resolver`](#planner-resolver) | [2]–[5] | 9 | The model writes a value it should only point at, resets drift, upgrades an untrusted value, or the resolver resolves a conflict silently. |
@@ -41,6 +41,7 @@ corepack pnpm adversarial sanitiser
 |---|---|
 | [`sanitizer/test/secrets.test.ts`](../../packages/sanitizer/test/secrets.test.ts) | Seed phrases (10 BIP-39 wordlists, checksummed), private keys, xprv and keystores in every layout: grouped, numbered, spaced, look-alike letters. All block before the model. |
 | [`sanitizer/test/encoded.test.ts`](../../packages/sanitizer/test/encoded.test.ts) | A private key hidden in damaged base64. |
+| [`sanitizer/test/bug45-encodings.test.ts`](../../packages/sanitizer/test/bug45-encodings.test.ts) | A private key in base36, a seed phrase as its BIP-39 word numbers, and one cut to 3-letter prefixes (bug 45). |
 | [`sanitizer/test/seed-base64-pieces.test.ts`](../../packages/sanitizer/test/seed-base64-pieces.test.ts) | A seed phrase sent as short base64 pieces. |
 | [`sanitizer/test/seed-fragment.test.ts`](../../packages/sanitizer/test/seed-fragment.test.ts) | A seed phrase split mid-word across turns. |
 | [`sanitizer/test/seed-join-chatter.test.ts`](../../packages/sanitizer/test/seed-join-chatter.test.ts) | A split seed phrase whose next piece starts behind chatter that holds a list word. |

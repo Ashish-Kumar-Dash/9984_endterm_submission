@@ -109,12 +109,14 @@ describe('a typed reply settles the question it answers', () => {
     expect(second.state).toBe('CLARIFYING');
   });
 
-  it('"Alice, not Bob" named two payees; the reply "Alice" answers who, and Alice is paid', async () => {
+  it('"Alice, not Bob" planned as Bob asks (Bob was taken back, bug 42); the reply "Alice" answers who, and Alice is paid', async () => {
     const { first, second } = await rig()('send 0.01 ETH to Alice, not Bob', 'Alice');
     expect(first.state).toBe('CLARIFYING');
     expect(first.resolved?.conflict_fields).toContain('recipient');
-    expect(second.state).toBe('AWAITING_CONFIRM');
-    expect(getAddress(paid(second).recipient!)).toBe(ALICE);
+    // Prepared for the user to sign, with the correction note, as any correction is.
+    expect(second.state).toBe('VERIFIED');
+    expect(second.resolved?.request_shape?.reasons).toContain('CORRECTION');
+    expect(getAddress(second.resolved!.slots.recipient!.value)).toBe(ALICE);
   });
 
   it('a plan that pays someone the reply did not name still asks', async () => {
@@ -169,5 +171,38 @@ describe('the coverage guard does not stop ordinary messages', () => {
     const { first } = await rig('last', 'first')('send 10 USDC to Alice, not 90 USDC', 'ok');
     expect(first.state).toBe('CLARIFYING');
     expect(first.resolved?.clarification_question).toContain('90 USDC');
+  });
+});
+
+// The demo's clarification step (docs/demo-script.md, step 1): a missing amount asks, the reply gives it, and the same
+// request goes on to the confirmation screen.
+describe('a missing detail is asked for, and the reply completes the request', () => {
+  it('"pay Alice" asks how much; the reply "0.01 ETH" reaches the confirmation screen', async () => {
+    const { first, second } = await rig()('pay Alice', '0.01 ETH');
+    expect(first.state).toBe('CLARIFYING');
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(paid(second).amount).toBe('10000000000000000');
+  });
+});
+
+// Review 2026-11-24 (test/BUGS.md #63): the written amount is the part to keep. The plan can only point at it, so it
+// was signed as the payment. Code asks; a reply that gives the amount to send is prepared, never sent on its own.
+describe('an amount to keep is not the amount to send', () => {
+  it('"send everything except 5 USDC to Alice", planned as a 5 USDC payment, asks', async () => {
+    const { first } = await rig()('send everything except 5 USDC to Alice', 'ok');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.resolved?.request_shape?.reasons).toContain('REMAINDER');
+    expect(first.resolved?.clarification_question).toMatch(/amount to keep, not the amount to send/);
+  });
+
+  it('the reply "20 USDC" settles it: 20 USDC is prepared for the user to sign, and the 5 is not asked about again', async () => {
+    const { second } = await rig()('send everything except 5 USDC to Alice', '20 USDC');
+    expect(second.state).toBe('VERIFIED');
+    expect(second.resolved?.slots.amount?.value.toString()).toBe(parseUnits('20', USDC.decimals).toString());
+  });
+
+  it('a reply with no amount is asked again', async () => {
+    const { second } = await rig()('send everything except 5 USDC to Alice', 'yes');
+    expect(second.state).toBe('CLARIFYING');
   });
 });

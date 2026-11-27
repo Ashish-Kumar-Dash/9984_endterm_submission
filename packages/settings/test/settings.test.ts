@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ADDR, type PolicyStatus } from '@acl/interfaces';
 import { evaluatePolicy } from '@acl/policy';
 import { toPolicyInput, type PolicyContext, type ResolvedIntentLike } from '@acl/resolver-bridge';
-import { DEFAULT_PRIVACY, PrivacySettingError, UserSettings, assertModelProviderAllowed, auditLogOptions, broadcastRoute, policySettings, type PermissionPreset } from '../src/index.ts';
+import { DEFAULT_PRIVACY, UserSettings, auditLogOptions, policySettings, type PermissionPreset } from '../src/index.ts';
 
 const ETH = { token: 'ETH' as const, symbol: 'ETH', decimals: 18, per_tx: '100', daily: '500', hard_cap: '500', approve_max: '100' };
 const USDC = { token: ADDR.usdc, symbol: 'USDC', decimals: 6, per_tx: '100000000', daily: '500000000', hard_cap: '500000000', approve_max: '100000000' };
@@ -69,9 +69,9 @@ describe('what each preset does to a request', () => {
     expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n), false)).toBe('REQUIRE_CONFIRM');
   });
 
-  it('no preset auto-signs a pasted address', () => {
-    expect(verdictUnder(settings('SESSION_AUTO'), transfer(1n, true))).toBe('REQUIRE_CONFIRM');
-    expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n, true))).toBe('REQUIRE_CONFIRM');
+  it('no preset auto-signs a pasted address: it needs the explicit "I checked the recipient" box (R3)', () => {
+    expect(verdictUnder(settings('SESSION_AUTO'), transfer(1n, true))).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
+    expect(verdictUnder(settings('CONFIRM_ABOVE_LIMIT'), transfer(1n, true))).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
   });
 
   it('limits above the per-transaction limit still stop the request under every preset', () => {
@@ -103,21 +103,6 @@ describe('validation', () => {
 });
 
 describe('privacy level', () => {
-  it('local model only refuses a provider that leaves the machine', () => {
-    expect(() => assertModelProviderAllowed(DEFAULT_PRIVACY, { kind: 'remote', leavesDevice: true })).toThrow(PrivacySettingError);
-    expect(() => assertModelProviderAllowed(DEFAULT_PRIVACY, { kind: 'llamacpp', leavesDevice: false })).not.toThrow();
-    expect(() => assertModelProviderAllowed({ ...DEFAULT_PRIVACY, model: 'REMOTE_WITH_PREVIEW' }, { kind: 'remote', leavesDevice: true })).not.toThrow();
-  });
-
-  it('Tor broadcast goes through the configured proxy', () => {
-    expect(broadcastRoute(settings('CONFIRM_ALL', { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' }, tor_proxy: 'socks5h://127.0.0.1:9050' }))).toEqual({ via: 'tor', proxy: 'socks5h://127.0.0.1:9050' });
-    expect(broadcastRoute(settings('CONFIRM_ALL'))).toEqual({ via: 'direct' });
-  });
-
-  it('Tor broadcast with no proxy fails closed instead of going direct', () => {
-    const s = { ...settings('CONFIRM_ALL'), privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' as const } };
-    expect(() => broadcastRoute(s)).toThrow(/refusing to broadcast directly/);
-  });
 
   it('transcript retention sets whether the audit log keeps raw text', () => {
     expect(auditLogOptions(DEFAULT_PRIVACY)).toEqual({ keepRawText: false });

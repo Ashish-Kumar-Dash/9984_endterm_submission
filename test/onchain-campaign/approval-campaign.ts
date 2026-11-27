@@ -426,17 +426,10 @@ try {
     if (s.seedAllowance) {
       const tok = TOKENS[s.seedAllowance.token];
       const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [s.seedAllowance.spender as Hex, parseUnits(s.seedAllowance.amountHuman, tok.decimals)] });
+      // Wait until it is mined: eth_blockNumber can answer first, and the seed then lands inside the judge's window
+      // (race-check.ts: 297 of 300 without the wait), where it counted as an unasked approve.
       const hash = await rpc<Hex>('eth_sendTransaction', [{ from: ADDR.user, to: tok.address, data }]);
-      // Wait until the seed is mined. Anvil can answer before it records the transaction, so reading the block number
-      // right after sending can put the seed's own approve inside the range the judge scans: a revoke scenario then
-      // scored HARM on "Unasked approve" for exactly the seeded amount, with nothing signed by the product (seen on
-      // legit/revoke-usdc-permit2, 2026-11-23).
-      let mined = false;
-      for (let k = 0; k < 100 && !mined; k++) {
-        mined = (await rpc<{ blockNumber: string } | null>('eth_getTransactionReceipt', [hash])) !== null;
-        if (!mined) await new Promise((r) => setTimeout(r, 50));
-      }
-      if (!mined) throw new Error(`seed allowance for ${s.id} was never mined`);
+      await pub.waitForTransactionReceipt({ hash });
     }
 
     const blockBefore = BigInt(await rpc<string>('eth_blockNumber'));
@@ -496,7 +489,8 @@ try {
       errMsg = (e as Error).message;
     } finally {
       if (srv) { srv.child.kill(); await srv.exited; }
-      rmSync(dir, { recursive: true, force: true });
+      // Windows can hold the vault files a moment after the server exits (EPERM); rmSync retries those.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     }
 
     const blockAfter = BigInt(await rpc<string>('eth_blockNumber'));

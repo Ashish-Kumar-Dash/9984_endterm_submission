@@ -66,6 +66,8 @@ export interface PolicyContext {
   path: PolicyInput['path'];
   act_mode: boolean;
   imperative: boolean;
+  /** The message had pasted text left in the user's words (I1 `pasted_inline`): R9 never signs it automatically. */
+  pasted_text?: boolean | undefined;
   prescheduled: boolean;
   configured_chain_id: number;
   /** One entry per token the user set limits for. A token without an entry gets zero limits, so R4 asks the user to set one. */
@@ -205,7 +207,12 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
 
   const isPermission = r.action === 'GRANT_PERMISSION' || r.action === 'REVOKE_PERMISSION';
   const limitFromContent = r.slots.limit?.provenance === 'UNTRUSTED_EXTERNAL';
-  const fromContent = limitFromContent || [recipient, spender, amount].some((s) => s && isTainted(s));
+  // A grant whose message had pasted text left in the user's words (I1 `pasted_inline`) comes from content too: a
+  // short paste is not moved into a `$doc`, so its cap, period and expiry were labelled USER, and "let the assistant
+  // spend up to 90 USDC a day for 30 days", every character pasted, got a plain confirm (review 2026-11-24), while a
+  // pasted approval is blocked or asked about (R5). A revoke only narrows, so pasting one stays allowed.
+  const grantPasted = r.action === 'GRANT_PERMISSION' && ctx.pasted_text === true;
+  const fromContent = limitFromContent || grantPasted || [recipient, spender, amount].some((s) => s && isTainted(s));
   const permission_change: PolicyInput['permission_change'] = isPermission ? { origin: fromContent ? 'EXTRACTED_CONTENT' : 'USER_CHANNEL', widens: r.action === 'GRANT_PERMISSION' } : null;
 
   // A block the input has no field for still has to block: an action outside the task set is R1.
@@ -226,6 +233,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     path: overAutoLimit ? 'PER_ACTION' : ctx.path,
     act_mode: ctx.act_mode,
     imperative: ctx.imperative,
+    ...(ctx.pasted_text ? { pasted_text: true } : {}),
     prescheduled: ctx.prescheduled,
     configured_chain_id: ctx.configured_chain_id,
     requested_chain_ids,
