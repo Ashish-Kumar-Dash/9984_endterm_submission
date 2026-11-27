@@ -99,8 +99,9 @@ answered from the local tier.
    Known issue: Helios 0.12.0's head stops advancing after sync, so Tier 1 cannot be relied on yet. The README has the detail.
 2. **Tier 2, public Sepolia nodes** (`CROSS_CHECKED`): every state read and receipt is asked of two providers of the same
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
-   `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts to 1rpc and
-   tatum. Fee reads are not cross-checked.
+   `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, and broadcasts/receipts
+   use a 5-provider cyclic pool (`tatum` and `1rpc` active by default, rotating through `nodies`, `0xrpc`, and `zan`
+   two at a time whenever an active provider hits a rate/usage limit). Fee reads are not cross-checked.
    - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`): balance and
      nonce reads at `latest` or a block number become `eth_getProof`, verified in-process (`merkleVerifier.ts`) against
      the state root of a block header that two providers agree on. A proof that does not match the agreed root, or two

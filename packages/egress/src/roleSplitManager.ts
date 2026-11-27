@@ -23,13 +23,15 @@ export interface RoleSplitWarning {
   message: string;
 }
 
+interface RolePoolState {
+  all: string[];
+  active: string[];
+  standby: string[];
+}
+
 export class RoleSplitManager {
   private config: RoleEndpointsConfig;
-  private currentIndices: Record<RpcRole, number> = {
-    read: 0,
-    verify: 0,
-    broadcast: 0,
-  };
+  private pools: Record<RpcRole, RolePoolState>;
   private warnings: RoleSplitWarning[] = [];
 
   constructor(config: RoleEndpointsConfig) {
@@ -38,6 +40,22 @@ export class RoleSplitManager {
     if (!config.broadcast || config.broadcast.length === 0) throw new Error('RoleSplit: "broadcast" endpoints must not be empty');
 
     this.config = config;
+    const initPool = (urls: string[]): RolePoolState => {
+      const all: string[] = [];
+      for (const u of urls) {
+        if (!all.includes(u)) all.push(u);
+      }
+      return {
+        all,
+        active: all.slice(0, 2),
+        standby: all.slice(2),
+      };
+    };
+    this.pools = {
+      read: initPool(config.read),
+      verify: initPool(config.verify),
+      broadcast: initPool(config.broadcast),
+    };
     this.detectOverlappingHosts();
   }
 
@@ -45,24 +63,56 @@ export class RoleSplitManager {
     return [...this.warnings];
   }
 
-  /** Every endpoint configured for `role`, in failover order. */
+  /** Every endpoint configured for `role`, in configured order. */
   endpoints(role: RpcRole): readonly string[] {
-    return [...this.config[role]];
+    return [...this.pools[role].all];
+  }
+
+  /** The 1 or 2 currently active endpoints for `role`. */
+  getActivePair(role: RpcRole): readonly string[] {
+    return [...this.pools[role].active];
+  }
+
+  /** Active pair first, followed by standby endpoints in longest-rested cyclic order. */
+  orderedEndpoints(role: RpcRole): readonly string[] {
+    const state = this.pools[role];
+    return [...state.active, ...state.standby];
   }
 
   getActiveEndpoint(role: RpcRole): string {
-    const list = this.config[role];
-    const idx = this.currentIndices[role] % list.length;
-    return list[idx]!;
+    return this.pools[role].active[0]!;
   }
 
-  failover(role: RpcRole, failedUrl: string): string {
-    const list = this.config[role];
-    const currentIndex = this.currentIndices[role] % list.length;
-    if (list[currentIndex] === failedUrl) {
-      this.currentIndices[role] = (this.currentIndices[role] + 1) % list.length;
+  failover(role: RpcRole, failedUrl: string, reason?: string): string {
+    const state = this.pools[role];
+    if (state.all.length <= 1) {
+      return state.active[0]!;
     }
-    return this.getActiveEndpoint(role);
+    if (state.standby.length === 0) {
+      if (state.active[0] === failedUrl) {
+        state.active = [state.active[1]!, state.active[0]!];
+        console.warn(
+          `[RoleSplit] Switched ${role} primary ${redactUrl(failedUrl)} -> ${redactUrl(state.active[0]!)}${reason ? ` (${reason})` : ''}`
+        );
+      }
+      return state.active[0]!;
+    }
+
+    const idx = state.active.indexOf(failedUrl);
+    if (idx === -1) {
+      return state.active[0]!;
+    }
+    const replacement = state.standby.shift()!;
+    state.standby.push(failedUrl);
+    if (idx === 0) {
+      state.active = [state.active[1]!, replacement];
+    } else {
+      state.active = [state.active[0]!, replacement];
+    }
+    console.warn(
+      `[RoleSplit] Rotated ${role} ${idx === 0 ? 'primary' : 'witness'} ${redactUrl(failedUrl)} -> ${redactUrl(replacement)}${reason ? ` (${reason})` : ''}; active pair: [${state.active.map(redactUrl).join(', ')}]`
+    );
+    return state.active[0]!;
   }
 
   routeMethod(method: string): RpcRole {

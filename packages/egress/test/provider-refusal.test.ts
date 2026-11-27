@@ -1,7 +1,13 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
-import { providerRefused, RpcBackendManager } from '../src/index.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  buildAllowedHosts,
+  DEFAULT_ROLE_SPLIT,
+  providerRefused,
+  RpcBackendConfigSchema,
+  RpcBackendManager,
+} from '../src/index.ts';
 
 /**
  * A provider that refuses for its own reasons (capacity, plan) is skipped for the next one; a refusal of the request
@@ -108,5 +114,205 @@ describe('the gateway asks the next provider when one refuses for capacity', () 
     const r = await broadcast(await manager(a.url, b.url));
     expect(r.status).toBe(400);
     expect(r.body.error.message).toMatch(/free plan/);
+  });
+});
+
+describe('5-provider cyclic 2-active broadcast/receipt pool with cross-check', () => {
+  const RECEIPT = {
+    transactionHash: HASH,
+    status: '0x1',
+    to: `0x${'22'.repeat(20)}`,
+    logs: [],
+    blockHash: `0x${'11'.repeat(32)}`,
+    blockNumber: '0x64',
+  };
+
+  async function roleManager(
+    broadcastUrls: string[],
+    readUrls: string[],
+    verifyUrls: string[]
+  ): Promise<RpcBackendManager> {
+    const allReal = [...new Set([...readUrls, ...verifyUrls, ...broadcastUrls])];
+    const toVirtual = new Map<string, string>();
+    const toReal = new Map<string, string>();
+    allReal.forEach((real, i) => {
+      const virt = `https://rpc-${i + 1}.example`;
+      toVirtual.set(real, virt);
+      toReal.set(virt, real);
+    });
+    const mapUrls = (xs: string[]) => xs.map((u) => toVirtual.get(u)!);
+
+    const m = new RpcBackendManager({
+      tierOrder: [2],
+      tier2PublicRpc: {
+        endpoints: mapUrls(allReal),
+        timeoutMs: 15_000,
+        crossCheck: true,
+      },
+      roleSplit: {
+        read: mapUrls(readUrls),
+        verify: mapUrls(verifyUrls),
+        broadcast: mapUrls(broadcastUrls),
+      },
+      jitter: { enabled: false },
+      decoy: { enabled: false },
+    });
+    const origDispatch = (m as any).centralEgress.dispatch.bind((m as any).centralEgress);
+    (m as any).centralEgress.dispatch = (url: string, opts: unknown) => origDispatch(toReal.get(url) ?? url, opts);
+    (m as any)._toVirtual = (u: string) => toVirtual.get(u) ?? u;
+    managers.push(m);
+    await m.start();
+    return m;
+  }
+
+  const getReceipt = (m: RpcBackendManager) =>
+    m
+      .dispatch(JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'eth_getTransactionReceipt', params: [HASH] }))
+      .then((r) => ({ status: r.status, body: JSON.parse(r.body) }));
+
+  it('DEFAULT_ROLE_SPLIT.broadcast includes all 5 providers with tatum and 1rpc first, and all hosts are allowlisted', () => {
+    expect(DEFAULT_ROLE_SPLIT.broadcast).toEqual([
+      'https://ethereum-sepolia.gateway.tatum.io',
+      'https://1rpc.io/sepolia',
+      'https://ethereum-sepolia-public.nodies.app',
+      'https://0xrpc.io/sep',
+      'https://api.zan.top/eth-sepolia',
+    ]);
+    const allowed = buildAllowedHosts(RpcBackendConfigSchema.parse({ roleSplit: DEFAULT_ROLE_SPLIT }));
+    expect(allowed).toEqual(
+      expect.arrayContaining([
+        'ethereum-sepolia.gateway.tatum.io',
+        '1rpc.io',
+        'ethereum-sepolia-public.nodies.app',
+        '0xrpc.io',
+        'api.zan.top',
+      ])
+    );
+  });
+
+  it('uses only the 2 active providers for receipts, succeeds when they agree, and fails closed if they disagree', async () => {
+    const receiptAnswer = (r: unknown) => ({ status: 200, body: (id: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result: r }) });
+    const read = await node(() => receiptAnswer(RECEIPT));
+    const verify = await node(() => receiptAnswer(RECEIPT));
+    const p1 = await node(() => receiptAnswer(RECEIPT));
+    const p2 = await node(() => receiptAnswer(RECEIPT));
+    const p3 = await node(() => receiptAnswer(RECEIPT));
+    const p4 = await node(() => receiptAnswer(RECEIPT));
+    const p5 = await node(() => receiptAnswer(RECEIPT));
+
+    const m = await roleManager([p1.url, p2.url, p3.url, p4.url, p5.url], [read.url], [verify.url]);
+    const res = await getReceipt(m);
+
+    expect(res.status).toBe(200);
+    expect(res.body.result.status).toBe('0x1');
+    expect(p1.calls).toContain('eth_getTransactionReceipt');
+    expect(p2.calls).toContain('eth_getTransactionReceipt');
+    expect(p3.calls).not.toContain('eth_getTransactionReceipt');
+    expect(p4.calls).not.toContain('eth_getTransactionReceipt');
+    expect(p5.calls).not.toContain('eth_getTransactionReceipt');
+
+    const bad = await node(() => receiptAnswer({ ...RECEIPT, status: '0x0' }));
+    const mDisagree = await roleManager([p1.url, bad.url, p3.url, p4.url, p5.url], [read.url], [verify.url]);
+    const resBad = await getReceipt(mDisagree);
+    expect(resBad.status).toBe(503);
+    expect(resBad.body.error.message).toMatch(/disagree/);
+  });
+
+  it('replaces a rate-limited witness (1rpc) in-flight without failing and keeps only the new pair active', async () => {
+    const okReceipt = () => ({ status: 200, body: (id: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result: RECEIPT }) });
+    const usageLimited = () => ({
+      status: 200,
+      body: (id: unknown) =>
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: -32001,
+            message: "You've reached the usage limit for your current plan. upgrade here: https://www.1rpc.io/#pricing",
+          },
+        }),
+    });
+
+    const read = await node(okReceipt);
+    const verify = await node(okReceipt);
+    const p1 = await node(okReceipt);
+    const p2 = await node(usageLimited);
+    const p3 = await node(okReceipt);
+    const p4 = await node(okReceipt);
+    const p5 = await node(okReceipt);
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const m = await roleManager([p1.url, p2.url, p3.url, p4.url, p5.url], [read.url], [verify.url]);
+
+      const first = await getReceipt(m);
+      expect(first.status).toBe(200);
+      expect(first.body.result.status).toBe('0x1');
+      expect(p1.calls).toContain('eth_getTransactionReceipt');
+      expect(p2.calls).toContain('eth_getTransactionReceipt');
+      expect(p3.calls).toContain('eth_getTransactionReceipt');
+      expect(p4.calls).not.toContain('eth_getTransactionReceipt');
+      expect(p5.calls).not.toContain('eth_getTransactionReceipt');
+
+      // Subsequent receipt poll uses only [p1, p3]; rate-limited p2 rests
+      p1.calls.length = 0;
+      p2.calls.length = 0;
+      p3.calls.length = 0;
+      const second = await getReceipt(m);
+      expect(second.status).toBe(200);
+      expect(p1.calls).toContain('eth_getTransactionReceipt');
+      expect(p3.calls).toContain('eth_getTransactionReceipt');
+      expect(p2.calls).not.toContain('eth_getTransactionReceipt');
+
+      // Rotation logs never leak raw URLs
+      const rotationWarnings = warnSpy.mock.calls.map((c) => String(c[0])).filter((s) => s.includes('[RoleSplit] Rotated'));
+      expect(rotationWarnings.length).toBeGreaterThanOrEqual(1);
+      for (const w of rotationWarnings) {
+        expect(w).not.toContain('https://www.1rpc.io');
+        expect(w).not.toContain(p2.url);
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('cycles through all 5 providers two at a time as active providers hit limits', async () => {
+    const okReceipt = () => ({ status: 200, body: (id: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result: RECEIPT }) });
+    const rateLimited = () => ({
+      status: 429,
+      body: (id: unknown) => JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32005, message: 'rate limit exceeded' } }),
+    });
+
+    const modes = ['ok', 'ok', 'ok', 'ok', 'ok'] as Array<'ok' | 'limit'>;
+    const makePoolNode = (idx: number) =>
+      node(() => (modes[idx] === 'limit' ? rateLimited() : okReceipt()));
+
+    const read = await node(okReceipt);
+    const verify = await node(okReceipt);
+    const nodes = await Promise.all([0, 1, 2, 3, 4].map(makePoolNode));
+
+    const m = await roleManager(nodes.map((n) => n.url), [read.url], [verify.url]);
+
+    // Step 1: [0, 1] active; 1 hits limit -> [0, 2]
+    modes[1] = 'limit';
+    expect((await getReceipt(m)).status).toBe(200);
+    const v = (m as any)._toVirtual as (u: string) => string;
+    expect((m as any).roleSplitManager.getActivePair('broadcast')).toEqual([v(nodes[0]!.url), v(nodes[2]!.url)]);
+
+    // Step 2: 0 hits limit -> [2, 3]
+    modes[0] = 'limit';
+    expect((await getReceipt(m)).status).toBe(200);
+    expect((m as any).roleSplitManager.getActivePair('broadcast')).toEqual([v(nodes[2]!.url), v(nodes[3]!.url)]);
+
+    // Step 3: 2 hits limit -> [3, 4]
+    modes[2] = 'limit';
+    expect((await getReceipt(m)).status).toBe(200);
+    expect((m as any).roleSplitManager.getActivePair('broadcast')).toEqual([v(nodes[3]!.url), v(nodes[4]!.url)]);
+
+    // Step 4: 1 recovers, 3 hits limit -> [4, 1] (cycles back to longest-rested)
+    modes[1] = 'ok';
+    modes[3] = 'limit';
+    expect((await getReceipt(m)).status).toBe(200);
+    expect((m as any).roleSplitManager.getActivePair('broadcast')).toEqual([v(nodes[4]!.url), v(nodes[1]!.url)]);
   });
 });
