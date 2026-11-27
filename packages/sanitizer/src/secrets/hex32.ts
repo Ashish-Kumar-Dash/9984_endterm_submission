@@ -152,9 +152,24 @@ function regularGroups(groups: ReadonlyArray<{ hex: string }>): boolean {
  * in the first two groups or ends in the last two (a word on either side, or two keys glued), else the longest of
  * 48..63. Only those: every window costs a key derivation, and a long run of groups has thousands. A letter a-f is required, so a
  * list of amounts is not read as a value. Overlapping stretches are redacted as one span.
+ * A word or number inside the value ("ac09 … add … ff80") is tried without it: one or two groups of an odd length, or
+ * any one group when the groups add up to 64 digits plus one group ("ac09 … 2024 … ff80").
  */
-function groupWindows(groups: ReadonlyArray<{ start: number; end: number; hex: string }>): Array<{ start: number; end: number; hex: string }> {
-  const wins: Array<{ start: number; end: number; hex: string }> = [];
+function groupWindows(groups: ReadonlyArray<Group>): Group[] {
+  const lens = groups.map((g) => g.hex.length);
+  const common = lens.reduce((best, l) => (lens.filter((x) => x === l).length > lens.filter((x) => x === best).length ? l : best));
+  const odd = lens.flatMap((l, i) => (l === common ? [] : [i]));
+  const total = lens.reduce((a, b) => a + b, 0);
+  const drops = odd.length === 0 ? (total === 64 + common ? lens.map((_, i) => [i]) : []) : odd.length <= 2 ? [...odd.map((i) => [i]), ...(odd.length === 2 ? [odd] : [])] : [];
+  const wins = [edgeWindows(groups), ...drops.map((d) => edgeWindows(groups.filter((_, i) => !d.includes(i))))].flat();
+  const whole = wins.filter((w, k) => w.hex.length === 64 && wins.findIndex((v) => v.start === w.start && v.hex === w.hex) === k);
+  return whole.length ? whole : wins.sort((a, b) => b.hex.length - a.hex.length).slice(0, 1);
+}
+
+type Group = { start: number; end: number; hex: string };
+
+function edgeWindows(groups: ReadonlyArray<Group>): Group[] {
+  const wins: Group[] = [];
   for (let i = 0; i < groups.length; i++) {
     let hex = '';
     for (let j = i; j < groups.length && hex.length + groups[j]!.hex.length <= 64; j++) {
@@ -164,8 +179,7 @@ function groupWindows(groups: ReadonlyArray<{ start: number; end: number; hex: s
       }
     }
   }
-  const whole = wins.filter((w) => w.hex.length === 64);
-  return whole.length ? whole : wins.sort((a, b) => b.hex.length - a.hex.length).slice(0, 1);
+  return wins;
 }
 
 export interface HexRun {
@@ -177,6 +191,8 @@ export interface HexRun {
   address?: true;
   /** Written in base36 (BASE36_RE); `hex` is the decoded value. */
   base36?: true;
+  /** Written in groups or one digit at a time: the handle stage cannot turn it into a $hash. */
+  grouped?: true;
 }
 
 /**
@@ -230,19 +246,19 @@ function scanHexRuns(text: string): HexRun[] {
     const hex = groups.map((g) => g.hex).join('');
     if (hex.length < 16 || groups.length < 2) continue;
     if (hex.length <= 64 && (regularGroups(groups) || (groups.length === 2 && groups[0]!.hex.length === 32))) {
-      out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex });
+      out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex, grouped: true });
       continue;
     }
-    for (const w of groupWindows(groups)) out.push({ start: map[w.start]!, end: map[w.end]!, hex: w.hex });
+    for (const w of groupWindows(groups)) out.push({ start: map[w.start]!, end: map[w.end]!, hex: w.hex, grouped: true });
   }
   // Irregular groups after the regular ones (which win where both match), before the contiguous pieces inside them.
   for (const r of looseRuns(view)) {
     const start = map[r.start]!;
     const end = map[r.end]!;
-    if (!taken(start, end)) out.push({ start, end, hex: r.hex });
+    if (!taken(start, end)) out.push({ start, end, hex: r.hex, grouped: true });
   }
   for (const m of view.matchAll(SINGLE_DIGIT_HEX)) {
-    out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: m[0].replace(/[ \t]+/g, '').toLowerCase() });
+    out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: m[0].replace(/[ \t]+/g, '').toLowerCase(), grouped: true });
   }
   for (const m of view.matchAll(CONTIGUOUS_HEX)) {
     const start = map[m.index]!;
@@ -292,7 +308,7 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   // not mark U public, or an unknown account's key could go to the RPC in eth_getTransactionByHash.
   let prevEnd = 0;
   let prevCue = false;
-  for (const { start, end, hex, base36 } of findHexRuns(text).filter((r) => r.hex.length === 64)) {
+  for (const { start, end, hex, base36, grouped } of findHexRuns(text).filter((r) => r.hex.length === 64)) {
     const before = cues.slice(prevEnd, Math.max(prevEnd, start));
     const hashCue: boolean = !keyCue && (HASH_CUE.test(before) || (prevCue && LIST_SEP.test(before)));
     prevEnd = Math.max(prevEnd, end);
@@ -307,6 +323,12 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
     // Nobody writes a tx hash in base36, so there is no hash question to ask: a possible key is just redacted.
     if (base36) {
       if (derived !== null) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start, end });
+      continue;
+    }
+    // A possible key in groups is never kept: the handle stage makes no $hash of it, so a cue left the key as raw text
+    // for the model. It is asked about; once confirmed as a hash it is still only redacted, never looked up.
+    if (grouped && derived !== null) {
+      findings.push(opts.confirmedRefs.has(ref) ? { kind: 'HEX_PARTIAL', action: 'REDACT', start, end } : { kind: 'HEX32_PENDING', action: 'REDACT', start, end, ref });
       continue;
     }
     const urlCue = URL_TX_CUE.test(text.slice(Math.max(0, start - 200), start));
@@ -407,10 +429,15 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   // 30 digits, "wait", 34 digits sent the whole key to the planner).
   if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   let tail = prevTail;
+  // Pieces of `tail` in this message: redacted with the completing piece, so "first <40 digits> and then <24>" leaves
+  // no address handle made of 160 bits of the key.
+  let pieces: HexRun[] = [];
   for (const r of runs) {
     const combined = tail + r.hex;
     if (r.address && tail) continue;
     if (tail && combined.length === 64) {
+      for (const p of pieces) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: p.start, end: p.end });
+      pieces = [];
       const derived = deriveAddress(combined);
       const ref = hex32Ref(combined);
       if (derived !== null && (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(ref)))) {
@@ -428,6 +455,7 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
     if (tail && combined.length >= CHAT_HEX_REDACT && combined.length < 64 && r.hex.length < CHAT_HEX_REDACT) {
       findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
     }
+    pieces = combined.length < 64 ? [...pieces, r] : [r];
     tail = combined.length < 64 ? combined : r.hex;
   }
   return { findings, tail, idle: 0 };
