@@ -602,7 +602,7 @@ function clarificationTemplate(
   flags: ReadonlySet<ResolverFlag>,
   rules: ReadonlySet<RuleFired>,
   extractions: Record<string, QuarantinedExtraction>,
-  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null },
+  resolved: { recipient: unknown; amount: unknown; asset: unknown; spender: unknown; limit?: ResolvedLimit | null; batch?: readonly ResolvedBatchItem[] },
   conflictFields: ReadonlySet<ConflictField> = new Set(),
   vendor?: ContactRef,
   chains: readonly [doc: string, active: string] = ['another network', 'the current network'],
@@ -677,6 +677,9 @@ function clarificationTemplate(
   if (flags.has('MISSING_REQUIRED_SLOT')) {
     if (isTransfer && !resolved.recipient) return 'Please specify the recipient address or contact for this transaction.';
     if (isTransfer && !resolved.amount) return 'Please specify the amount for this transaction.';
+    if (resolved.batch?.some((b) => b.amount && !b.asset)) {
+      return 'Which token is each amount in? Please give every amount its token, for example "5 USDC to Alice and 3 USDC to Bob".';
+    }
     if (!resolved.asset) {
       return intent.action === 'GRANT_PERMISSION'
         ? 'Which token should this spending permission cover?'
@@ -1590,14 +1593,16 @@ export class DeterministicResolver {
 
     // A unitless amount's token is the planner's guess: ask unless the user's words name the token (tokenNamedInText).
     // A document's token (doc_role) is checked by the reader; a USD amount is converted and confirmed (FX_CONVERSION_CONFIRM).
-    const singleValueAction = intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20' || intent.action === 'APPROVE';
-    if (singleValueAction && resolvedAsset && resolvedAmount && intent.slots.asset?.kind !== 'doc_role') {
-      const amtSlot = intent.slots.amount;
+    // The same check runs on each item of a list (below).
+    const movesValue = (action: IntentAction) => action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20' || action === 'APPROVE';
+    const tokenIsAGuess = (amtSlot: IntentIR['slots']['amount'], assetSlot: IntentIR['slots']['asset'], asset: ResolvedAsset): boolean => {
+      if (assetSlot?.kind === 'doc_role') return false;
       const unitless = amtSlot?.kind === 'literal' || (amtSlot?.kind === 'handle' && entryOf(amtSlot.value)?.unit === undefined);
-      if (unitless && !tokenNamedInText(resolvedAsset.symbol, intake.text)) {
-        resolverFlags.add('MISSING_REQUIRED_SLOT');
-        resolvedAsset = null;
-      }
+      return unitless && !tokenNamedInText(asset.symbol, intake.text);
+    };
+    if (movesValue(intent.action) && resolvedAsset && resolvedAmount && tokenIsAGuess(intent.slots.amount, intent.slots.asset, resolvedAsset)) {
+      resolverFlags.add('MISSING_REQUIRED_SLOT');
+      resolvedAsset = null;
     }
     // A transfer of zero moves nothing the user could mean (it is how address-poisoning transfers look): ask for the amount.
     if ((intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') && resolvedAmount?.value === 0n) {
@@ -1625,12 +1630,15 @@ export class DeterministicResolver {
           }),
         );
         const itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
+        // "send 5 to Alice and 3 to Bob": each unitless amount's token is the planner's guess, as for a single action.
+        const guessed = movesValue(item.action) && itemAsset !== null && itemAmount !== null && tokenIsAGuess(item.amount, item.asset, itemAsset);
+        if (guessed) resolverFlags.add('MISSING_REQUIRED_SLOT');
 
         resolvedBatch.push({
           action: item.action,
           recipient: itemRecipient,
           spender: itemSpender,
-          asset: itemAsset,
+          asset: guessed ? null : itemAsset,
           amount: itemAmount,
         });
       }
@@ -2137,6 +2145,7 @@ export class DeterministicResolver {
         asset: resolvedAsset,
         spender: resolvedSpender,
         limit: resolvedLimit,
+        batch: resolvedBatch,
       }, conflictFields, vendor, [docChainLabel ?? 'another network', chainLabel(configuredChainId)]));
     }
 
