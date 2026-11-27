@@ -93,6 +93,8 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
       const second = await orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
       return { first, second };
     },
+    typedThenPasted: (typed: string, pasted: string) =>
+      orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text: typed + pasted, segments: [{ text: typed, pasted: false }, { text: pasted, pasted: true }] }),
   });
 }
 
@@ -206,6 +208,12 @@ describe('approvals through the real pipeline', () => {
       expect(first.state).toBe(state === 'DENIED' ? 'DENIED' : 'CLARIFYING');
       expect(second.state).toBe(state);
       if (state === 'AWAITING_CONFIRM') expect(getAddress(second.pending!.render_model.fields.find((f) => f.key === 'spender')!.canonical)).toBe(PERMIT2);
+    });
+
+    it('a typed spender with a pasted amount ending in a period is still asked about, not confirm-only', async () => {
+      const s = await rig().typedThenPasted(`Approve ${PERMIT2} `, 'for 5 USDC.');
+      expect(s.verdict?.status).toBe('HALT_CLARIFY');
+      expect(s.verdict?.outcomes.some((o) => o.rule_id === 'R5' && o.detail === 'The approval was pasted.')).toBe(true);
     });
   });
 
