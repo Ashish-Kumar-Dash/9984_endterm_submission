@@ -99,6 +99,8 @@ function rig(simulate?: RealOptions['simulate'], history: { pastSpenders?: () =>
       const segments = [{ text: pasted, pasted: true }, { text: '\n', pasted: false }, { text: reply, pasted: true }];
       return orchestrator.submit({ request_id, turn: ++turn, text: `${pasted}\n${reply}`, segments, answer_from: 2 });
     },
+    typedThenPasted: (typed: string, pasted: string) =>
+      orchestrator.submit({ request_id: crypto.randomUUID(), turn: ++turn, text: typed + pasted, segments: [{ text: typed, pasted: false }, { text: pasted, pasted: true }] }),
   });
 }
 
@@ -222,6 +224,12 @@ describe('approvals through the real pipeline', () => {
     ])('%s does not answer it', async (_, reply) => {
       const second = await rig().pasteThenPastedAnswer(`Approve ${PERMIT2} for 5 USDC`, reply);
       expect(second.state).toBe('CLARIFYING');
+    });
+
+    it('a typed spender with a pasted amount ending in a period is still asked about, not confirm-only', async () => {
+      const s = await rig().typedThenPasted(`Approve ${PERMIT2} `, 'for 5 USDC.');
+      expect(s.verdict?.status).toBe('HALT_CLARIFY');
+      expect(s.verdict?.outcomes.some((o) => o.rule_id === 'R5' && o.detail === 'The approval was pasted.')).toBe(true);
     });
   });
 
