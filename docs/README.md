@@ -56,6 +56,7 @@ test` 6,823 passed, 21 skipped, 0 failed (235 files), `pnpm adversarial` 5,350 p
 | [`worked-example-send.md`](worked-example-send.md) | One "send 0.05 ETH to Alice" request traced through every stage |
 | [`demo-script.md`](demo-script.md), [`architecture-diagram.md`](architecture-diagram.md) | Demo walkthrough and the architecture diagram |
 | [`sepolia/DEMO_SEPOLIA.md`](sepolia/DEMO_SEPOLIA.md) | Live Sepolia demo script |
+| [`sepolia/TRANSACTIONS.md`](sepolia/TRANSACTIONS.md) | Every real Sepolia transaction the team sent, with hashes, checked on chain |
 | [`sepolia/MANUAL_STEPS.md`](sepolia/MANUAL_STEPS.md), [`sepolia/INTEGRATION.md`](sepolia/INTEGRATION.md) | `experiments/sepolia-layer` operations and integration notes (partly stale; see their banners) |
 
 ## Security, privacy, evidence
