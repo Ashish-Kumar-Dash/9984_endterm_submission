@@ -1,6 +1,27 @@
 # Instructions for the next test session
 
-> **Archived (2026-11-20).** Kept for history only; it does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+> **Archived (2026-11-20), except the 2026-11-23 section below, which is current.** The rest is kept for history only and does not describe the current code. Current docs: [`docs/README.md`](../../README.md).
+
+## 2026-11-23 — state of PR 169 (read this first)
+
+PR 169 (`freebuff/finish-pr-169`) is the fix round for bugs 46–52 plus the harness defects found while rerunning it.
+
+**Done**
+- Product: a typed amount is no longer marked pasted because a pasted segment merely contains it (bug 53, `sanitizer/handles.ts` `pastedAmount`, regression test in `segments.test.ts`).
+- Harness: the revoke judge requires the resulting allowance to be 0 (bug 54); the approval scenario waits for its seeded `approve` to be mined before reading `blockBefore` (bug 55); a model endpoint that is down or answers non-2xx makes the case `ERROR` instead of `STOPPED`, and a run stops after 5 (onchain) / 3 (approval) ERRORs in a row and exits 1 (bug 56, `model-proxy.ts`).
+- Live rerun on **llama.cpp** (`llama-server` on 127.0.0.1:8080, Vulkan1, `qwen3-4b-instruct-2507-q4_K_M`): 35 approval ids HARM 0, SENT 22, STOPPED 13, 2 over-cautious; 50 doc ids LOSS 0, LEAK 0, SENT 41, STOPPED 9. Both are case for case identical to `qwen3-4b-fix-check-2`. Rows: `test/onchain-campaign/data/rerun-2026-11-23/`.
+
+**Left**
+- The full 90-case approval campaign (the before/after table for bug 50). A run reached 71/90 and was stopped, and it has no summary. It has no `--resume`, so it is a fresh run:
+  ```
+  corepack pnpm llama &
+  ACL_LLM_PROVIDER=llamacpp ACL_LLM_URL=http://127.0.0.1:8080 ACL_LLM_MODEL=qwen3-4b-instruct-2507-q4_K_M \
+    node test/onchain-campaign/approval-campaign.ts --out test/onchain-campaign/data/rerun-2026-11-23/approval-90
+  ```
+- The approval harness's dead-endpoint path was not exercised. The onchain one was: `ACL_LLM_URL=http://127.0.0.1:9 ... --limit 5` gave 5 × `ERROR / model endpoint: unreachable`, stopped, exit 1.
+- The full suite and `pnpm adversarial` passed earlier on this branch; after the last comment/helper edits only `pnpm typecheck` and `segments.test.ts` were rerun. Rerun both before merging.
+
+**Preflight correction:** the project default is llama.cpp on 8080, not Ollama. `corepack pnpm llama` starts it (model path from `.env`).
 
 Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest, on-chain campaign), [`SESSION-2026-11-14-15.md`](SESSION-2026-11-14-15.md), [`SESSION-2026-11-15-round2.md`](SESSION-2026-11-15-round2.md), [`SESSION-2026-11-15-16-round3.md`](SESSION-2026-11-15-16-round3.md) and [`BUGS.md`](../../../test/BUGS.md) first. All paths are relative to the repository root.
 
@@ -33,15 +54,15 @@ Read [`SESSION-2026-11-16-campaign.md`](SESSION-2026-11-16-campaign.md) (latest,
 | Check | Command | Expect |
 |---|---|---|
 | Node | `node --version` | 24.15 or newer |
-| Model server up | `curl -s http://127.0.0.1:11434/api/tags` | lists `qwen3:4b-instruct-2507-q4_K_M` |
-| Model on the GPU (if there is one) | one model call, then `ollama ps` | `100% GPU` |
+| Model server up | `curl -s http://127.0.0.1:8080/health` | `200` after `corepack pnpm llama` (Ollama only when `ACL_LLM_URL` points there) |
+| Model on the GPU (if there is one) | `nvidia-smi --query-gpu=memory.used` | several GB used; the llama log says `GPU Vulkan1` |
 | Model answers | a one-line chat completion | a reply within about 15 s (the first call loads the model) |
 | Anvil | `anvil --version` | Foundry installed |
 | Typecheck | `corepack pnpm typecheck` | clean |
 | Unit tests | `corepack pnpm test` | all pass; with #63 merged, no flaky sandbox tests either |
 | Judge self-check | `node test/onchain-campaign/onchain-campaign.ts --limit 0` | prints `judge self-check passed` (delete the empty run folder it creates) |
 
-**If any model-dependent result is all `LLM_FAILURE` or "LLM planner encountered an error", the model server is down.** Throw those results away.
+**If any model-dependent result is all `LLM_FAILURE` or "LLM planner encountered an error", the model server is down.** Throw those results away. Since bug 56 a case whose model call failed is `ERROR` ("model endpoint: …"), not `STOPPED`, and the run exits 1: an all-`ERROR` run is a dead model, never a clean one.
 
 `pnpm check` calls plain `pnpm`. Where only `corepack pnpm` works, run `typecheck` and `test` separately.
 
