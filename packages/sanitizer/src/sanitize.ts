@@ -266,6 +266,8 @@ export class Sanitizer {
     for (const f of findings) {
       if (f.kind === 'HEX32_HASH') txHashes.add(f.value);
       else if (f.kind === 'HEX32_PENDING') {
+        // An earlier turn's piece may already be a handle (40 digits read as an address): the access layer drops it.
+        if (f.crossTurn) flags.add('CROSS_TURN_SECRET');
         if (pending.some((p) => p.ref === f.ref)) {
           reps.push({ start: f.start, end: f.end, text: pending.find((p) => p.ref === f.ref)!.placeholder });
           continue;

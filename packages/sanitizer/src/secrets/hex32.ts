@@ -473,7 +473,7 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
       if (derived !== null && (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(ref)))) {
         findings.push({ kind: 'PRIVATE_KEY', action: 'BLOCK', start: r.start, end: r.end, crossTurn: prevTail !== '' });
       } else {
-        findings.push({ kind: 'HEX32_PENDING', action: 'REDACT', start: r.start, end: r.end, ref });
+        findings.push({ kind: 'HEX32_PENDING', action: 'REDACT', start: r.start, end: r.end, ref, crossTurn: prevTail !== '' });
       }
       tail = '';
       continue;
