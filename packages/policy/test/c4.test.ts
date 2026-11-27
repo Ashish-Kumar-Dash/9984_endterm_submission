@@ -23,7 +23,6 @@ const missingRequiredPayload = (pi: PolicyInput) => {
 const stricterThanReference = (pi: PolicyInput) =>
   missingRequiredPayload(pi) ||
   (pi.action === 'APPROVE' && pi.approval !== null && pi.amount === null) ||
-  (pi.amount !== null && pi.token === null) ||
   (pi.amount !== null && pi.token !== null && (pi.action === 'TRANSFER_NATIVE' ? pi.token.address !== 'ETH' : (pi.action === 'TRANSFER_ERC20' || pi.action === 'APPROVE') && pi.token.address === 'ETH')) ||
   (pi.token !== null && pi.token.address !== 'ETH' && !(pi.token.in_registry && pi.token.has_descriptor)) ||
   (pi.path === 'SESSION' && (pi.permission_change !== null || (pi.approval !== null && !pi.approval.spender_seen_before) || [pi.recipient, pi.spender, pi.target, pi.delegate].every((x) => x === null)));

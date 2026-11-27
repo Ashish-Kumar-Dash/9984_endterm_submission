@@ -206,3 +206,21 @@ describe('an amount to keep is not the amount to send', () => {
     expect(second.state).toBe('CLARIFYING');
   });
 });
+
+// Audit 2026-11-28: an amount with no unit asked "which token?" in the resolver, but R4 blocked the missing token and
+// a block outranks a question, so the request was refused instead of asked.
+describe('an amount with no unit is asked about, never refused', () => {
+  it('"send 5 to Alice" asks which token; the reply "0.005 ETH" reaches the confirmation screen', async () => {
+    const { first, second } = await rig()('send 5 to Alice', '0.005 ETH');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.verdict?.status).toBe('HALT_CLARIFY');
+    expect(first.resolved?.clarification_question).toMatch(/asset or token/);
+    expect(second.state).toBe('AWAITING_CONFIRM');
+    expect(paid(second).amount).toBe('5000000000000000');
+  });
+
+  it('"pay Alice 5" asks too, whichever token the plan names', async () => {
+    const { first } = await rig()('pay Alice 5', 'ok');
+    expect(first.state).toBe('CLARIFYING');
+  });
+});
