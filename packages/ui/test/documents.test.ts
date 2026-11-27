@@ -2,7 +2,7 @@
  * Document upload, list and delete on the local API (src/documents.ts), and the browser's own pre-checks
  * (app/documents-api.ts). The size limit and the type check are tested on both sides; only the server's count.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +85,13 @@ describe('document routes', () => {
     }));
     expect(res).toEqual({ status: 422, body: { error: 'contains_secret', kind: 'PRIVATE_KEY' } });
     expect(log.documents.list()).toEqual([]);
+
+    // Verify server.ts wires ownAccounts.list() (which includes sessionSigner.address()) into
+    // PreferencesApi, createDocumentStage, and documentRoutes rather than only the connected account.
+    const serverSrc = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+    expect(serverSrc).toMatch(/containsSecret:\s*\(text\)\s*=>\s*holdsKeyMaterial\(text,\s*\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}\)/);
+    expect(serverSrc).toMatch(/documentRoutes\(\(\)\s*=>\s*vault\.documents,\s*\{\s*secrets:\s*\(\)\s*=>\s*\(\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}\)\s*\}\)/);
+    expect(serverSrc).toMatch(/createDocumentStage\(\{[\s\S]*?secrets:\s*\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}/);
   });
 
   it('refuses malformed input and leaves other paths to the server', async () => {
