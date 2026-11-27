@@ -100,4 +100,6 @@ self-check failure.
 | The 22 cases behind [`test/BUGS.md`](../test/BUGS.md) #41 and #42 (J1–J12, K1–K10) | Run through `sweepCase` from a script outside the repo; not in `packages/ablation/src/cases.ts` or any committed script (checked 2026-11-24) | Their sentences, expected outcomes and run counts are in the table under "Bugs 41 and 42" in `BUGS.md`, so they can be added as cases and re-run with `node packages/ablation/scripts/exhaustive.ts`. What `requestShape` makes of such wordings (past tense, "every week", "on mainnet", "should send me", multipliers) is unit-tested in `packages/wallet-access-layer/test/request-shape.test.ts` |
 | `anvil-prague-state.json` | Optional and not committed; without it the local tier starts an empty chain and says so in its status | `packages/harness/src/bootstrapAnvilState.ts` creates it |
 
-The Docker images in `docker-compose.yml` use `:latest`, so a rebuilt image can differ from an earlier one.
+The Docker images in `docker-compose.yml` use `:latest`, so a rebuilt image can differ from an earlier one. The app
+image (`Dockerfile`) pins Node, Foundry, Helios and llama.cpp by version, and the three release downloads by SHA-256;
+the npm packages come from `pnpm-lock.yaml`. Only Tor and socat come unpinned from Debian's package index.
