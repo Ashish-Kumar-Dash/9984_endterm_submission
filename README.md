@@ -100,6 +100,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
 | The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
+| The whole app in one container, nothing else installed | Docker (linux/amd64) and the GGUF | "Everything in Docker" in §6 |
 
 ### 2. Install
 
@@ -306,6 +307,7 @@ To switch networks from the page's header instead, start the server with
 
 | What | How |
 |---|---|
+| **Everything in Docker**: the API server and its network switch, the UI, Anvil, `llama-server`, Helios and Tor in one container (linux/amd64, CPU only) | `$env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its file name>"`, then `docker compose -f docker/compose.yml up --build`, and open the `#token=` link from `docker logs mp2-acl`. An Ollama blob is a GGUF file, so `D:/ollama/models/blobs` with `sha256-<the model layer's digest from its manifest>` works; with no model it starts with `--stub`. Starts on Anvil; `ACL_NETWORK=sepolia` for Sepolia. Vault, settings, Anvil state and the audit log are kept in the `acl-data` volume. Only 5173 (UI) and 8545 are published, on the host's 127.0.0.1; on Anvil, 8545 is Anvil itself, on Sepolia it is the gateway [13]. Each service still binds 127.0.0.1 inside the container (`docker/entrypoint.sh`). Tool versions: the `ARG` lines in the [`Dockerfile`](Dockerfile) |
 | **Developer trace page**: for every request, where it stopped and why, the rule and the code line behind each flag, every model prompt and answer | Start the server with `ACL_DEV_UI=1`, then open the second link it prints (`/dev.html#token=…`). [`docs/dev-trace.md`](docs/dev-trace.md) |
 | **Connect Claude Code (or Cursor, Codex)** through MCP | [`docs/mcp-gateway.md`](docs/mcp-gateway.md) |
 | **Run the model on the GPU**: about 10× faster per request (RTX 3050 laptop: 4 s instead of 45 s), same checks and results | Settings (gear icon) → **Model hardware** → GPU, while `pnpm llama` is running. It restarts `llama-server` on the dedicated GPU in about 10 s and skips integrated graphics. Stored in `~/.acl/model-compute.json` |
@@ -491,6 +493,7 @@ their argument (`sepolia`/`anvil`).
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
+| `Dockerfile`, `docker/` | The whole app in one image: `docker/compose.yml` runs it, `docker/entrypoint.sh` starts each service (§6, "Everything in Docker") |
 | `.demo/` | Local runtime data (audit log, demo files); gitignored |
 | `architecture_v3.md` | The system as built, component by component |
 
