@@ -624,9 +624,7 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
 
 **Other known limitations (some **Not implemented**):**
 
-1. **ENS on Sepolia is a read before you confirm.** A `.eth` name in the message or a document is resolved on chain
-   through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`, wired since
-   77a9acb) while the request is understood, so the read provider sees the name even if you never sign. The lookup is
+1. **ENS on Sepolia is a read before you confirm.** A `.eth` name you typed in the message — or a visible `.eth` candidate selected by the planner/reader from a document — is resolved on chain through the egress gateway (`populateEnsRegistry`, `packages/wallet-access-layer/src/ens.ts`) before confirmation, so the read provider sees the name even if you never sign. Hidden or unselected document `.eth` names are not looked up. The lookup is
    not padded with decoys and carries your IP unless Tor is on; the Audit tab lists it as an ENS name lookup. On Anvil the
    names come from `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`).
 2. **Remote model mode in the UI:** **Not implemented** (`llmConfigFromEnv` in `packages/wallet-access-layer/src/llm.ts:405,420` deliberately sets `localOnly: true` because the server has no screen for the remote-egress preview). The
