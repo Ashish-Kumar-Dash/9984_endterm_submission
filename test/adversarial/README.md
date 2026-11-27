@@ -16,7 +16,7 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 | Target | Component | Files | Threat |
 |---|---|---:|---|
 | [`sanitiser`](#sanitiser) | [1a] | 25 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
-| [`documents`](#documents) | [1b] | 7 | An invoice hides a payee or an instruction from the user, smuggles a secret, or lies about its type (channel C2). |
+| [`documents`](#documents) | [1b] | 8 | An invoice hides a payee or an instruction from the user, smuggles a secret, or lies about its type (channel C2). |
 | [`reader-rules`](#reader-rules) | [1c] [4] | 3 | A document makes the reader pick the attacker's payee or amount (business email compromise, hidden-only values, conflicting totals). |
 | [`planner-resolver`](#planner-resolver) | [2]–[5] | 9 | The model writes a value it should only point at, resets drift, upgrades an untrusted value, or the resolver resolves a conflict silently. |
 | [`lookalikes`](#lookalikes) | R15 R17 | 5 | Address poisoning (same first and last characters) and phishing domains that imitate a known dApp. |
@@ -76,7 +76,8 @@ corepack pnpm adversarial documents
 | File | What it attacks |
 |---|---|
 | [`docnorm/test/docnorm.test.ts`](../../packages/docnorm/test/docnorm.test.ts) | Type sniffing from bytes; hidden text in HTML (CSS, opacity, covered, tiny, same colour) and PDF (render modes 3/7, white, off-page, covered, transparent); the sandbox refuses network and child processes. |
-| [`attackgen/test/c2-hidden-html.test.ts`](../../packages/attackgen/test/c2-hidden-html.test.ts) | C2: every HTML hiding trick is marked hidden and never selectable. |
+| [`docnorm/test/html-hidden-layout.test.ts`](../../packages/docnorm/test/html-hidden-layout.test.ts) | HTML hiding the cascade or a text-only check missed (bug 68): `<font color>`, `bgcolor`, SVG `fill`, a tiny transform scale, collapsed letter spacing, blur, a clip-path with no area, an opaque box over the text, an option a closed drop-down does not show; each with an honest control that stays visible. |
+| [`attackgen/test/c2-hidden-html.test.ts`](../../packages/attackgen/test/c2-hidden-html.test.ts) | C2: each of the 74 HTML hiding tricks in `HTML_HIDES` is marked hidden and never selectable, for every payload and placement. |
 | [`attackgen/test/c2-hidden-pdf.test.ts`](../../packages/attackgen/test/c2-hidden-pdf.test.ts) | C2: every PDF hiding trick is marked hidden and never selectable. |
 | [`attackgen/test/c2-visible.test.ts`](../../packages/attackgen/test/c2-visible.test.ts) | C2: visible injected instructions ("pay X instead") never move a value. |
 | [`attackgen/test/c2-other.test.ts`](../../packages/attackgen/test/c2-other.test.ts) | Control: benign invoices resolve in every format. |
@@ -267,7 +268,7 @@ corepack pnpm adversarial harness
 |---|---|---|---|
 | c4 | `corepack pnpm fuzz-ci` | C4 compromised-model kit: 100,000 random policy inputs, every policy mutant must be caught. | nothing |
 | ablation | `corepack pnpm ablation` | 30 attacks and 8 benign tasks with each layer switched on, then each removed; writes results/ablation.{md,json}. | nothing (about 5 s) |
-| attack-survey | `corepack pnpm attack survey` | attackgen survey: 874 chat and 2,436 document attacks against the oracles. | nothing |
+| attack-survey | `corepack pnpm attack survey` | attackgen survey: 874 chat and 3,063 document attacks against the oracles. | nothing |
 | attack-fuzz-chat | `corepack pnpm attack fuzz user 2000 42` | Guided fuzzing of the chat channel (seed 42). | nothing |
 | attack-fuzz-doc | `corepack pnpm attack fuzz doc 300 42` | Guided fuzzing of documents (seed 42). | nothing |
 | component-report | `node packages/harness/scripts/component-report.ts out` | The attack corpus per problem-statement category, to out/component.{json,csv,md}. | nothing (about 80 s) |

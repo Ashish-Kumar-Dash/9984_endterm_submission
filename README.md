@@ -33,12 +33,12 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
-  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-24, Node 26, plain `pnpm test`: 6,823
-  passed, 21 skipped, 0 failed across 235 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-28, Node 26, plain `pnpm test`: 7,502
+  passed, 21 skipped, 0 failed across 236 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
-  `pnpm adversarial` passes all 89 files (2026-11-24, Node 26, no Foundry: 5,350 passed, 9 skipped); they are organised by target in
+  `pnpm adversarial` passes all 90 files (2026-11-28, Node 26, no Foundry: 6,029 passed, 9 skipped); they are organised by target in
   [`test/adversarial/`](test/adversarial/README.md). `forge test` (`packages/assertions`, needs Foundry; run by
   CI in `golden.yml`) is not part of this count. This is the only place the README states the count.
 - **Attack resistance:** of 30 attacks run through the real layers with a user who approves everything, 0 succeed with
@@ -718,5 +718,10 @@ preferences were checked in the page only (`/api/confirm` now refuses a single p
 `packages/ui/src/confirm-gate.ts`); under Tor the read, verify and broadcast providers shared one circuit and so one
 exit (each role now has its own SOCKS credentials, `CentralEgress.credentialsFor`); and `AUTO` skipped pre-sign
 simulation on your own node as well as on public ones (it now runs there, `upstreamIsUsersOwn` in
-`packages/egress/src/rpcBackendManager.ts`).
+`packages/egress/src/rpcBackendManager.ts`). On 2026-11-28 ([`test/BUGS.md`](test/BUGS.md) #68): a payee hidden in an
+HTML invoice with `<font color="white">`, SVG `fill="white"`, `transform: scaleX(0.001)`, `letter-spacing: -1em`, a
+blur, a zero-area `clip-path` or an opaque box laid over it counted as visible text, so an invoice whose only payee was
+hidden that way could be signed after the "I checked the recipient" confirm; it now asks, as CSS white-on-white always
+did (`packages/docnorm/src/html.ts`; tests in `packages/docnorm/test/html-hidden-layout.test.ts`). Without layout, a
+cover sized in px or one over part of a line is still not seen.
 
