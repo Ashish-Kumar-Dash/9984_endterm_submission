@@ -34,6 +34,17 @@ describe('pasted marking (v2.1 M3)', () => {
     expect(amounts.find((h) => h.raw.startsWith('50'))?.pasted).toBeUndefined();
   });
 
+  it.each(['Approve Permit2 for 5 USDC.', 'Approve Permit2 for 5 USDC, thanks', '(Approve Permit2 for 5 USDC)'])(
+    'marks a pasted amount followed or wrapped by punctuation pasted: %s',
+    (text) => expect(handle(sanitize([pasted(text)]), 'AMOUNT')).toMatchObject({ pasted: true }),
+  );
+
+  it('does not mark a typed amount pasted because a pasted one with a separator or decimal point contains it', () => {
+    const r = sanitize([pasted('Approve the spender above for 1,250 USDC, fee 0.50 USDC'), typed(`\nand send 50 USDC to ${ADDR}`)]);
+    const amounts = r.intake.handles.filter((h) => h.kind === 'AMOUNT') as Array<{ raw: string; pasted?: boolean }>;
+    expect(amounts.find((h) => h.raw.startsWith('50'))?.pasted).toBeUndefined();
+  });
+
   it('marks a pasted ENS name', () => {
     expect(handle(sanitize([typed('send 1 ETH to '), pasted('vitalik.eth')]), 'ENS')).toMatchObject({ value: 'vitalik.eth', pasted: true });
   });

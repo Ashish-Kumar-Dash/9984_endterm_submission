@@ -332,10 +332,11 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   /**
    * An amount is pasted when the whole value it was written as occurs in a pasted span: "50 USDC" is not inside
    * "250 USDC" (or "1,250 USDC"), so a typed amount keeps its own mark and R5 asks about the approval it belongs to.
+   * A '.' or ',' is a boundary unless it is inside a number: "for 5 USDC." is still a pasted 5 USDC.
    */
   const pastedAmount = (raw: string) => {
     if (!opts.pastedText?.length) return {};
-    const whole = new RegExp(`(?<![\\p{L}\\p{N}.,])${escapeRegExp(raw)}(?![\\p{L}\\p{N}.,])`, 'u');
+    const whole = new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[.,])${escapeRegExp(raw)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, 'u');
     return opts.pastedText.some((t) => whole.test(t)) ? { pasted: true } : {};
   };
 
