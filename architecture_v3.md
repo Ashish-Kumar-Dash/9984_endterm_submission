@@ -315,7 +315,8 @@ Guards:
    another request used up today's limit) → `DENIED: POLICY_CHANGED`.
 3. `approve` → `sendToWallet` → `signer.sign()`. A signer error → `FAILED: <code>`; a wallet rejection → `FAILED: REJECTED`.
 4. `signed` logs the payload; the receipt is polled (100 ms backing off to 2 s, up to 180 s). No receipt →
-   `FAILED: RECEIPT_TIMEOUT`; status not 1 → `FAILED: REVERTED`.
+   `FAILED: RECEIPT_TIMEOUT`, or `FAILED: RECEIPT_UNAVAILABLE` when the RPCs refused the last lookup (rate limit, used-up
+   quota, cross-check could not run), so whether it was mined is unknown; status not 1 → `FAILED: REVERTED`.
 5. **K6** (`postVerify`) → `POST_VERIFIED` or `FAILED: K6_MISMATCH`.
 
 `resume(submission)` rebuilds and re-verifies a prepared request (steps 7–10). `submitProposal(proposal)` is the agent
@@ -1220,6 +1221,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
 | Payload changed after approval                                       | Approval invalidated, nothing sent                                                                                          | `machine.ts` `sendToWallet`               |
 | Wallet on another chain or account                                   | Nothing sent, `FAILED`                                                                                                      | `signer/src/metamask.ts`                  |
 | No receipt in 180 s / reverted                                       | `FAILED: RECEIPT_TIMEOUT` / `FAILED: REVERTED` (K6 skipped)                                                                 | `pipeline.ts`                             |
+| Receipt RPCs still refusing lookups at 180 s (429, quota)           | `FAILED: RECEIPT_UNAVAILABLE` (K6 skipped); the transaction may well be mined, check the explorer                           | `pipeline.ts` `waitForReceipt`            |
 | Mined transaction differs                                            | `FAILED: K6_MISMATCH`; history marks it `UNVERIFIED`                                                                        | `k6PostVerify.ts`                         |
 | Batch or typed data after signing                                    | Batch calls checked via `callsStatus` + K6; typed data & ERC-7715 grants verified via K6 signature/context check            | `pipeline.ts`, `k6PostVerify.ts`          |
 | RPC tier down or on the wrong chain                                  | Next tier in the app's order (on Sepolia Helios, then public nodes; never a local chain); nothing available → fail closed. While the backend does not serve the configured chain, the balance and fee routes and every request route (`admission.ts`) answer `wrong_chain` | `rpcBackendManager.ts`, `server.ts` `onConfiguredChain` |
