@@ -1,5 +1,6 @@
 import { CaretDown, Check, CircleNotch, Pause, X } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
+import { useState } from 'react';
 import type { Turn } from './App.tsx';
 import { describe, STAGES, stageOf, stageStatuses, type StageStatus } from './pipeline.ts';
 
@@ -28,6 +29,14 @@ function NodeIcon({ status }: { status: StageStatus }) {
 
 /** The live pipeline for one request: every stage of §4, with the audit events it wrote underneath. */
 export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => void }) {
+  // Only the stage headings show; each one's down arrow opens its details (what it does, and the events it recorded).
+  const [openStages, setOpenStages] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) => setOpenStages((cur) => {
+    const next = new Set(cur);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
   if (!turn) {
     return (
       <div className="panel-in flex h-full flex-col">
@@ -100,8 +109,18 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
                   <span className="font-mono text-[11px] text-ink-3">[{s.tag}]</span>
                   <span className={`ml-auto shrink-0 text-[11px] transition-colors duration-500 ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>
-                {events.length === 0 && status === 'idle' && <p className="mt-0.5 text-xs text-ink-3">{s.hint}</p>}
-                {events.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => toggle(s.key)}
+                  aria-expanded={openStages.has(s.key)}
+                  className="mt-1 -ml-1 inline-flex min-h-7 items-center gap-1 rounded-md px-1 text-[11px] text-ink-3 hover:bg-raised hover:text-ink"
+                  aria-label={`${openStages.has(s.key) ? 'Hide' : 'Show'} details for ${s.label}`}
+                >
+                  <CaretDown size={12} weight="bold" className={`transition-transform duration-300 ${openStages.has(s.key) ? 'rotate-180' : ''}`} aria-hidden />
+                  {events.length > 0 ? `${events.length} ${events.length === 1 ? 'step' : 'steps'}` : 'About'}
+                </button>
+                {openStages.has(s.key) && events.length === 0 && <p className="mt-0.5 text-xs text-ink-3">{s.hint}</p>}
+                {openStages.has(s.key) && events.length > 0 && (
                   <ul className="mt-2 -ml-2 flex flex-col gap-0.5">
                     {events.map((e) => (
                       <motion.li

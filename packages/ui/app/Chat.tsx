@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowSquareOut, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowDown, ArrowSquareOut, Broom, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Action, ActOptions, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
@@ -20,7 +20,7 @@ const enter = {
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor, onClear }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -39,6 +39,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onSaveContact?: (paid: PaidAddress) => void;
   /** Extras for a request waiting for approval: its network fee and whether the user's preferences ask to confirm twice. */
   approvalFor?: (turn: Turn) => Approval | null;
+  /** Empties the conversation on screen; History keeps every transaction. */
+  onClear?: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -123,6 +125,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {onClear && <ClearChat onClear={onClear} disabled={turns.some((t) => t.running)} />}
     <div ref={scroller} onScroll={onScroll} className="scroll-thin flex min-h-0 flex-1 flex-col overflow-y-auto px-4 lg:px-6">
       <ol className="mx-auto flex w-full max-w-[760px] shrink-0 flex-col gap-6 pt-6 pb-2 [perspective:900px]">
         {turns.map((t) => t.local ? (
@@ -252,6 +255,40 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
   );
 }
 
+/**
+ * "Clear chat", top left of the chat column: asks once, then empties the conversation on screen. History is stored
+ * apart (encrypted, on this computer), so every transaction stays in the History tab and its statements.
+ */
+function ClearChat({ onClear, disabled }: { onClear: () => void; disabled: boolean }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const t = setTimeout(() => setAsking(false), 6000);
+    return () => clearTimeout(t);
+  }, [asking]);
+  return (
+    <div className="absolute top-2 left-3 z-10 flex items-center gap-1.5 lg:left-5">
+      {asking ? (
+        <div role="alertdialog" aria-label="Clear the chat" className="flex items-center gap-1.5 rounded-xl border border-line bg-panel py-1 pr-1 pl-3 text-xs shadow-card">
+          <span className="text-ink-2">Clear chat? History keeps it.</span>
+          <button onClick={() => { setAsking(false); onClear(); }} className="min-h-8 rounded-lg bg-bad px-2.5 font-medium text-bg hover:opacity-90">Clear</button>
+          <button autoFocus onClick={() => setAsking(false)} className="min-h-8 rounded-lg px-2.5 text-ink-2 hover:bg-raised hover:text-ink">Keep</button>
+        </div>
+      ) : (
+        <button
+          data-tour="clear"
+          onClick={() => setAsking(true)}
+          disabled={disabled}
+          className="lift-flat inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-line bg-panel/80 px-2.5 text-xs text-ink-2 shadow-card backdrop-blur-sm hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+          title={disabled ? 'Wait for the current request to finish' : 'Clear the chat (History keeps every transaction)'}
+        >
+          <Broom size={14} aria-hidden /> Clear chat
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** A small pixel pickaxe (our own 10 x 9 sprite): steel head, wooden handle. Drawn as a grid of squares. */
 const PICKAXE = [
   '..SSSS....',
@@ -285,8 +322,8 @@ function ChainLoader({ label }: { label: string }) {
         <Pickaxe />
         {items.map((i) => (
           <Fragment key={i}>
-            <span className={`chain-cube chain-cube-${i}`}><span className="chain-box"><i /><i /><i /><i /><i /><i /></span></span>
-            {i < items.length - 1 && <span className={`chain-link chain-link-${i}`} />}
+            <span className="chain-cube" style={{ '--i': i * 2 } as React.CSSProperties}><span className="chain-box"><i /><i /><i /><i /><i /><i /></span></span>
+            {i < items.length - 1 && <span className="chain-link" style={{ '--i': i * 2 + 1 } as React.CSSProperties} />}
           </Fragment>
         ))}
       </div>
