@@ -152,16 +152,22 @@ function regularGroups(groups: ReadonlyArray<{ hex: string }>): boolean {
  * in the first two groups or ends in the last two (a word on either side, or two keys glued), else the longest of
  * 48..63. Only those: every window costs a key derivation, and a long run of groups has thousands. A letter a-f is required, so a
  * list of amounts is not read as a value. Overlapping stretches are redacted as one span.
- * A word or number inside the value ("ac09 … add … ff80") is tried without it: one or two groups of an odd length, or
- * any one group when the groups add up to 64 digits plus one group ("ac09 … 2024 … ff80").
+ * Words or numbers inside the value ("ac09 … add … ff80") are tried without them, as one candidate each: the whole run
+ * without one odd-length group, or without all of them, or (all groups of one length, adding up to 64 digits plus one
+ * group: "ac09 … 2024 … ff80") without any one group.
  */
 function groupWindows(groups: ReadonlyArray<Group>): Group[] {
   const lens = groups.map((g) => g.hex.length);
   const common = lens.reduce((best, l) => (lens.filter((x) => x === l).length > lens.filter((x) => x === best).length ? l : best));
   const odd = lens.flatMap((l, i) => (l === common ? [] : [i]));
   const total = lens.reduce((a, b) => a + b, 0);
-  const drops = odd.length === 0 ? (total === 64 + common ? lens.map((_, i) => [i]) : []) : odd.length <= 2 ? [...odd.map((i) => [i]), ...(odd.length === 2 ? [odd] : [])] : [];
-  const wins = [edgeWindows(groups), ...drops.map((d) => edgeWindows(groups.filter((_, i) => !d.includes(i))))].flat();
+  const drops = odd.length ? [...odd.map((i) => [i]), ...(odd.length > 1 ? [odd] : [])] : total === 64 + common ? lens.map((_, i) => [i]) : [];
+  const wins = edgeWindows(groups);
+  for (const d of drops) {
+    const kept = groups.filter((_, i) => !d.includes(i));
+    const hex = kept.map((g) => g.hex).join('');
+    if (hex.length === 64 && /[a-f]/.test(hex) && regularGroups(kept)) wins.push({ start: kept[0]!.start, end: kept.at(-1)!.end, hex });
+  }
   const whole = wins.filter((w, k) => w.hex.length === 64 && wins.findIndex((v) => v.start === w.start && v.hex === w.hex) === k);
   return whole.length ? whole : wins.sort((a, b) => b.hex.length - a.hex.length).slice(0, 1);
 }
@@ -300,8 +306,15 @@ export function findChatPartialHex(text: string): HexRun[] {
 }
 
 
+/**
+ * Key derivations per message and detector. A long run of groups yields many candidate values, each a curve
+ * multiplication (50k characters took seconds): past the budget a candidate is redacted without derivation.
+ */
+const DERIVE_BUDGET = 256;
+
 export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   const findings: Finding[] = [];
+  let budget = DERIVE_BUDGET;
   const cues = foldConfusables(text);
   const keyCue = hasKeyCue(cues);
   // A hash cue covers only the value it introduces (or a plain list after it): "tx hash 0x<H> and also 0x<U>" must
@@ -313,6 +326,10 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
     const hashCue: boolean = !keyCue && (HASH_CUE.test(before) || (prevCue && LIST_SEP.test(before)));
     prevEnd = Math.max(prevEnd, end);
     prevCue = hashCue;
+    if (budget-- <= 0) {
+      findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start, end });
+      continue;
+    }
     const derived = deriveAddress(hex);
     const ref = hex32Ref(hex);
     // A key of a known account, or any valid key the message itself calls a key, never leaves.
@@ -386,12 +403,18 @@ export function detectSplitBase36(text: string, prevTail: string, opts: Hex32Opt
   if (pieces.length === 0) return { findings: [], tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   const keyCue = hasKeyCue(foldConfusables(text));
   const findings: Finding[] = [];
+  let budget = DERIVE_BUDGET;
   let tail = prevTail;
   for (const m of pieces) {
     const piece = m[0].toLowerCase();
     const combined = tail + piece;
     const span = { start: m.index, end: m.index + m[0].length };
     if (tail && combined.length >= 45 && combined.length <= 52) {
+      if (budget-- <= 0) {
+        findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', ...span });
+        tail = '';
+        continue;
+      }
       const hex = base36Hex(combined);
       const derived = hex === null ? null : deriveAddress(hex);
       if (derived !== null) {
@@ -419,8 +442,9 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   const findings: Finding[] = [];
   // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
   // digits put 59 in the planner). So an address may start a tail, but never continue one: after a short hex ref,
-  // "send 1 eth to 0x..." must keep its recipient, and an address-only turn is idle for a tail.
-  const found = findHexRuns(text).filter((r) => r.hex.length < 64 && !(r.address && prevTail));
+  // "send 1 eth to 0x..." must keep its recipient, and an address-only turn is idle for a tail. A known address (own
+  // account or contact) is never a piece: it would be redacted with a later piece of 24 digits.
+  const found = findHexRuns(text).filter((r) => r.hex.length < 64 && !(r.address && prevTail) && !(r.hex.length === 40 && opts.knownAddresses.has(`0x${r.hex}`)));
   // A turn that is nothing but a short piece of hex ("ac0974be", then "c39a17e3", ...) is a piece too, though under the
   // 16 digits of a run: a key sent 8 digits a turn reached the planner whole (privacy re-review 2026-11-21).
   const short = found.length === 0 ? shortHexTurn(text, prevTail !== '') : null;
@@ -432,12 +456,18 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   // Pieces of `tail` in this message: redacted with the completing piece, so "first <40 digits> and then <24>" leaves
   // no address handle made of 160 bits of the key.
   let pieces: HexRun[] = [];
+  let budget = DERIVE_BUDGET;
   for (const r of runs) {
     const combined = tail + r.hex;
     if (r.address && tail) continue;
     if (tail && combined.length === 64) {
       for (const p of pieces) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: p.start, end: p.end });
       pieces = [];
+      tail = '';
+      if (budget-- <= 0) {
+        findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
+        continue;
+      }
       const derived = deriveAddress(combined);
       const ref = hex32Ref(combined);
       if (derived !== null && (opts.knownAddresses.has(derived) || (keyCue && !opts.confirmedRefs.has(ref)))) {
