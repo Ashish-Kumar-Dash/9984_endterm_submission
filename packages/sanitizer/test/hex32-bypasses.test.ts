@@ -13,6 +13,7 @@ describe('a hex-looking word or number next to a grouped key', () => {
     ['"dead" before', `dead ${g(K, 4)}`],
     ['"add" after', `${g(K, 4)} add`],
     ['"dead" on both sides', `dead ${g(K, 4)} dead`],
+    ['"add" before 2-digit groups (33 groups)', `add ${g(K, 2)}`],
   ])('%s: the known account key is blocked', (_n, text) => {
     expect(run(makeSanitizer(), text).intake.blocked?.kind).toBe('PRIVATE_KEY');
   });
@@ -21,6 +22,12 @@ describe('a hex-looking word or number next to a grouped key', () => {
     expect(intake.pending_questions).toHaveLength(1);
     expect(hexOf(intake.text)).not.toContain(U.slice(0, 8));
   });
+});
+
+it('a long run of 4-digit groups is scanned quickly (each 64-digit window costs a key derivation)', () => {
+  const t = performance.now();
+  run(makeSanitizer(), 'abcd '.repeat(10000));
+  expect(performance.now() - t).toBeLessThan(1500);
 });
 
 describe('key cues in identifiers', () => {

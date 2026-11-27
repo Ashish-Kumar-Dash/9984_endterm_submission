@@ -74,7 +74,7 @@ export interface Hex32Match {
 }
 
 /** Hex written in groups: "ac09 74be ...", "ac0974be-c39a17e3-...", "ac:09:74:...", or two halves on two lines. */
-const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,31}(?![0-9a-fA-F])/g;
+const GROUPED_HEX = /(?<![0-9a-fA-F])(?<!0[xX][ \t]*)(?:0[xX][ \t]*)?[0-9a-fA-F]{2,32}(?:(?:[ \t]*[:._-][ \t]*|[ \t]+|[ \t]*\n[ \t]*)[0-9a-fA-F]{2,32}){1,47}(?![0-9a-fA-F])/g;
 /** A 32-byte value written one digit at a time: "a c 0 9 7 4 ...". */
 const SINGLE_DIGIT_HEX = /(?<![\p{L}\p{N}])(?:[0-9a-fA-F][ \t]+){63}[0-9a-fA-F](?![\p{L}\p{N}])/gu;
 /** Contiguous hex of 16+ digits (an exact 0x address is marked below). */
@@ -148,8 +148,9 @@ function regularGroups(groups: ReadonlyArray<{ hex: string }>): boolean {
 
 /**
  * A grouped run that is irregular or over 64 digits because a word or number sits next to the value ("add ac09 74be
- * …", "note 12: ac09 …", "… ff80 add"): every regular stretch of consecutive groups with exactly 64 digits (all of
- * them, as the extra groups may sit on either side), else the longest of 48..63. A letter a-f is required, so a
+ * …", "note 12: ac09 …", "… ff80 add"): every regular stretch of consecutive groups with exactly 64 digits that starts
+ * in the first two groups or ends in the last two (a word on either side, or two keys glued), else the longest of
+ * 48..63. Only those: every window costs a key derivation, and a long run of groups has thousands. A letter a-f is required, so a
  * list of amounts is not read as a value. Overlapping stretches are redacted as one span.
  */
 function groupWindows(groups: ReadonlyArray<{ start: number; end: number; hex: string }>): Array<{ start: number; end: number; hex: string }> {
@@ -158,7 +159,7 @@ function groupWindows(groups: ReadonlyArray<{ start: number; end: number; hex: s
     let hex = '';
     for (let j = i; j < groups.length && hex.length + groups[j]!.hex.length <= 64; j++) {
       hex += groups[j]!.hex;
-      if (hex.length >= PARTIAL_HEX_REDACT && /[a-f]/.test(hex) && regularGroups(groups.slice(i, j + 1))) {
+      if ((i < 2 || j >= groups.length - 2) && hex.length >= PARTIAL_HEX_REDACT && /[a-f]/.test(hex) && regularGroups(groups.slice(i, j + 1))) {
         wins.push({ start: groups[i]!.start, end: groups[j]!.end, hex });
       }
     }
