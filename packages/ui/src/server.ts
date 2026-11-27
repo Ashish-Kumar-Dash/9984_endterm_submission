@@ -388,7 +388,7 @@ const preferences = new PreferencesApi({
     ? async ({ messages, schema, sensitiveTerms }) => (await prefsModel.complete({ messages, schema, schemaName: 'preferences', channel: 'PREFERENCES_COMPILER', sensitiveTerms, temperature: 0 })).data
     : undefined,
   // The stricter check: a preference has no hash question, so a bare 32-byte value or part of a phrase is refused too.
-  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: account ? [account] : [] }),
+  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: ownAccounts.list() }),
 });
 console.log(`[ui-server] preferences: ${preferences.describe()}`);
 
@@ -568,7 +568,7 @@ function orchestratorFor(from: string): Orchestrator {
   // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
   const documents = createDocumentStage({
     candidateOptions: { userAddresses: [from], addressBook: BOOK, registry: Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })), chainId: network.chainId },
-    secrets: { knownAddresses: [from] },
+    secrets: { knownAddresses: ownAccounts.list() },
   });
   return new Orchestrator({
     registry: createRegistry(config, stubs, real),
@@ -1056,7 +1056,7 @@ const computeRoute = computeRoutes(() => busy);
 /** /api/contacts/*: refused with 409 while a request runs. */
 const contactRoute = contactRoutes(contactBook, () => busy);
 // `log` is reopened when the transcripts setting changes (same file and key), so the routes read the current one.
-const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: ownAccounts.list() }) });
 /** Receipt status from the node the app already uses: never an explorer or indexer, so no address leaves the machine. */
 const receipt: ReceiptCheck = async (hash) => {
   try {
