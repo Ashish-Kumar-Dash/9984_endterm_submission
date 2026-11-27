@@ -66,6 +66,12 @@ const r4: Rule = (pi) => {
   if (!pi.amount) return req?.amount ? [fire('R4', 'HALT_CLARIFY', 'Missing amount for value-moving action.')] : [];
   const a = BigInt(pi.amount.value);
   const out = [fire('R4', pastedOrTainted(pi.amount) ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'REQUIRE_CONFIRM')];
+  // No token yet ("send 5 to Alice") is a missing detail, like a missing amount: ask. It still never signs, and no
+  // other token's limits bound it. A block here outranked the resolver's own question, so the request was refused.
+  if (pi.token === null) {
+    out.push(fire('R4', 'HALT_CLARIFY', 'Missing token for the amount.'));
+    return out;
+  }
   if (!limitsMatchToken(pi)) {
     out.push(fire('R4', 'BLOCK_VIOLATION', 'The limits are set for a different token.'));
     return out;
