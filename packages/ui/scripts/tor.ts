@@ -34,8 +34,9 @@ export async function ensureTor(): Promise<void> {
   console.log(`[tor] Launching Tor daemon on 127.0.0.1:${SOCKS_PORT}...`);
   const child = spawn(torBin, ['-f', torrc], {
     cwd: repoRoot,
-    stdio: 'inherit',
+    stdio: 'ignore',
     detached: true,
+    windowsHide: true,
   });
 
   child.unref();
