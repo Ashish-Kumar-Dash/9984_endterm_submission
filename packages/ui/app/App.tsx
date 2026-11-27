@@ -150,6 +150,7 @@ export function App() {
   const [rightOpen, setRightOpen] = useState(true);
   const [manualOpen, setManualOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [leftW, setLeftW] = useWidth('acl.leftWidth', LEFT.initial, LEFT.min, LEFT.max);
   const [rightW, setRightW] = useWidth('acl.rightWidth', RIGHT.initial, RIGHT.min, RIGHT.max);
   const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
@@ -833,7 +834,7 @@ export function App() {
               <AddressMenu from={session.from} />
               {wallet?.wei != null && <WalletMenu wallet={wallet} wei={wallet.wei} />}
               {isMetaMask && (
-                <button data-tour="disconnect" onClick={() => void disconnectWallet()} disabled={busy} className={`${ICON_BTN} text-ink-2 disabled:cursor-not-allowed disabled:opacity-40`} aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
+                <button data-tour="disconnect" onClick={() => setConfirmDisconnect(true)} disabled={busy} className={`${ICON_BTN} text-ink-2 disabled:cursor-not-allowed disabled:opacity-40`} aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
                   <SignOut size={17} aria-hidden />
                 </button>
               )}
@@ -960,6 +961,7 @@ export function App() {
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
         <Trace turn={current} onClose={() => setRightOpen(false)} />
       </aside>
+      {confirmDisconnect && session?.from && <DisconnectConfirm address={session.from} onConfirm={() => { setConfirmDisconnect(false); void disconnectWallet(); }} onClose={() => setConfirmDisconnect(false)} />}
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
       <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
@@ -975,6 +977,22 @@ const amount = (base: string, decimals: number) => {
   const n = Number(formatUnits(v, decimals));
   return n < 0.0001 ? '<0.0001' : n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 };
+
+/** Asks before forgetting the connected account. Native modal <dialog>: Escape or a click outside cancels. */
+function DisconnectConfirm({ address, onConfirm, onClose }: { address: string; onConfirm: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => ref.current?.showModal(), []);
+  return (
+    <dialog ref={ref} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current.close()} aria-labelledby="disconnect-title" className="m-auto w-[min(380px,calc(100vw-32px))] rounded-2xl border border-line bg-panel p-5 text-ink shadow-2xl backdrop:bg-black/45 backdrop:backdrop-blur-[2px]">
+      <h2 id="disconnect-title" className="flex items-center gap-2 text-base font-semibold"><SignOut size={18} aria-hidden /> Disconnect wallet?</h2>
+      <p className="mt-2 text-sm text-ink-2">This forgets <span className="font-mono text-ink">{address.slice(0, 6)}…{address.slice(-4)}</span> in this app and starts a new conversation. Your contacts and history stay on this computer, and you can connect again any time.</p>
+      <div className="mt-5 flex justify-end gap-2">
+        <button autoFocus onClick={() => ref.current?.close()} className="min-h-10 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Cancel</button>
+        <button onClick={onConfirm} className="min-h-10 rounded-xl bg-bad px-4 text-sm font-medium text-bg hover:opacity-90">Disconnect</button>
+      </div>
+    </dialog>
+  );
+}
 
 /** Native modal <dialog>: focus stays inside, Escape closes it. */
 function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; onPick: (rdns: string) => void; onClose: () => void }) {
