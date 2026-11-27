@@ -615,13 +615,14 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      session grant needs a permission word (`GRANT_WORDS`: "let", "allow", "permission", "session", "automatic", …);
      without one a `GRANT_PERMISSION` plan gets `ACTION_NOT_IN_REQUEST` and the request asks. A transfer is the default
      unless the words only speak of approving or revoking.
-   - `requestShape` (`request-shape.ts`): reasons why the message is not a plain command to act now. `QUESTION`,
+   - `requestShape` (`request-shape.ts`): reasons why the message is not a plain command to act now. `PREPARE_WORDS`,
+     `CORRECTION`, `EXPLAIN_WORDS`, `HEDGE`, `APPROXIMATE` ("about `$amt`", payments only) and `TRAILING_QUESTION` (a
+     plain command that only ends in "?") lower `EXECUTE` to `PREPARE` (flag `NOT_A_COMMAND`); the request is built and
+     checked, never sent or signed automatically, and the user presses Sign. `QUESTION` ("should I send…"),
      `HYPOTHETICAL` (also a condition anywhere in the sentence, such as "if she asks" or "unless gas is high"),
-     `DEFERRED`, `PREPARE_WORDS`, `CORRECTION`, `EXPLAIN_WORDS`, `HEDGE` and `APPROXIMATE` ("about `$amt`", payments
-     only) lower `EXECUTE` to `PREPARE` (flag `NOT_A_COMMAND`); the request is built and checked, never sent or signed
-     automatically, and the user presses Sign. `NEGATION`, `PAST`, `TO_USER`, `RECURRING`, `MULTIPLIER`, `REMAINDER`
+     `DEFERRED` ("tomorrow", "in 2 hours"), `NEGATION`, `PAST`, `TO_USER`, `RECURRING`, `MULTIPLIER`, `REMAINDER`
      ("everything except `$amt`"), `SHARE` ("half my ETH") and `VAGUE_AMOUNT` ("a few") ask a fixed question
-     (`SHAPE_QUESTION`). `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`. The resolver adds `MODEL_UNSURE` (the planner flagged
+     (`SHAPE_QUESTION`); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`. The resolver adds `MODEL_UNSURE` (the planner flagged
      its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
      `UNUSED_NUMBER`; these prepare. The result is `request_shape.imperative`, which the pipeline gives to R9.
 1. **Reader rules** from every extraction are collected; resolved document roles are registered in the handle table as
@@ -760,7 +761,7 @@ outcomes. Shared helpers:
 | **R2** chain               | configured chain not in {31337, 11155111}; or any requested chain not in that set or different from the configured one                                                                                                                                                                                                                                                                                    | BLOCK                                            |
 | **R3** provenance          | for each sensitive slot: tainted or pasted → explicit confirm, else confirm (detail names the slot). A pasted spender the user gave back by typing it (`spender_confirmed`, R5) counts as confirmed                                                                                                                                                                                                                                                                                                                 | REQUIRE_EXPLICIT_TAINT_CONFIRM / REQUIRE_CONFIRM |
 | **R4** amount              | no amount but the action needs one → HALT_CLARIFY. Otherwise: tainted or pasted amount → explicit confirm, else confirm; then, stopping at the first that applies: `limits.token` is not the request's token, or the request has no token → BLOCK (`limitsMatchToken`); the token does not fit the action (a native transfer of a token amount, or a token transfer or approval of ETH) → BLOCK (`unitMatchesAction`); amount > `hard_cap` → BLOCK; amount > `per_tx` or > `daily_remaining` → HALT_CLARIFY | REQUIRE_CONFIRM / REQUIRE_EXPLICIT_TAINT_CONFIRM / HALT_CLARIFY / BLOCK |
-| **R5** approvals           | when `approval` is set: an `APPROVE` with no amount, `amount_le_intent` false, or amount > `approve_max` → BLOCK; a tainted spender that is not allowlisted → BLOCK. For an approval that is not a revoke: if the spender or the amount was pasted, a spender that is not allowlisted → BLOCK, and an allowlisted one → HALT_CLARIFY until the user's typed reply gives the spender back (`spender_confirmed`); if nothing was pasted, a spender that is not a saved contact (`ADDRESS_BOOK`), not selected from a document and not allowlisted → HALT_CLARIFY ("Unknown spender"); `spender_seen_before` false → REQUIRE_CONFIRM ("New spender"). A revoke gets none of these three | BLOCK / HALT_CLARIFY / REQUIRE_CONFIRM           |
+| **R5** approvals           | when `approval` is set: an `APPROVE` with no amount, `amount_le_intent` false, or amount > `approve_max` → BLOCK; a tainted spender that is not allowlisted → BLOCK. For an approval that is not a revoke: if the spender or the amount was pasted, a spender that is not allowlisted → BLOCK, and an allowlisted one → HALT_CLARIFY until the user's typed reply gives the spender back (`spender_confirmed`); if nothing was pasted, a spender that is not a saved contact (`ADDRESS_BOOK`), not selected from a document and not allowlisted → HALT_CLARIFY ("Unknown spender"), and a typed reply that gives that address back → REQUIRE_EXPLICIT_TAINT_CONFIRM (the "I checked the recipient" box, bug 50); `spender_seen_before` false → REQUIRE_CONFIRM ("New spender"). A revoke gets none of these three | BLOCK / HALT_CLARIFY / REQUIRE_CONFIRM           |
 | **R6** permissions         | a permission change from `USER_CHANNEL` → REQUIRE_CONFIRM; from extracted content → BLOCK. Runs in every mode. The bridge sets `EXTRACTED_CONTENT` for a tainted slot, a limit from untrusted content, or a grant whose message had pasted text (§7.1), so a session grant with pasted text is blocked here                                                                                                 | REQUIRE_CONFIRM / BLOCK                          |
 | **R7** drift               | `ONCE` → HALT_CLARIFY; `REPEATED` → BLOCK                                                                                                                                                                                                                                                                                                                                                                 |                                                  |
 | **R8** ambiguity           | any `ambiguity_flags`, any `conflict_flags`, or a required slot, amount, approval or permission missing for the action (`ACTION_REQUIRES`)                                                                                                                                                                                                                                                                | HALT_CLARIFY                                     |
@@ -1023,7 +1024,9 @@ per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`
 - The UI server will not answer balances, fees or simulations while the backend does not serve the configured chain
   (`onConfiguredChain`, which retries the configured tier at most every 30 s).
 - The header's layer menu (`/api/egress/layer`, `selectLayer`) switches between Tier 1, Tier 2 and Tier 2 with account
-  proofs for the running session; the choice is not saved.
+  proofs for the running session; a choice made there is not saved. Starting with `ACL_ACCOUNT_PROOFS=1` makes Tier 2
+  with proofs the configured layer, so a restart keeps them on (it never leaves Tier 1/Helios: there proofs would only
+  trade `VERIFIED` for `CROSS_CHECKED`).
 
 **Egress protections** (all inside `RpcBackendManager`; they apply to the app's own traffic through the gateway):
 
@@ -1040,8 +1043,10 @@ per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`
   cohort across runs (`ACL_DECOY_COHORTS`, default `~/.acl/decoy-cohorts-sepolia.json`). Not used with the user's own
   node or on a local chain.
 - **Account proofs, off by default** (`tier2PublicRpc.accountProofs`; `merkleVerifier.ts`, `verifyAccountProofData`):
-  when switched on from the layer menu, a balance or nonce read is answered from an `eth_getProof` checked against the
-  state root of a block two providers agree on. Same trust as the cross-check, not a consensus proof.
+  when switched on from the layer menu, or at start with `ACL_ACCOUNT_PROOFS=1`, a balance, nonce or code read is
+  answered from an `eth_getProof` checked against the state root of a block two providers agree on; a code read is
+  accepted only if `keccak256(code)` equals the `codeHash` in that proof. Same trust as the cross-check, not a consensus
+  proof.
 - **Tor, opt-in** (Settings, `privacy.broadcast: TOR`; `centralEgress.ts`, `createSocksAgent` in `socksTransport.ts`):
   strict fail-closed, so with Tor chosen and its proxy unreachable, non-local requests are refused, never sent direct.
   Tier 1 is not used while Tor is on.
@@ -1273,7 +1278,7 @@ confirmed. The user's own Confirm in the UI goes through the same confirm path, 
     public providers, role split and decoy padding are on by default; Tor and timing jitter are opt-in (§9.4). All of
     them apply only to the app's own traffic through the gateway: MetaMask reads and broadcasts through its own provider
     unless the user points it at the gateway (`walletRoute: GATEWAY_ONLY` makes signing wait until it is).
-13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`. Account proofs (off by default, switched on from the layer menu) check a balance or nonce against a state root two providers agree on, which is the same trust, not a consensus proof.
+13. **Without Helios, RPC answers are cross-checked, not proven** (`CROSS_CHECKED`: two independent providers must agree; this stops one lying node, not two that collude). With one Tier 2 endpoint they are `UNVERIFIED`. Account proofs (off by default, switched on from the layer menu or `ACL_ACCOUNT_PROOFS=1`) check a balance, nonce or code against a state root two providers agree on, which is the same trust, not a consensus proof.
 14. **The audit log is kept across restarts** (persisted OS-protected key, retention default 30 days). The vault
     separately keeps documents and history.
 15. **PDF optional-content layers that are off by default** are not detected as hidden (the viewer still shows them).

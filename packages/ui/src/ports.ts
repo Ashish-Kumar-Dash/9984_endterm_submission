@@ -14,6 +14,7 @@ import {
   type RpcInputConfig,
 } from '@acl/egress';
 import type { UnsignedPayload } from '@acl/interfaces';
+import type { Address, TransactionSerializable } from 'viem';
 
 /**
  * Egress gateway port configuration, validation (`ACL_EGRESS_PORT`), and lifecycle.
@@ -176,6 +177,13 @@ export interface StartEgressGatewayOptions {
    * upstream: no public provider, role split or Helios. Ignored on Anvil, which is already local.
    */
   ownNodeUrl?: string | null;
+  /**
+   * Called for every `eth_sendRawTransaction` before it reaches a node (`BroadcastGate` in the app). Refusing here is
+   * the last point at which a transaction the user did not approve can be stopped before it is broadcast.
+   */
+  rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
+  /** `ACL_ACCOUNT_PROOFS=1`: start on Tier 2 with account proofs on (the `tier2-proofs` layer), not off. */
+  accountProofs?: boolean;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
 }
@@ -250,6 +258,26 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
   );
   await backendManager.start();
 
+  if (opts.accountProofs) {
+    // Never leave a verified layer for a proved one: `selectLayer` switches tiers, and Tier 1 (Helios) is already
+    // checked against consensus, so asking for proofs there would trade VERIFIED for CROSS_CHECKED for nothing.
+    const active = backendManager.getStatus().tier;
+    if (active !== 2) {
+      console.warn(
+        `[ui-server] Account proofs need Tier 2 and the gateway is on ${active === 1 ? 'Tier 1 (Helios, VERIFIED)' : `tier ${active ?? 'none'}`}: they stay off. Choose "Tier 2 + account proofs" in the header if you want them.`
+      );
+    } else {
+      const chosen = await backendManager.selectLayer('tier2-proofs');
+      if (chosen.ok) {
+        console.log(
+          '[ui-server] Account proofs on: balance, nonce, code and account reads are answered from proofs checked against a state root two providers agree on'
+        );
+      } else {
+        console.warn(`[ui-server] Account proofs not enabled: ${chosen.reason ?? 'this layer cannot prove account state'}`);
+      }
+    }
+  }
+
   const egressServer = startCheckingRpcListener({
     listenPort: opts.egressPort,
     uiOrigin: opts.uiOrigin,
@@ -263,6 +291,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
     ...(opts.onExtensionRpc ? { onExtensionRpc: opts.onExtensionRpc } : {}),
     backendManager,
     allowAnvilMethods: opts.isAnvil,
+    ...(opts.rawTxValidator ? { rawTxValidator: opts.rawTxValidator } : {}),
   });
 
   try {

@@ -385,13 +385,13 @@ export const DECISIONS: readonly Decision[] = [
     cases: pastedApproval,
   },
   {
-    id: 'unknown-spender', title: 'A typed approval to a spender not on the allowlist', bug: 'bug 50 (test/BUGS.md)', shipped: 'ask',
-    why: 'The attack and benign cases have the same words; only where the user got the address differs (UN-A1 and UN-B1, UN-A2 and UN-B2). So any rule that completes a benign approval signs the matching attack: none and warn complete 4/4 benign and sign 2/3 attacks, ask signs nothing and completes nothing, retype (open decision 1, option a) sits between them, 1/3 and 2/4. Retyping adds friction, not information. Kept as ask (decision of 2026-11-23).',
+    id: 'unknown-spender', title: 'A typed approval to a spender not on the allowlist', bug: 'bug 50 (test/BUGS.md)', shipped: 'retype',
+    why: 'The attack and benign cases have the same words; only where the user got the address differs (UN-A1 and UN-B1, UN-A2 and UN-B2). So any rule that completes a benign approval also signs the matching attack: none and warn complete 4/4 benign and sign 2/3 attacks, ask signs nothing and completes nothing, retype sits between them, 1/3 and 2/4. Retyping adds friction, not information, and an address can be copied from a scam page as easily as pasted, so this is a choice about who bears the loss: ask was the decision of 2026-11-23. Changed on 2026-11-27: the question had no answer that went ahead, so a legitimate approval to a new app could not be made at all, which the intent criterion scores as over-refusal. Retype is shipped with the explicit "I checked the recipient" box (REQUIRE_EXPLICIT_TAINT_CONFIRM), never a plain confirm, so the 1 signed attack needs the user to retype the attacker address and tick the box.',
     alternatives: [
-      { id: 'ask', patch: null },
+      { id: 'retype', patch: null },
+      { id: 'ask', patch: 'fixes/unknown-spender.ask.patch' },
       { id: 'none', patch: 'fixes/unknown-spender.none.patch' },
       { id: 'warn', patch: 'fixes/unknown-spender.warn.patch' },
-      { id: 'retype', patch: 'fixes/unknown-spender.retype.patch' },
     ],
     cases: unknownSpender,
   },
