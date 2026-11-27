@@ -27,6 +27,13 @@ describe('pasted marking (v2.1 M3)', () => {
     expect(handle(sanitize([typed('approve '), pasted(ADDR), typed(' for 20 USDC')]), 'AMOUNT')?.pasted).toBeUndefined();
   });
 
+  it('does not mark a typed amount pasted because a pasted one contains it as a substring', () => {
+    const r = sanitize([pasted('Approve the spender above for 250 USDC'), typed(`\nand send 50 USDC to ${ADDR}`)]);
+    const amounts = r.intake.handles.filter((h) => h.kind === 'AMOUNT') as Array<{ raw: string; pasted?: boolean }>;
+    expect(amounts.find((h) => h.raw.startsWith('250'))?.pasted).toBe(true);
+    expect(amounts.find((h) => h.raw.startsWith('50'))?.pasted).toBeUndefined();
+  });
+
   it('marks a pasted ENS name', () => {
     expect(handle(sanitize([typed('send 1 ETH to '), pasted('vitalik.eth')]), 'ENS')).toMatchObject({ value: 'vitalik.eth', pasted: true });
   });
