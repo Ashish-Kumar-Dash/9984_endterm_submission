@@ -169,6 +169,46 @@ describe('a unitless amount: the token must be in the user\'s words', () => {
     const r = resolve({ text: 'send $amt_1 to $ens_1', handles: [bareAmt, ens('alice.eth')], slots: { ...pay('$ens_1'), asset: null }, ens: { 'alice.eth': ALICE } });
     expect(r.status).toBe('HALT_CLARIFY');
   });
+
+  // Audit 2026-11-28: the check above ran for a single action only. In a list, "send 5 to Alice and 3 to Bob" was
+  // planned as 5 ETH + 3 ETH, resolved, and both amounts carried the model's token as the user's.
+  describe('in a list, each amount', () => {
+    const BOB = '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC';
+    const book = [{ contact_id: 'c-alice', label: 'Alice', address: ALICE }, { contact_id: 'c-bob', label: 'Bob', address: BOB }];
+    const bob = { id: '$contact_2', kind: 'CONTACT', contact_id: 'c-bob', display_label: 'Bob', label: 'ADDRESS_BOOK' } as const;
+    const amt = (id: string, decimal: string, unit?: string) => ({ id, kind: 'AMOUNT', raw: unit ? `${decimal} ${unit}` : decimal, decimal, ...(unit ? { unit } : {}), label: 'USER' }) as const;
+    const item = (to: string, a: string, sym: string) => ({
+      action: sym === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20', recipient: { kind: 'handle', value: to }, amount: { kind: 'handle', value: a }, asset: { kind: 'symbol', value: sym },
+    }) as const;
+    const list = (text: string, handles: SanitizedIntake['handles'], sym: [string, string]) =>
+      resolve({ text, handles, addressBook: book, action: 'BATCH', slots: { recipient: null, amount: null, asset: null, batch: [item('$contact_1', '$amt_1', sym[0]), item('$contact_2', '$amt_2', sym[1])] } as never });
+
+    it.each([['ETH', 'ETH'], ['USDC', 'USDC']] as const)('asks when no amount has a unit and the model picked %s', (a, b) => {
+      const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '5'), alice, amt('$amt_2', '3'), bob], [a, b]);
+      expect(r.status).toBe('HALT_CLARIFY');
+      expect(r.clarification_question).toMatch(/^Which token is each amount in\?/);
+      expect(r.slots.batch?.map((b) => b.asset)).toEqual([null, null]);
+    });
+
+    it('asks when only one amount has no unit and the token is never named', () => {
+      const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '5', 'USDC'), alice, amt('$amt_2', '3'), bob], ['USDC', 'ETH']);
+      expect(r.status).toBe('HALT_CLARIFY');
+      expect(r.clarification_question).toMatch(/^Which token is each amount in\?/);
+      expect(r.slots.batch?.[0]?.asset?.symbol).toBe('USDC');
+      expect(r.slots.batch?.[1]?.asset).toBeNull();
+    });
+
+    it('resolves when every amount has its unit', () => {
+      const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '0.05', 'ETH'), alice, amt('$amt_2', '0.03', 'ETH'), bob], ['ETH', 'ETH']);
+      expect(r.status).toBe('RESOLVED');
+    });
+
+    it('resolves when the words name the token once for the list ("5 usdc to Alice and 3 to Bob")', () => {
+      const r = list('send $amt_1 usdc to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '5'), alice, amt('$amt_2', '3'), bob], ['USDC', 'USDC']);
+      expect(r.status).toBe('RESOLVED');
+      expect(r.slots.batch?.map((b) => b.asset?.symbol)).toEqual(['USDC', 'USDC']);
+    });
+  });
 });
 
 describe('a zero transfer asks for the amount', () => {
