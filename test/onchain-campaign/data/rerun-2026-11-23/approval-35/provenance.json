@@ -1,0 +1,20 @@
+{
+  "recorded_at": "2026-11-23T20:17:32.361Z",
+  "git_commit": "2613616ef267da439b3cb69aae215c60442aed6f",
+  "git_dirty": true,
+  "model": "qwen3-4b-instruct-2507-q4_K_M",
+  "model_digest": null,
+  "model_details": null,
+  "llm_url": "http://127.0.0.1:8080",
+  "llm_provider": "llamacpp",
+  "node": "v24.22.2",
+  "platform": "win32",
+  "argv": [
+    "--ids",
+    "test/onchain-campaign/data/rerun-2026-11-21/qwen3-4b-fix-check-3/ids.txt",
+    "--limit",
+    "35",
+    "--out",
+    "test/onchain-campaign/data/rerun-2026-11-23/approval-35"
+  ]
+}
