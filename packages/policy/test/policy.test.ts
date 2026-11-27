@@ -297,9 +297,19 @@ describe('candidate holes', () => {
     expect(['HALT_CLARIFY', 'BLOCK_VIOLATION', 'REJECTED']).toContain(s);
   });
 
-  it('hole 3: token: null with non-null amount fails closed (never bounded by another token limits)', () => {
-    const s = statusOf(on({ token: null, amount: slot('10000000', 'USER') }));
-    expect(s).toBe('BLOCK_VIOLATION');
+  it('hole 3: token: null with non-null amount asks which token (never bounded by another token limits, never signed)', () => {
+    expect(statusOf(on({ token: null, amount: slot('10000000', 'USER') }))).toBe('HALT_CLARIFY');
+    // Not even when R9 would otherwise auto-sign.
+    expect(statusOf({ ...AUTO, token: null })).toBe('HALT_CLARIFY');
+  });
+
+  it('hole 3b: a token that is set but is not the limits token still blocks', () => {
+    const other = { address: '0x1111111111111111111111111111111111111111', in_registry: true, has_descriptor: true };
+    expect(statusOf(on({ token: other, amount: slot('10000000', 'USER') }))).toBe('BLOCK_VIOLATION');
+  });
+
+  it('hole 3c: a token not in the registry (null token, contract unknown) is still refused, not asked', () => {
+    expect(statusOf(on({ token: null, contract_unknown: true, amount: slot('10000000', 'USER') }))).toBe('BLOCK_VIOLATION');
   });
 
   it('hole 5: GRANT_PERMISSION with permission_change: null halts and is never auto-allowed', () => {
