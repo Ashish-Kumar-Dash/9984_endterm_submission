@@ -1,5 +1,6 @@
-import { ArrowRight, Warning, X } from '@phosphor-icons/react';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, Cpu, GearSix, Gauge, Key, Moon, PenNib, Sun, ShieldCheck, SlidersHorizontal, Wallet, Warning, X, type Icon } from '@phosphor-icons/react';
+import { motion } from 'motion/react';
+import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 import { defaultWallet, setDefaultWallet, wallets } from './wallet.ts';
@@ -71,7 +72,7 @@ function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
   return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', walletRoute: s.walletRoute ?? 'WALLET_DEFAULT', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation, onAppRequest }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void }) {
+export function Settings({ token, open, onClose, onNewConversation, onAppRequest, theme, onToggleTheme }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void; theme: 'light' | 'dark'; onToggleTheme: (e: MouseEvent<HTMLButtonElement>) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -79,6 +80,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
   const [saving, setSaving] = useState(false);
   const titleId = useId();
   const closeRef = useRef<HTMLButtonElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -159,17 +161,35 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="presentation">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} aria-hidden />
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="relative flex h-[100dvh] w-full flex-col bg-panel shadow-xl sm:max-w-[540px] sm:border-l sm:border-line">
-        <div className="flex h-14 shrink-0 items-center gap-3 border-b border-line px-4 sm:px-6">
-          <h2 id={titleId} className="text-base font-semibold">Settings</h2>
-          <button ref={closeRef} onClick={onClose} className="ml-auto grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close settings">
+    <div className="fixed inset-0 z-50 grid place-items-center [perspective:1600px] sm:p-6" role="presentation">
+      <div className="absolute inset-0 bg-black/55 backdrop-blur-[3px]" onClick={onClose} aria-hidden />
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        initial={{ opacity: 0, rotateX: 14, y: 28, scale: 0.97 }}
+        animate={{ opacity: 1, rotateX: 0, y: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 190, damping: 24 }}
+        className="relative flex h-[100dvh] w-full max-w-[1120px] flex-col overflow-hidden bg-[image:var(--bg-grad)] shadow-2xl sm:h-[min(900px,calc(100dvh-48px))] sm:rounded-2xl sm:ring-1 sm:ring-line"
+      >
+        <div className="flex h-16 shrink-0 items-center gap-3 border-b border-line bg-panel px-4 sm:px-6">
+          <span className="grid size-9 place-items-center rounded-xl bg-ink text-bg" aria-hidden><GearSix size={18} weight="bold" /></span>
+          <div className="min-w-0">
+            <h2 id={titleId} className="text-base leading-tight font-semibold">Settings</h2>
+            <p className="truncate text-xs text-ink-3">How this app signs, what it may spend, and what it keeps private</p>
+          </div>
+          <button onClick={onToggleTheme} className="ml-auto grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+            {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button ref={closeRef} onClick={onClose} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close settings">
             <X size={18} />
           </button>
         </div>
 
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        <div className="flex min-h-0 flex-1">
+        {loaded?.status === 'ok' && draft && !raises && <SettingsNav body={bodyRef} />}
+        <div ref={bodyRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8">
+        <div className="mx-auto max-w-[720px]">
           {!loaded && !message && <div className="h-40 animate-pulse rounded-xl bg-raised" aria-hidden />}
 
           {loaded?.status === 'invalid' && (
@@ -190,8 +210,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
             raises ? (
               <RaiseConfirm raises={raises} saving={saving} onBack={() => setRaises(null)} onConfirm={() => void save(true)} />
             ) : (
-              <div className="flex flex-col gap-8">
-                {!loaded.saved && <p className="rounded-lg bg-raised px-3 py-2 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
+              <div className="flex flex-col gap-5">
+                {!loaded.saved && <p className="rounded-xl border border-warn/40 bg-warn/5 px-4 py-3 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
 
                 <DefaultWallet />
 
@@ -264,17 +284,19 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
             )
           )}
         </div>
+        </div>
+        </div>
 
-        <div className="shrink-0 border-t border-line px-4 py-3 sm:px-6">
-          {message && <p role="status" className={`mb-2 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p>}
+        <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-line bg-panel px-4 py-3 sm:px-6">
+          {message ? <p role="status" className={`min-w-0 flex-1 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p> : <p className="hidden min-w-0 flex-1 text-xs text-ink-3 sm:block">Changes apply from your next request.</p>}
           {loaded?.status === 'ok' && !raises && (
-            <div className="flex justify-end gap-2">
-              <button onClick={onClose} className="min-h-10 rounded-lg px-4 text-sm text-ink-2 hover:bg-raised hover:text-ink">Close</button>
-              <button disabled={saving} onClick={() => void save(false)} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
+            <div className="ml-auto flex gap-2">
+              <button onClick={onClose} className="min-h-11 rounded-xl px-4 text-sm text-ink-2 hover:bg-raised hover:text-ink">Close</button>
+              <button disabled={saving} onClick={() => void save(false)} className="lift-flat min-h-11 rounded-xl bg-accent px-6 text-sm font-medium text-on-accent shadow-card hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
             </div>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 }
@@ -338,7 +360,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
         {!view.session_address ? (
           <p className="text-bad">There is no session key: the signer process did not start, so permissions are off.</p>
         ) : (
-          <div className="rounded-lg border border-line p-3">
+          <div className="rounded-xl border border-line p-3">
             <p className="text-ink-2">Session key <span className="font-mono text-xs text-ink">{view.session_address}</span></p>
             <p className="mt-1 text-ink-2">Gas: <span className="font-mono">{gas === null ? 'unknown' : `${fmt(gas, 18)} ETH`}</span>{gas !== null && gas < 10n ** 15n ? <span className="text-warn"> (too little to pay for an automatic payment)</span> : null}</p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -352,7 +374,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
         {liveList.length > 0 ? liveList.map((live) => {
           const left = view.available_by_id?.[live.id] ?? (liveList.length === 1 ? view.available_this_period : null);
           return (
-            <div key={live.id} className="rounded-lg border border-line p-3">
+            <div key={live.id} className="rounded-xl border border-ok/40 bg-ok/5 p-3">
               <p className="font-medium text-ink">Up to {amountOf(live, live.period_amount)} per {PERIOD[live.period_seconds] ?? `${live.period_seconds} s`}{live.recipient ? <>, only to <span className="font-mono text-xs">{short(live.recipient)}</span></> : ', to anyone your settings allow'}</p>
               <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{left !== null ? <>. Left this period: {amountOf(live, left)}</> : null}.</p>
               {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
@@ -364,7 +386,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
           <p className="text-ink-2">No live permission. To grant one, ask in the chat, for example "let the session spend up to 20 USDC a day for 30 days".</p>
         )}
         {view.account && (
-          <div className="rounded-lg border border-line p-3">
+          <div className="rounded-xl border border-line p-3">
             <p className="text-ink-2">Revoke without this app</p>
             <p className="mt-1 text-xs text-ink-3">Saves each live permission with the exact transaction that ends it: send it from your account with any wallet (MetaMask's "Show hex data", or <code className="font-mono">cast send</code>), even if this app is gone. Every permission also ends at its expiry, on chain.</p>
             <button onClick={() => void saveKit()} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Save revoke kit</button>
@@ -372,7 +394,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
         )}
         {past.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs text-ink-3">
-            {past.map((p) => <li key={p.id}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
+            {past.map((p) => <li key={p.id}><span className={p.status === 'REVOKED' ? 'text-bad' : 'text-warn'}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}</span>: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
           </ul>
         )}
         {note && <p role="status" className="text-sm text-ink-2">{note}</p>}
@@ -538,7 +560,7 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
       {rules.length > 0 && (
         <ul className="mb-4 flex flex-col gap-2" aria-label="Preferences in force">
           {rules.map((r) => (
-            <li key={r.id} className="rounded-xl border border-line p-3">
+            <li key={r.id} className={`rounded-xl border p-3 ${r.active ? 'border-ok/40' : 'border-line'}`}>
               <p className="text-sm text-ink">{r.plain}</p>
               <p className="mt-1 text-xs text-ink-3">From “{r.text}”{r.active ? '' : ' · not active on this network (it names a token this network does not have)'}</p>
               {confirmRemove === r.id ? (
@@ -626,20 +648,92 @@ function DefaultWallet() {
   );
 }
 
+/** Every section of the page, in order: its anchor, its icon and the colour of its tile. The rail lists these. */
+const SECTIONS: ReadonlyArray<{ title: string; id: string; icon: Icon; tone: string }> = [
+  { title: 'Default wallet', id: 'set-wallet', icon: Wallet, tone: 'bg-accent text-on-accent' },
+  { title: 'How transactions are signed', id: 'set-signing', icon: PenNib, tone: 'bg-ink text-bg' },
+  { title: 'Session permissions', id: 'set-permissions', icon: Key, tone: 'bg-ok text-white' },
+  { title: 'Limits per token', id: 'set-limits', icon: Gauge, tone: 'bg-warn text-white' },
+  { title: 'Privacy', id: 'set-privacy', icon: ShieldCheck, tone: 'bg-ok text-white' },
+  { title: 'Model hardware', id: 'set-model', icon: Cpu, tone: 'bg-ink text-bg' },
+  { title: 'Your preferences', id: 'set-preferences', icon: SlidersHorizontal, tone: 'bg-accent text-on-accent' },
+];
+
 function Section({ title, text, children }: { title: string; text?: string; children: ReactNode }) {
+  const meta = SECTIONS.find((m) => m.title === title);
+  const I = meta?.icon;
   return (
-    <section>
-      <h3 className="text-sm font-semibold">{title}</h3>
-      {text && <p className="mt-1 text-sm text-ink-2">{text}</p>}
-      <div className="mt-3">{children}</div>
+    <section id={meta?.id} className="scroll-mt-4 rounded-2xl border border-line bg-panel p-5 shadow-card sm:p-6">
+      <div className="flex items-start gap-3">
+        {I && <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${meta.tone}`} aria-hidden><I size={18} weight="bold" /></span>}
+        <div className="min-w-0">
+          <h3 className="text-[15px] leading-tight font-semibold tracking-[-0.01em]">{title}</h3>
+          {text && <p className="mt-1 text-sm leading-relaxed text-ink-2">{text}</p>}
+        </div>
+      </div>
+      <div className="mt-4">{children}</div>
     </section>
+  );
+}
+
+/**
+ * The contents rail: the sections present on the page (Model hardware hides itself without llama.cpp), the one in view
+ * highlighted, a click scrolls to it. Wide screens only; narrow screens scroll the cards.
+ */
+function SettingsNav({ body }: { body: React.RefObject<HTMLDivElement | null> }) {
+  const [present, setPresent] = useState<string[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
+  useEffect(() => {
+    const root = body.current;
+    if (!root) return;
+    const seen = () => setPresent(SECTIONS.map((m) => m.id).filter((id) => root.querySelector(`#${id}`)));
+    seen();
+    const mo = new MutationObserver(seen);
+    mo.observe(root, { childList: true, subtree: true });
+    const io = new IntersectionObserver((entries) => {
+      const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+      if (top) setCurrent(top.target.id);
+    }, { root, rootMargin: '0px 0px -65% 0px' });
+    const watch = () => { io.disconnect(); root.querySelectorAll('section[id^="set-"]').forEach((el) => io.observe(el)); };
+    watch();
+    const mo2 = new MutationObserver(watch);
+    mo2.observe(root, { childList: true, subtree: true });
+    return () => { mo.disconnect(); mo2.disconnect(); io.disconnect(); };
+  }, [body]);
+  return (
+    <nav aria-label="Settings sections" className="scroll-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line bg-panel/60 px-3 py-5 md:block">
+      <ol className="flex flex-col gap-0.5">
+        {SECTIONS.filter((m) => present.includes(m.id)).map((m) => {
+          const I = m.icon;
+          const on = current === m.id;
+          return (
+            <li key={m.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  // Scrolls the settings body itself: scrollIntoView does nothing under the dialog's 3D transform.
+                  const root = body.current;
+                  const el = root?.querySelector(`#${m.id}`);
+                  if (root && el) root.scrollTo({ top: root.scrollTop + el.getBoundingClientRect().top - root.getBoundingClientRect().top - 16, behavior: 'smooth' });
+                }}
+                aria-current={on ? 'true' : undefined}
+                className={`nudge flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm ${on ? 'bg-raised font-medium text-ink' : 'text-ink-2 hover:bg-raised/60 hover:text-ink'}`}
+              >
+                <span className={`grid size-7 shrink-0 place-items-center rounded-lg ${on ? m.tone : 'bg-raised text-ink-2'}`} aria-hidden><I size={15} weight="bold" /></span>
+                <span className="min-w-0 leading-tight">{m.title}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 
 function Group({ label, children }: { label: string; children: ReactNode }) {
   return (
     <fieldset className="flex flex-col gap-2">
-      <legend className="mb-2 text-xs font-medium tracking-wide text-ink-3 uppercase">{label}</legend>
+      <legend className="mb-2 font-mono text-[11px] tracking-[0.14em] text-ink-3 uppercase">{label}</legend>
       {children}
     </fieldset>
   );
@@ -649,8 +743,8 @@ function Choice({ name, checked, disabled = false, label, text, unavailable, onS
   name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; onSelect: () => void;
 }) {
   return (
-    <label className={`flex gap-3 rounded-xl border p-3 ${checked ? 'border-ink-3 bg-raised' : 'border-line'} ${disabled ? 'cursor-not-allowed opacity-70' : 'cursor-pointer hover:border-ink-3'}`}>
-      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onSelect} className="mt-1 size-4 shrink-0 accent-[var(--ink)]" />
+    <label className={`flex gap-3 rounded-xl border p-3.5 ${checked ? 'border-ok/60 bg-ok/5 ring-1 ring-ok/30' : 'border-line bg-panel'} ${disabled ? 'cursor-not-allowed opacity-70' : 'lift-flat cursor-pointer hover:border-ink-3'}`}>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onSelect} className="mt-1 size-4 shrink-0 accent-[var(--ok)]" />
       <span className="min-w-0">
         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
           {label}
@@ -666,10 +760,10 @@ function Choice({ name, checked, disabled = false, label, text, unavailable, onS
 function TokenLimits({ row, value, onChange }: { row: TokenRow; value: { per_tx: string; daily: string }; onChange: (v: { per_tx: string; daily: string }) => void }) {
   const left = row.daily_base === null ? null : BigInt(row.daily_base) - BigInt(row.spent_today_base);
   return (
-    <div className="rounded-xl border border-line p-3">
+    <div className="lift-flat rounded-xl border border-line p-3">
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-mono text-sm font-medium">{row.symbol}</span>
-        <span className="text-xs text-ink-3">
+        <span className={`text-right text-xs ${row.daily === null ? 'text-warn' : left! > 0n ? 'text-ok' : 'text-bad'}`}>
           {row.daily === null ? 'No limit set: every amount is stopped' : `Sent in the last 24 h ${row.spent_today} · left ${fmt(left! > 0n ? left! : 0n, row.decimals)}`}
         </span>
       </div>

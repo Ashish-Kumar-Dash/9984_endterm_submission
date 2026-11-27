@@ -50,3 +50,11 @@ describe('trace stages', () => {
     expect(stageStatuses(clarify, 'CLARIFYING', false)).toMatchObject({ sanitise: 'done', understand: 'waiting', policy: 'idle' });
   });
 });
+
+describe('event lines', () => {
+  it('names an RPC read by its methods, not as a broadcast of an undefined hash', () => {
+    expect(describeEvent(ev('egress', { kind: 'request', methods: ['eth_getBalance', 'eth_call'], tor: false }))).toBe('RPC eth_getBalance, eth_call');
+    expect(describeEvent(ev('egress', { kind: 'request', methods: ['eth_call'], tor: true }))).toBe('RPC eth_call via Tor');
+    expect(describeEvent(ev('egress', { purpose: 'broadcast', tx_hash: '0x' + 'ab'.repeat(32) }))).toBe('Broadcast 0xabababab…abab');
+  });
+});

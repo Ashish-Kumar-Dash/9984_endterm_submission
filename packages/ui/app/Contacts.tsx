@@ -85,7 +85,7 @@ export function Contacts({ state, busy, network, prefill, onUse }: { state: Cont
         {loaded && contacts.length === 0 ? (
           <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No contacts yet.</p>
         ) : (
-          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
             {contacts.map((c) => <ContactRow key={c.contact_id} contact={c} state={state} busy={busy} onUse={onUse} />)}
           </ul>
         )}
@@ -171,7 +171,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
   };
 
   return (
-    <section aria-label="Add a contact" className="@container rounded-2xl border border-line bg-panel">
+    <section aria-label="Add a contact" className="@container rounded-2xl border border-line bg-panel shadow-card">
       <form onSubmit={submit} className="flex flex-col gap-3 p-4 sm:p-5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold"><UserPlus size={18} aria-hidden /> Add a contact</h2>
         <div className="grid gap-3 @md:grid-cols-[minmax(0,10rem)_minmax(0,1fr)]">
@@ -255,7 +255,7 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
   };
 
   return (
-    <li className="flex flex-col gap-2 px-4 py-3 sm:px-5">
+    <li className="nudge flex flex-col gap-2 px-4 py-3 hover:bg-raised/40 sm:px-5">
       <div className="flex items-start gap-2">
         {mode === 'view' && onUse ? (
           // The name, not the address, goes into the message: the resolver then pays the saved address and keeps the
