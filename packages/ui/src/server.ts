@@ -47,7 +47,7 @@ import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, TransactionReceiptNotFoundError, type Address, type Hex } from 'viem';
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
@@ -1061,8 +1061,10 @@ const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ know
 const receipt: ReceiptCheck = async (hash) => {
   try {
     return (await client.getTransactionReceipt({ hash })).status;
-  } catch {
-    return null; // not mined yet, or unknown to this node
+  } catch (e) {
+    // The node answered "no receipt": not mined yet. Any other error (rate limit, used-up quota, a cross-check with no
+    // second answer) is not an answer, so History can say it could not check rather than "pending".
+    return e instanceof TransactionReceiptNotFoundError ? null : 'unavailable';
   }
 };
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
