@@ -77,7 +77,7 @@ afterwards (K6).
 Three words carry weight here, and they are used consistently:
 
 - **Test** — a committed test that passes in this working copy.
-- **Checked** — a check I ran directly against the working copy (a rig run, `forge test`, a focused run).
+- **Checked** — a check executed directly against the working copy (a rig run, `forge test`, a focused run).
 - **Code-only** — behaviour that is in the code but has no dedicated test. Nothing in this file is presented as
   verified unless one of the first two applies, and the three exceptions are named in §17.
 
@@ -381,7 +381,7 @@ Proof: `packages/lookalike/test/lookalike.test.ts` (27 tests).
 
 ## 9. Privacy as an auditable egress budget, and reads that carry proofs
 
-**`packages/ui/src/egress-ledger.ts`** (`egressAuditData`, `requestFor`), **`packages/egress/src/requestScope.ts:21`**,
+**`packages/ui/src/egress-ledger.ts`** (`egressAuditData`, `requestFor`), **`packages/egress/src/requestScope.ts:22`**,
 **`packages/egress/src/decoyPadder.ts:264,301`**, **`rpcBackendManager.ts`** (`agreedRoot`, `provenAccountRead`),
 **`merkleVerifier.ts`** (`verifyAccountProofData`).
 
@@ -393,8 +393,8 @@ leak.
 
 Attribution comes from `requestScope`: the app runs each step inside `runInEgressScope`, its RPC client sends
 `x-acl-request-id` to the loopback gateway, and the gateway accepts that header only from a caller holding the launch
-token and **never forwards it upstream** (`requestScope.ts:1-12,21`; asserted by
-`packages/ui/test/egress-ledger.test.ts:155`). MetaMask's own calls carry no id, so `requestFor()` files them under the
+token and **never forwards it upstream** (`requestScope.ts:1-12,22`; asserted by
+`packages/ui/test/egress-ledger.test.ts:170-178`). MetaMask's own calls carry no id, so `requestFor()` files them under the
 one request waiting for the wallet — and only when exactly one is waiting (`egress-ledger.ts:64`).
 
 Padding is a **sticky cohort**: `getCohort(realAddress, k = 8)` draws seven decoys once from live senders, persists
@@ -481,7 +481,7 @@ list words and of a partial hex run, so "abandon abandon" in one message plus te
 harmless messages (`sanitize.ts:128-133`). The carry survives a bounded number of turns of chatter (`carryIdleTurns`, 3),
 because a seed can be dribbled with small talk between pieces (`bip39.ts` `detectBip39`); a window that includes carried
 words is marked `crossTurn` and raises `CROSS_TURN_SECRET` (`sanitize.ts:248`). On a hit the request ends at
-`BLOCKED_SECRET` (`machine.ts:65-66`) and the audit event carries only the kind and the count (`:138`) — the detector
+`BLOCKED_SECRET` (`packages/orchestrator/src/machine.ts:65-66`) and the audit event carries only the kind and the count (`:138`) — the detector
 cannot become the leak.
 
 Proof: `unicode.test.ts` (11), `secrets.test.ts`, `seed-fragment.test.ts`, `seed-join-chatter.test.ts`,
@@ -585,7 +585,7 @@ of the system does not depend on the agent choosing not to use a fifth.
 | Four-tool MCP surface; provenance argument ignored; fee cap in the digest; untrusted text withheld | **New scoping.** Deliberately small capability set. |
 | llama.cpp / Ollama + Qwen3 weights, MetaMask, Helios, Tor, Foundry `cast` | **Not ours.** Existing components, used as-is. |
 | ERC-7710 / ERC-7715, Delegation Framework v1.3.0, EIP-1153, EIP-7702, MPT/RLP | **Not ours.** We compose and enforce them; we did not invent them. |
-| zk unlinkable payments, stealth addresses, privacy pool | **Not built.** Our privacy work is egress metadata control, not cryptographic payment unlinkability. Do not claim it. |
+| zk unlinkable payments, stealth addresses, privacy pool | **Explicitly out of scope.** Our privacy focus is transport and RPC egress metadata control (Tor, sticky decoy cohorts, proved reads), not cryptographic payment unlinkability on-chain. |
 
 ---
 
@@ -607,7 +607,7 @@ which is the obvious choice for an agent wallet. The refusal lives in the code, 
 | Believe the provider's balance (opt-in: account proofs) | accept it only against a root two providers agree on, proof verified in-process | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` |
 | Keep the session key in the app heap | fork a signer that accepts one shape of transaction | `signerWorker.ts`, `session-worker-core.ts` |
 | Sign whatever the parent asks for | recompute the approval digest inside the child | `session-worker-core.ts` `checkRedemption` |
-| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `machine.ts:65-66` |
+| Redact a secret in place and carry on | end the request at `BLOCKED_SECRET` | `packages/orchestrator/src/machine.ts:65-66` |
 | Correct the user's typo for them | offer a chip; only an answer changes the value | `accessLayer.ts:842-857` |
 | Pick a reading when an amount is ambiguous | halt, and offer the sum and each option | `accessLayer.ts:842-857` |
 | Prune the log and lose tamper-evidence | re-anchor the chain on the last removed hash | `audit-store.ts` `prune` |
@@ -738,7 +738,7 @@ places a reviewer should push.
 ## 17. Each claim, and what proves it
 
 "Test" means a committed test; "checked" means a check run directly. A count in brackets is the number of tests that
-file ran on 2026-11-24.
+file ran in this working copy (all passing, re-verified 2026-11-27).
 
 | Claim | Code | Proof |
 |---|---|---|
@@ -757,14 +757,14 @@ file ran on 2026-11-24.
 | A session key is bounded on chain by the delegation's period, token and expiry caveats | `packages/builder/src/permission.ts` (stock Delegation Framework enforcers) | `session-permissions-anvil.test.ts` — "grant, use, revoke" on Anvil (needs Foundry) |
 | `OutcomeAssertions` as a caveat enforcer for a session key | `OutcomeAssertions.sol` hooks | **Not used by the app**: one `forge` test of the hooks; no grant names the contract |
 | Second decoder equals viem, and the selector must match the action | `verifier.ts` `verifyK1Calldata` | `packages/verifier/test/k1.test.ts:10,17,33` |
-| A lying second decoder fails the check; a missing binary is labelled | `verifier.ts:99` | `k1.test.ts:41,54` |
+| A missing binary is labelled; a lying second decoder fails the check | `verifier.ts:99` | `k1.test.ts:41,54` |
 | EIP-712 digest computed by viem and ethers, disagreement throws | `verifier.ts` `verifyK1TypedDataDigest` | `packages/harness/test/blockchain-harness.test.ts:216` |
 | PDF text judged by render state (invisible, hidden, covered, alpha, clip) | `pdf.ts:173-197,320-325` | `packages/docnorm/test/docnorm.test.ts` |
 | The document sandbox refuses writes, outside reads, processes, `eval`, network | `sandbox.ts` `runChild`, `child.ts` | `docnorm.test.ts` sandbox self-test |
 | Look-alikes found across splits; zero prefix capped at 3 | `lookalike/src/index.ts` `shared` | `packages/lookalike/test/lookalike.test.ts` (27) |
 | A Tier-2 read is verified against a state root two providers agreed on (account proofs on) | `rpcBackendManager.ts` `agreedRoot`, `provenAccountRead` | `packages/egress/test/mpt-tier2-hybrid.test.ts:266,276,294`; `merkleVerifier.test.ts` (18) |
 | Ledger shows what left the machine, without parameters | `egress-ledger.ts` `egressAuditData` | `packages/ui/test/egress-ledger.test.ts` |
-| The request-id header is never forwarded upstream | `requestScope.ts:21` | `egress-ledger.test.ts:155` |
+| The request-id header is never forwarded upstream | `requestScope.ts:22` | `egress-ledger.test.ts:170-178` |
 | Same 8 decoys on every read | `decoyPadder.ts:264` | `packages/egress/test/decoy-hardening.test.ts:126` |
 | Session key signs only one shape, on two chains, under `ALLOW_AUTO` | `session-worker-core.ts` `SESSION_CHAINS`, `checkRedemption` | `packages/signer/test/session-worker.test.ts` |
 | Signed bytes with a 7702 authorization list are refused | `session-key.ts:79` | `packages/signer/test/signer.test.ts` |
