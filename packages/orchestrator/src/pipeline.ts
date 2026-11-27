@@ -6,12 +6,14 @@
  * always real.
  */
 import { approvalDigest, chainLabel, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
+import { isHelpQuestion, parseRecent, type CatalogueCode, type RecentOutcome } from '@acl/help';
 import { findLookalike, type KnownAddress } from '@acl/lookalike';
 import { evaluatePolicies } from '@acl/policy';
 import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
 import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
+import { READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, type ResolverFlag } from '@acl/wallet-access-layer';
 import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
@@ -94,6 +96,32 @@ export interface Submission {
   auto?: { payload: UnsignedPayload; render_model: RenderModel; digest: Hex };
   /** The live permission this request revokes or redeems against. */
   permission_record?: PermissionRecord;
+}
+
+const OUTCOME: Partial<Record<State, RecentOutcome['outcome']>> = { POST_VERIFIED: 'succeeded', DENIED: 'blocked', BLOCKED_SECRET: 'blocked', CLARIFYING: 'asked', FAILED: 'failed' };
+
+/**
+ * The user's last three finished or waiting requests, newest first, as catalogue codes only: the refusal or failure
+ * code, the rules that stopped or asked, the resolver flags and reader rules that are not just notes. Help questions
+ * (EXPLAINED) do not count. Every code is parsed against the catalogue, so nothing from the request text gets in.
+ */
+export function recentOutcomes(subs: readonly Submission[]): RecentOutcome[] {
+  const latest = new Map<string, Submission>();
+  for (const s of subs) {
+    latest.delete(s.request_id);
+    latest.set(s.request_id, s);
+  }
+  return parseRecent([...latest.values()].filter((s) => OUTCOME[s.flow.state]).slice(-3).reverse().map((s) => {
+    const state = s.flow.state;
+    const stopped = state === 'DENIED' ? 'BLOCK_VIOLATION' : 'HALT_CLARIFY';
+    const codes = state === 'POST_VERIFIED' ? [] : [
+      s.flow.reason, state === 'BLOCKED_SECRET' ? state : null, s.intent?.mode === 'CLARIFY' ? 'MODEL_ASKED' : null,
+      ...(s.verdict?.outcomes ?? []).filter((o) => o.status === stopped).map((o) => o.rule_id),
+      ...(s.resolved?.resolver_flags ?? []).filter((f) => RESOLVER_FLAG_SEVERITY[f as ResolverFlag] !== 'INFO'),
+      ...(s.resolved?.fired_reader_rules ?? []).filter((r) => READER_RULE_SEVERITY[r as keyof typeof READER_RULE_SEVERITY] !== 'INFO'),
+    ];
+    return { outcome: OUTCOME[state], codes };
+  }));
 }
 
 /** Receipt polling starts fast (Anvil mines at once) and backs off, so a public testnet RPC is not hammered. */
@@ -331,7 +359,7 @@ export class Orchestrator {
   private readonly permissions: SessionPermissions | undefined;
   private readonly pastSpenders: (() => readonly string[]) | undefined;
   private readonly verifyFxQuoteBeforeSign:
-    | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: string }>)
+    | ((quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>) => Promise<{ ok: boolean; reason?: CatalogueCode }>)
     | undefined;
 
   /** `documents`: [1b]+[1c] for pasted blocks and attachments (documents.ts). Absent, they never reach [4]. */
@@ -345,7 +373,7 @@ export class Orchestrator {
     addressBook?: () => readonly KnownAddress[];
     verifyFxQuoteBeforeSign?: (
       quote: NonNullable<NonNullable<Resolved['slots']['amount']>['fx_quote']>,
-    ) => Promise<{ ok: boolean; reason?: string }>;
+    ) => Promise<{ ok: boolean; reason?: CatalogueCode }>;
     /** Session permissions (docs/session-permissions.md). Absent: grants and revokes are refused, nothing is automatic. */
     permissions?: SessionPermissions;
     /**
@@ -478,7 +506,7 @@ export class Orchestrator {
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
 
-    const { intent, resolved } = await c.understand(intake, {
+    let { intent, resolved } = await c.understand(intake, {
       turn: input.turn,
       docs,
       candidates,
@@ -487,6 +515,14 @@ export class Orchestrator {
     });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
     this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    // The backup route for a help question ("how do I…?", "R5"): it only replaces a plan that asked or did nothing, so it
+    // can never override an action. A reply to a clarifying question (answer_from) continues that request instead, and
+    // a question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
+    if (input.answer_from === undefined && intake.pending_questions.length === 0 && (intent.mode === 'CLARIFY' || intent.action === 'NONE') && isHelpQuestion(intake.text, intake.handles.length)) {
+      this.log.append({ request_id, event: 'intent.help_routed', data: { from_mode: intent.mode, from_action: intent.action } });
+      intent = { version: 'I2.v2', mode: 'EXPLAIN', action: 'NONE', slots: {}, ambiguity_flags: [], clarification_question: null };
+      resolved = { request_id, mode: 'EXPLAIN', action: 'NONE', slots: {}, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' };
+    }
     // The model may lower a request, never raise one: when the user's words are not a command to act now, the resolver
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
     const shape = resolved.request_shape;
@@ -503,7 +539,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved, docs, candidates);
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent));
   }
 
   /**
@@ -610,7 +646,7 @@ export class Orchestrator {
 
 
   /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
-  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[]): Promise<Submission> {
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[], recent: RecentOutcome[] = []): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = out;
     out.resolved = resolved;
@@ -654,6 +690,8 @@ export class Orchestrator {
         resolved,
         chain_id: this.settings.chain_id,
         docs,
+        question: out.intake.text,
+        recent,
         lookupTransaction: async (hash: Hex) => {
           if (!this.rpc) return null;
           const tx = (await this.rpc.request({ method: 'eth_getTransactionByHash', params: [hash] }).catch(() => null)) as
@@ -678,6 +716,7 @@ export class Orchestrator {
             data: { reasons: explanation.rejection_reasons ?? [] },
           });
         }
+        if (explanation.dropped) this.log.append({ request_id, event: 'help.answer_dropped', data: { reasons: explanation.rejection_reasons ?? [] } });
       }
     }
     if (flow.state !== 'POLICY_CHECKED') return { ...out, state: flow.state };
