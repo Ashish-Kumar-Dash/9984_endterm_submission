@@ -326,3 +326,25 @@ Results from `results/linkability.md` (strong adversary unless noted):
   * VirtualClock: Replaces `setTimeout` with instant virtual timestamp advancement, so the 10-seed run takes under a minute (42 s and 71 s measured on 2026-11-21) instead of the hours its simulated sessions span.
   * Tor Exit Pool: Simulated as session-rotated IP selection from a 16-node synthetic exit pool.
   * Mock JSON-RPC Backend: Simulates EVM node responses offline without requiring live Anvil or faucet testnet funds.
+
+---
+
+## 6. Measured fixes and open privacy probes
+
+All figures below were measured against the runtime modules (`real.ts`, `documentRoutes`, `RpcBackendManager`, `DecoyPadder`, `Sanitizer`) with recording HTTP RPC and LLM endpoints **[measured]**.
+
+### Fixed
+
+| Failure | Root cause | Before | After | Cost / trade-off | Regression test |
+|---|---|---:|---:|---|---|
+| Hidden-block `.eth` names in attached HTML fire pre-confirm `eth_call`s | `createReal()` (`packages/orchestrator/src/real.ts`) iterated over all document `candidates` without checking `c.visible` | 4 outbound `eth_call`s (for 2 hidden `.eth` names) | **0** outbound `eth_call`s | None: hidden-only values are never selectable (`P1_HIDDEN_ONLY`) | `packages/orchestrator/test/ens-integration.test.ts` |
+| Session key's private key passes document upload and persists raw in `vault.db` | `packages/ui/src/server.ts` passed `account ? [account] : []` / `[from]` instead of `ownAccounts.list()` (omitting `sessionSigner.address()`) | HTTP `200`, persisted raw in `vault.db` | HTTP **`422`** (`contains_secret: PRIVATE_KEY`), not stored | None: only keys deriving to `ownAccounts.list()` are blocked | `packages/ui/test/documents.test.ts` |
+
+### Open (measured, not yet fixed)
+
+| Failure | Measured behaviour | Root cause & status |
+|---|---|---|
+| Visible `.eth` names in chat/docs resolve pre-planner | `"Explain this invoice"` with visible `visible-invoice-tracker.eth` fires an eager `ensResolver` lookup (`mode: EXPLAIN`, `slots: {}`) | `real.ts` populates `dynamicEnsRegistry` before `runAccessLayer()` runs Planner `[3]` / Reader `[4]` |
+| Base64-encoded connected private key bypasses egress DLP | `RpcBackendManager.dispatch()` returns HTTP `200` and forwards the 32-byte Base64 key to upstream (raw hex returns `403`) | `containsSecret` skips 32-byte Base64 on egress to avoid false positives on hashes; needs known-key-only Base64 derivation check |
+| `eth_estimateGas` breaks `DecoyPadder` under read+verify collusion | Padded `eth_getBalance` batch (`k=8`) + unpadded `eth_estimateGas` (`from`) yields exact 1-address `read ∩ verify` intersection | `roleSplitManager.ts` routes `eth_estimateGas` unpadded to `verify` (candidate fix: static gas limits on Tier 2) |
+| `DecoyPadder` falls back to public repo seed list when live pool `< k-1` | With `eth_getBlockByNumber` returning 0 senders, 7 of 8 batch entries come from `ACTIVE_SEPOLIA_DECOYS`, isolating the 1 non-seed address | `rpcBackendManager.ts` calls `pad()` even when `liveSize() < k-1` |

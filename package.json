@@ -43,7 +43,6 @@
     "experiment:linkability": "tsx experiments/linkability/runner.ts",
     "test:helios-live": "tsx scripts/test-helios-live.ts",
     "test:canary": "vitest run packages/egress/test/canary.test.ts",
-    "redteam": "node test/privacy-redteam/run-redteam.ts",
     "repro-small": "vitest run packages/harness/test/blockchain-harness.test.ts packages/policy/test/policy.test.ts",
     "repro-full": "forge test && vitest run",
     "report": "node packages/interfaces/scripts/invariants-doc.ts"
