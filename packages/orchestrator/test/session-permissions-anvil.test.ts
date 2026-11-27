@@ -14,11 +14,11 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ANVIL_CONFIG } from '@acl/config';
 import { ADDR } from '@acl/interfaces';
-import { DELEGATION_FRAMEWORK } from '@acl/builder';
+import { DELEGATION_FRAMEWORK, DELEGATION_MANAGER_V13_ABI } from '@acl/builder';
 import { Sanitizer } from '@acl/sanitizer';
 import { SessionKeyAdapter, SessionSignerProcess, type Eip1193 } from '@acl/signer';
 import { decodeWithEthers } from '@acl/verifier';
-import { createPublicClient, getAddress, http, parseAbi, toHex, type Address, type Hex } from 'viem';
+import { createPublicClient, createWalletClient, getAddress, http, parseAbi, toHex, type Address, type Hex } from 'viem';
 import { mnemonicToAccount } from 'viem/accounts';
 import { installDelegationFramework, makeMetaMaskSmartAccount } from '../../builder/scripts/anvil-framework.ts';
 import { AnvilTestSigner } from '../../signer/src/anvil-test-signer.ts';
@@ -150,5 +150,27 @@ describe.skipIf(!ready)('session permissions on Anvil: grant, use, revoke', () =
     // 5. After the revoke nothing is automatic, even inside the old limit.
     const t3 = await run(transfer(1_000_000n));
     expect(t3.state).toBe('AWAITING_CONFIRM');
+
+    // 6. A permission revoked in the wallet's own permissions screen is disabled on chain while the vault still lists it
+    // as ACTIVE. The session key must not sign against it, and nothing may be paid (bug 73, decision 4).
+    const g2 = await run(grant());
+    expect((await o.confirm(g2, wallet)).state).toBe('POST_VERIFIED');
+    const live = vault.permissions.active(31337, user.address, Math.floor(Date.now() / 1000))!;
+    const walletClient = createWalletClient({ account: user, transport: http(url) });
+    const disable = await walletClient.writeContract({
+      address: DELEGATION_FRAMEWORK.contracts.DelegationManager,
+      abi: DELEGATION_MANAGER_V13_ABI,
+      functionName: 'disableDelegation',
+      args: [live.delegation],
+      chain: null,
+    });
+    await client.waitForTransactionReceipt({ hash: disable });
+    expect(vault.permissions.active(31337, user.address, Math.floor(Date.now() / 1000))?.id).toBe(live.id);
+    const beforeDisabled = await usdc(MERCHANT);
+    const t4 = await run(transfer(1_000_000n));
+    expect(t4.state).toBe('AUTO_REDEEM');
+    const refused = await o.autoRedeem(t4, sessionSigner);
+    expect(refused.state).not.toBe('POST_VERIFIED');
+    expect(await usdc(MERCHANT)).toBe(beforeDisabled);
   }, 180_000);
 });

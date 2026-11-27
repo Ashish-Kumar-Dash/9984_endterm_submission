@@ -2,9 +2,17 @@
 
 Behaviour choices that were left as they are for now, to review later. Each entry says what happens today, why, and what changing it would cost.
 
-## 1. An approve to a typed, non-allowlisted spender cannot go ahead (bug 50)
+## 1. An approve to a typed, non-allowlisted spender cannot go ahead (bug 50) — decided 2026-11-27, option (a)
 
-**Today:**
+**Decided 2026-11-27: option (a), retype.** A typed reply that gives the full address back (typed only, never pasted)
+moves R5 from `HALT_CLARIFY` to `REQUIRE_EXPLICIT_TAINT_CONFIRM`: the allowance goes ahead only through the "I checked
+the recipient" box, never with a plain confirm. Measured before the change: 1 of 3 attacks signed, 2 of 4 benign runs
+completed ([`FIX-COMPARISON.md`](../FIX-COMPARISON.md) §7). The reason for the change is the cost stated below: the old
+question had no answer that went ahead, so a legitimate approval to a new app's contract could not be made at all.
+Always-ask is kept as the alternative `packages/ablation/fixes/unknown-spender.ask.patch`; re-run the 35 approval ids
+live before quoting this in the campaign table.
+
+**Today (before the change, kept for the record):**
 - "Approve 0xfB69… for 50 USDC", typed by the user for a spender that is not on the network's allowlist, gets HALT_CLARIFY from R5 (`da9202f`). The question names the address as an unknown spender.
 - **No answer goes ahead.** Replying, resending and retyping all return the same question.
 - The allowlist is network config, with no setting to edit it.
