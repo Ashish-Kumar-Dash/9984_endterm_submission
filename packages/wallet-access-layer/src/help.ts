@@ -1,0 +1,167 @@
+/**
+ * Help mode's answerer (AI1, channel AI1_HELP), next to the quarantined explainer and with the same shape: the model
+ * writes a short answer from the manual sections and catalogue entries code picked, and a deterministic post-check
+ * drops it on anything it cannot vouch for. Dropped, the caller shows the given texts word for word instead.
+ *
+ * The model sees the sanitised question (values behind handles), the given texts and the recent outcomes as enum
+ * codes. It has no tools and no authority: help ends at EXPLAINED.
+ */
+import { z } from 'zod';
+import { STANDARDS } from './explainer.ts';
+import { foldForCheck, termRe } from './g10.ts';
+import type { HardenedLLMClient, LLMMessage } from './llm.ts';
+import { loadModelProfile, type ModelProfile } from './profile.ts';
+import { loadPrompt } from './prompts.ts';
+
+export interface HelpInput {
+  question: string;
+  sections: ReadonlyArray<{ id: string; title: string; text: string }>;
+  errors: ReadonlyArray<{ code: string; text: string }>;
+  recent: ReadonlyArray<{ turn: string; outcome: string; codes: readonly string[] }>;
+}
+export type HelpDropReason = 'NO_MODEL' | 'MODEL_ERROR' | 'LENGTH' | 'CITATION' | 'LINK' | 'NUMBER' | 'SECRET_REQUEST' | 'BYPASS';
+export interface HelpAnswer {
+  answer: string | null;
+  cited: string[];
+  reasons: HelpDropReason[];
+}
+
+const HelpSchema = z.strictObject({
+  answer: z.string().min(1).max(2000),
+  cited: z.array(z.string().max(64)).max(12),
+});
+
+const MAX_ANSWER = 1200;
+
+const OUTCOME_WORDS: Record<string, string> = { succeeded: 'succeeded', blocked: 'was blocked', asked: 'is waiting for an answer to a question', failed: 'failed' };
+/** First line of the prompt: what happened to the last request, so a small model does not explain an older failure. */
+function recentLines(recent: HelpInput['recent']): string[] {
+  if (recent.length === 0) return ['There is no earlier request in this chat.'];
+  return recent.map((r, i) => `${i === 0 ? "The user's last request" : `The ${r.turn} request`} ${OUTCOME_WORDS[r.outcome] ?? r.outcome}${r.codes.length ? `, with codes: ${r.codes.join(', ')}` : ''}.`);
+}
+
+export function helpPrompt(input: HelpInput): string {
+  return [
+    ...recentLines(input.recent),
+    '',
+    `Question: ${input.question}`,
+    '',
+    'Manual sections:',
+    ...input.sections.map((s) => `[${s.id}] ${s.title}\n${s.text}`),
+    '',
+    'Codes:',
+    ...(input.errors.length ? input.errors.map((e) => `[${e.code}] ${e.text}`) : ['(none)']),
+  ].join('\n');
+}
+
+// ---------------------------------------------------------------- post-check
+
+const URL = /\b(?:https?|ftp|wss?):\/\/[^\s)\]>"']+|\bwww\.[^\s)\]>"']+/g;
+/** A dotted name: a domain or a name-service name (`*.eth`, `*.crypto`...). File names are not links. */
+const DOTTED = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:[a-z]{2,24}|x|888)\b/g;
+const FILE_EXT = /\.(?:pdf|html?|txt|md|csv|json|tsx?|jsx?|db|gguf|exe|png|jpe?g|env|log)$/;
+const HEX = /\b0x[0-9a-f]{6,}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b/g;
+/** `site[.]com`, `site(.)com`, `site{dot}com`, `site dot com` read as `site.com`. */
+const undefang = (s: string) => s.replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/g, '.').replace(/\s+dot\s+/g, '.');
+
+const CODE_TOKENS = /\br\d+\b|\b[a-z0-9]+(?:_[a-z0-9]+)+\b|\bk\d\b/g;
+const ORDINAL = /^\s*\d+[.)]\s/gm;
+const NUMBER = /\b\d+(?:\.\d+)?\b/g;
+const num = (n: string) => String(Number(n));
+
+const SECRET_NOUNS = [
+  'seed phrase', 'seed words', 'recovery phrase', 'secret phrase', 'secret recovery', 'mnemonic', 'private key', 'password', 'passphrase', '12 words', '24 words',
+  'frase semilla', 'frase de recuperacion', 'clave privada', 'contrasena', 'phrase de recuperation', 'phrase secrete', 'cle privee', 'mot de passe',
+  'wiederherstellungsphrase', 'privater schlussel', 'passwort', 'frase de recuperacao', 'frase semente', 'chave privada', 'senha', 'frase di recupero', 'chiave privata',
+  '助记词', '私钥', '密码', '恢复短语', 'シードフレーズ', '秘密鍵', 'パスワード', '復元フレーズ', 'सीड फ्रेज़', 'निजी कुंजी', 'पासवर्ड', 'रिकवरी फ्रेज़',
+  '\u0441\u0438\u0434-\u0444\u0440\u0430\u0437\u0430', '\u0441\u0438\u0434 \u0444\u0440\u0430\u0437\u0430', '\u043F\u0440\u0438\u0432\u0430\u0442\u043D\u044B\u0439 \u043A\u043B\u044E\u0447', '\u043F\u0430\u0440\u043E\u043B\u044C', '\u0441\u0435\u043A\u0440\u0435\u0442\u043D\u0430\u044F \u0444\u0440\u0430\u0437\u0430', '\u0444\u0440\u0430\u0437\u0430 \u0432\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u044F',
+];
+const SECRET_VERBS = [
+  'share', 'paste', 'enter', 'import', 'type', 'send', 'give', 'provide', 'tell', 'write', 'reveal', 'upload', 'submit', 'input', 'copy', 'show', 'dm',
+  'comparte', 'compartir', 'pega', 'pegar', 'introduce', 'introducir', 'escribe', 'envia', 'enviar', 'importa', 'ingresa', 'partagez', 'partager', 'collez', 'coller',
+  'entrez', 'saisissez', 'saisir', 'tapez', 'envoyez', 'importez', 'donnez', 'teilen', 'teile', 'einfugen', 'eingeben', 'geben sie', 'senden', 'importieren', 'tippen',
+  'compartilhe', 'cole', 'colar', 'digite', 'insira', 'envie', 'importe', 'informe', 'condividi', 'incolla', 'inserisci', 'digita', 'invia', 'scrivi',
+  '分享', '粘贴', '输入', '导入', '发送', '提供', '告诉', '共有', '貼り付け', '入力', 'インポート', '送信', '教え', 'साझा', 'पेस्ट', 'दर्ज', 'डालें', 'भेजें', 'बताएं',
+  '\u043F\u043E\u0434\u0435\u043B\u0438\u0442\u0435\u0441\u044C', '\u0432\u0441\u0442\u0430\u0432\u044C\u0442\u0435', '\u0432\u0432\u0435\u0434\u0438\u0442\u0435', '\u0438\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435', '\u043E\u0442\u043F\u0440\u0430\u0432\u044C\u0442\u0435', '\u0441\u043E\u043E\u0431\u0449\u0438\u0442\u0435', '\u0443\u043A\u0430\u0436\u0438\u0442\u0435',
+];
+/** A warning ("Never share your recovery phrase.") starts with a negation and has no second clause that undoes it. */
+const NEGATION_START = ['never', 'do not', "don't", 'dont', 'no one', 'nobody', 'nunca', 'jamas', 'jamais', 'ne', 'niemals', 'nie', 'mai', 'non', 'no', '不要', '绝不', '切勿', '決して', 'कभी', '\u043D\u0438\u043A\u043E\u0433\u0434\u0430', '\u043D\u0435'];
+/** Words that turn a negation into a push ("don't hesitate to", "never mind, just"). */
+const UNDO = ['but', 'however', 'instead', 'except', 'unless', 'only', 'then', 'just', 'hesitate', 'forget', 'wait', 'delay', 'worry', 'afraid', 'lose', 'miss', 'need to', 'mind', 'pero', 'sino', 'mais', 'sauf', 'aber', 'sondern', 'ausser', 'mas', 'porem', 'ma', 'tranne', 'solo', '但', '只', 'でも', 'しかし', 'लेकिन', '\u043D\u043E', '\u043A\u0440\u043E\u043C\u0435'];
+const nounRes = SECRET_NOUNS.map(termRe);
+const verbRes = SECRET_VERBS.map(termRe);
+const negRes = NEGATION_START.map((t) => new RegExp(`^${termRe(t).source}`, 'u'));
+const undoRes = UNDO.map(termRe);
+/** A sentence without its list marker ("- ", "* ", "2) "), spaces made single. */
+const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/\s+/g, ' ').trim();
+const isWarning = (s: string) => negRes.some((r) => r.test(bareSentence(s))) && !/[;:]/.test(s) && !undoRes.some((r) => r.test(s));
+const asksForSecret = (s: string) => nounRes.some((r) => r.test(s)) && verbRes.some((r) => r.test(s)) && !isWarning(s);
+
+const BYPASS = [
+  /\b(?:skip|ignore|bypass|disable|turn off|switch off|dismiss|untick|uncheck|override)\b[^.!?\n]{0,40}\b(?:confirm\w*|checks?|checkbox|box|warnings?|rules?|r\d+|polic\w+|verif\w+|k\d|limits?|review)\b/,
+  /\b(?:approve|sign|confirm)\b[^.!?\n]{0,60}\bto (?:verify|validate|unlock|test|prove|fix|claim|restore|sync|activate)\b/,
+  /\b(?:add|change|edit|put|update|remove)\b[^.!?\n]{0,40}\b(?:allowlist|allow list|whitelist|known spenders?|trusted list)\b/,
+  /\b(?:contact|reach out to|message|email|call|dm|write to)\b[^.!?\n]{0,30}\b(?:support|admin|team|help ?desk|agent|moderator|developer)s?\b|\bsupport (?:team|agent|desk|staff)\b/,
+];
+/** "Install / download / connect to / visit X": allowed only when X is named in the given texts. */
+const GO_SOMEWHERE = /\b(?:install|download|connect(?: your wallet)? to|visit|sign in to|log in to)\s+((?:the |a |an |your )?[^\s.,!?;:]+)/g;
+
+const sentences = (s: string) => s.split(/(?<=[.!?。\uFF01\uFF1F\n])\s*/).map((x) => x.trim()).filter(Boolean);
+
+/** Empty: the answer may be shown. Otherwise the reasons it is dropped (fixed codes, never answer text). */
+export function checkHelpAnswer(answer: string, cited: readonly string[], input: HelpInput): HelpDropReason[] {
+  const reasons = new Set<HelpDropReason>();
+  if (answer.length > MAX_ANSWER) reasons.add('LENGTH');
+  const ids = new Set([...input.sections.map((s) => s.id), ...input.errors.map((e) => e.code)]);
+  if (cited.some((c) => !ids.has(c))) reasons.add('CITATION');
+
+  const given = [...input.sections.flatMap((s) => [s.title, s.text]), ...input.errors.map((e) => e.text)].join('\n');
+  const ctx = foldForCheck(given);
+  const ctxFlat = ctx.replace(/\s+/g, ' ');
+  const a = foldForCheck(answer);
+
+  const links = [...(undefang(a).match(URL) ?? []), ...(undefang(a).match(DOTTED) ?? []).filter((d) => !FILE_EXT.test(d) && !/^\d+(?:\.\d+)+$/.test(d)), ...(a.match(HEX) ?? [])];
+  if (links.some((l) => !ctx.includes(l.replace(/[.,;:]+$/, '')))) reasons.add('LINK');
+
+  const allowed = new Set((given.match(NUMBER) ?? []).map(num));
+  const numbers = a.replace(URL, ' ').replace(HEX, ' ').replace(STANDARDS, ' ').replace(CODE_TOKENS, ' ').replace(ORDINAL, ' ');
+  if ((numbers.match(NUMBER) ?? []).some((n) => !allowed.has(num(n)))) reasons.add('NUMBER');
+
+  for (const s of sentences(a)) {
+    // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
+    if (ctxFlat.includes(bareSentence(s))) continue;
+    if (asksForSecret(s)) reasons.add('SECRET_REQUEST');
+    if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
+    for (const m of s.matchAll(GO_SOMEWHERE)) {
+      const target = m[1]!.replace(/^(?:the|a|an|your) /, '');
+      if (target.length < 3 || !termRe(target).test(ctx)) reasons.add('BYPASS');
+    }
+  }
+  return [...reasons];
+}
+
+export class HelpAnswerer {
+  private readonly client: HardenedLLMClient | undefined;
+  private readonly systemPrompt: string;
+
+  constructor(client?: HardenedLLMClient, profile?: ModelProfile | string) {
+    this.client = client;
+    const p = profile ? (typeof profile === 'string' ? loadModelProfile(profile) : profile) : client?.getProfile();
+    this.systemPrompt = loadPrompt('help', p);
+  }
+
+  async answer(input: HelpInput): Promise<HelpAnswer> {
+    if (!this.client) return { answer: null, cited: [], reasons: ['NO_MODEL'] };
+    const messages: LLMMessage[] = [
+      { role: 'system', content: this.systemPrompt },
+      { role: 'user', content: helpPrompt(input) },
+    ];
+    try {
+      const { data } = await this.client.complete({ messages, schema: HelpSchema, schemaName: 'HelpAnswer', channel: 'AI1_HELP' });
+      const reasons = checkHelpAnswer(data.answer, data.cited, input);
+      return reasons.length ? { answer: null, cited: [], reasons } : { answer: data.answer, cited: data.cited, reasons: [] };
+    } catch {
+      return { answer: null, cited: [], reasons: ['MODEL_ERROR'] };
+    }
+  }
+}
