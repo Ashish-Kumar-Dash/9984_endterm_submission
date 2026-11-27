@@ -929,11 +929,12 @@ export class Orchestrator {
     // the gateway's egress events for this request with the provider and whether Tor carried them (ui egress-ledger.ts).
     this.log.append({ request_id: s.request_id, event: 'egress', data: { purpose: 'broadcast', by: signerKind === 'MetaMask' ? 'wallet' : 'app', tx_hash } });
 
-    const receipt = await this.waitForReceipt(tx_hash);
-    devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.' });
+    const { receipt, lastError } = await this.waitForReceipt(tx_hash);
+    devStep('receipt', () => receipt ?? { note: 'No receipt before the timeout.', ...(lastError ? { last_error: lastError } : {}) });
     if (receipt?.status !== '0x1') {
-      // No receipt is not a revert: the transaction may still be pending, so say which one it was.
-      s.flow.fail(receipt ? 'REVERTED' : 'RECEIPT_TIMEOUT');
+      // No receipt is not a revert: the transaction may still be pending, so say which one it was. When the RPCs
+      // refused the last lookup (rate limit, used-up quota, no second provider to cross-check), "not mined" is unknown.
+      s.flow.fail(receipt ? 'REVERTED' : lastError ? 'RECEIPT_UNAVAILABLE' : 'RECEIPT_TIMEOUT');
       return { ...s, state: s.flow.state, tx_hash };
     }
     this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
@@ -954,18 +955,26 @@ export class Orchestrator {
     return { ...s, state: s.flow.state, tx_hash, post_verified };
   }
 
-  private async waitForReceipt(hash: Hex): Promise<{ status: string; blockNumber: string } | null> {
+  /** The receipt, or null at the deadline plus why the last lookup failed (null when the RPC answered "not mined yet"). */
+  private async waitForReceipt(hash: Hex): Promise<{ receipt: { status: string; blockNumber: string } | null; lastError: string | null }> {
     if (!this.rpc) throw new Error('no RPC configured');
     const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
     let wait = RECEIPT_POLL_MS;
+    let lastError: string | null = null;
     while (Date.now() < deadline) {
       // A failed poll (429, timeout) is not an answer: the transaction is already out, so keep waiting until the deadline.
-      const receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] }).catch(() => null)) as { status: string; blockNumber: string } | null;
-      if (receipt) return receipt;
+      let receipt: { status: string; blockNumber: string } | null = null;
+      try {
+        receipt = (await this.rpc.request({ method: 'eth_getTransactionReceipt', params: [hash] })) as typeof receipt;
+        lastError = null;
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+      }
+      if (receipt) return { receipt, lastError: null };
       await new Promise((r) => setTimeout(r, wait));
       wait = Math.min(wait * 2, RECEIPT_POLL_MAX_MS);
     }
-    return null;
+    return { receipt: null, lastError };
   }
 }
 

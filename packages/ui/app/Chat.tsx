@@ -359,6 +359,7 @@ const REASON_HELP: Record<string, string> = {
   UNSUPPORTED_KIND: 'This payload kind (batch or typed data) cannot be signed from this page yet.',
   SIGNATURE_MISMATCH: 'The signature did not recover to your account, so it was thrown away.',
   RECEIPT_TIMEOUT: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.',
+  RECEIPT_UNAVAILABLE: 'The transaction was sent, but for 3 minutes the RPC providers this app checks receipts with refused to answer (free-plan rate limit or daily quota used up, or the two providers could not be compared). The app cannot tell whether it was mined. It often was: open the transaction link before retrying, or a retry may pay twice. To stop it happening again, wait for the provider limit to reset or start the app with other providers in ROLE_SPLIT_BROADCAST_RPCS.',
   REVERTED: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.',
   K6_MISMATCH: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.',
 };
@@ -431,6 +432,7 @@ const FAILURES: Record<string, string> = {
   ACCOUNT_MISMATCH: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.',
   WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send. If it does send while this page is open, it appears in History as unverified and counts toward the daily limit.',
   RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
+  RECEIPT_UNAVAILABLE: 'Sent, but the app could not check whether it landed: the RPC providers refused to answer (rate limit). It may well have gone through, so check the explorer before retrying.',
   REVERTED: 'The transaction was mined but reverted.',
   K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
   OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
