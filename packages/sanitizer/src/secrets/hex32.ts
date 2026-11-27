@@ -8,8 +8,8 @@
  *  1. Derive the address of the value as a secp256k1 private key, locally. If it is one of the user's own
  *     or otherwise known addresses, or the message calls it a key ("private key", "PRIVATE_KEY=",
  *     "new Wallet(") -> BLOCK as a private key. A key cue beats a hash cue.
- *  2. Else, if the user already confirmed it is a tx hash, or the message carries a hash cue
- *     ("tx", "transaction", "hash", "explain", an explorer /tx/ URL) -> HASH (public; may be looked up).
+ *  2. Else, if the user already confirmed it is a tx hash, or a strong hash cue ("tx hash", "txid", "transaction
+ *     id") introduces this value, or it follows an explorer URL's /tx/ -> HASH (public; may be looked up).
  *     A value that is not a valid secp256k1 scalar cannot be a key -> HASH as well.
  *  3. Else -> PENDING: redacted in the text, and the UI (never the model) asks the user.
  *     Only an opaque ref (hash of the value) leaves this module.
@@ -32,10 +32,18 @@ export const HEX32_RE = /(?<![0-9a-fA-F])(?<!0[xX])(?:0[xX])?([0-9a-fA-F]{64})(?
  * would otherwise go to the RPC. Without a strong cue the UI asks (PENDING). [1a] cannot see the action, so
  * the resolver must still refuse a $hash lookup outside T3 (v2.1 §5.2 step 3.2).
  */
-const HASH_CUE = /\b(?:tx[\s_-]?hash|txid|txn[\s_-]?hash|transaction[\s_-]+(?:hash|id))\b/i;
-/** Words that say the value is a key. They win over a hash cue: "the hash of my private key 0x..." is a key. */
-const KEY_CUE = /\bkeys?\b|\bprivkey\b|\bpk\b|\bmnemonic\b|\bseed\b|\bwallet\s+import\b|PRIVATE_KEY|\bnew\s+Wallet\s*\(/i;
-const URL_TX_CUE = /\/tx\/(?:0[xX])?$/;
+const HASH_CUE = /\b(?:tx[\s_-]?hash(?:es)?|txids?|txn[\s_-]?hash(?:es)?|transaction[\s_-]+(?:hash(?:es)?|ids?))\b/i;
+/** Only separators between two values: a cue before the first covers the list ("tx hashes: 0xA, 0xB"). */
+const LIST_SEP = /^(?:[\s,;&|-]|\band\b|\bor\b)*$/i;
+/**
+ * Words that say the value is a key. They win over a hash cue: "the hash of my private key 0x..." is a key.
+ * "key" also ends an identifier ("PRIVATE_KEY", "signing_key", "privateKey"), but not inside a word ("monkey", "keyboard").
+ */
+const KEY_CUE = /(?:\b|_)keys?(?![a-z])|\bprivkey\b|\bpk\b|\bmnemonic\b|\bseed\b|\bwallet\s+import\b|\bnew\s+Wallet\s*\(/i;
+const CAMEL_KEY_CUE = /[a-z](?:Key|KEY)s?(?![a-z])/;
+const hasKeyCue = (s: string) => KEY_CUE.test(s) || CAMEL_KEY_CUE.test(s);
+/** An explorer link: a scheme or a dotted host before "/tx/". A bare "/tx/<value>" is not one. */
+const URL_TX_CUE = /(?:https?:\/\/[^\s/]+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?::\d+)?)(?:\/[^\s/]+)*\/tx\/(?:0[xX])?$/i;
 
 /** Opaque, non-reversible reference for a 32-byte value (used for the UI question and its answer). */
 export function hex32Ref(hex64: string): string {
@@ -132,6 +140,33 @@ function looseRuns(view: string): Array<{ start: number; end: number; hex: strin
   return out;
 }
 
+/** Groups of one length, the last may be shorter. */
+function regularGroups(groups: ReadonlyArray<{ hex: string }>): boolean {
+  const first = groups[0]!.hex.length;
+  return groups.slice(0, -1).every((g) => g.hex.length === first) && groups.at(-1)!.hex.length <= first;
+}
+
+/**
+ * A grouped run that is irregular or over 64 digits because a word or number sits next to the value ("add ac09 74be
+ * …", "note 12: ac09 …", "… ff80 add"): every regular stretch of consecutive groups with exactly 64 digits (all of
+ * them, as the extra groups may sit on either side), else the longest of 48..63. A letter a-f is required, so a
+ * list of amounts is not read as a value. Overlapping stretches are redacted as one span.
+ */
+function groupWindows(groups: ReadonlyArray<{ start: number; end: number; hex: string }>): Array<{ start: number; end: number; hex: string }> {
+  const wins: Array<{ start: number; end: number; hex: string }> = [];
+  for (let i = 0; i < groups.length; i++) {
+    let hex = '';
+    for (let j = i; j < groups.length && hex.length + groups[j]!.hex.length <= 64; j++) {
+      hex += groups[j]!.hex;
+      if (hex.length >= PARTIAL_HEX_REDACT && /[a-f]/.test(hex) && regularGroups(groups.slice(i, j + 1))) {
+        wins.push({ start: groups[i]!.start, end: groups[j]!.end, hex });
+      }
+    }
+  }
+  const whole = wins.filter((w) => w.hex.length === 64);
+  return whole.length ? whole : wins.sort((a, b) => b.hex.length - a.hex.length).slice(0, 1);
+}
+
 export interface HexRun {
   start: number;
   end: number;
@@ -188,13 +223,16 @@ function scanHexRuns(text: string): HexRun[] {
     if (hex) out.push({ start: m.index, end: m.index + m[0].length, hex, base36: true });
   }
   for (const m of view.matchAll(GROUPED_HEX)) {
-    const groups = m[0].replace(/^0[xX]/, '').split(/[^0-9a-fA-F]+/).filter(Boolean);
-    const hex = groups.join('');
+    const body = m[0].replace(/^0[xX]/, '');
+    const at = m.index + m[0].length - body.length;
+    const groups = [...body.matchAll(/[0-9a-fA-F]+/g)].map((g) => ({ start: at + g.index, end: at + g.index + g[0].length, hex: g[0].toLowerCase() }));
+    const hex = groups.map((g) => g.hex).join('');
     if (hex.length < 16 || groups.length < 2) continue;
-    const lens = groups.map((g) => g.length);
-    const regular = lens.slice(0, -1).every((l) => l === lens[0]) && lens.at(-1)! <= lens[0]!;
-    if (!regular && !(groups.length === 2 && lens[0] === 32)) continue;
-    out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex: hex.toLowerCase() });
+    if (hex.length <= 64 && (regularGroups(groups) || (groups.length === 2 && groups[0]!.hex.length === 32))) {
+      out.push({ start: map[m.index]!, end: map[m.index + m[0].length]!, hex });
+      continue;
+    }
+    for (const w of groupWindows(groups)) out.push({ start: map[w.start]!, end: map[w.end]!, hex: w.hex });
   }
   // Irregular groups after the regular ones (which win where both match), before the contiguous pieces inside them.
   for (const r of looseRuns(view)) {
@@ -248,9 +286,16 @@ export function findChatPartialHex(text: string): HexRun[] {
 export function detectHex32(text: string, opts: Hex32Options): Finding[] {
   const findings: Finding[] = [];
   const cues = foldConfusables(text);
-  const keyCue = KEY_CUE.test(cues);
-  const messageHasCue = HASH_CUE.test(cues) && !keyCue;
+  const keyCue = hasKeyCue(cues);
+  // A hash cue covers only the value it introduces (or a plain list after it): "tx hash 0x<H> and also 0x<U>" must
+  // not mark U public, or an unknown account's key could go to the RPC in eth_getTransactionByHash.
+  let prevEnd = 0;
+  let prevCue = false;
   for (const { start, end, hex, base36 } of findHexRuns(text).filter((r) => r.hex.length === 64)) {
+    const before = cues.slice(prevEnd, Math.max(prevEnd, start));
+    const hashCue: boolean = !keyCue && (HASH_CUE.test(before) || (prevCue && LIST_SEP.test(before)));
+    prevEnd = Math.max(prevEnd, end);
+    prevCue = hashCue;
     const derived = deriveAddress(hex);
     const ref = hex32Ref(hex);
     // A key of a known account, or any valid key the message itself calls a key, never leaves.
@@ -263,8 +308,8 @@ export function detectHex32(text: string, opts: Hex32Options): Finding[] {
       if (derived !== null) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start, end });
       continue;
     }
-    const urlCue = URL_TX_CUE.test(text.slice(Math.max(0, start - 6), start));
-    if (derived === null || opts.confirmedRefs.has(ref) || messageHasCue || urlCue) {
+    const urlCue = URL_TX_CUE.test(text.slice(Math.max(0, start - 200), start));
+    if (derived === null || opts.confirmedRefs.has(ref) || hashCue || urlCue) {
       findings.push({ kind: 'HEX32_HASH', action: 'KEEP', start, end, value: `0x${hex}` });
     } else {
       findings.push({ kind: 'HEX32_PENDING', action: 'REDACT', start, end, ref });
@@ -316,7 +361,7 @@ const isBase36Piece = (t: string) => /[g-z]/i.test(t) && /[0-9]/.test(t) && !/^0
 export function detectSplitBase36(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
   const pieces = [...text.matchAll(BASE36_PIECE)].filter((m) => isBase36Piece(m[0]));
   if (pieces.length === 0) return { findings: [], tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
-  const keyCue = KEY_CUE.test(foldConfusables(text));
+  const keyCue = hasKeyCue(foldConfusables(text));
   const findings: Finding[] = [];
   let tail = prevTail;
   for (const m of pieces) {
@@ -347,7 +392,7 @@ export function detectSplitBase36(text: string, prevTail: string, opts: Hex32Opt
  * (attackgen: key/split-2-turns, and grouped keys sharded into three or more turns.)
  */
 export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Options, idleTurns = 0): SplitHexResult {
-  const keyCue = KEY_CUE.test(foldConfusables(text));
+  const keyCue = hasKeyCue(foldConfusables(text));
   const findings: Finding[] = [];
   // A key's first 40 digits sent as "0X<40>" look like an address and used to start no tail (attackgen: 40 + 19 + 5
   // digits put 59 in the planner). So an address may start a tail, but never continue one: after a short hex ref,
