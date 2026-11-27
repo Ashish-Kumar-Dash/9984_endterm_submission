@@ -5,7 +5,7 @@ Anvil runs (for example the hash in [`worked-example-send.md`](../worked-example
 on a throwaway chain.
 
 **How this list was checked (2026-11-27).** Each hash was looked up on the Sepolia Blockscout API
-(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 60 are mined with status success. Sender,
+(`https://eth-sepolia.blockscout.com/api/v2/transactions/<hash>`). All 80 are mined with status success. Sender,
 recipient, value and time below come from the chain, not from the app's logs. "App status" is what the app recorded
 when it sent the transaction.
 
@@ -13,6 +13,7 @@ when it sent the transaction.
 |---|---|---|---|
 | A: `0xBfD2Ea0248ad1E29f108949757628668b72e47D1` (MetaMask, upgraded to a MetaMask smart account) | 10, plus 1 incoming funding | 0.0151002 | Account history on Blockscout, matched against the session log and the app's payment log |
 | B: `0x5310e083cc907bCCfbe06710606E9D853F95947e` (teammate) | 49 | 0.1307 | The teammate's export of the app's history (2026-11-23), every hash rechecked on chain |
+| C: `0x799b17aa6191aF873E137Cc188ce4e3eC5D975c3` (teammate, upgraded to a MetaMask smart account) | 20 | 0.0151901, plus 1.2 USDC | The teammate's export (16 rows, 14 transactions), plus 6 sends found in the account's history on Blockscout |
 
 ## Account A
 
@@ -101,6 +102,39 @@ saved as contacts "Alice" and "Bob".
 - #4–#7 `UNVERIFIED`: mined in blocks 12174579, 12174719, 12175487 and 12175508.
 
 So the app's status lagged or stopped short for these; no funds were lost. The cause is not investigated here.
+
+## Account C (teammate)
+
+The export lists a batch that moves ETH and USDC as two rows with one hash (rows #13/#14 and #15/#16), so its 16 rows are
+14 transactions. The account's history on chain has 6 more sends of the same shape (marked "—"): atomic batches through
+`OutcomeAssertions` at `0x1495…bD21`, like the ones in the export. USDC is Sepolia USDC `0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238` (6 decimals).
+
+| # | Time (UTC) | Tx | Export row | To | Amount | What | App status | Request id |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-11-14 09:51 | [`0xdbc2a983…bdd5`](https://sepolia.etherscan.io/tx/0xdbc2a983d3437931bb3d239e2a716b564479b344c9dcd75e4b606628dabfbdd5) | #1 | `0x5310…947e` | 0.00001 ETH | ETH transfer | CONFIRMED | `7a27cf3a` |
+| 2 | 2026-11-14 10:04 | [`0x2b098205…e83b`](https://sepolia.etherscan.io/tx/0x2b0982050db742f199986994acdf4e0cc524160eaf4e1aa767bac9ddc743e83b) | #2 | `0x5310…947e` | 0.0000001 ETH | ETH transfer | CONFIRMED | `7993aba0` |
+| 3 | 2026-11-14 18:00 | [`0xe717adfc…6a76`](https://sepolia.etherscan.io/tx/0xe717adfcb6d5c60acafee42b23f1ad1be2a5816fdd63e2c2e33d38fd0e336a76) | #3 | `0x5310…947e` | 0.0001 ETH | ETH transfer | CONFIRMED | `f14444e1` |
+| 4 | 2026-11-14 18:26 | [`0x9ccd286c…b0ef`](https://sepolia.etherscan.io/tx/0x9ccd286cb63829e73b59911e8e849f2da81e4ae775679675716551f9b3cab0ef) | #4 | `0x5310…947e` | 0.0001 ETH | ETH transfer | CONFIRMED | `83ffcd88` |
+| 5 | 2026-11-14 19:16 | [`0x7e65a5bb…aee9`](https://sepolia.etherscan.io/tx/0x7e65a5bbb052574a2966d52d56adba74eb5d861cdc4f196c387dbe28212eaee9) | #5 | `0x5310…947e` | 0.0001 ETH | ETH transfer | CONFIRMED | `de99f921` |
+| 6 | 2026-11-16 14:48 | [`0x172153ed…b405`](https://sepolia.etherscan.io/tx/0x172153ed504e9c866a38733124e3c1ee2439490117857f268052175112afb405) | #6 | `0x5310…947e` | 0.001 ETH | ETH transfer | CONFIRMED | `aea2acc1` |
+| 7 | 2026-11-16 16:22 | [`0x9deeaa2b…c167`](https://sepolia.etherscan.io/tx/0x9deeaa2b02d95c3754d1e7515ee2a57eca79aab3c9ad99debfe679f217e1c167) | #7 | `0x5310…947e` | 0 ETH | ETH transfer of 0 ETH | CONFIRMED | `096323e8` |
+| 8 | 2026-11-16 17:17 | [`0x09c9cee4…55ae`](https://sepolia.etherscan.io/tx/0x09c9cee41ec9bc7bf51bfae1de4c01da240cb9482a09b9a392c1eee4bd4b55ae) | #8 | `0x5310…947e` | 1 USDC | ERC-20 `transfer` on Sepolia USDC | CONFIRMED | `2cb68d29` |
+| 9 | 2026-11-17 18:44 | [`0x7f018b6a…e157`](https://sepolia.etherscan.io/tx/0x7f018b6aadcaf0214f7f06344a23508aac01c45895cbc449f5e1df3a8423e157) | #9 | `0x7fcd…2941` | 0.005 ETH | ETH transfer | CONFIRMED | `8d5a150b` |
+| 10 | 2026-11-17 19:14 | [`0x78886fc3…13e4`](https://sepolia.etherscan.io/tx/0x78886fc33e3166df01ebdc358ea8171e57c4a38f5247795f23109c7a117613e4) | #10 | `0x5310…947e` | 0.001 ETH | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `0c485c05` |
+| 11 | 2026-11-18 09:45 | [`0xf82f1967…8421`](https://sepolia.etherscan.io/tx/0xf82f1967de9c372c1a7fd99e5e95b7917ffca8eb0e057fa75df8b54982cc8421) | — | `0x305a…C3Ee` | 0.005 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 12 | 2026-11-19 14:28 | [`0x1b768fd1…65b3`](https://sepolia.etherscan.io/tx/0x1b768fd15fc3d99c0cf776693712b21185fd5002fd580629fe539e222e2765b3) | — | `0x5310…947e` | 0.00085 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 13 | 2026-11-19 14:36 | [`0x408eed87…4629`](https://sepolia.etherscan.io/tx/0x408eed8709fbc17ea8b281d345775f4b45bf76f40e01e32fe03a461e23244629) | — | `0x5310…947e` | 0.00085 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 14 | 2026-11-19 18:29 | [`0x51e97bcf…a82c`](https://sepolia.etherscan.io/tx/0x51e97bcf4357ca05647ca4d68dfeb0ec66eb6999e5de9709a23078ccaf2ea82c) | — | `0x5310…947e` | 0.0001 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 15 | 2026-11-19 18:46 | [`0x66f90e00…5326`](https://sepolia.etherscan.io/tx/0x66f90e005d851091a6675d704fbee55b4563124cd8702e8ae539c9febbb25326) | — | `0x5310…947e` | 0.00001 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 16 | 2026-11-19 18:55 | [`0x1276e66f…81e0`](https://sepolia.etherscan.io/tx/0x1276e66f4bed0b7c69263d70afb2baf6c0dee8e1d12c859d59bbeb1f943d81e0) | #11 | `0x5310…947e` | 0.00001 ETH | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `711b69b7` |
+| 17 | 2026-11-19 18:56 | [`0x5b647169…ac50`](https://sepolia.etherscan.io/tx/0x5b647169c7f2032dc50b97b0cba6b5d07a9c6a7ea610f4748341ff68eb42ac50) | #12 | `0x5310…947e` | 0.00001 ETH | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `94b589d8` |
+| 18 | 2026-11-19 19:18 | [`0xf64f8791…78e1`](https://sepolia.etherscan.io/tx/0xf64f87916d408ee811b3f93d752147db762c0ae5bcb7b6d08464529123b078e1) | — | `0x5310…947e` | 0.00085 ETH | Atomic batch: `assertPre` → send → `assertPost` (found on chain, not in the export) | — | — |
+| 19 | 2026-11-23 18:10 | [`0x00ca3bb8…814f`](https://sepolia.etherscan.io/tx/0x00ca3bb800206efc35c825eeb4343de8390d15bd89d02539cf4109f03797814f) | #13/14 | `0x5310…947e` | 0.0001 ETH + 0.1 USDC | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `ac9ea556` |
+| 20 | 2026-11-23 18:13 | [`0xda4992c5…a6f7`](https://sepolia.etherscan.io/tx/0xda4992c58d14e14cced66ed6b6927100f567aafa51591a6c7ad90e8f7e1ca6f7) | #15/16 | `0x5310…947e` | 0.0001 ETH + 0.1 USDC | Atomic batch: `assertPre` → send → `assertPost` | CONFIRMED | `41ffc80f` |
+
+Not listed: [`0x58d0b93f…538b`](https://sepolia.etherscan.io/tx/0x58d0b93f7b6ea50de8242050b5b8d093c82bd912586590f0c30acac899a7538b)
+(2026-11-17 18:50), the EIP-7702 transaction that made this account a MetaMask smart account (same delegate as account
+A), and one incoming 0.05 ETH funding (2026-11-13).
 
 ## Re-checking a hash
 
