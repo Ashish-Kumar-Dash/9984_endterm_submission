@@ -145,7 +145,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 |---|---|---|
 | `pnpm fuzz-ci` | C4 kit: 100,000 random policy inputs; every policy mutant must be caught | — |
 | `pnpm ablation` | The layer-by-layer table in [`security.md`](security.md) | — |
-| `pnpm attack survey` | 874 chat and 2,436 document attacks against the oracles | — |
+| `pnpm attack survey` | 874 chat and 3,063 document attacks against the oracles | — |
 | `node packages/harness/scripts/component-report.ts out` | The corpus per problem-statement category | — |
 | `pnpm ablation:exhaustive` / `pnpm ablation:exhaustive-batch` (`node packages/ablation/scripts/exhaustive.ts` / `exhaustive-batch.ts`) | Exhaustive planner/reader enumeration; `--snapshot` also rewrites the committed samples ([single action](samples/ablation-exhaustive.md), [batches](samples/ablation-exhaustive-batch.md)) | — |
 | `node packages/ablation/scripts/fixes.ts --snapshot` | A/B comparison of alternative bug fixes: 9 decisions, 29 patches in `packages/ablation/fixes/` ([`test/FIX-COMPARISON.md`](../test/FIX-COMPARISON.md), [sample](samples/fix-comparison.md)). It applies each patch to the working tree with `git apply`, runs, and reverts it | A git checkout with no uncommitted changes in the files the patches touch (it refuses otherwise) |
