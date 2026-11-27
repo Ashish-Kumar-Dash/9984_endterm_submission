@@ -73,6 +73,28 @@ describe('Autocorrect Clarifications: Missing 0x prefix', () => {
     expect(r2.slots.recipient?.value.toLowerCase()).toBe(RECIPIENT.toLowerCase());
   });
 
+  it('a key completed in a later turn (CROSS_TURN_SECRET) withdraws the "add the 0x prefix?" question', async () => {
+    const table = new HandleTable('m0x-key');
+    await runAccessLayer(missing0xIntake(1), [], [], 1, { plannerClient: planner(), handleTable: table });
+    const completed = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-key-tail',
+      turn: 2,
+      text: '[PENDING_HEX32_1]',
+      handles: [],
+      flags: ['HEX32_PENDING', 'CROSS_TURN_SECRET'],
+      pending_questions: [{ kind: 'IS_THIS_A_TX_HASH', ref: 'hex32:0123456789abcdef', placeholder: '[PENDING_HEX32_1]' }],
+    });
+    await runAccessLayer(completed, [], [], 2, { plannerClient: planner(), handleTable: table }).catch(() => undefined);
+    await expect(
+      runAccessLayer(missing0xIntake(2), [], [], 2, {
+        plannerClient: planner(),
+        handleTable: table,
+        clarifications: [{ slot: 'recipient', candidate_id: `addr:${RECIPIENT}` }],
+      }),
+    ).rejects.toThrow(/no pending clarification/);
+  });
+
   it('handles both missing 0x and token typo across successive clarifications', async () => {
     function bothIntake(turn: number) {
       return SanitizedIntake.parse({
