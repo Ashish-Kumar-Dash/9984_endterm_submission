@@ -69,7 +69,7 @@ const STOPPED_FROM: Record<string, StageKey> = {
   AWAITING_CONFIRM: 'confirm',
 };
 
-const CHAIN_FAILURES = new Set(['REVERTED', 'K6_MISMATCH', 'RECEIPT_TIMEOUT']);
+const CHAIN_FAILURES = new Set(['REVERTED', 'K6_MISMATCH', 'RECEIPT_TIMEOUT', 'RECEIPT_UNAVAILABLE']);
 
 export function stageOf(e: EventLike): StageKey {
   const to = typeof e.data['to'] === 'string' ? e.data['to'] : undefined;
