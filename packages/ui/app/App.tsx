@@ -791,7 +791,8 @@ export function App() {
             )}
             {session.model && (
               <span
-                className={`${CHIP} hidden max-w-[16ch] truncate font-mono xl:inline-flex ${session.model.remote ? TONE.warn : TONE.ok}`}
+                data-tour="model"
+                className={`${CHIP} hidden max-w-[18ch] truncate font-mono sm:inline-flex ${session.model.remote ? TONE.warn : TONE.ok}`}
                 title={`Model: ${session.model.name ?? 'unknown'} via ${session.model.provider}${session.model.remote ? '. Prompts leave this machine.' : ', on this machine.'}`}
               >
                 {/* "qwen3:4b-instruct-2507-q4_K_M" reads as "qwen3:4b"; the title has the full name. */}
@@ -881,7 +882,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread onClear={() => { setTurns([]); setSelected(null); setNotice(null); }} turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {routeBlocked && session && (
