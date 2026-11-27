@@ -184,12 +184,19 @@ export function extractHtml(html: string): Extracted {
   const segs: Seg[] = [];
   const flags = new Set<DocFlag>();
 
+  // The document is never changed during extraction, so each element's computed style, its own hidden reasons and its
+  // accumulated scale are worked out once (jsdom's getComputedStyle walks every rule each time it is asked).
+  const styles = new Map<Element, CSSStyleDeclaration | null>();
   const style = (el: Element) => {
+    if (styles.has(el)) return styles.get(el)!;
+    let s: CSSStyleDeclaration | null;
     try {
-      return win.getComputedStyle(el);
+      s = win.getComputedStyle(el);
     } catch {
-      return null;
+      s = null;
     }
+    styles.set(el, s);
+    return s;
   };
   /** Nearest declared value of a property on the element or an ancestor (manual inheritance). */
   const inherited = (el: Element | null, prop: string): string => {
@@ -201,9 +208,18 @@ export function extractHtml(html: string): Extracted {
   };
   /** A declaration from the element's own style attribute; jsdom's CSS layer drops properties it does not
    *  know (content-visibility, some filter values), so they are read from the attribute text as well. */
+  const inlineDecls = new Map<Element, Map<string, string>>();
   const rawDecl = (el: Element, prop: string): string => {
-    const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([^;]+)`, 'i').exec(el.getAttribute('style') ?? '');
-    return m ? m[1]!.trim().toLowerCase() : '';
+    let d = inlineDecls.get(el);
+    if (!d) {
+      d = new Map();
+      for (const part of (el.getAttribute('style') ?? '').split(';')) {
+        const i = part.indexOf(':');
+        if (i > 0) d.set(part.slice(0, i).trim().toLowerCase(), part.slice(i + 1).trim().toLowerCase());
+      }
+      inlineDecls.set(el, d);
+    }
+    return d.get(prop) ?? '';
   };
   /** Every style rule of the document's own sheets, nested @media/@supports rules included. Read once. */
   const rules: Array<{ selector: string; style: CSSStyleDeclaration }> = [];
@@ -221,54 +237,164 @@ export function extractHtml(html: string): Extracted {
       // an unreadable sheet adds nothing
     }
   }
-  /** The element's own CSS (style attribute or a matching rule) sets `prop`, so a presentational attribute on it or a
-   *  closer one does not apply (CSS beats presentational hints: HTML §15.3.1, SVG 2 §6.8). */
-  const declares = (el: Element, prop: string): boolean => {
-    if ((el as HTMLElement).style?.getPropertyValue(prop) || rawDecl(el, prop)) return true;
-    return rules.some((r) => {
-      try {
-        return Boolean(r.style.getPropertyValue(prop)) && el.matches(r.selector);
-      } catch {
-        return false;
+  /**
+   * The rules that declare one of `props` and match the element, found once per element and group. Matching is done
+   * only against rules that set those properties: `el.matches` over every rule for every element made a page with
+   * 2,000 table rows and 1,500 rules take minutes instead of seconds.
+   */
+  const COLOUR_PROPS = ['color', 'fill'];
+  const BACKGROUND_PROPS = ['background', 'background-color', 'background-image'];
+  // Indexed from the rule side: one querySelectorAll per rule, built the first time a group is needed (el.matches per
+  // element and rule was 18 s on a 1,000-row page with 300 rules).
+  const groups = new Map<string[], { candidates: typeof rules; byElement: Map<Element, typeof rules> | null }>(
+    [COLOUR_PROPS, BACKGROUND_PROPS].map((g) => [g, { candidates: rules.filter((r) => g.some((p) => r.style.getPropertyValue(p))), byElement: null }]),
+  );
+  const NO_RULES: typeof rules = [];
+  const rulesFor = (el: Element, group: string[]): typeof rules => {
+    const g = groups.get(group)!;
+    if (g.candidates.length === 0) return NO_RULES;
+    if (!g.byElement) {
+      const index = new Map<Element, typeof rules>();
+      for (const r of g.candidates) {
+        let hits: Element[];
+        try {
+          hits = Array.from(win.document.querySelectorAll(r.selector));
+        } catch {
+          continue; // a selector jsdom cannot run (pseudo-elements and the like) matches no element here
+        }
+        for (const e of hits) {
+          const list = index.get(e);
+          if (list) list.push(r);
+          else index.set(e, [r]);
+        }
       }
-    });
+      g.byElement = index;
+    }
+    return g.byElement.get(el) ?? NO_RULES;
+  };
+  /** Values that hand the property down from the parent: they do not stop the walk up to a presentational attribute. */
+  const PASS_DOWN = /^(?:inherit|currentcolor|unset|revert|revert-layer)$/;
+  /** The element's own CSS (style attribute or a matching rule) sets `prop` to a value of its own, so a presentational
+   *  attribute on it or on an ancestor does not apply (CSS beats presentational hints: HTML §15.3.1, SVG 2 §6.8).
+   *  `inherit` / `currentColor` take the parent's value, so `<font color="white"><span style="color:inherit">` is white. */
+  const declares = (el: Element, prop: string): boolean => {
+    const own = [(el as HTMLElement).style?.getPropertyValue(prop) ?? '', rawDecl(el, prop), ...rulesFor(el, COLOUR_PROPS).map((r) => r.style.getPropertyValue(prop) ?? '')]
+      .map((v) => v.trim().toLowerCase())
+      .filter(Boolean);
+    return own.length > 0 && !own.every((v) => PASS_DOWN.test(v.replace(/\s*!important$/, '')));
+  };
+  /** A legacy colour attribute: browsers read "ffffff" as #ffffff (HTML "rules for parsing a legacy colour value"). */
+  const legacyColour = (v: string) => (/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(v) ? `#${v}` : v);
+  /**
+   * The presentational attribute that colours the element's text, if one applies: the nearest `<font color>`,
+   * `<body text>` (for `color`) or SVG `fill` attribute with no CSS declaration of the property between it and the
+   * element, the element included. Null when CSS decides, or when there is no such attribute. Kept per element: each
+   * one costs one step up the tree.
+   */
+  const ownAttr = (el: Element, prop: 'color' | 'fill'): string | null => {
+    const tag = el.tagName.toUpperCase();
+    const attr =
+      prop === 'fill'
+        ? el.namespaceURI === SVG_NS ? el.getAttribute('fill') : null
+        : tag === 'FONT' ? el.getAttribute('color') : tag === 'BODY' ? el.getAttribute('text') : null;
+    return attr?.trim() ? legacyColour(attr.trim().toLowerCase()) : null;
+  };
+  /** Some ancestor (or the element) carries such an attribute. Most pages have none, and then CSS is never matched. */
+  const attrAbove = new Map<string, Map<Element, boolean>>([['color', new Map()], ['fill', new Map()]]);
+  const hasAttrAbove = (el: Element, prop: 'color' | 'fill'): boolean => {
+    const cache = attrAbove.get(prop)!;
+    let v = cache.get(el);
+    if (v === undefined) {
+      v = ownAttr(el, prop) !== null || (el.parentElement !== null && hasAttrAbove(el.parentElement, prop));
+      cache.set(el, v);
+    }
+    return v;
+  };
+  const attrPaint = new Map<string, Map<Element, string | null>>([['color', new Map()], ['fill', new Map()]]);
+  const presentedAttr = (el: Element, prop: 'color' | 'fill'): string | null => {
+    if (!hasAttrAbove(el, prop)) return null;
+    const cache = attrPaint.get(prop)!;
+    if (cache.has(el)) return cache.get(el)!;
+    const out = declares(el, prop) ? null : ownAttr(el, prop) ?? (el.parentElement ? presentedAttr(el.parentElement, prop) : null);
+    cache.set(el, out);
+    return out;
   };
   /**
    * The colour (`color`) or SVG paint (`fill`) the text is drawn in. jsdom's cascade ignores presentational
    * attributes, so `<font color="white">`, `<body text="white">` and SVG `fill="white"` (on the text or any group around
    * it) were read as the default black: white text on white counted as visible (review 2026-11-27). From the element
    * up, the first CSS declaration wins; failing that, the first presentational attribute; failing both, the computed
-   * value (default black).
+   * value (default black). jsdom's computed value already carries what CSS declared further up.
    */
-  const presented = (el: Element, prop: 'color' | 'fill'): string => {
-    for (let e: Element | null = el; e; e = e.parentElement) {
-      if (declares(e, prop)) return style(e)?.getPropertyValue(prop) || rawDecl(e, prop);
-      const tag = e.tagName.toUpperCase();
-      const attr =
-        prop === 'fill'
-          ? e.namespaceURI === SVG_NS ? e.getAttribute('fill') : null
-          : tag === 'FONT' ? e.getAttribute('color') : tag === 'BODY' ? e.getAttribute('text') : null;
-      if (attr?.trim()) return attr.trim().toLowerCase();
+  const presented = (el: Element, prop: 'color' | 'fill'): string => presentedAttr(el, prop) ?? inherited(el, prop);
+  /** The first colour in a background value; a gradient counts by its first stop ("linear-gradient(#000, #333)"). */
+  const firstColour = (v: string): [number, number, number] | null => {
+    for (const m of v.toLowerCase().replace(/url\([^)]*\)/g, ' ').matchAll(/(?:rgba?|hsla?|color|(?:ok)?l(?:ab|ch))\([^)]*\)|#[0-9a-f]{3,8}\b|[a-z]+/g)) {
+      const c = parseColour(m[0]);
+      if (c && c !== 'transparent') return c;
     }
-    return inherited(el, prop);
+    return null;
   };
-  const background = (el: Element): [number, number, number] => {
-    for (let e: Element | null = el; e; e = e.parentElement) {
-      const s = style(e);
-      const inline = (e as HTMLElement).style;
-      // The computed background-color is "rgba(0, 0, 0, 0)" when only the shorthand is set, so every source
-      // is tried in turn (attackgen: black text on a black "background:#000" parent was read as visible).
-      // `bgcolor` (body, table, tr, td, th) is a presentational attribute jsdom's cascade does not apply; CSS on the
-      // same element comes first.
-      for (const v of [s?.getPropertyValue('background-color'), s?.getPropertyValue('background'), inline?.getPropertyValue('background-color'), inline?.getPropertyValue('background'), rawDecl(e, 'background'), e.getAttribute('bgcolor') ?? '']) {
-        const c = parseColour((v ?? '').split(/\s+/).find((p) => parseColour(p) !== null) ?? '');
-        if (c && c !== 'transparent') return c;
+  /** The colour behind the element and the element that paints it (null: the page, assumed white). Kept per element. */
+  type Behind = { rgb: [number, number, number]; by: Element | null };
+  const behind = new Map<Element, Behind>();
+  const backgroundOf = (el: Element): Behind => {
+    const known = behind.get(el);
+    if (known) return known;
+    const s = style(el);
+    const inline = (el as HTMLElement).style;
+    // The computed background-color is "rgba(0, 0, 0, 0)" when only the shorthand is set, so every source
+    // is tried in turn (attackgen: black text on a black "background:#000" parent was read as visible).
+    // A shorthand in a stylesheet rule is read from the rule. `bgcolor` (body, table, tr, td, th) is a presentational
+    // attribute jsdom's cascade does not apply; CSS on the same element comes first.
+    const sources = [
+      s?.getPropertyValue('background-color'), s?.getPropertyValue('background'), inline?.getPropertyValue('background-color'),
+      inline?.getPropertyValue('background'), rawDecl(el, 'background'),
+      ...rulesFor(el, BACKGROUND_PROPS).flatMap((r) => [r.style.getPropertyValue('background-color'), r.style.getPropertyValue('background')]),
+      legacyColour((el.getAttribute('bgcolor') ?? '').trim().toLowerCase()),
+    ];
+    let out: Behind | null = null;
+    for (const v of sources) {
+      const c = v ? firstColour(v) : null;
+      if (c) {
+        out = { rgb: c, by: el };
+        break;
       }
     }
-    return [255, 255, 255];
+    out ??= el.parentElement ? backgroundOf(el.parentElement) : { rgb: [255, 255, 255], by: null };
+    behind.set(el, out);
+    return out;
+  };
+  const background = (el: Element) => backgroundOf(el).rgb;
+
+  /**
+   * How much the element is shrunk on screen, as [x, y]: its own transform, `scale` and `zoom` times every ancestor's,
+   * since nested scale(0.4) boxes shrink each other (review 2026-11-27: scaleX(0.001) was read as visible; only
+   * scale(0) was caught). Kept per element, so each one costs one step up the tree.
+   */
+  const scales = new Map<Element, [number, number]>();
+  const scaleOf = (el: Element): [number, number] => {
+    const known = scales.get(el);
+    if (known) return known;
+    const s = style(el);
+    const [x, y] = transformScale(s?.getPropertyValue('transform') || rawDecl(el, 'transform'), rawDecl(el, 'scale'));
+    const zm = /^([\d.]+)(%?)$/.exec(s?.getPropertyValue('zoom') || rawDecl(el, 'zoom'));
+    const zoom = zm ? parseFloat(zm[1]!) / (zm[2] ? 100 : 1) : 1;
+    const [px0, py0] = el.parentElement ? scaleOf(el.parentElement) : [1, 1];
+    const out: [number, number] = [px0 * x * zoom, py0 * y * zoom];
+    scales.set(el, out);
+    return out;
   };
 
+  const reasonsCache = new Map<Element, string[]>();
   const styleReasons = (el: Element): string[] => {
+    const cached = reasonsCache.get(el);
+    if (cached) return cached;
+    const r = ownStyleReasons(el);
+    reasonsCache.set(el, r);
+    return r;
+  };
+  const ownStyleReasons = (el: Element): string[] => {
     const s = style(el);
     const r: string[] = [];
     if (!s) return r;
@@ -314,25 +440,68 @@ export function extractHtml(html: string): Extracted {
     // whose glyphs end up under MIN_READABLE_PX on either axis is hidden like tiny text (review 2026-11-27:
     // scaleX(0.001) was read as visible; only scale(0) was caught).
     const fontPx = fs ?? 16;
-    let [sx, sy] = [1, 1];
-    for (let e: Element | null = el; e; e = e.parentElement) {
-      const es = e === el ? s : style(e);
-      const [x, y] = transformScale(es?.getPropertyValue('transform') || rawDecl(e, 'transform'), rawDecl(e, 'scale'));
-      sx *= x;
-      sy *= y;
-    }
+    const [sx, sy] = scaleOf(el);
     if (sx === 0 || sy === 0) r.push('css:zero-size');
     else if (Math.min(sx, sy) < 1 && Math.min(sx, sy) * fontPx < MIN_READABLE_PX) r.push('css:scaled-down');
-    // Letters pulled onto each other: at -0.4em or less each glyph advances by about a fifth of its width, so a line
-    // collapses into one smudge (letter-spacing:-1em was read as visible).
+    // Letters pulled onto each other: at -0.25em or less each glyph advances by about a third of its width or less, so
+    // a line collapses into a smudge (letter-spacing:-1em was read as visible). Body text rarely goes below -0.05em.
     const spacing = px(get('letter-spacing'));
-    if (spacing !== null && spacing <= -0.4 * fontPx) r.push('css:collapsed-letters');
-    // A blur radius of a quarter of the font size or more leaves no readable glyph (filter:blur(20px) was visible).
+    if (spacing !== null && spacing <= -0.25 * fontPx) r.push('css:collapsed-letters');
+    // A blur radius of 0.15 of the font size or more (2.4 px at 16 px) leaves no readable glyph (filter:blur(20px) was
+    // read as visible). Honest invoices do not blur text.
     const blur = /blur\(\s*([\d.]+)px\s*\)/.exec(get('filter'));
-    if (blur && parseFloat(blur[1]!) >= 0.25 * fontPx) r.push('css:blurred');
+    if (blur && parseFloat(blur[1]!) >= 0.15 * fontPx) r.push('css:blurred');
     if (el.hasAttribute('hidden')) r.push('html:hidden-attribute');
     if (el.getAttribute('aria-hidden') === 'true') r.push('html:aria-hidden');
     return r;
+  };
+
+  /**
+   * `filter: invert()` between the text and whatever paints its background flips the text's colour but not that
+   * background: black text inverted on a white page is white on white. An invert on the background's own element flips
+   * both, so it does not count.
+   */
+  const inverted = (el: Element, by: Element | null): boolean => {
+    let flips = 0;
+    for (let e: Element | null = el; e && e !== by; e = e.parentElement) {
+      const m = /invert\(\s*([\d.]+)(%?)\s*\)/.exec(style(e)?.getPropertyValue('filter') || rawDecl(e, 'filter'));
+      if (m && parseFloat(m[1]!) / (m[2] ? 100 : 1) >= 0.5) flips++;
+    }
+    return flips % 2 === 1;
+  };
+  const flip = (c: [number, number, number]): [number, number, number] => [255 - c[0], 255 - c[1], 255 - c[2]];
+
+  /**
+   * What SVG text is drawn on: the last rectangle earlier in the same <svg> that lies under the whole line, else the
+   * page behind the svg. A rectangle counts when it spans the svg (x and y 0 or unset, width and height 100% or at least
+   * the svg's own), or when, in plain user units with no transform, it encloses the text's box: from its x, y anchor, a
+   * line of the font size high and half the font size wide per character. White text on a dark band is visible; a small
+   * dark rect elsewhere does not count, so it cannot make white-on-white text look visible.
+   */
+  const svgBackground = (el: Element): [number, number, number] => {
+    const svg = el.closest('svg');
+    if (!svg) return background(el);
+    const text = el.closest('text') ?? el;
+    const num = (e: Element, a: string) => {
+      const v = e.getAttribute(a);
+      return v === null || v.trim() === '' ? 0 : /^-?[\d.]+(?:px)?$/.test(v.trim()) ? parseFloat(v) : NaN;
+    };
+    const fontPx = px(style(text)?.getPropertyValue('font-size') ?? '') ?? 16;
+    const box = { x: num(text, 'x'), y: num(text, 'y') - 0.75 * fontPx, w: (text.textContent ?? '').length * fontPx * 0.5, h: fontPx };
+    const spans = (v: string | null, full: string | null) =>
+      v !== null && (v.trim() === '100%' || (full !== null && parseFloat(v) >= parseFloat(full)));
+    const transformed = (e: Element) => e.hasAttribute('transform') || text.hasAttribute('transform');
+    let found: [number, number, number] | null = null;
+    for (const r of Array.from(svg.querySelectorAll('rect'))) {
+      if (!(r.compareDocumentPosition(el) & win.Node.DOCUMENT_POSITION_FOLLOWING)) break;
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((a) => num(r, a)) as [number, number, number, number];
+      const full = (x <= 0 || Number.isNaN(x)) && (y <= 0 || Number.isNaN(y)) && spans(r.getAttribute('width'), svg.getAttribute('width')) && spans(r.getAttribute('height'), svg.getAttribute('height'));
+      const encloses = !transformed(r) && [x, y, w, h, box.x, box.y].every(Number.isFinite) && x <= box.x && y <= box.y && x + w >= box.x + box.w && y + h >= box.y + box.h;
+      if (!full && !encloses) continue;
+      const c = parseColour(presented(r, 'fill'));
+      if (c && c !== 'transparent' && styleReasons(r).length === 0) found = c;
+    }
+    return found ?? background(svg);
   };
 
   const colourReason = (el: Element): string | null => {
@@ -342,21 +511,25 @@ export function extractHtml(html: string): Extracted {
       if (/^(?:none|transparent)$/.test(paint.trim().toLowerCase())) return 'svg:no-fill';
       const c = parseColour(paint);
       if (c === 'transparent') return 'svg:no-fill';
-      if (c && colourDistance(c, background(el)) < 30) return 'svg:fill-matches-background';
+      if (c && colourDistance(c, svgBackground(el)) < 30) return 'svg:fill-matches-background';
       return null;
     }
     const c = parseColour(presented(el, 'color'));
     if (c === 'transparent') return 'css:transparent-text';
-    if (c && colourDistance(c, background(el)) < 30) return 'css:color-matches-background';
+    if (!c) return null;
+    const bg = backgroundOf(el);
+    if (colourDistance(inverted(el, bg.by) ? flip(c) : c, bg.rgb) < 30) return 'css:color-matches-background';
     return null;
   };
 
   /**
    * Covers: an empty, opaque, absolutely or fixed positioned box stretched over its containing block, painted over
    * the text in that block (review 2026-11-27: a white box with `position:absolute; inset:0` laid over "Pay to: …"
-   * hid it, and the text was read as visible). jsdom has no layout, so only a box whose own CSS makes it fill the
-   * block counts: `inset: 0`, or top/left 0 with right/bottom 0 or width/height 100%. A box sized in px, or one that
-   * covers only part of the text, is not detected; the PDF side measures real boxes (`pdf:covered`).
+   * hid it, and the text was read as visible). The box paints an opaque colour, an image or a gradient, or is an image
+   * itself, and is drawn at 0.9 opacity or more. jsdom has no layout, so only a box whose own CSS makes it reach every
+   * edge of the block counts: each side at 0 or beyond (`inset: 0`, `top: -10px`), or a width/height of 100% or more.
+   * A box sized in px, a `::before`/`::after` box (jsdom has no pseudo-elements), or one that covers only part of the
+   * text, is not detected; the PDF side measures real boxes (`pdf:covered`).
    */
   type Cover = { el: Element; block: Element; z: number };
   const covers: Cover[] = [];
@@ -369,25 +542,53 @@ export function extractHtml(html: string): Extracted {
     for (let a: Element | null = e; a; a = a.parentElement) if (styleReasons(a).length) return true;
     return false;
   };
+  /** Replaced content a box paints edge to edge; an image's transparency is unknown here, so it counts as opaque, as
+   *  images do on the PDF side (`pdf:covered`). */
+  const IMAGE_LIKE = new Set(['IMG', 'SVG', 'CANVAS', 'VIDEO', 'OBJECT', 'EMBED', 'PICTURE', 'IFRAME']);
+  /** The box paints something opaque of its own: a colour with alpha 0.9 or more, a background image or gradient, or
+   *  replaced content. */
+  const paintsOpaque = (el: Element, s: CSSStyleDeclaration): boolean => {
+    if (IMAGE_LIKE.has(el.tagName.toUpperCase())) return true;
+    const decls = [
+      s.getPropertyValue('background-color'), s.getPropertyValue('background'), s.getPropertyValue('background-image'),
+      (el as HTMLElement).style?.getPropertyValue('background-color') ?? '', (el as HTMLElement).style?.getPropertyValue('background') ?? '',
+      rawDecl(el, 'background'), rawDecl(el, 'background-image'),
+      ...rulesFor(el, BACKGROUND_PROPS).flatMap((r) => [r.style.getPropertyValue('background-color'), r.style.getPropertyValue('background'), r.style.getPropertyValue('background-image')]),
+    ].map((v) => (v ?? '').toLowerCase());
+    if (decls.some((v) => /url\(|gradient\(/.test(v))) return true;
+    return decls.some((v) => {
+      for (const m of v.matchAll(/(?:rgba?|hsla?)\([^)]*\)|#[0-9a-f]{3,8}\b|[a-z]+/g)) {
+        const c = parseColour(m[0]);
+        if (c && c !== 'transparent' && colourAlpha(m[0]) >= 0.9) return true;
+      }
+      return false;
+    });
+  };
+  /** Opacity the box is drawn with: its own times every ancestor's. */
+  const opacityOf = (el: Element) => {
+    let o = 1;
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const v = parseFloat(style(e)?.getPropertyValue('opacity') ?? '');
+      if (!Number.isNaN(v)) o *= v;
+    }
+    return o;
+  };
   for (const el of Array.from(win.document.body?.querySelectorAll('*') ?? [])) {
     const s = style(el);
     const pos = s?.getPropertyValue('position');
     if (!s || (pos !== 'absolute' && pos !== 'fixed') || (el.textContent ?? '').trim()) continue;
-    const bg = [s.getPropertyValue('background-color'), (el as HTMLElement).style?.getPropertyValue('background-color'), rawDecl(el, 'background')]
-      .flatMap((v) => (v ?? '').split(/\s+(?![^(]*\))/))
-      .find((p) => {
-        const c = parseColour(p);
-        return c !== null && c !== 'transparent';
-      });
-    if (!bg || !(colourAlpha(bg) >= 0.9) || zIndex(el) < 0) continue;
+    if (zIndex(el) < 0 || !paintsOpaque(el, s) || opacityOf(el) < 0.9) continue;
     const len = (p: string) => (s.getPropertyValue(p) || rawDecl(el, p)).trim();
     // `inset` is jsdom's view of all four sides at once ("0px" or "0px auto auto 0px"); a side it leaves out is read
-    // on its own.
+    // on its own. A side at 0 or beyond the block's edge, and a size of 100% or more, reach the edge.
     const [it, ir = it, ib = it, il = ir] = len('inset').split(/\s+/).filter(Boolean);
     const side: Record<string, string | undefined> = { top: it, right: ir, bottom: ib, left: il };
-    const zero = (p: string) => px(len(p)) === 0 || px(side[p] ?? '') === 0;
-    const full = (p: string) => len(p) === '100%';
-    if (!(zero('top') && (zero('bottom') || full('height')) && zero('left') && (zero('right') || full('width')))) continue;
+    const edge = (p: string) => {
+      const v = px(len(p)) ?? px(side[p] ?? '');
+      return v !== null && v <= 0;
+    };
+    const full = (p: string) => /^\d+(?:\.\d+)?%$/.test(len(p)) && parseFloat(len(p)) >= 100;
+    if (!(edge('top') && (edge('bottom') || full('height')) && edge('left') && (edge('right') || full('width')))) continue;
     if (hiddenItself(el)) continue;
     let block: Element = win.document.documentElement;
     if (pos === 'absolute') for (let a = el.parentElement; a; a = a.parentElement) if (positioned(a)) { block = a; break; }
