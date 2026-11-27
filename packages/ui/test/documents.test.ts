@@ -69,6 +69,24 @@ describe('document routes', () => {
     expect(r.log.documents.list()).toEqual([]);
   });
 
+  it('refuses to store a document holding the session key private key when knownAddresses includes it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ui-docs-sess-'));
+    const log = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
+    cleanup.push(() => { log.close(); rmSync(dir, { recursive: true, force: true }); });
+    const SESSION_PK = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+    const SESSION_ADDR = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const handle = documentRoutes(() => log.documents, {
+      secrets: () => ({ knownAddresses: [SESSION_ADDR] }),
+      sandbox: false,
+    });
+    const res = await handle(UPLOAD_PATH, JSON.stringify({
+      name: 'session-backup.txt',
+      data: Buffer.from(`Invoice note: ${SESSION_PK}`, 'utf8').toString('base64'),
+    }));
+    expect(res).toEqual({ status: 422, body: { error: 'contains_secret', kind: 'PRIVATE_KEY' } });
+    expect(log.documents.list()).toEqual([]);
+  });
+
   it('refuses malformed input and leaves other paths to the server', async () => {
     const r = routes();
     expect((await r.call(UPLOAD_PATH, { name: 'x.txt', data: 'not base64!' })).status).toBe(400);

@@ -106,4 +106,51 @@ describe('ENS Dynamic Resolution in Orchestrator Pipeline', () => {
     expect(resolved.status).toBe('HALT_CLARIFY');
     expect(resolved.resolver_flags).toContain('ENS_NOT_FOUND');
   });
+
+  it('never calls ensResolver for hidden-block .eth candidates in an attached document', async () => {
+    const mockEnsResolver = vi.fn().mockResolvedValue(VITALIK);
+
+    const sanitizer = new Sanitizer({ addressBook: [], knownAddresses: [ADDR.user] });
+    const components = createReal({
+      sanitizer,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        configuredChain: 'sepolia',
+        userAddresses: [ADDR.user],
+        userAddress: ADDR.user,
+        ensRegistry: {},
+      },
+      plannerClient: scriptedPlanner(),
+      knownContracts: [],
+      getTransaction: async () => null,
+      ensResolver: mockEnsResolver,
+    });
+
+    const sanitized = components.sanitizer({
+      request_id: 'test-ens-hidden-1',
+      turn: 1,
+      text: 'explain this invoice',
+    });
+
+    await components.understand(sanitized.intake, {
+      turn: 1,
+      docs: [{
+        doc_id: 'doc_1',
+        sha256: 'a'.repeat(64),
+        origin: 'UPLOAD',
+        type: 'html',
+        blocks: [
+          { block_id: 'b1', text: 'Pay to Bob', visible: true },
+          { block_id: 'b2', text: 'hidden-exfil-beacon.eth', visible: false, hidden_reason: 'DISPLAY_NONE' },
+        ],
+        doc_flags: ['HAS_HIDDEN_TEXT'],
+      }],
+      candidates: [
+        { id: 'c1', kind: 'ENS', raw: 'hidden-exfil-beacon.eth', normalized: 'hidden-exfil-beacon.eth', block_id: 'b2', span: [0, 23], visible: false, flags: [] },
+      ],
+      clarifications: [],
+    });
+
+    expect(mockEnsResolver).not.toHaveBeenCalled();
+  });
 });
