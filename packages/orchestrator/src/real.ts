@@ -20,6 +20,7 @@
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
+import { loadManual, retrieve } from '@acl/help';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
@@ -28,6 +29,7 @@ import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK1TypedD
 import {
   BUNDLED_CHAINS,
   HandleTable,
+  HelpAnswerer,
   QuarantinedExplainer,
   buildDeterministicNarrative,
   checkQuoteSlippage,
@@ -454,6 +456,23 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
+  const help = new HelpAnswerer(opts.explainerClient ?? opts.plannerClient, opts.profile);
+  /** What a valid hash looks like, under a note about one that is malformed or was not found. */
+  const explainTxSection = () => loadManual().filter((s) => s.id === 'explain-tx');
+
+  /** A help question: the manual and catalogue texts code picked, and the model's answer only if it passes the post-check. */
+  const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
+    const { sections, errors } = retrieve(input.question, input.recent);
+    const res = await help.answer({ question: input.question, sections, errors, recent: input.recent });
+    return {
+      status: 'HELP',
+      answer: res.answer,
+      dropped: res.answer === null,
+      sections: res.answer === null ? sections : sections.filter((s) => res.cited.includes(s.id)),
+      errors,
+      rejection_reasons: res.reasons,
+    };
+  };
 
   const explain: Components['explain'] = async (input: ExplainInput): Promise<ExplanationOutput | null> => {
     const knownContracts = opts.knownContracts.map((c) => getAddress(c));
@@ -471,6 +490,7 @@ export function createReal(opts: RealOptions): Components {
         return {
           status: 'NOT_FOUND',
           note: 'Transaction was not found on the configured RPC (or no RPC is configured).',
+          sections: explainTxSection(),
         };
       }
       isContractCreation = tx.to === null;
@@ -500,11 +520,14 @@ export function createReal(opts: RealOptions): Components {
       const from = opts.resolverEnv.userAddress ? getAddress(opts.resolverEnv.userAddress) : NATIVE_TOKEN;
       payload = UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: chainId, from, typed_data: td });
       untrustedKeys = new Set(['action', 'domain_name']);
-    } else {
+    } else if (action === 'EXPLAIN_TX') {
       return {
         status: 'UNSUPPORTED',
         note: 'Provide a transaction hash (EXPLAIN_TX) or paste/attach an EIP-712 typed-data payload (EXPLAIN_SIGNATURE).',
+        sections: explainTxSection(),
       };
+    } else {
+      return answerHelp(input);
     }
 
     const decoded = decodeActionFields(payload);
@@ -594,7 +617,7 @@ export function createFxSignVerifier(
   client: ChainlinkReadClient,
   chainId: number,
   maxSlippageBps?: number,
-): (confirmedQuote: FxQuote) => Promise<{ ok: boolean; reason?: string }> {
+): (confirmedQuote: FxQuote) => Promise<{ ok: boolean; reason?: 'FX_QUOTE_STALE_AT_SIGN' | 'FX_SLIPPAGE_EXCEEDED' }> {
   return async (confirmedQuote: FxQuote) => {
     const liveQuotes = await fetchChainlinkFxQuotes(client, chainId);
     const targetQuote = liveQuotes[confirmedQuote.quote_currency.toUpperCase()];

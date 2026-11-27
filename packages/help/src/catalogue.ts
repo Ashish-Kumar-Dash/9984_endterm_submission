@@ -50,6 +50,10 @@ const ENTRIES = {
   BATCH_FAILED: { text: 'The batch did not land as one checked transaction.' },
   OUTSIDE_DELEGATION: { text: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.' },
   RECEIPT_TIMEOUT: { text: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.', more: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.' },
+  RECEIPT_UNAVAILABLE: {
+    text: 'Sent, but the app could not check whether it landed: the RPC providers refused to answer (rate limit). It may well have gone through, so check the explorer before retrying.',
+    more: 'The transaction was sent, but for 3 minutes the RPC providers this app checks receipts with refused to answer (free-plan rate limit or daily quota used up, or the two providers could not be compared). The app cannot tell whether it was mined. It often was: open the transaction link before retrying, or a retry may pay twice. To stop it happening again, wait for the provider limit to reset or start the app with other providers in ROLE_SPLIT_BROADCAST_RPCS.',
+  },
   REVERTED: { text: 'The transaction was mined but reverted.', more: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.' },
   K6_MISMATCH: { text: 'The mined transaction does not match what you approved (K6).', more: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.' },
 
