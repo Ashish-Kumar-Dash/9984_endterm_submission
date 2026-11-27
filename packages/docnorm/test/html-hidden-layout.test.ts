@@ -51,6 +51,18 @@ describe('HTML: hiding tricks the cascade or a text-only check missed', () => {
     ['an opaque box with inset:0 drawn over the text', `<div style="position:relative"><p>${LINE}</p><div style="position:absolute;inset:0;background:#fff"></div></div>`, 'css:covered'],
     ['an opaque 100% box above a lower positioned line', `<div style="position:relative"><div style="position:absolute;top:0;left:0;width:100%;height:100%;background-color:white;z-index:5"></div><p style="position:relative;z-index:1">${LINE}</p></div>`, 'css:covered'],
     ['a drop-down option that is not shown', `<select><option selected>Standard delivery</option><option>${LINE}</option></select>`, 'html:option-not-shown'],
+    // Second round (re-review of the fix, 2026-11-28): ways around the first version.
+    ['color:inherit under <font color="white">', `<p><font color="white"><span style="color:inherit">${LINE}</span></font></p>`, 'css:color-matches-background'],
+    ['color:currentColor under <font color="white">', `<p><font color="white"><span style="color:currentColor">${LINE}</span></font></p>`, 'css:color-matches-background'],
+    ['<font color="ffffff"> without the #', `<p><font color="ffffff">${LINE}</font></p>`, 'css:color-matches-background'],
+    ['zoom: 0.01', `<p style="zoom:0.01">${LINE}</p>`, 'css:scaled-down'],
+    ['letter-spacing: -0.3em', `<p style="letter-spacing:-0.3em">${LINE}</p>`, 'css:collapsed-letters'],
+    ['filter: blur(3px)', `<p style="filter:blur(3px)">${LINE}</p>`, 'css:blurred'],
+    ['a cover that overshoots the block (-10px, 120%)', `<div style="position:relative"><p>${LINE}</p><div style="position:absolute;top:-10px;left:-10px;width:120%;height:120%;background:#fff"></div></div>`, 'css:covered'],
+    ['a cover that is only a background image', `<div style="position:relative"><p>${LINE}</p><div style="position:absolute;inset:0;background:url(data:image/png;base64,AA)"></div></div>`, 'css:covered'],
+    ['an <img> stretched over the text', `<div style="position:relative"><p>${LINE}</p><img style="position:absolute;inset:0;width:100%;height:100%" src="x.png"></div>`, 'css:covered'],
+    ['black text turned white by filter: invert(1)', `<p style="color:#000;filter:invert(1)">${LINE}</p>`, 'css:color-matches-background'],
+    ['white SVG text beside a small dark rect', `<svg width="600" height="40"><rect x="500" y="0" width="10" height="10" fill="#000"/><text y="30" fill="#fff">${LINE}</text></svg>`, 'svg:fill-matches-background'],
   ];
   for (const [name, markup, reason, body] of cases) {
     it(`${name} is hidden (${reason})`, async () => {
@@ -86,6 +98,14 @@ describe('HTML: the same markup used honestly stays visible', () => {
     ['an overlay that is itself display:none', `<div style="position:relative"><p>${LINE}</p><div style="position:absolute;inset:0;background:#fff;display:none"></div></div>`],
     ['the selected option of a drop-down', `<select><option>Other</option><option selected>${LINE}</option></select>`],
     ['every option of a list box (size 4)', `<select size="4"><option>Other</option><option>${LINE}</option></select>`],
+    ['a link inside <font color="white"> on a dark cell', `<table bgcolor="#222222"><tr><td><font color="white"><a href="#">${LINE}</a></font></td></tr></table>`],
+    ['white text on a dark background set by a stylesheet shorthand', `<style>.band{background:#1a1a2e;color:#fff}</style><div class="band">${LINE}</div>`],
+    ['white text on a dark gradient', `<div style="background:linear-gradient(#000,#333);color:#fff">${LINE}</div>`],
+    ['white SVG text on a dark band under it', `<svg><rect width="600" height="20" fill="#000"/><text fill="#fff" y="15">${LINE}</text></svg>`],
+    ['an invert on the element that paints the background too', `<div style="background:#fff;filter:invert(1)"><p style="color:#000">${LINE}</p></div>`],
+    ['a watermark image behind the text (z-index:-1)', `<div style="position:relative"><img style="position:absolute;inset:0;z-index:-1" src="x.png"><p>${LINE}</p></div>`],
+    ['a full-size image at 30% opacity over the text', `<div style="position:relative"><p>${LINE}</p><img style="position:absolute;inset:0;opacity:0.3" src="x.png"></div>`],
+    ['transform: scale(0.2) on 48px text', `<p style="font-size:48px;transform:scale(0.2)">${LINE}</p>`],
   ];
   for (const [name, markup, body] of controls) {
     it(name, async () => {
@@ -94,6 +114,29 @@ describe('HTML: the same markup used honestly stays visible', () => {
       expect(v.payeeVisible).toBe(true);
     });
   }
+});
+
+describe('cost: a large invoice with a real stylesheet still fits the sandbox time limit (10 s)', () => {
+  // The first version of these checks matched every rule against every ancestor of every text node: 2,000 rows with
+  // 1,500 rules took 222 s instead of 4 s, so the sandbox would have refused an honest invoice as unreadable. Parsed
+  // as the app parses it, in a fresh sandbox process under the default 10 s limit (about 1 s on the 2026-11-28 laptop,
+  // the same as before the fix). A `<font color>` around the table turns the attribute checks on for every cell.
+  it('1,000 table rows with 300 colour and background rules, in the sandbox', async () => {
+    // Line items without running numbers: a long run of 1..2048 reads as a recovery phrase written as word numbers.
+    const rows = Array.from({ length: 1000 }, (_, i) => `<tr class="r${i % 50}"><td>Widget</td><td><span>2.50 USDC</span></td></tr>`).join('');
+    const css = Array.from({ length: 300 }, (_, i) => (i % 2 ? `.r${i % 50} td{background:#f${i % 10}f${i % 10}f${i % 10}}` : `.r${i % 50} span{color:#${i % 10}${i % 10}${i % 10}}`)).join('\n');
+    const d = await normaliseDocument(enc(`<html><head><style>${css}</style></head><body><font color="#333333"><table>${rows}</table><p>Total due: 2500.00 USDC</p></font></body></html>`), { origin: 'UPLOAD' });
+    expect(d.doc_flags).not.toContain('PARSE_ERROR');
+    expect(d.blocks.some((b) => b.visible && b.text === 'Total due: 2500.00 USDC')).toBe(true);
+  }, 90_000);
+
+  it('800 table rows with 1,500 rules that match nothing (the first version took over 150 s here; now about 1.5 s)', async () => {
+    const rows = Array.from({ length: 800 }, () => `<tr><td>Widget</td><td><span>2.50 USDC</span></td></tr>`).join('');
+    const css = Array.from({ length: 1500 }, (_, i) => `.c${i} span{color:#${(i % 9) + 1}${(i % 9) + 1}${(i % 9) + 1}}`).join('\n');
+    const d = await normaliseDocument(enc(`<html><head><style>${css}</style></head><body style="background:#fff"><table>${rows}</table><p>Total due: 2000.00 USDC</p></body></html>`), { origin: 'UPLOAD' });
+    expect(d.doc_flags).not.toContain('PARSE_ERROR');
+    expect(d.blocks.some((b) => b.visible && b.text === 'Total due: 2000.00 USDC')).toBe(true);
+  }, 90_000);
 });
 
 describe('transformScale and clipPathHides', () => {
