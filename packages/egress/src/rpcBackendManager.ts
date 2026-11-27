@@ -705,7 +705,9 @@ export class RpcBackendManager {
           method: 'eth_getProof',
           params: ['0x0000000000000000000000000000000000000000', [], 'latest'],
         }),
-        timeoutMs: this.config.tier2PublicRpc.timeoutMs,
+        timeoutMs: this.centralEgress.getProxyConfig().enabled
+          ? Math.max(this.config.tier2PublicRpc.timeoutMs, 15000)
+          : this.config.tier2PublicRpc.timeoutMs,
       });
       if (res.status < 200 || res.status >= 300) return false;
       const data = JSON.parse(res.body) as any;
@@ -792,10 +794,13 @@ export class RpcBackendManager {
         continue;
       }
 
+      const checkTimeoutMs = this.centralEgress.getProxyConfig().enabled
+        ? Math.max(this.config.tier2PublicRpc.timeoutMs, 15000)
+        : this.config.tier2PublicRpc.timeoutMs;
       let health = await this.checkEndpointHealth(
         ep,
         SEPOLIA_CHAIN_ID,
-        this.config.tier2PublicRpc.timeoutMs,
+        checkTimeoutMs,
         this.config.tier2PublicRpc.maxStaleBlocks
       );
       // A lone node has nothing to compare its head with, so it must say itself that it is not still syncing.
@@ -998,7 +1003,9 @@ export class RpcBackendManager {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'eth_syncing', params: [] }),
-        timeoutMs: this.config.tier2PublicRpc.timeoutMs,
+        timeoutMs: this.centralEgress.getProxyConfig().enabled
+          ? Math.max(this.config.tier2PublicRpc.timeoutMs, 15000)
+          : this.config.tier2PublicRpc.timeoutMs,
       });
       if (res.status < 200 || res.status >= 300) return { healthy: false, reason: `SYNCING_HTTP_${res.status}` };
       const data = JSON.parse(res.body) as any;
@@ -1058,7 +1065,9 @@ export class RpcBackendManager {
       return { ok: true, number: this.agreedLatest.number, root: this.agreedLatest.root };
     }
 
-    const timeoutMs = this.config.tier2PublicRpc.timeoutMs;
+    const timeoutMs = this.centralEgress.getProxyConfig().enabled
+      ? Math.max(this.config.tier2PublicRpc.timeoutMs, 15000)
+      : this.config.tier2PublicRpc.timeoutMs;
     const header = async (url: string, block: 'latest' | bigint) => {
       const param = block === 'latest' ? 'latest' : `0x${block.toString(16)}`;
       const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getBlockByNumber', params: [param, false] });
@@ -1365,8 +1374,11 @@ export class RpcBackendManager {
       });
 
       try {
-        const timeoutMs =
+        const baseTimeoutMs =
           this.status.tier === 2 ? this.config.tier2PublicRpc.timeoutMs : 5000;
+        const timeoutMs = this.centralEgress.getProxyConfig().enabled
+          ? Math.max(baseTimeoutMs, 15000)
+          : baseTimeoutMs;
         // `crossCheck: false` only for an account-proof read, which is checked against an agreed state root instead.
         const crossChecking =
           opts.crossCheck !== false && this.status.tier === 2 && this.crossCheckEnabled() && requests.some((r: any) => isCrossChecked(r?.method));
