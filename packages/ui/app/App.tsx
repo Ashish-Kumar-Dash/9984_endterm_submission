@@ -1,4 +1,4 @@
-import { GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
+import { ArrowsClockwise, BookOpen, Check, CopySimple, Info, GasPump, GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
@@ -19,6 +19,8 @@ import { SessionList } from './Session.tsx';
 import { Settings } from './Settings.tsx';
 import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
+import { Manual } from './Manual.tsx';
+import { Tour } from './Tour.tsx';
 import { Trace } from './Trace.tsx';
 import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, wallets, type WalletChoice } from './wallet.ts';
 
@@ -69,8 +71,12 @@ function initialTheme(): Theme {
   return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
-/** One size for every chip and select in the header. */
-const CHIP = 'h-8 items-center rounded-md border border-line px-2 text-xs';
+/** One size for every chip and select in the header. Status chips are tinted by meaning; selects keep a border to read as controls. */
+const CHIP = 'h-8 items-center rounded-md px-2 text-xs';
+const SELECT = `${CHIP} border border-line bg-panel`;
+const TONE = { neutral: 'bg-raised text-ink-2', ok: 'bg-ok/10 text-ok', warn: 'bg-warn/10 text-warn', bad: 'bg-bad/10 text-bad' } as const;
+/** Header icon buttons: one size, one hover. */
+const ICON_BTN = 'grid size-9 shrink-0 place-items-center rounded-lg hover:bg-raised hover:text-ink';
 
 /** Wide enough (Tailwind's lg) for the side panels to sit beside the chat instead of over it. */
 const WIDE = '(min-width: 1024px)';
@@ -140,6 +146,10 @@ export function App() {
   // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
   const wide = useWide();
   const [leftOpen, setLeftOpen] = useState(true);
+  // The pipeline column on wide screens; narrow screens use the Chat / Trace tabs instead.
+  const [rightOpen, setRightOpen] = useState(true);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const [leftW, setLeftW] = useWidth('acl.leftWidth', LEFT.initial, LEFT.min, LEFT.max);
   const [rightW, setRightW] = useWidth('acl.rightWidth', RIGHT.initial, RIGHT.min, RIGHT.max);
   const [panelTab, setPanelTab] = useState<PanelTab>(initialPanelTab);
@@ -705,9 +715,9 @@ export function App() {
   const stubbed = session ? Object.entries(session.components).filter(([, v]) => v === 'stub').map(([k]) => k) : [];
 
   return (
-    <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className={`grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-bg lg:grid-rows-[auto_minmax(0,1fr)] ${showPanel && wide ? 'lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[minmax(0,1fr)_var(--right)]'}`}>
-      <header className="col-span-full flex min-h-14 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 lg:px-6">
-        <button onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className="-ml-2 grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Open contacts, history and documents" title="Contacts, history and documents">
+    <div style={{ '--left': `${leftW}px`, '--right': `${rightW}px` } as CSSProperties} className={`grid h-[100dvh] grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] bg-[image:var(--bg-grad)] bg-fixed lg:grid-rows-[auto_minmax(0,1fr)] ${showPanel && wide ? (rightOpen ? 'lg:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[var(--left)_minmax(0,1fr)]') : rightOpen ? 'lg:grid-cols-[minmax(0,1fr)_var(--right)]' : 'lg:grid-cols-[minmax(0,1fr)]'}`}>
+      <header className="col-span-full flex min-h-14 flex-wrap items-center gap-x-2 gap-y-2 border-b border-line bg-panel px-3 py-2 sm:flex-nowrap sm:gap-3 sm:px-4 sm:py-0 lg:px-5">
+        <button data-tour="left-toggle" onClick={() => (wide ? setLeftOpen((o) => !o) : setPanelOpen(true))} aria-expanded={showPanel} className={`-ml-1.5 ${ICON_BTN} ${showPanel ? 'text-ink' : 'text-ink-2'}`} aria-label={showPanel ? 'Hide contacts, history and documents' : 'Show contacts, history and documents'} title={showPanel ? 'Hide the side panel' : 'Show contacts, history and documents'}>
           <SidebarSimple size={20} />
         </button>
         <span className="hidden shrink-0 font-mono text-[13px] font-medium tracking-tight sm:inline">access&#8239;layer</span>
@@ -715,27 +725,29 @@ export function App() {
           <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2">
             {session.can_switch ? (
               <select
+                data-tour="network"
                 aria-label="Network"
                 title={`${session.network} · chain ${session.chain_id}`}
                 value={switching ? '' : session.chain_id === 31337 ? 'anvil' : 'sepolia'}
                 disabled={switching || busy}
                 onChange={(e) => void switchNetwork(e.target.value as 'anvil' | 'sepolia')}
-                className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink hover:border-ink-3 disabled:cursor-wait disabled:opacity-60`}
+                className={`${SELECT} inline-flex cursor-pointer pr-1 text-ink hover:border-ink-3 disabled:cursor-wait disabled:opacity-60`}
               >
                 {switching && <option value="">Switching…</option>}
                 <option value="anvil">Anvil</option>
                 <option value="sepolia">Sepolia</option>
               </select>
             ) : (
-              <span className={`${CHIP} hidden sm:inline-flex`} title={`chain ${session.chain_id}`}>{session.network}</span>
+              <span data-tour="network" className={`${CHIP} ${TONE.neutral} hidden max-w-[18ch] truncate sm:inline-flex`} title={`${session.network} · chain ${session.chain_id}`}>{session.network}</span>
             )}
             {session.rpc_tier && layerMenu && (
               <select
+                data-tour="layer"
                 aria-label="How this app reads Sepolia"
                 value={currentLayer}
                 disabled={layerSwitching || busy}
                 onChange={(e) => void switchLayer(e.target.value as EgressLayer)}
-                className={`${CHIP} hidden cursor-pointer bg-panel pr-1 font-mono lg:inline-flex disabled:cursor-wait ${currentLayer === 'tier2' ? 'text-ink-2 hover:border-ink-3' : 'border-accent/40 text-accent hover:border-accent'}`}
+                className={`${SELECT} hidden cursor-pointer pr-1 font-mono xl:inline-flex disabled:cursor-wait ${currentLayer === 'tier2' ? 'text-ink-2 hover:border-ink-3' : 'border-ok/40 text-ok hover:border-ok'}`}
                 title={
                   (currentLayer === 'tier1'
                     ? 'Tier 1: Helios, a light client on this computer, checks every read against the chain\'s consensus. The only verified layer.'
@@ -752,7 +764,7 @@ export function App() {
               </select>
             )}
             {session.rpc_tier && !layerMenu && (
-              <span className={`${CHIP} hidden font-mono lg:inline-flex ${session.rpc_tier === 1 ? 'border-accent/40 text-accent' : 'border-line text-ink-2'}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
+              <span data-tour="layer" className={`${CHIP} hidden font-mono xl:inline-flex ${session.rpc_tier === 1 ? TONE.ok : TONE.neutral}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
                 {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
               </span>
             )}
@@ -767,7 +779,7 @@ export function App() {
                     setGatewayOffer(true);
                   }
                 }}
-                className={`${CHIP} hidden cursor-pointer items-center gap-1.5 font-mono sm:inline-flex ${walletOnGateway ? 'border-ok/40 text-ok hover:border-ok' : 'border-warn/40 text-warn hover:border-warn'}`}
+                className={`${CHIP} hidden cursor-pointer items-center gap-1.5 font-mono hover:brightness-95 sm:inline-flex ${walletOnGateway ? TONE.ok : TONE.warn}`}
                 title={walletOnGateway
                   ? "A test read from MetaMask reached this computer's gateway, so MetaMask reads and broadcasts through it. Click to check again."
                   : "A test read from MetaMask did not reach this computer's gateway: MetaMask reads and broadcasts through the RPC it is set to (Infura for its built-in Sepolia), which sees your IP address and balance reads. Click to copy the gateway URL and see how to set it up."}
@@ -778,7 +790,7 @@ export function App() {
             )}
             {session.model && (
               <span
-                className={`${CHIP} hidden max-w-[16ch] truncate font-mono md:inline-flex ${session.model.remote ? 'border-warn/40 text-warn' : 'border-line text-ink-2'}`}
+                className={`${CHIP} hidden max-w-[16ch] truncate font-mono xl:inline-flex ${session.model.remote ? TONE.warn : TONE.ok}`}
                 title={`Model: ${session.model.name ?? 'unknown'} via ${session.model.provider}${session.model.remote ? '. Prompts leave this machine.' : ', on this machine.'}`}
               >
                 {/* "qwen3:4b-instruct-2507-q4_K_M" reads as "qwen3:4b"; the title has the full name. */}
@@ -786,8 +798,8 @@ export function App() {
               </span>
             )}
             {stubbed.length > 0 && (
-              <span className={`${CHIP} inline-flex truncate border-warn/40 text-warn`} title={`Stubbed components: ${stubbed.join(', ')}`}>
-                Stubbed<span className="hidden sm:inline">: {stubbed.join(', ')}</span>
+              <span className={`${CHIP} ${TONE.warn} inline-flex min-w-0 truncate`} title={`Stubbed components: ${stubbed.join(', ')}`}>
+                Stubbed<span className="hidden 2xl:inline">: {stubbed.join(', ')}</span>
               </span>
             )}
           </div>
@@ -802,48 +814,51 @@ export function App() {
             </button>
           ))}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="flex w-full shrink-0 items-center justify-between gap-1 sm:ml-auto sm:w-auto sm:justify-start sm:gap-1.5">
           {session && (session.from ? (
             <>
-              <span className={`${CHIP} hidden font-mono text-ink-2 lg:inline-flex`} title={session.from}>
-                {session.from.slice(0, 6)}…{session.from.slice(-4)}
-              </span>
               {session.tor_status && session.tor_status !== 'off' && (
                 <span
-                  className={`${CHIP} inline-flex ${session.tor_status === 'connected' ? 'border-ok/40 text-ok' : 'border-bad/40 text-bad'}`}
+                  className={`${CHIP} inline-flex ${session.tor_status === 'connected' ? TONE.ok : TONE.bad}`}
                   title={session.tor_status === 'connected' ? 'Non-local RPC traffic is routed strictly through Tor SOCKS5.' : 'Tor SOCKS5 proxy is unreachable. Non-local RPC requests will fail closed (no direct fallback).'}
                 >
                   {session.tor_status === 'connected' ? 'Tor connected' : 'Tor unreachable'}
                 </span>
               )}
               {chainDown && (
-                <span className={`${CHIP} inline-flex border-warn/40 text-warn`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
+                <span className={`${CHIP} ${TONE.warn} inline-flex`} title={`The public ${session.network} nodes are not answering, so balances and fees cannot be read and requests are paused. Retrying every 30 seconds.`}>
                   {session.network.split(' ').find((w) => /sepolia/i.test(w)) ?? 'Network'} unreachable
                 </span>
               )}
+              <AddressMenu from={session.from} />
               {wallet?.wei != null && <WalletMenu wallet={wallet} wei={wallet.wei} />}
               {isMetaMask && (
-                <button onClick={() => void disconnectWallet()} disabled={busy} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-40" aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
-                  <SignOut size={16} aria-hidden /> <span className="hidden xl:inline">Disconnect</span>
+                <button data-tour="disconnect" onClick={() => void disconnectWallet()} disabled={busy} className={`${ICON_BTN} text-ink-2 disabled:cursor-not-allowed disabled:opacity-40`} aria-label="Disconnect wallet" title={busy ? 'Finish the current request first' : 'Disconnect wallet'}>
+                  <SignOut size={17} aria-hidden />
                 </button>
               )}
             </>
           ) : (
-            <button onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
-              <Wallet size={16} aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
+            <button data-tour="wallet" onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
+              <Wallet size={18} weight="bold" aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <label className="flex shrink-0 items-center gap-1.5 text-xs text-ink-2" title="Gas speed for the next transaction you sign. Fees are not part of what you approve, so this never changes the recipient or amount.">
-            <span className="hidden sm:inline">Gas</span>
-            <select value={gas} onChange={(e) => setGas(e.target.value as GasMode)} aria-label="Gas speed" className={`${CHIP} inline-flex cursor-pointer bg-panel pr-1 text-ink capitalize hover:border-ink-3`}>
-              {GAS_MODES.map((m) => <option key={m} value={m}>{m}</option>)}
-            </select>
-          </label>
-          <button onClick={() => setSettingsOpen(true)} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Settings" title="Settings">
+          <GasMenu gas={gas} onChange={setGas} />
+          <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden />
+          <button data-tour="demo" onClick={() => { setLeftOpen(true); setRightOpen(true); setTourOpen(true); }} className={`${ICON_BTN} text-ink-2`} aria-label="Demo: a guided tour of the app" title="Demo: a guided tour of every button">
+            <Info size={20} />
+          </button>
+          <button data-tour="manual" onClick={() => setManualOpen(true)} className={`${ICON_BTN} text-ink-2`} aria-label="User manual" title="User manual: every feature and how to use it">
+            <BookOpen size={18} />
+          </button>
+          <button data-tour="settings" onClick={() => setSettingsOpen(true)} className={`${ICON_BTN} text-ink-2`} aria-label="Settings" title="Settings">
             <GearSix size={18} />
           </button>
-          <button onClick={toggleTheme} className="grid size-10 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
+          <button data-tour="theme" onClick={toggleTheme} className={`${ICON_BTN} text-ink-2`} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}>
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+          </button>
+          <button data-tour="right-toggle" onClick={() => setRightOpen((o) => !o)} aria-expanded={rightOpen} className={`${ICON_BTN} hidden lg:grid ${rightOpen ? 'text-ink' : 'text-ink-2'}`} aria-label={rightOpen ? 'Hide the pipeline panel' : 'Show the pipeline panel'} title={rightOpen ? 'Hide the pipeline' : 'Show the pipeline'}>
+            <SidebarSimple size={20} mirrored />
           </button>
         </div>
       </header>
@@ -851,7 +866,7 @@ export function App() {
       <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
         {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
         {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} onUse={(c) => { setInsert((p) => ({ text: c.label, n: (p?.n ?? 0) + 1 })); setPane('chat'); if (!wide) setPanelOpen(false); }} />}
-        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} active={showPanel && panelTab === 'history'} />}
+        {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} account={session?.from ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'audit' && <Audit client={client} active={showPanel && panelTab === 'audit'} />}
         {panelTab === 'documents' && (
           <DocumentsList
@@ -869,63 +884,63 @@ export function App() {
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {routeBlocked && session && (
-            <div role="status" className="mb-2 p-3 rounded border border-warn/40 bg-warn/10 text-sm text-ink">
+            <div role="status" className="mb-2 rounded-xl border border-warn/40 bg-warn/8 p-3 text-sm text-ink">
               <div className="font-semibold text-warn mb-1">MetaMask Gateway Routing Required</div>
               <p className="mb-2 text-ink-2">
                 Signing waits until MetaMask reads through this computer's gateway (Settings: MetaMask's traffic).
                 In MetaMask, open the network menu, choose Edit on Sepolia, and set the RPC URL to:
-                <code className="mx-1 px-1.5 py-0.5 rounded bg-line/40 font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>
+                <code className="mx-1 px-1.5 py-0.5 rounded bg-raised font-mono text-ink">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised"
                   onClick={() => {
                     void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
-                    setNotice('Copied RPC URL to clipboard!');
+                    setNotice('Copied the RPC URL.');
                     setTimeout(() => setNotice(null), 3000);
                   }}
                 >
-                  📋 Copy RPC URL
+                  <CopySimple size={14} aria-hidden /> Copy RPC URL
                 </button>
                 {session.chain_id !== 11155111 && (
-                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void useGateway()}>
                     Use the local gateway
                   </button>
                 )}
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs rounded bg-accent/20 border border-accent/40 text-accent hover:bg-accent/30 cursor-pointer font-medium"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-on-accent hover:opacity-90"
                   onClick={() => void checkWalletRoute().then((ok) => setNotice(ok ? "MetaMask now reads through this computer's gateway. Press Sign again." : "MetaMask is still not reading through the gateway. Check that the RPC URL is saved in MetaMask."))}
                 >
-                  🔄 Check again
+                  <ArrowsClockwise size={14} aria-hidden /> Check again
                 </button>
               </div>
             </div>
           )}
           {gatewayOffer && !routeBlocked && session && (
-            <div role="status" className="mb-2 p-3 rounded border border-line bg-surface/60 text-sm text-ink">
+            <div role="status" className="mb-2 rounded-xl border border-line bg-panel p-3 text-sm text-ink">
               <p className="mb-2 text-ink-2">
-                MetaMask is currently using its own provider. Point MetaMask to your local gateway (<code className="font-mono text-accent">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>) to protect your reads with decoy padding, role-splitting and DLP.
+                MetaMask is currently using its own provider. Point MetaMask to your local gateway (<code className="rounded bg-raised px-1 font-mono text-ink">{session.rpc_url ?? 'http://127.0.0.1:8545'}</code>) to protect your reads with decoy padding, role-splitting and DLP.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised"
                   onClick={() => {
                     void navigator.clipboard.writeText(session.rpc_url ?? 'http://127.0.0.1:8545');
-                    setNotice('Copied RPC URL to clipboard!');
+                    setNotice('Copied the RPC URL.');
                     setTimeout(() => setNotice(null), 3000);
                   }}
                 >
-                  📋 Copy RPC URL
+                  <CopySimple size={14} aria-hidden /> Copy RPC URL
                 </button>
                 {session.chain_id !== 11155111 && (
-                  <button type="button" className="px-2.5 py-1 text-xs rounded bg-surface border border-line hover:border-accent text-ink cursor-pointer" onClick={() => void useGateway()}>
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void useGateway()}>
                     Use the local gateway
                   </button>
                 )}
-                <button type="button" className="px-2.5 py-1 text-xs rounded border border-line text-ink-2 hover:text-ink cursor-pointer" onClick={() => setGatewayOffer(false)}>
+                <button type="button" className="inline-flex min-h-9 items-center rounded-lg px-3 text-xs text-ink-2 hover:bg-raised hover:text-ink" onClick={() => setGatewayOffer(false)}>
                   Keep MetaMask's
                 </button>
               </div>
@@ -941,12 +956,14 @@ export function App() {
         </div>
       </main>
 
-      <aside className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} lg:block`}>
+      <aside data-tour="pipeline" className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} ${rightOpen ? 'lg:block' : 'lg:hidden'}`}>
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
-        <Trace turn={current} />
+        <Trace turn={current} onClose={() => setRightOpen(false)} />
       </aside>
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
-      {token && <Settings token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
+      <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
+      {token && <Settings theme={theme} onToggleTheme={toggleTheme} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }
@@ -970,7 +987,7 @@ function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; o
         {choices.map((w) => (
           <li key={w.rdns}>
             <button onClick={() => onPick(w.rdns)} className="flex min-h-11 w-full items-center gap-3 rounded-lg border border-line px-3 text-left text-sm hover:bg-raised">
-              {w.icon ? <img src={w.icon} alt="" className="size-6 rounded" /> : <Wallet size={24} aria-hidden />}
+              {w.icon ? <img src={w.icon} alt="" className="size-6 rounded" /> : <Wallet size={24} weight="bold" aria-hidden />}
               {w.name}
             </button>
           </li>
@@ -981,9 +998,9 @@ function WalletPicker({ choices, onPick, onClose }: { choices: WalletChoice[]; o
 }
 
 /** The ETH balance in the header; opens to the token balances and how much of today's limits is left. */
-function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
+/** A header <details> menu stays open on its own; this closes it on a click elsewhere or Escape. */
+function useDismiss() {
   const menu = useRef<HTMLDetailsElement>(null);
-  // <details> stays open on its own; close it on a click elsewhere or Escape.
   useEffect(() => {
     const close = (e: Event) => {
       const el = menu.current;
@@ -993,9 +1010,77 @@ function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
     addEventListener('keydown', close);
     return () => { removeEventListener('pointerdown', close); removeEventListener('keydown', close); };
   }, []);
+  return menu;
+}
+
+const GAS_TEXT: Record<GasMode, string> = { slow: 'Cheapest, may take longer', medium: 'Usual fee and speed', fast: 'Higher fee, mined sooner' };
+
+/** The gas pump: opens Slow / Medium / Fast for the next transaction you sign. Fees are not part of what you approve. */
+function GasMenu({ gas, onChange }: { gas: GasMode; onChange: (g: GasMode) => void }) {
+  const menu = useDismiss();
+  return (
+    <details ref={menu} className="relative">
+      <summary data-tour="gas" className={`${ICON_BTN} list-none text-ink-2 [&::-webkit-details-marker]:hidden`} aria-label={`Gas speed: ${gas}`} title={`Gas speed: ${gas}. It never changes the recipient or amount.`}>
+        <GasPump size={18} />
+      </summary>
+      <div className="absolute right-0 z-30 mt-2 w-60 rounded-xl border border-line bg-panel p-1.5 text-sm shadow-xl" role="radiogroup" aria-label="Gas speed">
+        <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-2">Gas speed</p>
+        {GAS_MODES.map((m) => (
+          <button
+            key={m}
+            type="button"
+            role="radio"
+            aria-checked={gas === m}
+            onClick={() => { onChange(m); if (menu.current) menu.current.open = false; }}
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-raised ${gas === m ? 'bg-raised' : ''}`}
+          >
+            <span className={`grid size-4 shrink-0 place-items-center rounded-full border ${gas === m ? 'border-ok bg-ok text-bg' : 'border-line'}`}>{gas === m && <Check size={10} weight="bold" aria-hidden />}</span>
+            <span className="min-w-0">
+              <span className="block font-medium text-ink capitalize">{m}</span>
+              <span className="block text-xs text-ink-3">{GAS_TEXT[m]}</span>
+            </span>
+          </button>
+        ))}
+        <p className="px-2.5 pt-1 pb-1.5 text-[11px] leading-snug text-ink-3">Fees are not part of what you approve, so this never changes the recipient or amount.</p>
+      </div>
+    </details>
+  );
+}
+
+/** The "0x" button: opens your full address and copies it to the clipboard. */
+function AddressMenu({ from }: { from: string }) {
+  const menu = useDismiss();
+  const [copied, setCopied] = useState<boolean | null>(null);
+  const copy = () => navigator.clipboard.writeText(from).then(() => setCopied(true), () => setCopied(false));
+  useEffect(() => {
+    if (copied === null) return;
+    const t = setTimeout(() => setCopied(null), 1800);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <details ref={menu} className="relative" onToggle={(e) => { if (e.currentTarget.open) void copy(); }}>
+      <summary data-tour="wallet" className={`${ICON_BTN} list-none text-ink-2 [&::-webkit-details-marker]:hidden`} aria-label="Your address: show it and copy it" title="Your address (click to copy)">
+        <span className="font-mono text-[15px] leading-none tracking-tight">0x</span>
+      </summary>
+      <div className="absolute right-0 z-30 mt-2 w-[min(25rem,calc(100vw-24px))] rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">
+        <p className="mb-1 font-medium text-ink-2">Your address</p>
+        <p className="font-mono text-[13px] leading-relaxed break-all text-ink">{from}</p>
+        <div className="mt-3 flex items-center gap-2">
+          <button type="button" onClick={() => void copy()} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-xs text-ink hover:bg-raised">
+            {copied ? <Check size={14} weight="bold" className="text-ok" aria-hidden /> : <CopySimple size={14} aria-hidden />} Copy
+          </button>
+          <span role="status" className={`text-xs ${copied ? 'text-ok' : 'text-bad'}`}>{copied === true ? 'Copied to the clipboard' : copied === false ? 'The browser blocked the clipboard; select the address above' : ''}</span>
+        </div>
+      </div>
+    </details>
+  );
+}
+
+function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
+  const menu = useDismiss();
   return (
     <details ref={menu} className="relative hidden md:block">
-      <summary className={`${CHIP} flex cursor-pointer list-none font-mono text-ink tabular-nums hover:border-ink-3 [&::-webkit-details-marker]:hidden`} title={`${formatEther(BigInt(wei))} ETH`}>
+      <summary data-tour="balance" className={`${SELECT} flex cursor-pointer list-none gap-2 font-mono text-ink tabular-nums hover:border-ink-3 [&::-webkit-details-marker]:hidden`} title={`${formatEther(BigInt(wei))} ETH`}>
         {amount(wei, 18)} ETH
       </summary>
       <div className="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">
@@ -1017,7 +1102,7 @@ function WalletMenu({ wallet, wei }: { wallet: WalletStatus; wei: string }) {
               <li key={l.symbol}>
                 <div className="flex justify-between font-mono tabular-nums"><span>{l.symbol}</span><span>{amount(left.toString(), l.decimals)} of {amount(l.daily, l.decimals)}</span></div>
                 <div className="mt-1 h-1 rounded-full bg-raised" role="progressbar" aria-label={`${l.symbol} daily limit used`} aria-valuenow={Math.min(used, 100)} aria-valuemin={0} aria-valuemax={100}>
-                  <div className={`h-1 rounded-full ${used >= 100 ? 'bg-bad' : used >= 80 ? 'bg-warn' : 'bg-accent'}`} style={{ width: `${Math.min(used, 100)}%` }} />
+                  <div className={`h-1 rounded-full ${used >= 100 ? 'bg-bad' : used >= 80 ? 'bg-warn' : 'bg-ok'}`} style={{ width: `${Math.min(used, 100)}%` }} />
                 </div>
               </li>
             );
