@@ -1,4 +1,4 @@
-import { ArrowsClockwise, BookOpen, Check, CopySimple, Info, GasPump, GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
+import { ArrowsClockwise, BookOpen, Check, CopySimple, Info, GearSix, Moon, SidebarSimple, SignOut, Sun, Wallet } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
@@ -22,7 +22,7 @@ import { useContacts } from './contacts-api.ts';
 import { Manual } from './Manual.tsx';
 import { Tour } from './Tour.tsx';
 import { Trace } from './Trace.tsx';
-import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, wallets, type WalletChoice } from './wallet.ts';
+import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, walletName, wallets, type WalletChoice } from './wallet.ts';
 
 export interface Turn {
   id: string;
@@ -789,11 +789,11 @@ export function App() {
                 }}
                 className={`${CHIP} hidden cursor-pointer items-center gap-1.5 font-mono hover:brightness-95 sm:inline-flex ${walletOnGateway ? TONE.ok : TONE.warn}`}
                 title={walletOnGateway
-                  ? "A test read from MetaMask reached this computer's gateway, so MetaMask reads and broadcasts through it. Click to check again."
-                  : "A test read from MetaMask did not reach this computer's gateway: MetaMask reads and broadcasts through the RPC it is set to (Infura for its built-in Sepolia), which sees your IP address and balance reads. Click to copy the gateway URL and see how to set it up."}
+                  ? `A test read from ${walletName()} reached this computer's gateway, so ${walletName()} reads and broadcasts through it. Click to check again.`
+                  : `A test read from ${walletName()} did not reach this computer's gateway: ${walletName()} reads and broadcasts through the RPC it is set to${walletName() === 'MetaMask' ? ' (Infura for its built-in Sepolia)' : ''}, which sees your IP address and balance reads. Click to copy the gateway URL and see how to set it up.`}
               >
                 <span className={`size-1.5 rounded-full ${walletOnGateway ? 'bg-ok' : 'bg-warn'}`} />
-                {walletOnGateway ? 'MetaMask: gateway' : 'MetaMask: own RPC'}
+                {walletName()}: {walletOnGateway ? 'gateway' : 'own RPC'}
               </button>
             )}
             {session.model && (
@@ -852,7 +852,6 @@ export function App() {
               <Wallet size={18} weight="bold" aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
-          <GasMenu gas={gas} onChange={setGas} />
           <span className="mx-1 hidden h-5 w-px bg-line sm:block" aria-hidden />
           <button data-tour="demo" onClick={() => { setLeftOpen(true); setRightOpen(true); setTourOpen(true); }} className={`${ICON_BTN} text-ink-2`} aria-label="Demo: a guided tour of the app" title="Demo: a guided tour of every button">
             <Info size={20} />
@@ -973,7 +972,7 @@ export function App() {
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
       <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
-      {token && <Settings theme={theme} onToggleTheme={toggleTheme} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      {token && <Settings theme={theme} onToggleTheme={toggleTheme} gas={gas} onGas={setGas} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }
@@ -1039,41 +1038,7 @@ function useDismiss() {
   return menu;
 }
 
-const GAS_TEXT: Record<GasMode, string> = { slow: 'Cheapest, may take longer', medium: 'Usual fee and speed', fast: 'Higher fee, mined sooner' };
-
-/** The gas pump: opens Slow / Medium / Fast for the next transaction you sign. Fees are not part of what you approve. */
-function GasMenu({ gas, onChange }: { gas: GasMode; onChange: (g: GasMode) => void }) {
-  const menu = useDismiss();
-  return (
-    <details ref={menu} className="relative">
-      <summary data-tour="gas" className={`${ICON_BTN} list-none text-ink-2 [&::-webkit-details-marker]:hidden`} aria-label={`Gas speed: ${gas}`} title={`Gas speed: ${gas}. It never changes the recipient or amount.`}>
-        <GasPump size={18} />
-      </summary>
-      <div className="absolute right-0 z-30 mt-2 w-60 rounded-xl border border-line bg-panel p-1.5 text-sm shadow-xl" role="radiogroup" aria-label="Gas speed">
-        <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-ink-2">Gas speed</p>
-        {GAS_MODES.map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="radio"
-            aria-checked={gas === m}
-            onClick={() => { onChange(m); if (menu.current) menu.current.open = false; }}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-raised ${gas === m ? 'bg-raised' : ''}`}
-          >
-            <span className={`grid size-4 shrink-0 place-items-center rounded-full border ${gas === m ? 'border-ok bg-ok text-bg' : 'border-line'}`}>{gas === m && <Check size={10} weight="bold" aria-hidden />}</span>
-            <span className="min-w-0">
-              <span className="block font-medium text-ink capitalize">{m}</span>
-              <span className="block text-xs text-ink-3">{GAS_TEXT[m]}</span>
-            </span>
-          </button>
-        ))}
-        <p className="px-2.5 pt-1 pb-1.5 text-[11px] leading-snug text-ink-3">Fees are not part of what you approve, so this never changes the recipient or amount.</p>
-      </div>
-    </details>
-  );
-}
-
-/** The "0x" button: opens your full address and copies it to the clipboard. */
+/** The "0x.." button: opens your full address and copies it to the clipboard. */
 function AddressMenu({ from }: { from: string }) {
   const menu = useDismiss();
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -1086,7 +1051,7 @@ function AddressMenu({ from }: { from: string }) {
   return (
     <details ref={menu} className="relative" onToggle={(e) => { if (e.currentTarget.open) void copy(); }}>
       <summary data-tour="wallet" className={`${ICON_BTN} list-none text-ink-2 [&::-webkit-details-marker]:hidden`} aria-label="Your address: show it and copy it" title="Your address (click to copy)">
-        <span className="font-mono text-[15px] leading-none tracking-tight">0x</span>
+        <span className="font-mono text-[15px] leading-none tracking-tight">0x..</span>
       </summary>
       <div className="absolute right-0 z-30 mt-2 w-[min(25rem,calc(100vw-24px))] rounded-xl border border-line bg-panel p-3 text-xs shadow-xl">
         <p className="mb-1 font-medium text-ink-2">Your address</p>
