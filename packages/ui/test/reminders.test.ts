@@ -189,6 +189,42 @@ describe('ui reminder routes & helpers', () => {
 
     const completeReplay = replaySegmentsForExecution([{ text: 'pay Alice 0.05 ETH', pasted: false }], { stubMode: true });
     expect(completeReplay).toEqual([{ text: 'send 0.05 ETH to Alice', pasted: false }]);
+
+    // Clean single-line pasted reminder ("remind me tomorrow to pay Alice 0.0001 ETH") preserves pasted provenance across analysis & stub replay
+    const pastedAnalysis = analyzeReminderSegments(
+      [{ text: 'pay Alice 0.0001 ETH', pasted: true }],
+      { addressBook: [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }], knownAddresses: [ME], documentIds: [] },
+    );
+    expect(pastedAnalysis.summary).toBe('Pay 0.0001 ETH to Alice');
+    expect(pastedAnalysis.pasted_recipient).toBe(true);
+    expect(replaySegmentsForExecution(pastedAnalysis.segments, { stubMode: true })).toEqual([
+      { text: 'send 0.0001 ETH to Alice', pasted: true },
+    ]);
+
+    // Merging missing amount into a pasted partial reminder keeps recipient pasted and strips leading verb
+    const pastedPartialMerged = mergeReminderPayReply(
+      {
+        reminder_id: 'r3',
+        summary: 'Pay Alice',
+        due_display: 'Sun, Nov 29, 2026 · 00:00 AM',
+        missing_amount: true,
+        missing_recipient: false,
+        segments: [{ text: 'pay Alice', pasted: true }],
+        documents: [],
+        counterparty: { kind: 'CONTACT', contact_id: 'c1', label: 'Alice', address: ALICE, pasted: true },
+        contact_warning: null,
+        question: 'How much?',
+      },
+      [{ text: '0.0001 ETH', pasted: false }],
+      { addressBook: [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }], knownAddresses: [ME], stubMode: true },
+    );
+    expect(pastedPartialMerged.ok).toBe(true);
+    if (pastedPartialMerged.ok) {
+      expect(pastedPartialMerged.segments).toEqual([
+        { text: 'send 0.0001 ETH to ', pasted: false },
+        { text: 'Alice', pasted: true },
+      ]);
+    }
   });
 
   it('detects contact changes since reminder creation', () => {

@@ -2,10 +2,11 @@
  * Deterministic local date, time and payment-reminder parser (Code only, zero model authority).
  *
  * Security invariants:
- *   - Reminder triggers and schedule phrases are parsed ONLY from typed user text (`!segment.pasted`),
- *     never from pasted blocks or attached documents (`UNTRUSTED_EXTERNAL`).
- *   - Stripping the reminder phrasing and schedule leaves every pasted segment (`pasted: true`) untouched
- *     so replaying a reminder at due time preserves full provenance (`R3`, `R14`).
+ *   - Multi-line/email/HTML/JSON/role-marked pasted blocks (`UNTRUSTED_EXTERNAL`) never trigger reminders.
+ *     Clean single-line pastes copied into the composer can propose a reminder (never auto-saved), with
+ *     pasted provenance (`pasted: true`) preserved on every segment so review/confirmation checks still fire.
+ *   - Stripping the reminder phrasing and schedule leaves every unrelated pasted segment (`pasted: true`)
+ *     untouched and never upgrades any pasted segment to typed (`pasted: false`), preserving `R3`/`R14`.
  *
  * Scheduling rules:
  *   - Date + explicit time -> that calendar day at that exact time (in user's local timezone).
@@ -13,6 +14,7 @@
  *   - Time only (no date) -> if that time on today's local date is strictly less than current time
  *     (or already passed today), schedule for next day at that time; otherwise today at that time.
  */
+import { isCleanSingleLinePaste } from './paste.ts';
 import type { InputSegment } from './sanitize.ts';
 
 export interface DateTimeSpan {
@@ -41,6 +43,7 @@ export type ScheduleParseResult =
       due_display: string;
       timezone: string;
       has_explicit_time: boolean;
+      pasted_input: boolean;
       stripped_segments: InputSegment[];
       summary_hint: string;
       schedule_phrase: string;
@@ -280,7 +283,7 @@ function parseSmallCount(raw: string): number {
   return Number(lower);
 }
 
-function allTyped(segments: readonly InputSegment[]): { text: string; isTypedAt: (start: number, end: number) => boolean; segRanges: Array<{ start: number; end: number; pasted: boolean; text: string }> } {
+function segmentTriggerContext(segments: readonly InputSegment[]): { text: string; isTypedAt: (start: number, end: number) => boolean; segRanges: Array<{ start: number; end: number; pasted: boolean; text: string }> } {
   let text = '';
   const segRanges: Array<{ start: number; end: number; pasted: boolean; text: string }> = [];
   for (const s of segments) {
@@ -290,7 +293,7 @@ function allTyped(segments: readonly InputSegment[]): { text: string; isTypedAt:
     segRanges.push({ start, end, pasted: s.pasted, text: s.text });
   }
   const isTypedAt = (start: number, end: number) =>
-    segRanges.every((r) => end <= r.start || start >= r.end || !r.pasted);
+    segRanges.every((r) => end <= r.start || start >= r.end || !r.pasted || isCleanSingleLinePaste(r.text));
   return { text, isTypedAt, segRanges };
 }
 
@@ -526,7 +529,10 @@ function extractDateTarget(text: string, isTypedAt: (s: number, e: number) => bo
   return null;
 }
 
-/** Removes `[start, end)` ranges strictly inside typed segments, preserving pasted segments untouched. */
+/**
+ * Removes `[start, end)` trigger/schedule ranges from matching segments while keeping pasted provenance
+ * (`pasted: true`) intact and leaving non-overlapping pasted segments untouched byte-for-byte.
+ */
 function stripRangesFromSegments(segments: readonly InputSegment[], removeRanges: readonly Range[]): InputSegment[] {
   const sorted = [...removeRanges].sort((a, b) => a.start - b.start);
   const merged: Range[] = [];
@@ -538,41 +544,43 @@ function stripRangesFromSegments(segments: readonly InputSegment[], removeRanges
   }
 
   let offset = 0;
-  const out: InputSegment[] = [];
+  const out: Array<InputSegment & { hadCut: boolean }> = [];
   for (const seg of segments) {
     const segStart = offset;
     const segEnd = offset + seg.text.length;
     offset = segEnd;
-    if (seg.pasted) {
-      out.push({ ...seg });
-      continue;
-    }
     let pos = segStart;
     let rebuilt = '';
+    let hadCut = false;
     for (const r of merged) {
       if (r.end <= segStart) continue;
       if (r.start >= segEnd) break;
       const cutStart = Math.max(segStart, r.start);
       const cutEnd = Math.min(segEnd, r.end);
+      hadCut = true;
       if (cutStart > pos) rebuilt += seg.text.slice(pos - segStart, cutStart - segStart);
       pos = Math.max(pos, cutEnd);
     }
+    if (!hadCut) {
+      out.push({ text: seg.text, pasted: seg.pasted, hadCut: false });
+      continue;
+    }
     if (pos < segEnd) rebuilt += seg.text.slice(pos - segStart);
-    out.push({ text: rebuilt, pasted: false });
+    out.push({ text: rebuilt, pasted: seg.pasted, hadCut: true });
   }
 
-  // Tidy leading/trailing separators in typed segments around where triggers/dates were stripped.
+  // Tidy leading/trailing separators only on typed segments or segments where trigger/schedule words were stripped.
   const cleaned: InputSegment[] = [];
   for (let i = 0; i < out.length; i++) {
     const s = out[i]!;
-    if (s.pasted) {
-      cleaned.push(s);
+    if (s.pasted && !s.hadCut) {
+      cleaned.push({ text: s.text, pasted: true });
       continue;
     }
     let t = s.text.replace(/[ \t]{2,}/g, ' ');
     if (i === 0) t = t.replace(/^[\s,.:;-]*(?:to|about|for|that\s+i(?:\s+need\s+to)?|i\s+need\s+to)?\s*/i, '');
     if (i === out.length - 1) t = t.replace(/[\s,.;:-]+(?:and|please)?\s*$/i, '');
-    if (t) cleaned.push({ text: t, pasted: false });
+    if (t) cleaned.push({ text: t, pasted: s.pasted });
   }
   return cleaned;
 }
@@ -592,10 +600,12 @@ function summarizeRemainder(segments: readonly InputSegment[], hasAttachments: b
 export function parseReminderSegments(segments: readonly InputSegment[], opts: ScheduleParseOptions = {}): ScheduleParseResult {
   const now = opts.now ?? new Date();
   const timeZone = resolveTimeZone(opts.timezone);
-  const { text, isTypedAt } = allTyped(segments);
+  const { text, isTypedAt, segRanges } = segmentTriggerContext(segments);
+  const rangesTouchedPasted = (ranges: readonly Range[]) =>
+    ranges.some((r) => segRanges.some((s) => s.pasted && r.start < s.end && r.end > s.start));
   if (!text.trim()) return { status: 'NONE' };
 
-  // Find explicit reminder trigger STRICTLY inside typed text.
+  // Find explicit reminder trigger in typed text or clean single-line pasted text (never external blobs/docs).
   let triggerMatch: Range | null = null;
   for (const m of text.matchAll(REMIND_TRIGGER_RE)) {
     // Do not include leading delimiter char if matched at sentence boundary
@@ -651,11 +661,12 @@ export function parseReminderSegments(segments: readonly InputSegment[], opts: S
       };
     }
     if (options.length === 1) {
-      const stripped = stripRangesFromSegments(segments, [
+      const ambRemove = [
         triggerMatch,
         dateTarget.range,
         ...(clockTime ? [clockTime.range] : []),
-      ]);
+      ];
+      const stripped = stripRangesFromSegments(segments, ambRemove);
       const summary = summarizeRemainder(stripped, Boolean(opts.hasAttachments));
       if (!summary) {
         return {
@@ -670,6 +681,7 @@ export function parseReminderSegments(segments: readonly InputSegment[], opts: S
         due_display: options[0]!.due_display,
         timezone: timeZone,
         has_explicit_time: clockTime !== null,
+        pasted_input: rangesTouchedPasted(ambRemove),
         stripped_segments: stripped,
         summary_hint: summary,
         schedule_phrase: [dateTarget.phrase, clockTime?.phrase].filter(Boolean).join(' '),
@@ -757,6 +769,7 @@ export function parseReminderSegments(segments: readonly InputSegment[], opts: S
     due_display: formatDueDisplay(dueUtc, timeZone),
     timezone: timeZone,
     has_explicit_time: hasExplicitTime,
+    pasted_input: rangesTouchedPasted(removeRanges),
     stripped_segments: stripped,
     summary_hint: summary,
     schedule_phrase: phraseParts.join(' '),
