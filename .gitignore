@@ -1,0 +1,10 @@
+# Root-level safety net. The project's full ignore rules live in source/.gitignore.
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+*.db.key
+.claude/
+.DS_Store
+Thumbs.db
