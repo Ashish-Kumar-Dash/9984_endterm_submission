@@ -242,9 +242,6 @@ export function contactWarningFor(r: ReminderRecord, book: readonly ContactEntry
       return `Contact "${live.label}" was saved from pasted text — verify the address before signing.`;
     }
   }
-  if (c.pasted) {
-    return 'This recipient was pasted when creating the reminder — check the address carefully before signing.';
-  }
   return null;
 }
 
