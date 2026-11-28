@@ -1592,7 +1592,10 @@ export class RpcBackendManager {
       });
     } catch (err) {
       if (!(err instanceof ProxyUnreachableError)) {
-        rotateRoleOnFailure('request error/timeout');
+        rotateRoleOnFailure(sanitizeLogText(err instanceof Error ? err.message : 'request error/timeout'));
+        if (role !== undefined && !isLocalTier(this.status.tier) && this.centralEgress.getProxyConfig().enabled) {
+          this.centralEgress.rotateRoleCircuit(role);
+        }
       }
       throw err;
     }
