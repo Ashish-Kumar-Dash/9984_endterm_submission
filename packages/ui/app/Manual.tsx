@@ -77,7 +77,6 @@ const CHAPTERS: Chapter[] = [
       ['Stubbed', 'Test stubs are running. Hover for the list.'],
       ['Tor', 'Green connected; red unreachable, and requests fail closed.'],
       ['Balance', 'Click for your address, every token and what is left of each daily limit.'],
-      ['Gas speed', 'Slow, Medium or Fast. Never changes recipient or amount.'],
       ['Icons', 'Disconnect, the i (a guided demo of every button), this manual, Settings, theme and the pipeline toggle.'],
     ],
   },
@@ -234,6 +233,7 @@ const CHAPTERS: Chapter[] = [
     deck: <>Open the gear, change what you like, press Save. It applies from your next request.</>,
     tips: [
       ['Default wallet', 'Which wallet Connect opens.'],
+      ['Gas speed', 'Slow, Medium or Fast for the next transaction. Never changes recipient or amount.'],
       ['Signing', 'Confirm everything, or sign small amounts automatically.'],
       ['Session permissions', 'Grant in the chat, then fund, return ETH, Revoke, or save a revoke kit.'],
       ['Limits', <>Per transaction and per day. <Ok>Left</Ok> shows today’s room; <Warn>no limit</Warn> stops everything.</>],
