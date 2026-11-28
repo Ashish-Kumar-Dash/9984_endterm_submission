@@ -50,6 +50,8 @@ export class CentralEgress {
   private onEgressRecord?: (rec: EgressRecord) => void;
   /** SOCKS credentials sent with every proxied request unless a request names its own: Tor isolates circuits by them. */
   private isolation: { username: string; password?: string } | undefined;
+  /** Per-role rotation counters so a Tor-exit WAF/rate-limit block can rotate just that role's exit circuit. */
+  private roleNonces: Partial<Record<RpcRole, number>> = {};
 
   constructor(config: CentralEgressConfig) {
     this.allowedHosts = new Set(
@@ -69,6 +71,23 @@ export class CentralEgress {
 
   setCircuitIsolation(credentials: { username: string; password?: string } | undefined): void {
     this.isolation = credentials;
+    this.roleNonces = {};
+  }
+
+  /**
+   * Rotates the SOCKS5 credentials for `role` (or the base session if omitted) so Tor `IsolateSOCKSAuth` opens a
+   * fresh exit circuit after a Tor-exit block (e.g. Cloudflare/WAF 403 HTML) without disturbing other roles.
+   */
+  rotateRoleCircuit(role?: RpcRole): void {
+    if (!role) {
+      const base = this.isolation ?? { username: 'acl' };
+      const stem = base.username.replace(/-\d+$/, '');
+      const next = (this.roleNonces.read ?? 0) + 1;
+      this.roleNonces.read = next;
+      this.isolation = { ...base, username: `${stem}-${next}` };
+      return;
+    }
+    this.roleNonces[role] = (this.roleNonces[role] ?? 0) + 1;
   }
 
   /**
@@ -81,7 +100,9 @@ export class CentralEgress {
   credentialsFor(role?: RpcRole): { username: string; password?: string } | undefined {
     if (!role) return this.isolation;
     const base = this.isolation ?? { username: 'acl' };
-    return { username: `${base.username}-${role}`, ...(base.password !== undefined ? { password: base.password } : {}) };
+    const nonce = this.roleNonces[role];
+    const suffix = nonce ? `-${role}-${nonce}` : `-${role}`;
+    return { username: `${base.username}${suffix}`, ...(base.password !== undefined ? { password: base.password } : {}) };
   }
 
   updateProxyConfig(proxyConfig: SocksProxyConfig): void {
