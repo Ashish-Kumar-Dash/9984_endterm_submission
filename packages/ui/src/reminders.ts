@@ -37,6 +37,7 @@ export interface ReminderDraftAnalysis {
   amount_display: string | null;
   counterparty: ReminderCounterpartySnapshot | null;
   pasted_recipient: boolean;
+  pasted_input?: boolean;
   typo_warning: string | null;
 }
 
@@ -53,6 +54,7 @@ export interface ReminderProposal {
   amount_display: string | null;
   counterparty: ReminderCounterpartySnapshot | null;
   pasted_recipient: boolean;
+  pasted_input?: boolean;
   typo_warning: string | null;
 }
 
@@ -159,6 +161,7 @@ export function analyzeReminderSegments(
   const addressHandle = handles.find((h) => h.kind === 'ADDRESS');
   const ensHandle = handles.find((h) => h.kind === 'ENS');
 
+  const anySegmentPasted = segments.some((s) => s.pasted);
   let counterparty: ReminderCounterpartySnapshot | null = null;
   let pastedRecipient = false;
   let typoWarning: string | null = null;
@@ -166,7 +169,7 @@ export function analyzeReminderSegments(
   if (contactHandle && contactHandle.kind === 'CONTACT') {
     const matched = opts.addressBook.find((c) => c.contact_id === contactHandle.contact_id);
     const isTypo = (contactHandle as { typo_suggestion?: boolean }).typo_suggestion === true;
-    pastedRecipient = contactHandle.label === 'ADDRESS_BOOK_FROM_EXTERNAL';
+    pastedRecipient = contactHandle.label === 'ADDRESS_BOOK_FROM_EXTERNAL' || anySegmentPasted;
     counterparty = {
       kind: 'CONTACT',
       contact_id: contactHandle.contact_id,
@@ -178,7 +181,7 @@ export function analyzeReminderSegments(
       typoWarning = `Check spelling: matched close contact "${contactHandle.display_label}".`;
     }
   } else if (addressHandle && addressHandle.kind === 'ADDRESS') {
-    pastedRecipient = addressHandle.pasted === true;
+    pastedRecipient = addressHandle.pasted === true || anySegmentPasted;
     counterparty = {
       kind: 'ADDRESS',
       label: `${addressHandle.value.slice(0, 6)}…${addressHandle.value.slice(-4)}`,
@@ -186,7 +189,7 @@ export function analyzeReminderSegments(
       pasted: pastedRecipient,
     };
   } else if (ensHandle && ensHandle.kind === 'ENS') {
-    pastedRecipient = ensHandle.pasted === true;
+    pastedRecipient = ensHandle.pasted === true || anySegmentPasted;
     counterparty = {
       kind: 'ENS',
       label: ensHandle.value,
@@ -256,22 +259,28 @@ export function replaySegmentsForExecution(
   const copy = segments.map((s) => ({ text: s.text, pasted: s.pasted }));
   if (!opts.stubMode) return copy;
 
-  // Stub planner only recognizes "send <amt> to <recipient>". Rewrite leading typed verb/word-order only
-  // when unambiguous, never modifying pasted segments.
-  if (copy.length === 1 && !copy[0]!.pasted) {
-    let t = copy[0]!.text.trim();
-    t = t.replace(/^(?:pay|transfer|wire|tip|send)\b\s*/i, 'send ');
-    // Normalize "send Alice 0.05 ETH" -> "send 0.05 ETH to Alice" for stub planner compatibility
-    const reversed = /^send\s+([A-Za-z][\w.-]*(?:\s+[A-Za-z][\w.-]*)?|0x[0-9a-fA-F]{40}|[A-Za-z0-9-]+\.eth)\s+(\d+(?:\.\d+)?(?:\s*[A-Za-z]{2,10}))\s*$/i.exec(t);
-    if (reversed) {
-      t = `send ${reversed[2]!.trim()} to ${reversed[1]!.trim()}`;
-    }
-    return [{ text: t, pasted: false }];
+  const REVERSED_RE = /^send\s+([A-Za-z][\w.-]*(?:\s+[A-Za-z][\w.-]*)?|0x[0-9a-fA-F]{40}|[A-Za-z0-9-]+\.eth)\s+(\d+(?:\.\d+)?(?:\s*[A-Za-z]{2,10}))\s*$/i;
+  const normalizeSingleText = (raw: string) => {
+    let t = raw.trim().replace(/^(?:pay|transfer|wire|tip|send)\b\s*/i, 'send ');
+    const reversed = REVERSED_RE.exec(t);
+    if (reversed) t = `send ${reversed[2]!.trim()} to ${reversed[1]!.trim()}`;
+    return t;
+  };
+
+  // Stub planner only recognizes "send <amt> to <recipient>". Rewrite verb/word-order cleanly while preserving
+  // `pasted: true` whenever any rewritten text was pasted (never laundering provenance).
+  if (copy.length === 1) {
+    return [{ text: normalizeSingleText(copy[0]!.text), pasted: copy[0]!.pasted }];
   }
 
-  // Multi-segment (e.g. typed prefix + pasted recipient): rewrite leading typed verb cleanly.
-  if (copy[0] && !copy[0].pasted) {
-    copy[0] = { text: copy[0].text.replace(/^(?:pay|transfer|wire|tip|send)\b/i, 'send'), pasted: false };
+  const joined = copy.map((s) => s.text).join('').trim().replace(/^(?:pay|transfer|wire|tip|send)\b\s*/i, 'send ');
+  if (REVERSED_RE.test(joined)) {
+    return [{ text: normalizeSingleText(joined), pasted: copy.some((s) => s.pasted) }];
+  }
+
+  // Multi-segment with recipient already after "to" (e.g. typed prefix + pasted recipient address): keep pasted segment untouched.
+  if (copy[0]) {
+    copy[0] = { text: copy[0].text.replace(/^(?:pay|transfer|wire|tip|send)\b/i, 'send'), pasted: copy[0].pasted };
   }
   return copy;
 }
@@ -351,8 +360,8 @@ export function mergeReminderPayReply(
 
 function stripLeadingVerb(segments: readonly ReminderSegment[]): ReminderSegment[] {
   const copy = segments.map((s) => ({ text: s.text, pasted: s.pasted }));
-  if (copy[0] && !copy[0].pasted) {
-    copy[0] = { text: copy[0].text.replace(/^(?:send|pay|transfer|wire|tip)\s+/i, ''), pasted: false };
+  if (copy[0]) {
+    copy[0] = { text: copy[0].text.replace(/^(?:send|pay|transfer|wire|tip)\s+/i, ''), pasted: copy[0].pasted };
     if (!copy[0].text) copy.shift();
   }
   return copy;
