@@ -543,7 +543,11 @@ function HelpReply({ exp }: { exp: ExplanationView }) {
   if (!exp.answer) {
     return (
       <div className="space-y-2">
-        <Note tone="neutral">The answer couldn't be checked, so here is the manual text.</Note>
+        <Note tone="neutral">
+          {exp.rejection_reasons?.includes('PASTED')
+            ? 'Your message contains pasted text, which help never passes to the model, so here is the manual text.'
+            : "The answer couldn't be checked, so here is the manual text."}
+        </Note>
         <HelpTexts sections={sections} errors={errors} open />
       </div>
     );

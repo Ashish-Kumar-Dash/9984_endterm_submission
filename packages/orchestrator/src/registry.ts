@@ -143,6 +143,8 @@ export interface ExplainInput {
   docs: ReadonlyArray<unknown>;
   /** The sanitised question (values behind handles), for a help question. */
   question: string;
+  /** The message holds pasted text (`pastedIn`): help then shows the manual text and never asks the model. */
+  pasted?: boolean;
   /** Already parsed against the catalogue (`parseRecent`). */
   recent: ReadonlyArray<RecentOutcome>;
   /** Raw JSON-RPC lookup for an arbitrary tx hash (not restricted to this session's MetaMask sends). */
