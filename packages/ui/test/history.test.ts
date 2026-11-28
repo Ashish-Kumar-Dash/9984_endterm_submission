@@ -133,4 +133,19 @@ describe('history route', () => {
     const none = historyRoutes(() => vault.history, { chain_id: 31337, account: () => null, receipt: async () => null });
     expect(((await none('/api/history/list'))!.body as { entries: unknown[] }).entries).toEqual([]);
   });
+
+  it('marks a pending entry unchecked while the RPCs refuse the receipt lookup, and clears it once they answer', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ui-hist-'));
+    dirs.push(dir);
+    const vault = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
+    vaults.push(vault);
+    vault.history.record((await entryFor(approved(), done({ post_verified: false }), ctx(async () => 'unavailable')))!);
+    let answer: 'unavailable' | null = 'unavailable';
+    const route = historyRoutes(() => vault.history, { chain_id: 31337, account: () => ME, receipt: async () => answer });
+    const refused = (await route('/api/history/list'))!.body as { entries: Array<{ status: string; unchecked: boolean }> };
+    expect(refused.entries[0]).toMatchObject({ status: 'PENDING', unchecked: true });
+    answer = null; // the node answered: no receipt yet
+    const answered = (await route('/api/history/list'))!.body as { entries: Array<{ status: string; unchecked: boolean }> };
+    expect(answered.entries[0]).toMatchObject({ status: 'PENDING', unchecked: false });
+  });
 });
