@@ -1,7 +1,7 @@
 /**
  * Where the audit log lives, how its key is kept, and how long its rows are kept (§5.12, §5.13, §9.2).
  *
- *   $ACL_AUDIT_DB, else <cwd>/.demo/ui-audit.db    the encrypted, hash-chained audit log
+ *   $ACL_AUDIT_DB, else ~/.acl/ui-audit.db        the encrypted, hash-chained audit log
  *   <db>.key                                       its 32-byte key
  *   $ACL_AUDIT_RETENTION_DAYS, else 30             rows older than this are pruned at start; 0 keeps everything
  *
@@ -21,12 +21,13 @@
  */
 import { randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { defaultProtector, type KeyProtector } from './vault-key.ts';
 
 /** `ACL_AUDIT_DB`; `ACL_AUDIT`, the name an older `.env.example` gave, is read too. Blank counts as unset. */
-export function auditDbPath(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string {
-  return env.ACL_AUDIT_DB?.trim() || env.ACL_AUDIT?.trim() || join(cwd, '.demo', 'ui-audit.db');
+export function auditDbPath(env: NodeJS.ProcessEnv = process.env, _cwd?: string): string {
+  return env.ACL_AUDIT_DB?.trim() || env.ACL_AUDIT?.trim() || join(homedir(), '.acl', 'ui-audit.db');
 }
 
 export const auditKeyPathFor = (db: string) => `${db}.key`;
