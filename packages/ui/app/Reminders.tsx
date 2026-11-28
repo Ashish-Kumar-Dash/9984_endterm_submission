@@ -1,4 +1,4 @@
-import { ArrowClockwise, ArrowSquareOut, Bell, BellRinging, Check, Clock, Plus, Trash, Warning, X } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowSquareOut, Bell, BellRinging, Check, Plus, Trash, Warning } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, type ReminderItem, type RemindersResponse } from './api.ts';
 import type { Contact } from './contacts-api.ts';
@@ -125,87 +125,6 @@ function nextMidnightIso(): { date: string; time: string } {
   return { date: `${y}-${m}-${d}`, time: '00:00' };
 }
 
-export function DueReminderBanner({ due, busy, onPay, onSnooze, onDismiss, onOpenAll }: {
-  due: ReminderItem[];
-  busy: boolean;
-  onPay: (r: ReminderItem) => void;
-  onSnooze: (r: ReminderItem, opts: { minutes?: number; date?: string; time?: string }) => void;
-  onDismiss: (r: ReminderItem) => void;
-  onOpenAll: () => void;
-}) {
-  if (due.length === 0) return null;
-  const first = due[0]!;
-  return (
-    <section aria-label="Due payment reminders" className="mx-auto w-full max-w-[760px] px-4 pt-3 lg:px-6">
-      <div className="rounded-2xl border border-warn/45 bg-warn/8 p-3.5 shadow-card">
-        <div className="flex flex-wrap items-start gap-3">
-          <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-warn/15 text-warn">
-            <BellRinging size={18} weight="bold" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold tracking-wide text-warn uppercase">{overdueText(first.due_at)}</span>
-              <span className="text-xs text-ink-3">· {first.due_display}</span>
-              {due.length > 1 && (
-                <button type="button" onClick={onOpenAll} className="rounded-md bg-panel/80 px-2 py-0.5 text-xs font-medium text-ink underline decoration-line underline-offset-2 hover:bg-raised">
-                  +{due.length - 1} more due
-                </button>
-              )}
-            </div>
-            <p className="mt-1 text-[15px] font-medium text-ink">{first.summary}</p>
-            {!first.has_amount && (
-              <p className="mt-0.5 text-xs text-ink-2">No amount set — click Pay now to enter the amount and review before signing.</p>
-            )}
-            {first.contact_warning && (
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-warn">
-                <Warning size={14} aria-hidden /> {first.contact_warning}
-              </p>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onPay(first)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl bg-accent px-3.5 text-xs font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Pay now
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onSnooze(first, { minutes: 60 })}
-              className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line bg-panel px-2.5 text-xs text-ink hover:bg-raised disabled:opacity-40"
-              title="Snooze for 1 hour"
-            >
-              <Clock size={13} aria-hidden /> 1h
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onSnooze(first, nextMidnightIso())}
-              className="inline-flex min-h-9 items-center gap-1 rounded-xl border border-line bg-panel px-2.5 text-xs text-ink hover:bg-raised disabled:opacity-40"
-              title="Snooze until tomorrow 00:00 AM"
-            >
-              Tomorrow
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => onDismiss(first)}
-              className="grid size-9 place-items-center rounded-xl text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40"
-              aria-label="Dismiss reminder"
-              title="Dismiss reminder"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 export function RemindersTab({
   client,
   state,
@@ -301,6 +220,19 @@ export function RemindersTab({
 
   return (
     <div className="flex flex-col gap-4">
+      {dueItems.length > 0 && (
+        <ReminderSection
+          title={`Due now (${dueItems.length})`}
+          items={dueItems}
+          highlightDue
+          busy={busy}
+          explorer={explorer}
+          onPay={onPay}
+          onSnooze={snooze}
+          onDismiss={dismiss}
+        />
+      )}
+
       <div className="flex items-start gap-2">
         <p className="flex-1 text-xs text-ink-3">
           Say <span className="font-mono">“remind me to pay 0.05 ETH to Alice tomorrow”</span> or{' '}
@@ -412,17 +344,6 @@ export function RemindersTab({
         </p>
       ) : (
         <div className="flex flex-col gap-4">
-          {dueItems.length > 0 && (
-            <ReminderSection
-              title={`Due now (${dueItems.length})`}
-              items={dueItems}
-              busy={busy}
-              explorer={explorer}
-              onPay={onPay}
-              onSnooze={snooze}
-              onDismiss={dismiss}
-            />
-          )}
           {upcoming.length > 0 && (
             <ReminderSection
               title={`Upcoming (${upcoming.length})`}
@@ -454,6 +375,7 @@ export function RemindersTab({
 function ReminderSection({
   title,
   items,
+  highlightDue = false,
   busy,
   explorer,
   onPay,
@@ -462,6 +384,7 @@ function ReminderSection({
 }: {
   title: string;
   items: ReminderItem[];
+  highlightDue?: boolean;
   busy: boolean;
   explorer: string | null;
   onPay: (r: ReminderItem) => void;
@@ -469,9 +392,12 @@ function ReminderSection({
   onDismiss: (r: ReminderItem) => void;
 }) {
   return (
-    <section>
-      <h3 className="mb-2 text-xs font-semibold tracking-wide text-ink-3 uppercase">{title}</h3>
-      <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
+    <section aria-label={highlightDue ? 'Due payment reminders' : title}>
+      <h3 className={`mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide uppercase ${highlightDue ? 'text-warn' : 'text-ink-3'}`}>
+        {highlightDue && <BellRinging size={14} weight="bold" aria-hidden />}
+        {title}
+      </h3>
+      <ul className={`divide-y overflow-hidden rounded-2xl border shadow-card ${highlightDue ? 'divide-warn/25 border-warn/45 bg-warn/8' : 'divide-line border-line bg-panel'}`}>
         {items.map((r) => {
           const active = r.status === 'PENDING' || r.status === 'SNOOZED' || r.status === 'TRIGGERED';
           return (
@@ -479,7 +405,7 @@ function ReminderSection({
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-ink">{r.summary}</p>
-                  <p className="text-xs text-ink-3">{r.due_display}</p>
+                  <p className="text-xs text-ink-3">{highlightDue ? `${overdueText(r.due_at)} · ${r.due_display}` : r.due_display}</p>
                 </div>
                 <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[11px] font-medium ${
                   r.status === 'PAID'
