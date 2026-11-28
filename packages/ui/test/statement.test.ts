@@ -50,7 +50,7 @@ describe('statement files', () => {
     expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
     expect(csvCell('Alice, Bob')).toBe('"Alice, Bob"');
     const csv = statementCsv(buildStatement({ entries: many.slice(0, 3), account: null, network: null, period: 'all', now: new Date() }));
-    expect(csv.split('\r\n')[0]).toBe('﻿Date,Time,Action,Amount,Counterparty,Counterparty address,Status,Transaction hash');
+    expect(csv.split('\r\n')[0]).toBe('\ufeffDate,Time,Action,Amount,Counterparty,Counterparty address,Status,Transaction hash');
     expect(csv.trim().split('\r\n')).toHaveLength(4);
   });
 });
