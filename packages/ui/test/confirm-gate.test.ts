@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseEther, type Hex } from 'viem';
 import { ADDR } from '@acl/interfaces';
-import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type ComponentChoice, type ComponentName, type Settings, type StubWorld } from '@acl/orchestrator';
+import { AuditLog, COMPONENT_NAMES, Orchestrator, createRegistry, createStubs, type ComponentConfig, type ComponentName, type Settings, type StubWorld } from '@acl/orchestrator';
 import { BroadcastGate } from '../src/broadcast-gate.ts';
 import { confirmGate, withBroadcastApproval, type PendingForConfirm } from '../src/confirm-gate.ts';
 
@@ -83,7 +83,7 @@ describe('withBroadcastApproval', () => {
       act_mode: false,
       within_delegation_scope: null,
     };
-    const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])) as Record<ComponentName, ComponentChoice>;
+    const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])) as ComponentConfig;
     const orch = new Orchestrator({ registry: createRegistry(config, createStubs(world)), log, settings });
     const gate = new BroadcastGate({ chainId: 31337, account: () => ADDR.user });
     const baseSigner = {
