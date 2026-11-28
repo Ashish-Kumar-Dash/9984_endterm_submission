@@ -15,14 +15,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { networkForExit, type Network } from '../src/network-switch.ts';
+import { ownNodeFromEnv, resolveOwnNode } from '../src/ports.ts';
 import { ANVIL_ARGS, anvilBinary } from './anvil.ts';
 import { ensureTor } from './tor.ts';
 
 
 /**
- * Tor only when the user chose it (Settings → How transactions are sent → Through Tor), checked before each start so a
- * choice saved before a network switch is honoured. Never fatal: with Tor chosen and not running, the gateway refuses
- * non-local requests (strict fail-closed), and the app shows why; without Tor chosen, nothing here touches Tor.
+ * Tor is started when chosen in Settings, or on Sepolia when public account proofs run by default.
  */
 async function startTorIfChosen(): Promise<void> {
   let settings = null;
@@ -31,8 +30,18 @@ async function startTorIfChosen(): Promise<void> {
   } catch {
     return; // an invalid settings file: the server reports it and refuses requests
   }
-  if (settings?.privacy.broadcast !== 'TOR') return;
-  await ensureTor(settings.tor_proxy).catch((e: Error) => console.warn(`[app] Tor is chosen in Settings but could not be started: ${e.message} Requests will fail closed until Tor listens on 127.0.0.1:9050.`));
+  let proofsNeedTor = false;
+  if (network === 'sepolia') {
+    const rawOwn = ownNodeFromEnv(process.env);
+    if (!rawOwn) proofsNeedTor = true;
+    else {
+      try {
+        proofsNeedTor = 'ignored' in resolveOwnNode(rawOwn, Number(process.env.ACL_EGRESS_PORT ?? 8545));
+      } catch { /* server reports invalid own node */ }
+    }
+  }
+  if (settings?.privacy.broadcast !== 'TOR' && !proofsNeedTor) return;
+  await ensureTor(settings?.tor_proxy).catch((e: Error) => console.warn(`[app] Tor could not be started: ${e.message} Requests will fail closed until Tor listens on 127.0.0.1:9050.`));
 }
 
 const RPC = 'http://127.0.0.1:8545';

@@ -2,7 +2,7 @@ import { ArrowsClockwise, BookOpen, Check, CopySimple, Info, GasPump, GearSix, M
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type EgressLayer, type FeeQuote, type ReminderItem, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type FeeQuote, type ReminderItem, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
@@ -710,32 +710,6 @@ export function App() {
     client.session().then(setSession).catch(() => setFatal('offline'));
   }, [client, turns.length]);
 
-  const [layerSwitching, setLayerSwitching] = useState(false);
-  /** The header's layer menu: the gateway reads through another layer from now on, for this run (not saved). */
-  const switchLayer = useCallback(async (layer: EgressLayer) => {
-    if (!client) return;
-    setLayerSwitching(true);
-    try {
-      const r = await client.switchLayer(layer);
-      setSession((s) => (s ? {
-        ...s,
-        rpc_tier: r.tier,
-        rpc_trust: r.trust,
-        rpc_mode: r.mode,
-        account_proofs: r.account_proofs,
-        ...(r.tor_status !== undefined ? { tor_status: r.tor_status } : {}),
-      } : s));
-      setNotice(r.ok ? null : (r.reason ?? 'The layer was not changed.'));
-    } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The layer cannot change while a request is running. Try again when it finishes.' : 'The layer was not changed.');
-    } finally {
-      setLayerSwitching(false);
-    }
-  }, [client]);
-  const currentLayer: EgressLayer = session?.rpc_tier === 1 ? 'tier1' : session?.account_proofs ? 'tier2-proofs' : 'tier2';
-  /** The menu is for public Sepolia reads: your own node is the only upstream by design, and a local chain has one node. */
-  const layerMenu = (session?.rpc_tier === 1 || session?.rpc_tier === 2) && session?.rpc_trust !== 'USER_NODE';
-
   // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
   const finished = turns.filter((t) => !t.running).length;
   const [wallet, setWallet] = useState<WalletStatus | null>(null);
@@ -852,34 +826,6 @@ export function App() {
               </select>
             ) : (
               <span data-tour="network" className={`${CHIP} ${TONE.neutral} hidden max-w-[18ch] truncate sm:inline-flex`} title={`${session.network} · chain ${session.chain_id}`}>{session.network}</span>
-            )}
-            {session.rpc_tier && layerMenu && (
-              <select
-                data-tour="layer"
-                aria-label="How this app reads Sepolia"
-                value={currentLayer}
-                disabled={layerSwitching || busy}
-                onChange={(e) => void switchLayer(e.target.value as EgressLayer)}
-                className={`${SELECT} hidden cursor-pointer pr-1 font-mono xl:inline-flex disabled:cursor-wait ${currentLayer === 'tier2' ? 'text-ink-2 hover:border-ink-3' : 'border-ok/40 text-ok hover:border-ok'}`}
-                title={
-                  (currentLayer === 'tier1'
-                    ? 'Tier 1: Helios, a light client on this computer, checks every read against the chain\'s consensus. The only verified layer.'
-                    : currentLayer === 'tier2-proofs'
-                      ? 'Tier 2 with account proofs: balance and nonce reads come with a Merkle proof, checked here against a block two independent providers agree on, so the second provider sees a block number, not your address. Same trust as cross-checking (two providers must tell the same lie), not a consensus proof. Other reads are cross-checked.'
-                      : 'Tier 2: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.') +
-                  (walletOnGateway === false ? ' This is for this app\'s own reads and checks: MetaMask reads and broadcasts through its own provider until you point it at the gateway.' : '') +
-                  ' Not saved: a restart goes back to the configured layer.'
-                }
-              >
-                <option value="tier1">Tier 1 (Helios)</option>
-                <option value="tier2">Tier 2 (cross-checked)</option>
-                <option value="tier2-proofs">Tier 2 + account proofs</option>
-              </select>
-            )}
-            {session.rpc_tier && !layerMenu && (
-              <span data-tour="layer" className={`${CHIP} hidden font-mono xl:inline-flex ${session.rpc_tier === 1 ? TONE.ok : TONE.neutral}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
-              </span>
             )}
             {session.wallet === 'metamask' && session.from && walletOnGateway !== null && (
               <button
