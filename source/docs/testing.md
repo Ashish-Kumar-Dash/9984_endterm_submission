@@ -7,7 +7,7 @@ How the tests are organised, how to run each kind, what they need, and how to ad
 
 ## Quick reference
 
-Run everything from the repo root.
+Run everything from `source/` (the project root).
 
 | Command | Runs | Needs |
 |---|---|---|

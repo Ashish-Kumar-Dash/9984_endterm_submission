@@ -294,7 +294,7 @@ bash scripts/check-isolation.sh
 To verify all patches in dry-run mode against the active repository tree without applying changes:
 
 ```bash
-cd <the repository root>
+cd <the repository root>/source
 
 # Dry-run test all integration patches
 for patch in integration/patches/*.patch; do
