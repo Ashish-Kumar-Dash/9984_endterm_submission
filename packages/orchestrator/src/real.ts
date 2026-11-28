@@ -468,7 +468,7 @@ export function createReal(opts: RealOptions): Components {
   const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
     const { sections, errors, recent } = retrieve(input.question, input.recent);
     const safety = loadManual().find((s) => s.id === 'never-ask')?.text ?? '';
-    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent, safety });
+    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent, safety, ...(input.pasted ? { pasted: true } : {}) });
     return {
       status: 'HELP',
       answer: res.answer,
