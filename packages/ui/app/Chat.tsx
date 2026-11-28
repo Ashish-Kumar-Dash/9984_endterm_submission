@@ -8,6 +8,7 @@ import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
 import { activityOf, describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
 
 /** Messages flip up into place from a slight 3D tilt. MotionConfig (main.tsx) drops the movement under reduced motion. */
@@ -21,7 +22,7 @@ const enter = {
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor, onClear }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -33,6 +34,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   onCancelClarification?: (turn: Turn) => void;
   onSuggest: (text: string) => void;
   onConnect: () => void;
+  /** What the app is waiting on outside a request (connecting a wallet, switching network): shown with the chain loader. */
+  pending?: string | null;
   /** A button on a chat command's note (Contacts.tsx). */
   onLocal: (id: string, m: LocalMessage, a: LocalAction) => void;
   /** Saved contacts' addresses (lowercase), so a paid address not among them can be offered for saving. */
@@ -75,6 +78,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
   // The loader adds height under the last message: keep it in view, unless the reader scrolled up.
   useEffect(() => { if (shown && !away.current) toBottom(); }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loaderLabel = pending ?? shown;
 
   // Direction decides: our own scroll only ever moves down, so any move up is the reader (wheel, scrollbar, keys).
   const onScroll = () => {
@@ -95,7 +99,9 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         <div className="mx-auto w-full max-w-[760px] py-10">
           <h1 className="max-w-[18ch] text-[28px] leading-[1.15] font-semibold tracking-tight text-balance sm:text-[34px]">Say what you want your wallet to do.</h1>
           <p className="mt-3 max-w-[52ch] text-[15px] text-ink-2">Each step runs on this machine and shows up in the trace. Nothing is signed until you approve one exact digest.</p>
-          {session && !session.from ? (
+          {pending ? (
+            <div className="mt-10 flex justify-center"><ChainLoader label={pending} /></div>
+          ) : session && !session.from ? (
             <div className="mt-6 flex flex-col items-start gap-3">
               <button onClick={onConnect} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent hover:opacity-90">
                 <Wallet size={19} weight="bold" aria-hidden /> Connect wallet
@@ -168,9 +174,9 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
       {/* The leftover space under the last message; the loader sits in its middle while a request is in progress. */}
       <div className="grid min-h-6 flex-1 place-items-center">
         <AnimatePresence>
-          {shown && (
+          {loaderLabel && (
             <motion.div key="activity" className="py-6" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>
-              <ChainLoader label={shown} />
+              <ChainLoader label={loaderLabel} />
             </motion.div>
           )}
         </AnimatePresence>
@@ -286,49 +292,6 @@ function ClearChat({ onClear, disabled }: { onClear: () => void; disabled: boole
           <Broom size={14} aria-hidden /> Clear chat
         </button>
       )}
-    </div>
-  );
-}
-
-/** A small pixel pickaxe (our own 10 x 9 sprite): steel head, wooden handle. Drawn as a grid of squares. */
-const PICKAXE = [
-  '..SSSS....',
-  '.D....SS..',
-  '......WSS.',
-  '.....W..S.',
-  '....B...S.',
-  '...W....D.',
-  '..B.......',
-  '.W........',
-  'B.........',
-];
-const PIXEL: Record<string, string> = { S: '#aeb6ba', D: '#6b7378', W: '#9b6a3c', B: '#6e4524' };
-
-function Pickaxe() {
-  return (
-    <span className="chain-pick" aria-hidden>
-      <span className="chain-pick-swing">
-        {PICKAXE.flatMap((row, y) => [...row].map((c, x) => <span key={`${x}-${y}`} style={c === '.' ? undefined : { background: PIXEL[c] }} />))}
-      </span>
-    </span>
-  );
-}
-
-/** Grey isometric blocks linked one after another, simulating a chain while a request is in progress. */
-function ChainLoader({ label }: { label: string }) {
-  const items = [0, 1, 2, 3];
-  return (
-    <div role="status" className="flex max-w-sm flex-col items-center gap-5 text-center">
-      <div className="chain" aria-hidden>
-        <Pickaxe />
-        {items.map((i) => (
-          <Fragment key={i}>
-            <span className="chain-cube" style={{ '--i': i * 2 } as React.CSSProperties}><span className="chain-box"><i /><i /><i /><i /><i /><i /></span></span>
-            {i < items.length - 1 && <span className="chain-link" style={{ '--i': i * 2 + 1 } as React.CSSProperties} />}
-          </Fragment>
-        ))}
-      </div>
-      <p className="text-sm text-ink-2">{label}</p>
     </div>
   );
 }
