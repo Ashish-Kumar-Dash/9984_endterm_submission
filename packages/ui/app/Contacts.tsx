@@ -1,6 +1,7 @@
 import { AddressBook, Check, ClipboardText, Keyboard, PencilSimple, Trash, UserPlus, Warning, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import type { PaidAddress } from './Chat.tsx';
+import { MiniChain } from './Loader.tsx';
 import { HELP, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
 import { ContactError, type Contact, type ContactsState, type Provenance, type SavePreview } from './contacts-api.ts';
 
@@ -208,6 +209,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
         {!preview && (
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" disabled={busy || working || !label.trim() || !address.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
+            {working && <MiniChain />}
             {busy && <p className="text-xs text-ink-3">A request is running. You can save once it finishes.</p>}
           </div>
         )}
@@ -273,7 +275,8 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
             <form onSubmit={(e) => { e.preventDefault(); void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`rename-${contact.contact_id}`}>New name</label>
               <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
-              <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>Save</button>
+              <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
+              {working && <MiniChain />}
               <button type="button" onClick={() => { setMode('view'); setDraft(contact.label); setError(null); }} className={button.quiet}>Cancel</button>
             </form>
           ) : (
@@ -295,7 +298,8 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
       {mode === 'delete' && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-bad/35 px-3 py-2">
           <p className="mr-auto text-sm">Delete {contact.label}? Requests can no longer use this name.</p>
-          <button onClick={() => void run(() => state.ops!.remove(contact.contact_id))} disabled={busy || working} className="inline-flex min-h-10 items-center rounded-lg bg-bad px-3 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40">Delete</button>
+          <button onClick={() => void run(() => state.ops!.remove(contact.contact_id))} disabled={busy || working} className="inline-flex min-h-10 items-center rounded-lg bg-bad px-3 text-sm font-medium text-bg hover:opacity-90 disabled:opacity-40">{working ? 'Deleting…' : 'Delete'}</button>
+          {working && <MiniChain />}
           <button onClick={() => { setMode('view'); setError(null); }} className={button.quiet}>Keep</button>
         </div>
       )}
@@ -437,7 +441,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
       );
     case 'save': {
       const p = m.preview;
-      if (m.status === 'checking') return <Card title="/save"><p className="text-ink-2">Checking…</p></Card>;
+      if (m.status === 'checking') return <Card title="/save"><p className="flex items-center gap-3 text-ink-2"><MiniChain /> Checking…</p></Card>;
       if (!p) return <Card title="/save" tone="bad"><p>{m.message ?? 'Not saved.'} Nothing was stored.</p></Card>;
       return (
         <Card title="/save" tone={m.status === 'failed' ? 'bad' : m.status === 'saved' ? 'ok' : 'neutral'}>
@@ -454,7 +458,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
               <p className="w-full text-xs text-ink-3">Check the address against where you got it before saving.</p>
             </div>
           )}
-          {m.status === 'saving' && <p className="text-sm text-ink-2">Saving…</p>}
+          {m.status === 'saving' && <p className="flex items-center gap-3 text-sm text-ink-2"><MiniChain /> Saving…</p>}
           {m.status === 'saved' && <p className="flex items-center gap-2 text-sm text-ok"><Check size={16} aria-hidden /> Saved. Try “send 1 USDC to {p.label}”.</p>}
           {m.status === 'cancelled' && <p className="flex items-center gap-2 text-sm text-ink-2"><X size={16} aria-hidden /> Not saved.</p>}
           {m.status === 'failed' && <p className="text-sm text-bad">{m.message}</p>}
@@ -475,7 +479,7 @@ export function LocalNote({ id, message: m, busy, onAct }: { id: string; message
               <button onClick={() => onAct(id, m, 'cancel')} className={button.quiet}>Keep</button>
             </div>
           )}
-          {m.status === 'deleting' && <p className="text-sm text-ink-2">Deleting…</p>}
+          {m.status === 'deleting' && <p className="flex items-center gap-3 text-sm text-ink-2"><MiniChain /> Deleting…</p>}
           {m.status === 'deleted' && <p className="flex items-center gap-2 text-sm text-ok"><Check size={16} aria-hidden /> Deleted.</p>}
           {m.status === 'cancelled' && <p className="text-sm text-ink-2">Kept.</p>}
           {m.status === 'failed' && <p className="text-sm text-bad">{m.message}</p>}
