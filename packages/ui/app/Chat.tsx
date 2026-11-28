@@ -20,7 +20,15 @@ const enter = {
 // Anvil's public test mnemonic: a real BIP-39 phrase that guards nothing, so it is safe to demo the secret blocker.
 const SEED_DEMO = 'My seed is test test test test test test test test test test test junk';
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor, onClear }: {
+export interface ReminderActions {
+  onSaveDraft: (turn: Turn, save: boolean, override?: { date?: string; time?: string }) => void;
+  onPickSchedule: (turn: Turn, due_at: string) => void;
+  onSaveDeferred: (turn: Turn) => void;
+  onAnswerPay: (turn: Turn, payload: { amount?: string; token?: string; recipient?: string; recipient_pasted?: boolean }) => void;
+  onCancelPay: (turn: Turn) => void;
+}
+
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -41,6 +49,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   approvalFor?: (turn: Turn) => Approval | null;
   /** Empties the conversation on screen; History keeps every transaction. */
   onClear?: () => void;
+  reminderActions?: ReminderActions;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -159,7 +168,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
-              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} />
+              <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
             </motion.div>
           </li>
         ))}
@@ -332,7 +341,7 @@ function ChainLoader({ label }: { label: string }) {
   );
 }
 
-function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval }: {
+function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, busy, savedAddresses, onSaveContact, approval, reminderActions }: {
   turn: Turn;
   session: Session | null;
   onAct: (turn: Turn, action: Action, opts?: ActOptions) => void;
@@ -344,6 +353,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   savedAddresses?: ReadonlySet<string>;
   onSaveContact?: (paid: PaidAddress) => void;
   approval?: Approval | null;
+  reminderActions?: ReminderActions;
 }) {
   const v = turn.view;
   if (turn.error && turn.staleWallet) {
@@ -368,6 +378,18 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (v.fx_question) return <FxQuestion question={v.fx_question} disabled={busy} onAnswer={(confirm) => onAnswerFx(turn, confirm)} />;
       if (turn.clarificationAnswer) return <Note tone="neutral">Selected: {turn.clarificationAnswer}. Continuing below.</Note>;
       if (turn.clarificationCancelled) return <Note tone="neutral">Cancelled. Send a new request whenever you are ready.</Note>;
+      if (v.reminder_cancelled) return <Note tone="neutral">Reminder cancelled.</Note>;
+      if (v.reminder_proposal && reminderActions) {
+        return <ReminderProposalCard proposal={v.reminder_proposal} disabled={busy} onSave={(save, override) => reminderActions.onSaveDraft(turn, save, override)} />;
+      }
+      if (v.reminder_clarification && reminderActions) {
+        return <ReminderClarifyCard clarify={v.reminder_clarification} disabled={busy} onPick={(dueAt) => reminderActions.onPickSchedule(turn, dueAt)} onCancel={() => onCancelClarification?.(turn)} />;
+      }
+      if (v.reminder_pay_question && reminderActions) {
+        return turn.reminderPaySubmitted
+          ? <Note tone="neutral">Payment details entered. Preparing transaction below.</Note>
+          : <ReminderPayQuestionCard ask={v.reminder_pay_question} disabled={busy} onSubmit={(p) => reminderActions.onAnswerPay(turn, p)} onCancel={() => reminderActions.onCancelPay(turn)} />;
+      }
       {
         const question = v.intent?.clarification_question ?? v.verdict?.clarification_question ?? 'I could not work out what to do from that. Try saying who to pay and how much.';
         const pc = v.pending_clarification;
@@ -388,6 +410,16 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
                   {opt.context && <span className="max-w-md text-xs font-normal text-ink-3">The document says: &ldquo;{opt.context}&rdquo;</span>}
                 </button>
               ))}
+              {v.defer_reminder && reminderActions && !v.reminder_saved && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => reminderActions.onSaveDeferred(turn)}
+                  className="lift-flat inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink shadow-card hover:border-ink-2 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Save reminder for {v.defer_reminder.due_display}
+                </button>
+              )}
               {onCancelClarification && (
                 <button
                   type="button"
@@ -428,6 +460,16 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
         </div>
       );
     case 'EXPLAINED': {
+      if (v.reminder_cancelled) {
+        return <Note tone="neutral">Reminder cancelled. Nothing was saved or signed.</Note>;
+      }
+      if (v.reminder_saved) {
+        return (
+          <Note tone="neutral">
+            Saved payment reminder: <span className="font-medium">{v.reminder_saved.summary}</span> ({v.reminder_saved.due_display}). When due, you will review all payment details and sign manually.
+          </Note>
+        );
+      }
       const exp = v.explanation;
       if (!exp) {
         return <Note tone="neutral">Explain request completed. Nothing was signed.</Note>;
@@ -509,6 +551,226 @@ function FxQuestion({ question, disabled, onAnswer }: { question: string; disabl
         <button disabled={disabled} onClick={() => onAnswer(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">Cancel</button>
       </div>
     </div>
+  );
+}
+
+const REMINDER_TOKENS = ['ETH', 'USDC', 'USDT', 'DAI', 'WETH', 'WBTC', 'LINK', 'UNI'] as const;
+
+function ReminderProposalCard({
+  proposal,
+  disabled,
+  onSave,
+}: {
+  proposal: NonNullable<View['reminder_proposal']>;
+  disabled: boolean;
+  onSave: (save: boolean, override?: { date?: string; time?: string }) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [date, setDate] = useState('');
+  const [time, setTime] = useState('');
+
+  return (
+    <section aria-label="Save payment reminder" className="lift-flat overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
+      <header className="flex items-center justify-between gap-2 border-b border-line px-5 py-3">
+        <h3 className="text-[15px] font-semibold">Save payment reminder?</h3>
+        <span className="rounded-md border border-line px-2 py-0.5 text-xs text-ink-2">No auto-sign</span>
+      </header>
+      <dl className="divide-y divide-line px-5 text-sm">
+        <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 py-2.5">
+          <dt className="text-ink-3">Due</dt>
+          <dd className="font-medium text-ink">
+            {proposal.due_display}
+            {!proposal.has_explicit_time && <span className="ml-2 text-xs font-normal text-ink-3">(default 00:00 AM)</span>}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 py-2.5">
+          <dt className="text-ink-3">Recipient</dt>
+          <dd className="text-ink">
+            {proposal.counterparty ? proposal.counterparty.label : <span className="text-ink-2">Ask when paying</span>}
+            {proposal.pasted_recipient && <span className="ml-2 rounded border border-warn/50 px-1.5 py-0.5 text-[11px] text-warn">Pasted · re-checked at sign</span>}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 py-2.5">
+          <dt className="text-ink-3">Amount</dt>
+          <dd className="text-ink">
+            {proposal.amount_display ?? <span className="text-ink-2">Ask when paying</span>}
+          </dd>
+        </div>
+        {proposal.documents_meta.length > 0 && (
+          <div className="grid grid-cols-[110px_minmax(0,1fr)] gap-3 py-2.5">
+            <dt className="text-ink-3">Documents</dt>
+            <dd className="text-ink">{proposal.documents_meta.map((d) => d.label).join(', ')}</dd>
+          </div>
+        )}
+      </dl>
+      {proposal.typo_warning && (
+        <p className="border-t border-line bg-warn/5 px-5 py-2.5 text-xs text-warn">{proposal.typo_warning}</p>
+      )}
+      {editing && (
+        <div className="grid grid-cols-2 gap-3 border-t border-line bg-raised/40 px-5 py-3 text-xs">
+          <label className="flex flex-col gap-1">
+            <span className="text-ink-2">Date (optional)</span>
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="rounded-lg border border-line bg-panel px-2 py-1.5 text-sm text-ink" />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-ink-2">Time (default 00:00 AM)</span>
+            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="rounded-lg border border-line bg-panel px-2 py-1.5 text-sm text-ink" />
+          </label>
+        </div>
+      )}
+      <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSave(true, editing && (date || time) ? { ...(date ? { date } : {}), ...(time ? { time } : {}) } : undefined)}
+          className="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40"
+        >
+          Save reminder
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setEditing((e) => !e)}
+          className="min-h-10 rounded-xl border border-line px-3.5 text-sm text-ink hover:bg-raised disabled:opacity-40"
+        >
+          {editing ? 'Use original time' : 'Change date/time'}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onSave(false)}
+          className="min-h-10 rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40"
+        >
+          Cancel
+        </button>
+      </footer>
+    </section>
+  );
+}
+
+function ReminderClarifyCard({
+  clarify,
+  disabled,
+  onPick,
+  onCancel,
+}: {
+  clarify: NonNullable<View['reminder_clarification']>;
+  disabled: boolean;
+  onPick: (due_at: string) => void;
+  onCancel?: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <Note tone="warn">{clarify.question}</Note>
+      <div className="flex flex-wrap gap-2">
+        {clarify.ambiguous_options?.map((o) => (
+          <button
+            key={o.due_at}
+            type="button"
+            disabled={disabled}
+            onClick={() => onPick(o.due_at)}
+            className="lift-flat inline-flex min-h-10 items-center rounded-xl border border-line bg-panel px-3.5 text-sm font-medium text-ink shadow-card hover:border-ink-2 disabled:opacity-40"
+          >
+            {o.label}
+          </button>
+        ))}
+        {onCancel && (
+          <button type="button" disabled={disabled} onClick={onCancel} className="inline-flex min-h-10 items-center rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40">
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ReminderPayQuestionCard({
+  ask,
+  disabled,
+  onSubmit,
+  onCancel,
+}: {
+  ask: NonNullable<View['reminder_pay_question']>;
+  disabled: boolean;
+  onSubmit: (payload: { amount?: string; token?: string; recipient?: string; recipient_pasted?: boolean }) => void;
+  onCancel: () => void;
+}) {
+  const [amount, setAmount] = useState('');
+  const [token, setToken] = useState('ETH');
+  const [recipient, setRecipient] = useState('');
+  const [recipientPasted, setRecipientPasted] = useState(false);
+
+  const canGo = !disabled && (!ask.missing_amount || amount.trim().length > 0) && (!ask.missing_recipient || recipient.trim().length > 0);
+
+  return (
+    <section aria-label="Enter reminder payment details" className="lift-flat overflow-hidden rounded-2xl border border-warn/40 bg-panel shadow-card">
+      <div className="border-b border-line bg-warn/5 px-5 py-3">
+        <p className="text-sm font-medium text-ink">{ask.question}</p>
+        {ask.contact_warning && <p className="mt-1 text-xs text-warn">{ask.contact_warning}</p>}
+      </div>
+      <div className="flex flex-col gap-3 px-5 py-4 text-sm">
+        {ask.counterparty && (
+          <p className="text-xs text-ink-2">
+            Recipient: <span className="font-medium text-ink">{ask.counterparty.label}</span>
+          </p>
+        )}
+        {ask.missing_recipient && (
+          <label className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-ink-2">Recipient (contact, 0x address, or ENS)</span>
+            <input
+              value={recipient}
+              onPaste={() => setRecipientPasted(true)}
+              onChange={(e) => {
+                setRecipient(e.target.value);
+                if (!e.target.value) setRecipientPasted(false);
+              }}
+              placeholder="Alice or 0x..."
+              className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+            />
+          </label>
+        )}
+        {ask.missing_amount && (
+          <div className="grid grid-cols-[minmax(0,1fr)_100px] gap-2">
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-ink-2">Amount</span>
+              <input
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="e.g. 0.05"
+                className="rounded-lg border border-line bg-bg px-3 py-2 text-sm text-ink outline-none focus:border-accent"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-ink-2">Token</span>
+              <select
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                className="rounded-lg border border-line bg-bg px-2.5 py-2 text-sm text-ink outline-none focus:border-accent"
+              >
+                {REMINDER_TOKENS.map((t) => <option key={t} value={t}>{t}</option>)}
+              </select>
+            </label>
+          </div>
+        )}
+      </div>
+      <footer className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3">
+        <button
+          type="button"
+          disabled={!canGo}
+          onClick={() => onSubmit({
+            ...(ask.missing_amount ? { amount: amount.trim(), token } : {}),
+            ...(ask.missing_recipient ? { recipient: recipient.trim(), recipient_pasted: recipientPasted } : {}),
+          })}
+          className="inline-flex min-h-10 items-center rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40"
+        >
+          Review & Pay
+        </button>
+        <button type="button" disabled={disabled} onClick={onCancel} className="min-h-10 rounded-xl px-3.5 text-sm text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-40">
+          Cancel
+        </button>
+        <span className="ml-auto text-xs text-ink-3">Or type your answer in chat below</span>
+      </footer>
+    </section>
   );
 }
 
