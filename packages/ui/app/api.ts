@@ -471,6 +471,24 @@ export function api(token: string) {
       const timezone = browserTimeZone();
       return post<RemindersResponse & { reminder: ReminderItem }>('reminders/snooze', { reminder_id, ...opts, ...(timezone ? { timezone } : {}) });
     },
+    updateReminder: (input: {
+      reminder_id: string;
+      recipient?: string;
+      recipient_pasted?: boolean;
+      amount?: string;
+      token?: string;
+      note?: string;
+      date?: string;
+      time?: string;
+      due_at?: string;
+      documents?: string[];
+    }) => {
+      const timezone = browserTimeZone();
+      return post<RemindersResponse & { reminder: ReminderItem }>('reminders/update', {
+        ...input,
+        ...(timezone ? { timezone } : {}),
+      });
+    },
     dismissReminder: (reminder_id: string) => post<RemindersResponse & { reminder: ReminderItem }>('reminders/dismiss', { reminder_id }),
     payReminder: (reminder_id: string) => post<{ request_id: string; reminder_id: string }>('reminders/pay', { reminder_id }),
     answerReminderPay: (

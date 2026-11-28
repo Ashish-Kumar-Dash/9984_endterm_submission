@@ -120,4 +120,49 @@ describe('reminder store', () => {
     v.reminders.dismiss(future.reminder_id);
     expect(v.reminders.get(future.reminder_id)?.status).toBe('DISMISSED');
   });
+
+  it('updates active reminders and refuses closed ones', () => {
+    const now = new Date('2026-11-28T10:00:00Z');
+    const { v } = vaultAt(() => now);
+    const created = v.reminders.create({
+      chain_id: 11155111,
+      account: ME,
+      due_at: '2026-11-29T00:00:00Z',
+      timezone: 'UTC',
+      due_display: 'Sun, Nov 29, 2026 · 00:00 AM',
+      summary: 'Pay Alice 0.05 ETH',
+      segments: [{ text: 'pay 0.05 ETH to Alice', pasted: false }],
+      has_amount: true,
+      has_recipient: true,
+      counterparty: { kind: 'CONTACT', contact_id: 'c1', label: 'Alice', address: ALICE },
+    });
+    v.reminders.markTriggered(created.reminder_id, 'req-old');
+
+    const updated = v.reminders.update(created.reminder_id, {
+      due_at: '2026-11-30T09:30:00Z',
+      timezone: 'Asia/Kolkata',
+      due_display: 'Mon, Nov 30, 2026 · 3:00 PM',
+      summary: 'Pay 0.2 USDC to Bob',
+      segments: [{ text: 'pay 0.2 USDC to ', pasted: false }, { text: 'Bob', pasted: true }],
+      has_amount: true,
+      has_recipient: true,
+      counterparty: { kind: 'ADDRESS', label: OTHER, address: OTHER, pasted: true },
+    });
+    expect(updated?.status).toBe('PENDING');
+    expect(updated?.triggered_request_id).toBeNull();
+    expect(updated?.summary).toBe('Pay 0.2 USDC to Bob');
+    expect(updated?.timezone).toBe('Asia/Kolkata');
+    expect(updated?.counterparty).toEqual({ kind: 'ADDRESS', label: OTHER, address: OTHER, pasted: true });
+
+    v.reminders.dismiss(created.reminder_id);
+    expect(v.reminders.update(created.reminder_id, {
+      due_at: '2026-12-01T00:00:00Z',
+      timezone: 'UTC',
+      due_display: 'Tue, Dec 1, 2026 · 00:00 AM',
+      summary: 'Pay Alice',
+      segments: [{ text: 'pay to Alice', pasted: false }],
+      has_amount: false,
+      has_recipient: true,
+    })).toBeNull();
+  });
 });
