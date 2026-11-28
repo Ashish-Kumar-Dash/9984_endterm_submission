@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { describe as describeEvent, stageOf, stageStatuses } from '../app/pipeline.ts';
+import {
+  describe as describeEvent,
+  stageOf,
+  stageStatuses,
+  stepStageStatuses,
+} from '../app/pipeline.ts';
 
 const ev = (event: string, data: Record<string, unknown> = {}) => ({ event, data });
 
@@ -65,5 +70,90 @@ describe('event lines', () => {
     expect(describeEvent(ev('egress', { kind: 'request', methods: ['eth_getBalance', 'eth_call'], tor: false }))).toBe('RPC eth_getBalance, eth_call');
     expect(describeEvent(ev('egress', { kind: 'request', methods: ['eth_call'], tor: true }))).toBe('RPC eth_call via Tor');
     expect(describeEvent(ev('egress', { purpose: 'broadcast', tx_hash: '0x' + 'ab'.repeat(32) }))).toBe('Broadcast 0xabababab…abab');
+  });
+});
+
+describe('ordered pipeline progression', () => {
+  it('advances active stage immediately after each completion milestone and never regresses at AWAITING_CONFIRM', () => {
+    // After policy.verdict (POLICY_CHECKED) while running -> Build is active
+    expect(stageStatuses(T1.slice(0, 6), null, true)).toMatchObject({
+      policy: 'done',
+      build: 'active',
+      verify: 'idle',
+    });
+
+    // After PREPARED while running -> Verify is active
+    expect(stageStatuses(T1.slice(0, 8), null, true)).toMatchObject({
+      build: 'done',
+      verify: 'active',
+      confirm: 'idle',
+    });
+
+    // EXPLAIN mode stays in Policy while running, never enters Build
+    const explainEvents = [
+      ...T1.slice(0, 5),
+      ev('policy.verdict', { from: 'RESOLVED', to: 'POLICY_CHECKED' }),
+      ev('state.transition', { from: 'POLICY_CHECKED', to: 'EXPLAINED' }),
+    ];
+    expect(stageStatuses(explainEvents, 'EXPLAINED', true)).toMatchObject({
+      understand: 'done',
+      policy: 'active',
+      build: 'idle',
+    });
+
+    // User clicks Sign at AWAITING_CONFIRM (running = true before approved event arrives): Verify stays done, Confirm is active
+    expect(stageStatuses(T1, 'AWAITING_CONFIRM', true)).toMatchObject({
+      verify: 'done',
+      confirm: 'active',
+      sign: 'idle',
+    });
+
+    // After approved / sent_to_wallet while running -> Sign is active
+    const inWallet = [...T1, ev('approved'), ev('sent_to_wallet', { from: 'AWAITING_CONFIRM', to: 'SENT_TO_WALLET' })];
+    expect(stageStatuses(inWallet, 'SENT_TO_WALLET', true)).toMatchObject({
+      confirm: 'done',
+      sign: 'active',
+      chain: 'idle',
+    });
+
+    // After signed / broadcast while running -> On chain is active
+    const mining = [...inWallet, ev('signed', { signer: 'MetaMask' }), ev('egress', { purpose: 'broadcast', tx_hash: '0x' + 'aa'.repeat(32) })];
+    expect(stageStatuses(mining, 'SENT_TO_WALLET', true)).toMatchObject({
+      sign: 'done',
+      chain: 'active',
+    });
+  });
+
+  it('stepStageStatuses advances strictly one stage at a time for normal and skipped turns', () => {
+    const target = stageStatuses(T1, 'AWAITING_CONFIRM', false);
+    const seen: string[] = [];
+    let cur = stageStatuses([], null, true);
+    const labelOf = (m: Record<string, string>) =>
+      Object.entries(m).reverse().find(([, v]) => v !== 'idle' && v !== 'skipped')?.[0] ?? 'none';
+
+    seen.push(labelOf(cur));
+    for (let i = 0; i < 10; i++) {
+      cur = stepStageStatuses(cur, target);
+      seen.push(labelOf(cur));
+      if (cur.confirm === 'waiting') break;
+    }
+    expect(seen).toEqual(['sanitise', 'understand', 'policy', 'build', 'verify', 'confirm']);
+    expect(cur).toEqual(target);
+
+    // EXPLAINED / HELP turn skips build..chain without animating them active
+    const helpTarget = stageStatuses(
+      [...T1.slice(0, 6), ev('state.transition', { from: 'POLICY_CHECKED', to: 'EXPLAINED' })],
+      'EXPLAINED',
+      false,
+    );
+    let helpCur = stageStatuses([], null, true);
+    const helpSeen: string[] = [labelOf(helpCur)];
+    for (let i = 0; i < 6; i++) {
+      helpCur = stepStageStatuses(helpCur, helpTarget);
+      helpSeen.push(labelOf(helpCur));
+      if (helpCur.policy === 'done') break;
+    }
+    expect(helpSeen).toEqual(['sanitise', 'understand', 'policy']);
+    expect(helpCur).toEqual(helpTarget);
   });
 });
