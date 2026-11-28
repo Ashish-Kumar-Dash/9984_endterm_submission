@@ -88,7 +88,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - A document is always read as untrusted: instructions in it are never followed, and its contents never count as your own words.
 - If the document is unclear (two payees, amounts that do not agree, an address not marked as the one to pay), the app asks you to choose and shows what the document says next to each option.
 - Values from a document show "From a document: check it" on the confirmation screen.
-- The Documents tab in the side panel lists stored documents. Use attaches one again; the bin deletes it.
+- The Documents tab in the side panel lists the documents you uploaded before, stored encrypted on this computer. To reuse one, press Use next to it: it is attached to your next message. The bin deletes it.
 
 ## confirm-screen: The confirmation screen
 
@@ -131,7 +131,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 ## history: History, Session and the trace
 
-- The History tab lists your transactions: Confirmed, Mined, not checked, Pending or Failed. The arrow opens the block explorer.
+- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending or Failed. The arrow opens the block explorer.
 - The Session tab lists this conversation's requests with their status (Sent, Needs approval, Needs info, Stopped, Failed, Blocked, Answered). You can name the session and search it.
 - The bar above each reply shows the steps of the pipeline. Click it to open the request in the trace on the right (Pipeline).
 - Under an error, "Click for more info" shows the reason code, the rules and the last steps recorded.
@@ -140,6 +140,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 - Stopped means the app refused it before anything was signed; the reply says why and "Nothing was signed".
 - Failed means it reached the wallet or the chain and did not complete, for example you declined in MetaMask, it was not mined within 3 minutes, or it reverted.
+- To find out what went wrong, ask "why?" or "what went wrong?".
 - Click for more info shows the reason code (for example BUILDER_UNSUPPORTED or K6_MISMATCH) and the rules (for example R5).
 - Ask "why?" or "why did that fail?" and the app explains your last request from its codes. You can also type a code alone, such as R5.
 - When the app asks you a question, answer it or press Cancel. Asking "why?" there explains the question, and the question stays open.

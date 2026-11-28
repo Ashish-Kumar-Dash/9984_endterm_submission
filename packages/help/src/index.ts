@@ -67,15 +67,20 @@ export function searchManual(question: string, sections: readonly ManualSection[
 const CODE_TOKEN = /\b(?:R\d+|[A-Z0-9]+(?:_[A-Z0-9]+)+)\b/gi;
 const MAX_ERRORS = 8;
 
-/** The manual sections and catalogue entries for one help question. With neither, the manual's first section. */
-export function retrieve(question: string, recent: readonly RecentOutcome[], sections: readonly ManualSection[] = loadManual()): { sections: ManualSection[]; errors: HelpError[] } {
+/** A question about a failure or a code. Only then do the recent outcomes count: "how do I send ETH?" is not about them. */
+const ABOUT_FAILURE = /\b(?:why|wrong|fail\w*|block\w*|stop\w*|refus\w*|denied|error\w*|reject\w*|problem|happened)\b/i;
+
+/**
+ * The manual sections, catalogue entries and recent outcomes for one help question. The catalogue texts join the
+ * manual search, so "why did it stop?" after an R5 finds the approvals section. With nothing found, the first section.
+ */
+export function retrieve(question: string, recent: readonly RecentOutcome[], sections: readonly ManualSection[] = loadManual()): { sections: ManualSection[]; errors: HelpError[]; recent: RecentOutcome[] } {
   const named = (question.match(CODE_TOKEN) ?? []).map((t) => t.toUpperCase()).filter(isCatalogueCode);
-  const codes = [...new Set([...named, ...recent.flatMap((r) => r.codes)])].slice(0, MAX_ERRORS);
-  const found = searchManual(question, sections);
-  return {
-    sections: found.length || codes.length ? found : sections.slice(0, 1),
-    errors: codes.map((code) => ({ code, text: CATALOGUE[code].text })),
-  };
+  const used = named.length || ABOUT_FAILURE.test(question) || isAboutPending(question.toLowerCase()) ? [...recent] : [];
+  const codes = [...new Set([...named, ...used.flatMap((r) => r.codes)])].slice(0, MAX_ERRORS);
+  const errors = codes.map((code) => ({ code, text: CATALOGUE[code].text }));
+  const found = searchManual([question, ...errors.map((e) => e.text)].join(' '), sections);
+  return { sections: found.length || codes.length ? found : sections.slice(0, 1), errors, recent: used };
 }
 
 const TURNS = ['last', 'previous', 'earlier'] as const;
@@ -97,7 +102,10 @@ export function parseRecent(x: unknown): RecentOutcome[] {
 /** How a help question starts (the backup route), and the replies that ask about an open clarifying question. */
 export const QUESTION_CUES = ['what', 'how', 'why', 'where', 'can i', 'help'] as const;
 const QUESTION_CUE = new RegExp(`^(?:${QUESTION_CUES.join('|')})\\b`, 'i');
-const ABOUT_PENDING = new Set(['why', 'why are you asking', 'why do you ask', 'why is that', 'what does that mean', 'what do you mean', 'what is this', 'help']);
+const ABOUT_PENDING = new Set([
+  'why', 'why are you asking', 'why are you asking me that', 'why is it asking', 'why is it asking me that', 'why do you ask', 'why do you need that',
+  'why is that', 'what does that mean', 'what do you mean', 'what is this', 'what is that', 'help',
+]);
 
 /** "why?" while a question is open: help answers it and the question stays open. `folded`: the text after foldForCheck. */
 export const isAboutPending = (folded: string): boolean => ABOUT_PENDING.has(folded.trim().replace(/[\s?!.]+$/, '').replace(/\s+/g, ' '));
@@ -106,7 +114,10 @@ export const isAboutPending = (folded: string): boolean => ABOUT_PENDING.has(fol
  * The backup route (pipeline.ts): a message that is a help question even if the planner did not say so. Either it has
  * no handles and reads as a question, or the whole message is one catalogue code ("R5", "p2_payee_unlabelled").
  */
+/** The whole message is one catalogue code ("R5", "p2_payee_unlabelled"): help answers it before any planner runs. */
+export const isCodeQuestion = (text: string): boolean => isCatalogueCode(text.trim().toUpperCase());
+
 export function isHelpQuestion(text: string, handles: number): boolean {
   const t = text.trim();
-  return isCatalogueCode(t.toUpperCase()) || (handles === 0 && (QUESTION_CUE.test(t) || t.endsWith('?')));
+  return isCodeQuestion(t) || (handles === 0 && (QUESTION_CUE.test(t) || t.endsWith('?')));
 }
