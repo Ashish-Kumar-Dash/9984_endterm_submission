@@ -55,6 +55,9 @@ import { grantJustification, grantSalt, grantScope } from './permissions.ts';
 import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
+/** A 0x value shorter than a 32-byte hash, as the sanitised message keeps it (or its redaction mark for partial hex). */
+const SHORT_HEX = /\b0x[0-9a-f]{1,63}(?![0-9a-f])|\[REDACTED:hex\]/i;
+
 /** The note for an explain request with no full transaction hash. */
 const NOTHING_TO_EXPLAIN = "That isn't a full transaction hash: a hash is 0x followed by 64 hex characters. Paste the full hash, or paste the signature request text.";
 
@@ -508,7 +511,8 @@ export function createReal(opts: RealOptions): Components {
       if (!td) {
         return {
           status: 'UNSUPPORTED',
-          note: 'No signature request was found in what you pasted. Paste the full EIP-712 request text, or a transaction hash.',
+          // A short 0x value in the message ("explain 0x1234") was meant as a hash: say what a full one is.
+          note: SHORT_HEX.test(input.question) ? NOTHING_TO_EXPLAIN : 'No signature request was found in what you pasted. Paste the full EIP-712 request text, or a transaction hash.',
         };
       }
       const k1 = verifyK1TypedDataDigest(td);
