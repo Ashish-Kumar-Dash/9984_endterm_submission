@@ -167,20 +167,21 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
   return config;
 }
 
-/** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
+/** What keyless public RPCs say when they refuse for capacity, plan, auth, or WAF/Tor-exit filtering, never about the request itself. */
 const PROVIDER_REFUSAL =
-  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable|\bcu limit|too fast/i;
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable|\bcu limit|too fast|unregistered account|not available for unregistered|attention required|cf-ray|cloudflare|access denied|request blocked by/i;
 
 /**
- * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
- * refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as it is. Seen in
- * practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt, and HTTP 200 with
- * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider. ZAN
- * answers HTTP 200 with a bare `{"error":"cu limit exceeded; Request too fast per second. ..."}` and no `id`
- * (2026-11-28); sent back as it was, the wallet got that body as the answer to its request.
+ * The provider refused the request for its own reasons (capacity, plan, auth, or WAF/Tor-exit block), so another provider
+ * should be asked. Not a refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as
+ * it is. Seen in practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt,
+ * HTTP 200 with JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next
+ * provider. ZAN answers HTTP 200 with a bare `{"error":"cu limit exceeded; Request too fast per second. ..."}` or
+ * `"not available for unregistered accounts"` on `eth_sendRawTransaction`, and Cloudflare/gateways answer HTTP 401/403
+ * on blocked Tor exits.
  */
 export function providerRefused(status: number, body: string): boolean {
-  if (status === 402 || status === 429 || status >= 500) return true;
+  if (status === 401 || status === 402 || status === 403 || status === 407 || status === 429 || status >= 500) return true;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -1455,6 +1456,7 @@ export class RpcBackendManager {
           let fallback: { url: string; res: typeof res } | null = null;
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl, describeProviderRefusal(res.status, res.body));
+            if (this.centralEgress.getProxyConfig().enabled) this.centralEgress.rotateRoleCircuit(role);
             if (attempts >= this.roleSplitManager!.endpoints(role).length) {
               fallback = await this.firstFallbackAnswer(role, bodyStr, timeoutMs, requests);
             }
@@ -1516,6 +1518,7 @@ export class RpcBackendManager {
         }
         if (useRoleSplit) {
           this.roleSplitManager!.failover(role, targetUrl, sanitizeLogText(err?.message || 'transport error'));
+          if (this.centralEgress.getProxyConfig().enabled) this.centralEgress.rotateRoleCircuit(role);
         } else {
           await this.handleActiveFailure(err.message);
         }
