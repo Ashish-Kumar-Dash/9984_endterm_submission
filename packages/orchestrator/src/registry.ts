@@ -78,6 +78,11 @@ export interface SanitizeInput {
    * Must only be set by the trusted UI button handler, never from chat text or LLM output.
    */
   confirm_fx_conversion?: boolean;
+  /**
+   * @security When true (e.g. replaying a due payment reminder), R9 automatic session-key signing
+   * is skipped so the request always pauses on the full confirmation screen before signing.
+   */
+  skip_auto_redeem?: boolean;
 }
 
 /** A stored document attached to one turn. `sha256` is of `bytes`; the document stage checks it. */
