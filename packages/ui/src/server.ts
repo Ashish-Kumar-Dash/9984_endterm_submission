@@ -40,7 +40,7 @@ import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, redactSecrets } from '@acl/sanitizer';
-import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
+import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
@@ -251,6 +251,22 @@ let backendManager: RpcBackendManager | null = gateway.backendManager;
 const st = backendManager.getStatus();
 console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
 
+const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings while Tier 2 + account proofs is active. Switch the header layer to Tier 2 or Tier 1 to send directly.';
+const layerRequiresTor = (): boolean => backendManager?.getStatus().accountProofs === true;
+function syncPrivacyTransport(next: UserSettings | null): void {
+  backendManager?.updatePrivacyTransport({
+    torEnabled: (next?.privacy.broadcast === 'TOR') || layerRequiresTor(),
+    torProxyUrl: next?.tor_proxy,
+    jitterEnabled: next?.trafficJitter === 'ON',
+  });
+}
+if (st.accountProofs && !initialTorEnabled) {
+  await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
+    console.warn(`[ui-server] Tor is enabled for Tier 2 + account proofs but could not be started: ${e.message}`)
+  );
+  syncPrivacyTransport(initialSettings);
+}
+
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
 /**
@@ -377,15 +393,12 @@ const userSettings = new SettingsApi({
   },
   // From the vault's history, so the daily limit still counts earlier sends after a restart.
   spentToday: () => (account ? vault.history.spentToday(network.chainId, account) : new Map()),
+  torRequired: () => ({ required: layerRequiresTor(), reason: TOR_FOR_ACCOUNT_PROOFS }),
   // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
   // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
   // rather than confirmed later. Saving is refused while a request runs.
   onSaved: (next) => {
-    backendManager?.updatePrivacyTransport({
-      torEnabled: next.privacy.broadcast === 'TOR',
-      torProxyUrl: next.tor_proxy,
-      jitterEnabled: next.trafficJitter === 'ON',
-    });
+    syncPrivacyTransport(next);
     if (auditLogOptions(next.privacy).keepRawText === logKeepsText) return;
     log.close();
     logKeepsText = auditLogOptions(next.privacy).keepRawText;
@@ -1229,11 +1242,29 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     if (!backendManager) return { status: 409, body: { error: 'no_gateway' } };
     if (busy) return conflict;
+    const saved = userSettings.current();
+    const savedTor = saved?.privacy.broadcast === 'TOR';
+    // When Tor was only enabled because of Tier 2 + account proofs, restore the saved setting before selectLayer runs so switching to Tier 1 (Helios) or Tier 2 returns to the earlier mode.
+    if (input.layer !== 'tier2-proofs' && !savedTor) {
+      backendManager.updatePrivacyTransport({
+        torEnabled: false,
+        torProxyUrl: saved?.tor_proxy,
+        jitterEnabled: saved?.trafficJitter === 'ON',
+      });
+    }
     const res = await backendManager.selectLayer(input.layer);
+    if (res.ok && input.layer === 'tier2-proofs') {
+      await ensureTor(saved?.tor_proxy).catch((e: Error) =>
+        console.warn(`[ui-server] Tor is enabled for Tier 2 + account proofs but could not be started: ${e.message}`)
+      );
+    }
+    syncPrivacyTransport(saved);
+    userSettings.syncEffective();
+    const torStatus = await backendManager.probeTorStatus();
     const st = backendManager.getStatus();
     return {
       status: 200,
-      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false },
+      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false, tor_status: torStatus },
     };
   }
 
