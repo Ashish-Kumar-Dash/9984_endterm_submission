@@ -103,7 +103,8 @@ answered from the local tier.
    lookups to a pool of five (tatum, nodies, zan, 0xrpc, 1rpc). Fee reads are not cross-checked. Each role uses two of
    its providers at a time, the sender and the cross-check witness; one that refuses (rate or usage limit) or fails is
    swapped for the next in its pool, in cyclic order, and passed over while its cooldown runs (60 s, doubled per
-   refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log).
+   refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log) and rotates the Tor
+   circuit on failover.
    - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`; `ACL_ACCOUNT_PROOFS=1`
      makes it the configured layer): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
      verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
