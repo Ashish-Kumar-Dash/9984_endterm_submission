@@ -29,7 +29,7 @@ import {
 export type Reply = { status: number; body: unknown };
 
 const NO_DELEGATION = 'Automatic signing needs a live session permission. Grant one in the chat, for example "let the session spend up to 20 USDC a day for 30 days".';
-const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings while Tier 2 + account proofs is active. Switch the header layer to Tier 2 or Tier 1 to send directly.';
+const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings for private account-proof and network requests.';
 
 /** Options shown in the panel but not offered, with the reason. The API refuses a change to any of them. */
 export const NOT_AVAILABLE = {
@@ -283,7 +283,7 @@ export class SettingsApi {
       permission_note: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? (notAvailable.permission as Partial<Record<string, string>>)[s.permission] ?? null : null,
       privacy: tor.required ? { ...s.privacy, broadcast: 'TOR' as const } : s.privacy,
       broadcast_note: tor.required
-        ? `Enabled automatically while Tier 2 + account proofs is active (saved choice for other layers: ${s.privacy.broadcast === 'TOR' ? 'Through Tor' : 'Directly to the network node'}).`
+        ? `Enabled automatically with account proofs (saved setting: ${s.privacy.broadcast === 'TOR' ? 'Through Tor' : 'Directly to the network node'}).`
         : null,
       preSignSimulation: s.preSignSimulation ?? 'AUTO',
       trafficJitter: s.trafficJitter ?? 'OFF',
