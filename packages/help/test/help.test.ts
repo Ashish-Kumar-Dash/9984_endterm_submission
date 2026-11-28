@@ -143,3 +143,10 @@ describe('help post-check on real answers (second live run, qwen3-4b)', () => {
     expect(checkHelpAnswer('- The address is not marked.', ['r5'], { question: '', sections: [], errors, recent: [] })).toEqual(['CITATION']);
   });
 });
+
+describe('retrieve: second live run misses', () => {
+  it('finds start-app for the GPU and send-tokens for a token amount', () => {
+    expect(retrieve('how do I run the model on the GPU?', []).sections[0]?.id).toBe('start-app');
+    expect(retrieve('How do I send $amt_1 USDC to $contact_1?', []).sections[0]?.id).toBe('send-tokens');
+  });
+});
