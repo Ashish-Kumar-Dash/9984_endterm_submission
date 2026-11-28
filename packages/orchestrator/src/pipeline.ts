@@ -114,11 +114,14 @@ export function recentOutcomes(subs: readonly Submission[]): RecentOutcome[] {
   return parseRecent([...latest.values()].filter((s) => OUTCOME[s.flow.state]).slice(-3).reverse().map((s) => {
     const state = s.flow.state;
     const stopped = state === 'DENIED' ? 'BLOCK_VIOLATION' : 'HALT_CLARIFY';
+    // Only the flags that did what happened: a refused request's blocking ones, a question's asking ones. A CLARIFY
+    // flag beside a block (WORDS_TO_NUMBER_MISMATCH next to R5) made the model explain the wrong cause.
+    const severity = state === 'DENIED' ? 'BLOCK' : 'CLARIFY';
     const codes = state === 'POST_VERIFIED' ? [] : [
       s.flow.reason, state === 'BLOCKED_SECRET' ? state : null, s.intent?.mode === 'CLARIFY' ? 'MODEL_ASKED' : null,
       ...(s.verdict?.outcomes ?? []).filter((o) => o.status === stopped).map((o) => o.rule_id),
-      ...(s.resolved?.resolver_flags ?? []).filter((f) => RESOLVER_FLAG_SEVERITY[f as ResolverFlag] !== 'INFO'),
-      ...(s.resolved?.fired_reader_rules ?? []).filter((r) => READER_RULE_SEVERITY[r as keyof typeof READER_RULE_SEVERITY] !== 'INFO'),
+      ...(s.resolved?.resolver_flags ?? []).filter((f) => RESOLVER_FLAG_SEVERITY[f as ResolverFlag] === severity),
+      ...(s.resolved?.fired_reader_rules ?? []).filter((r) => READER_RULE_SEVERITY[r as keyof typeof READER_RULE_SEVERITY] === severity),
     ];
     return { outcome: OUTCOME[state], codes };
   }));
@@ -129,6 +132,15 @@ const helpRoute = (request_id: string): { intent: IntentIR; resolved: Resolved }
   intent: { version: 'I2.v2', mode: 'EXPLAIN', action: 'NONE', slots: {}, ambiguity_flags: [], clarification_question: null },
   resolved: { request_id, mode: 'EXPLAIN', action: 'NONE', slots: {}, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' },
 });
+
+/**
+ * The help question with each amount handle's unit after it ("$amt_1 USDC"): the unit is a token or time word, never a
+ * value, and without it "how do I send 5 USDC to Bob?" reads as a question about ETH.
+ */
+function questionWithUnits(intake: SanitizedIntake): string {
+  const unit = new Map(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.unit ? [[h.id, h.unit] as const] : [])));
+  return intake.text.replace(/\$amt_\d+/g, (id) => (unit.has(id) ? `${id} ${unit.get(id)}` : id));
+}
 
 /** Receipt polling starts fast (Anvil mines at once) and backs off, so a public testnet RPC is not hammered. */
 const RECEIPT_POLL_MS = 100;
@@ -702,7 +714,7 @@ export class Orchestrator {
         resolved,
         chain_id: this.settings.chain_id,
         docs,
-        question: out.intake.text,
+        question: questionWithUnits(out.intake),
         recent,
         lookupTransaction: async (hash: Hex) => {
           if (!this.rpc) return null;
