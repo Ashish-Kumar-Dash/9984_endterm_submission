@@ -68,7 +68,7 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -172,7 +172,19 @@ const initialSettings = (() => {
     return null;
   }
 })();
-const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
+/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
+const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+/** Account proofs + cross-checking are always enabled by default on Sepolia unless using a custom single ownNode or local Anvil. */
+const accountProofsOnBoot = (() => {
+  if (isAnvil) return false;
+  if (!ownNodeUrl) return true;
+  try {
+    return 'ignored' in resolveOwnNode(ownNodeUrl, Number(process.env.ACL_EGRESS_PORT ?? 8545));
+  } catch {
+    return false;
+  }
+})();
+const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR' || accountProofsOnBoot;
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 if (initialTorEnabled) {
   await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
@@ -189,8 +201,6 @@ const ownAccounts = { list: (): string[] => [] };
 
 /** Whether MetaMask's own traffic reaches the gateway. Signing waits on it only under `walletRoute: GATEWAY_ONLY`. */
 const walletRoute = new WalletRouteProbe();
-/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
-const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
 /** Wallets besides MetaMask's Chrome Web Store build (Firefox installs, other wallets). Web Origins are dropped. */
 const walletOrigins = walletOriginsFromEnv(process.env);
 if (walletOrigins.rejected.length > 0) {
@@ -210,8 +220,6 @@ const broadcastGate = new BroadcastGate({
   requireSender: true,
   redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
 });
-/** `ACL_ACCOUNT_PROOFS=1` starts the Sepolia gateway on Tier 2 with account proofs on instead of off. */
-const accountProofsOnBoot = /^(1|on|true|yes)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '');
 
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
@@ -232,6 +240,7 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
   accountProofs: accountProofsOnBoot,
   backendConfig: {
+    ...(!isAnvil ? { tierOrder: [2] as const } : {}),
     tor: {
       enabled: initialTorEnabled,
       proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
@@ -252,7 +261,7 @@ let backendManager: RpcBackendManager | null = gateway.backendManager;
 const st = backendManager.getStatus();
 console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
 
-const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings while Tier 2 + account proofs is active. Switch the header layer to Tier 2 or Tier 1 to send directly.';
+const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings for private account-proof and network requests.';
 const layerRequiresTor = (): boolean => backendManager?.getStatus().accountProofs === true;
 function syncPrivacyTransport(next: UserSettings | null): void {
   backendManager?.updatePrivacyTransport({
@@ -1437,12 +1446,27 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
-  // Not saved: a restart goes back to the configured layer (Tier 2 without account proofs unless set otherwise).
   if (path === '/api/egress/layer') {
     const input = parse(LayerSwitch, body);
     if (!input) return bad;
     if (!backendManager) return { status: 409, body: { error: 'no_gateway' } };
     if (busy) return conflict;
+    const stNow = backendManager.getStatus();
+    if (!isAnvil && stNow.trust !== 'USER_NODE' && input.layer !== 'tier2-proofs') {
+      const torStatus = await backendManager.probeTorStatus();
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          reason: 'Account proofs with cross-checking remain enabled on Sepolia.',
+          tier: stNow.tier,
+          trust: stNow.trust,
+          mode: stNow.mode,
+          account_proofs: stNow.accountProofs ?? false,
+          tor_status: torStatus,
+        },
+      };
+    }
     const saved = userSettings.current();
     const savedTor = saved?.privacy.broadcast === 'TOR';
     // When Tor was only enabled because of Tier 2 + account proofs, restore the saved setting before selectLayer runs so switching to Tier 1 (Helios) or Tier 2 returns to the earlier mode.

@@ -266,7 +266,7 @@ describe('saving', () => {
       api.syncEffective();
       expect(call(api, 'get').body).toMatchObject({
         privacy: { broadcast: 'TOR' },
-        broadcast_note: expect.stringContaining('saved choice for other layers: Directly to the network node'),
+        broadcast_note: expect.stringContaining('saved setting: Directly to the network node'),
         not_available: { broadcast: { DIRECT: REASON } },
       });
       expect(api.privacy().broadcast).toBe('TOR');
