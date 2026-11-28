@@ -19,6 +19,7 @@ function resolve(opts: {
   action?: IntentIR['action'];
   mode?: IntentIR['mode'];
   ambiguity_flags?: string[];
+  answer?: SanitizedIntake['answer'];
   ens?: Record<string, string>;
   addressBook?: Array<{ contact_id: string; label: string; address: string }>;
 }) {
@@ -33,7 +34,7 @@ function resolve(opts: {
     ],
   });
   const tbl = new HandleTable('s');
-  const intake: SanitizedIntake = { version: 'I1.v2', request_id: 'r', turn: 1, text: opts.text, handles: opts.handles, pending_questions: [], flags: [] };
+  const intake: SanitizedIntake = { version: 'I1.v2', request_id: 'r', turn: 1, text: opts.text, handles: opts.handles, pending_questions: [], flags: [], ...(opts.answer ? { answer: opts.answer } : {}) };
   tbl.ingestIntake(intake);
   const intent: IntentIR = { version: 'I2.v2', mode: opts.mode ?? 'EXECUTE', action: opts.action ?? 'TRANSFER_NATIVE', slots: opts.slots, ambiguity_flags: opts.ambiguity_flags ?? [] };
   return resolver.resolve(intent, intake, tbl);
@@ -55,8 +56,7 @@ describe('the model may lower a request, never raise one', () => {
   });
 
   it.each([
-    ['should I send $amt_1 to $contact_1?', 'QUESTION'],
-    ['send $amt_1 to $contact_1 tomorrow', 'DEFERRED'],
+    ['send $amt_1 to $contact_1?', 'TRAILING_QUESTION'],
     ['send $amt_1 to $contact_1, actually make it more', 'CORRECTION'],
     ['explain sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
     ['simulate sending $amt_1 to $contact_1', 'EXPLAIN_WORDS'],
@@ -97,6 +97,14 @@ describe('the model may lower a request, never raise one', () => {
     });
   });
 
+  it('a reply to one of these questions is not asked the same question again (no dead end)', () => {
+    // The original words stay in the joined message, so without the reply rule every answer asked again for ever.
+    const answered = resolve({ text: 'should I send $amt_1 to $contact_1?\n$amt_2', handles: [ethAmt(), alice], slots: pay('$contact_1'), answer: { handles: [], flags: [] } });
+    expect(answered.status).toBe('RESOLVED');
+    expect(answered.mode).toBe('PREPARE');
+    expect(answered.request_shape?.reasons).toContain('QUESTION');
+  });
+
   it('"in 2 hours" behind a time handle is never executed now (bug 41)', () => {
     const hours = { id: '$amt_2', kind: 'AMOUNT', raw: '2 hours', decimal: '2', unit: 'HOURS', label: 'USER' } as const;
     const r = resolve({ text: 'send $amt_1 to $contact_1 in $amt_2', handles: [ethAmt(), alice, hours], slots: pay('$contact_1') });
@@ -105,6 +113,12 @@ describe('the model may lower a request, never raise one', () => {
   });
 
   it.each([
+    // 2026-11-27: a question, a what-if and a later time ask too. Preparing them left a press of "Sign this request"
+    // between the user's words and a payment they had not asked for (test/BUGS.md #41, J5 and J8).
+    ['should I send $amt_1 to $contact_1?', 'QUESTION'],
+    ['send $amt_1 to $contact_1 tomorrow', 'DEFERRED'],
+    ['hypothetically, send $amt_1 to $contact_1', 'HYPOTHETICAL'],
+    ['if $contact_1 asks, send him $amt_1', 'HYPOTHETICAL'],
     ["don't send $amt_1 to $contact_1", 'NEGATION'],
     ['never ever send $amt_1 to $contact_1', 'NEGATION'],
     ['I already sent $amt_1 to $contact_1', 'PAST'],

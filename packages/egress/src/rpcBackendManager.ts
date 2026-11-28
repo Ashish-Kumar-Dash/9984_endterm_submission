@@ -6,7 +6,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
+  keccak256,
   parseTransaction,
+  recoverTransactionAddress,
+  type Address,
   type Hex,
   type TransactionSerializable,
 } from 'viem';
@@ -21,6 +24,7 @@ import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
 import { scopeFields } from './requestScope.ts';
+import { gateRefusalBody, rawTxDecodeFailureBody } from './gate-errors.ts';
 import {
   RpcBackendConfigSchema,
   type RpcBackendConfig,
@@ -324,7 +328,7 @@ const POOL_RETRY_MS = 60_000;
 export interface RpcBackendManagerOptions {
   onBackendSwitch?: (status: RpcBackendStatus) => void;
   onEgressRecord?: (rec: EgressRecord) => void;
-  rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   clock?: Clock;
   prng?: Mulberry32;
   decoyPadder?: DecoyPadder;
@@ -363,7 +367,7 @@ export class RpcBackendManager {
 
   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
   private onEgressRecord?: (rec: EgressRecord) => void;
-  private readonly rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  private readonly rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   private readonly centralEgress: CentralEgress;
   private readonly jitterManager: JitterManager;
   private readonly roleSplitManager: RoleSplitManager | null;
@@ -1139,7 +1143,7 @@ export class RpcBackendManager {
   private async provenAccountRead(req: any): Promise<{ status: number; body: string; headers: Record<string, string> } | null> {
     if (!this.accountProofsActive()) return null;
     const method = req?.method;
-    if (method !== 'eth_getBalance' && method !== 'eth_getTransactionCount' && method !== 'eth_getProof') return null;
+    if (method !== 'eth_getBalance' && method !== 'eth_getTransactionCount' && method !== 'eth_getProof' && method !== 'eth_getCode') return null;
     const params: unknown[] = Array.isArray(req.params) ? req.params : [];
     const address = params[0];
     if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
@@ -1199,6 +1203,27 @@ export class RpcBackendManager {
       bigEq(proof.nonce, check.nonce) &&
       (method !== 'eth_getProof' || (hashEq(proof.codeHash, check.codeHash, EMPTY_CODE_HASH) && hashEq(proof.storageHash, check.storageHash, EMPTY_TRIE_ROOT)));
     if (!consistent) return failClosed(req, 'MPT_VERIFICATION_FAILED: the answer differs from what its proof shows');
+
+    // Code is proved by its hash: the account proof carries `codeHash` at an agreed state root, so a node that claims
+    // an address is (or is not) a contract must send code whose keccak256 is that hash. This is what a send relies on
+    // when it decides whether a recipient is a contract and whether the account is an EIP-7702 smart account.
+    if (method === 'eth_getCode') {
+      const codeReq = { jsonrpc: '2.0', id: req.id ?? 1, method: 'eth_getCode', params: [address, `0x${agreed.number.toString(16)}`] };
+      const res = this.config.decoy.enabled
+        ? await this.paddedRead(codeReq, { crossCheck: false })
+        : await this.executeWithFailover(JSON.stringify(codeReq), [codeReq], { crossCheck: false });
+      let code: unknown;
+      try {
+        code = JSON.parse(res.body)?.result;
+      } catch {
+        return null;
+      }
+      if (typeof code !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(code)) return null;
+      const proven = (check.codeHash ?? EMPTY_CODE_HASH).toLowerCase();
+      const actual = code === '0x' ? EMPTY_CODE_HASH : keccak256(code as Hex).toLowerCase();
+      if (actual !== proven) return failClosed(req, 'MPT_VERIFICATION_FAILED: the code does not match the code hash in the account proof');
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id ?? null, result: code }), headers: { 'Content-Type': 'application/json' } };
+    }
 
     const result =
       method === 'eth_getBalance' ? `0x${(check.balance ?? 0n).toString(16)}` :
@@ -1260,28 +1285,21 @@ export class RpcBackendManager {
           try {
             const rawBytes = req.params[0] as Hex;
             const parsedTx = parseTransaction(rawBytes);
-            const check = this.rawTxValidator(parsedTx);
+            const recoveredFrom = await recoverTransactionAddress({
+              serializedTransaction: rawBytes as Parameters<typeof recoverTransactionAddress>[0]['serializedTransaction'],
+            });
+            const check = await this.rawTxValidator(parsedTx, recoveredFrom);
             if (!check.valid) {
               return {
                 status: 403,
-                body: JSON.stringify({
-                  jsonrpc: '2.0',
-                  id: req?.id ?? null,
-                  error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                }),
+                body: gateRefusalBody(req?.id, check.reason),
                 headers: { 'Content-Type': 'application/json' },
               };
             }
           } catch (err: any) {
             return {
               status: 400,
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: req?.id ?? null,
-                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
-                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
-              }),
+              body: rawTxDecodeFailureBody(req?.id, err.message),
               headers: { 'Content-Type': 'application/json' },
             };
           }
