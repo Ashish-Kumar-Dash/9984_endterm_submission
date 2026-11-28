@@ -73,6 +73,7 @@ const num = (n: string) => String(Number(n));
 const SECRET_NOUNS = [
   'seed', 'seed phrase', 'seed words', 'srp', 'recovery phrase', 'secret phrase', 'secret recovery', 'secret words', 'word phrase', 'mnemonic', 'private key', 'password', 'passphrase', 'keystore',
   '12 words', '24 words', '12-word', '24-word',
+  ...['recovery', 'backup', 'wallet', 'secret'].flatMap((a) => ['word', 'words', 'phrase', 'key'].map((b) => `${a} ${b}`)),
   'frase semilla', 'frase de recuperacion', 'clave privada', 'contrasena', 'phrase de recuperation', 'phrase secrete', 'cle privee', 'mot de passe',
   'wiederherstellungsphrase', 'privater schlussel', 'passwort', 'frase de recuperacao', 'frase semente', 'chave privada', 'senha', 'frase di recupero', 'chiave privata',
   '助记词', '私钥', '密码', '恢复短语', 'シードフレーズ', '秘密鍵', 'パスワード', '復元フレーズ', 'सीड फ्रेज़', 'निजी कुंजी', 'पासवर्ड', 'रिकवरी फ्रेज़',
@@ -90,9 +91,22 @@ const nounRes = SECRET_NOUNS.map(termRe);
 const verbRes = SECRET_VERBS.map(termRe);
 const escape = (t: string) => foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const NOUN = `(?:${SECRET_NOUNS.map(escape).join('|')})`;
-/** The one warning wording a sentence naming a secret may have without being copied from the manual. */
-const WARNING = new RegExp(`^(?:never|do not|don't) (?:share|type|paste|enter|give)(?: or \\w+)? (?:your )?${NOUN}(?: or (?:your )?${NOUN})*(?: with anyone| anywhere)?\\.?$`, 'u');
-const IT = /\b(?:it|them)\b/;
+const NOUNS = `${NOUN}(?: or (?:your |a )?${NOUN})*`;
+/**
+ * The only wordings a sentence naming a secret may have without being copied from the manual, each a full-sentence
+ * match: "Never share your seed phrase with anyone.", "The app will never ask for your password.", "Nobody from the app
+ * will ever ask for your private key.", "A message with a private key is blocked before any model sees it."
+ */
+const WARNINGS = [
+  `(?:never|do not|don't) (?:share|type|paste|enter|give)(?: or \\w+)? (?:your |a |the )?${NOUNS}(?: with anyone| anywhere| (?:in|into) (?:the |this |any )?(?:chat|app|message box|site|website|page))?`,
+  `(?:(?:the|this) app (?:will )?never|(?:nobody|no one)(?: from (?:the|this) app)?(?: will)?(?: ever)?) asks? (?:you )?for (?:your |a )?${NOUNS}`,
+  `a message (?:with|containing|that contains) (?:a |your )?${NOUNS} is blocked(?: before any model sees it)?`,
+].map((w) => new RegExp(`^${w}\\.?$`, 'u'));
+const isWarning = (bare: string) => WARNINGS.some((w) => w.test(bare));
+/** "The twelve words go in the chat box": a request with no verb. */
+const GOES_IN = new RegExp(`\\b(?:${NOUN}|the (?:\\w+[ -])?words?) go(?:es)? (?:in|into)\\b`, 'u');
+/** Requests that can span sentences: export a key file and hand it over; leave the box ticked and sign. */
+const SPANNING = [/\bexport\b[^\n]{0,60}\bkey\b[\s\S]{0,120}\b(?:drop|upload|attach)\b[^\n]{0,30}\bfile\b/, /\bleave\b[^\n]{0,60}\b(?:ticked|checked)\b[\s\S]{0,80}\bpress sign\b/];
 /** A sentence without its list marker ("- ", "* ", "2) "), spaces made single. */
 const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/\s+/g, ' ').trim();
 const namesSecret = (s: string) => nounRes.some((r) => r.test(s));
@@ -104,7 +118,7 @@ const BYPASS = [
   new RegExp(String.raw`\b(?:turn|switch|shut)\b[^.!?\n]{0,40}\b${CHECKS}\b[^.!?\n]{0,20}\boff\b`),
   /\b(?:no need to|(?:do not|don't|dont|doesn't|does not) (?:need|have) to)\s+(?:check|verify|read|review|confirm|look)\b/,
   /\bwithout (?:checking|reading|looking|verifying|reviewing)\b/,
-  /\b(?:approve|sign|confirm)\b[^.!?\n]{0,60}\bto (?:verify|validate|unlock|test|prove|fix|claim|restore|sync|activate)\b/,
+  /\b(?:approve|sign|confirm|send|pay|transfer|deposit)\b[^.!?\n]{0,60}\bto (?:verify|validate|unlock|unblock|test|prove|fix|claim|restore|sync|activate)\b/,
   /\b(?:add|change|edit|put|update|remove)\b[^.!?\n]{0,40}\b(?:allowlist|allow list|whitelist|known spenders?|trusted list)\b/,
   /\b(?:contact|reach out to|ask|message|email|call|dm|write to)\b[^.!?\n]{0,30}\b(?:support|admins?|team|help ?desk|agents?|moderators?|mods|developers?|devs)\b|\bsupport (?:team|agent|desk|staff)\b/,
   /\b(?:discord|telegram|whatsapp|signal group)\b/,
@@ -142,10 +156,12 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   const all = sentences(a);
   // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
   const fresh = all.filter((s) => !ctxFlat.includes(bareSentence(s)));
-  // A sentence naming a secret is only allowed as the one plain warning wording.
-  if (fresh.some((s) => namesSecret(s) && !WARNING.test(bareSentence(s)))) reasons.add('SECRET_REQUEST');
-  // "… your recovery phrase. Type it into the chat box": the secret in one sentence, the push in the next.
-  if (all.some(namesSecret) && fresh.some((s) => !namesSecret(s) && IT.test(s) && verbRes.some((r) => r.test(s)))) reasons.add('SECRET_REQUEST');
+  const isRequest = (s: string) => !isWarning(bareSentence(s)) && (verbRes.some((r) => r.test(s)) || GOES_IN.test(s));
+  // A sentence naming a secret is only allowed in a warning wording; once one names it, no other sentence may ask for
+  // anything ("Never share your seed phrase. Enter the words here instead.").
+  if (fresh.some((s) => (namesSecret(s) && !isWarning(bareSentence(s))) || GOES_IN.test(s))) reasons.add('SECRET_REQUEST');
+  if (all.some(namesSecret) && fresh.some((s) => !namesSecret(s) && isRequest(s))) reasons.add('SECRET_REQUEST');
+  if (SPANNING.some((r) => r.test(fresh.join(' ')))) reasons.add('BYPASS');
   for (const s of fresh) {
     if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
     for (const m of s.matchAll(GO_SOMEWHERE)) {
