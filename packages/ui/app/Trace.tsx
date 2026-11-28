@@ -10,14 +10,15 @@ const NODE: Record<StageStatus, string> = {
   done: 'border-ok bg-ok text-bg',
   waiting: 'border-warn bg-panel text-warn',
   stopped: 'border-bad bg-bad text-bg',
+  skipped: 'border-dashed border-line bg-panel text-transparent',
 };
 
 /** One easing for the whole rail: quick to start, long soft landing, no bounce. */
 const GLIDE = { duration: 0.45, ease: [0.22, 1, 0.36, 1] as const };
 
-const STATUS_TEXT: Record<StageStatus, string> = { idle: 'not reached', active: 'running', done: 'done', waiting: 'waiting for you', stopped: 'stopped here' };
+const STATUS_TEXT: Record<StageStatus, string> = { idle: 'not reached', active: 'running', done: 'done', waiting: 'waiting for you', stopped: 'stopped here', skipped: 'not needed' };
 /** Same meaning, same colour as the stage dot: green done, amber waiting on you, red stopped. */
-const STATUS_TONE: Record<StageStatus, string> = { idle: 'text-ink-3', active: 'text-ink', done: 'text-ok', waiting: 'text-warn', stopped: 'text-bad' };
+const STATUS_TONE: Record<StageStatus, string> = { idle: 'text-ink-3', active: 'text-ink', done: 'text-ok', waiting: 'text-warn', stopped: 'text-bad', skipped: 'text-ink-3' };
 
 function NodeIcon({ status }: { status: StageStatus }) {
   if (status === 'done') return <Check size={16} weight="bold" />;
@@ -105,7 +106,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
               </motion.span>
               <div className="min-w-0">
                 <div className="flex min-h-8 items-center gap-2">
-                  <h3 className={`text-[15px] font-semibold tracking-[-0.01em] transition-colors duration-500 ${status === 'idle' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
+                  <h3 className={`text-[15px] font-semibold tracking-[-0.01em] transition-colors duration-500 ${status === 'idle' || status === 'skipped' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
                   <span className="font-mono text-xs text-ink-3">[{s.tag}]</span>
                   <span className={`ml-auto shrink-0 text-xs font-medium transition-colors duration-500 ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>

@@ -226,12 +226,12 @@ function QueueBanner({ queue }: { queue: QueueView }) {
 }
 
 /** Each segment: a grey track, and a fill that glides across it and fades to the stage's colour. Never remounted. */
-const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad' };
+const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad', skipped: 'bg-line opacity-50' };
 
 /** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
   const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
-  const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle');
+  const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle' && statuses[s.key] !== 'skipped');
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
       <span className="flex flex-1 gap-1" aria-hidden>
@@ -435,7 +435,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       }
       if (exp.status === 'HELP') return <HelpReply exp={exp} />;
       if (exp.status !== 'EXPLAINED') {
-        return <Note tone="warn" more={<HelpTexts sections={exp.sections ?? []} errors={[]} open={false} />}>{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
+        return <Note tone="warn">{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
       }
       const hasRisk = (exp.risk_flags?.length ?? 0) > 0;
       return (
@@ -786,7 +786,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
 
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
-          <div key={f.key} className="nudge grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
+          <div key={f.key} className="nudge grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(18ch,1fr)_minmax(0,14rem)]">
             <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
             <dd className={`col-start-2 text-xs sm:col-start-3 sm:self-center sm:text-right ${sourceTone(f)}`}>{source(f)}</dd>
