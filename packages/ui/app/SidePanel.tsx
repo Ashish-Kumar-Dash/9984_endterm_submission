@@ -52,8 +52,8 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
   const body = (
     <>
         {/* Sized by the panel, not the screen: narrower, only the open tab keeps its label; narrowest, icons only (labels stay for screen readers). */}
-        <header className="@container flex h-14 shrink-0 items-center gap-2 border-b border-line px-3">
-          <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 gap-1">
+        <header className="@container flex h-14 shrink-0 items-center gap-1 border-b border-line px-2">
+          <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {TABS.map((t) => (
               <button
                 key={t.id}
@@ -61,19 +61,17 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
                 aria-selected={tab === t.id}
                 onClick={() => onTab(t.id)}
                 title={t.label}
-                className={`inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm ${tab === t.id ? 'bg-raised text-ink' : 'text-ink-2 hover:text-ink'}`}
+                className={`inline-flex min-h-10 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-sm ${tab === t.id ? 'bg-raised font-medium text-ink' : 'text-ink-2 hover:bg-raised/60 hover:text-ink'}`}
               >
                 {t.icon}
-                <span className={tab === t.id ? 'sr-only @[16rem]:not-sr-only' : 'sr-only @[26rem]:not-sr-only'}>{t.label}</span>
+                <span className={tab === t.id ? 'sr-only @[20rem]:not-sr-only' : 'sr-only @[30rem]:not-sr-only'}>{t.label}</span>
               </button>
             ))}
           </div>
-          {/* Docked, the header's panel button closes it. */}
-          {!docked && (
-            <button ref={closeRef} onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Close panel">
-              <X size={18} />
-            </button>
-          )}
+          {/* Docked, it hides the column; the header's panel button brings it back. */}
+          <button ref={closeRef} onClick={onClose} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-2 hover:bg-raised hover:text-ink" aria-label="Hide panel" title={docked ? 'Hide the panel (bring it back with the button at the top left)' : 'Close'}>
+            <X size={16} />
+          </button>
         </header>
         <div role="tabpanel" className="scroll-thin min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
           {children}
@@ -83,7 +81,7 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
 
   if (docked) {
     return (
-      <section aria-label="Contacts, history and documents" className="relative flex min-h-0 flex-col border-r border-line bg-bg">
+      <section aria-label="Contacts, history and documents" className="panel-in relative flex min-h-0 flex-col border-r border-line bg-panel/30">
         {body}
         {edge}
       </section>
