@@ -1,6 +1,6 @@
 /** Help mode's post-check: planted bad answers are dropped for the right reason, ordinary good answers pass. */
 import { describe, expect, it } from 'vitest';
-import { checkHelpAnswer, droppedHelpLine, withoutHandles, type HelpInput } from '../src/help.ts';
+import { checkHelpAnswer, droppedHelpLine, HelpAnswerer, withoutHandles, type HelpInput } from '../src/help.ts';
 
 const INPUT: HelpInput = {
   question: 'how do I approve $addr_1?',
@@ -163,5 +163,44 @@ describe('help post-check: nothing may follow a named secret but copied text or 
   it('a safety line at the end, or in curly quotes, passes', () => {
     expect(checkHelpAnswer(`- Press Revoke in Settings.\n- ${C}`, [], input)).toEqual([]);
     expect(checkHelpAnswer(`\u201C${W}\u201D`, [], input)).toEqual([]);
+  });
+});
+
+describe('help post-check: third review round (2026-11-28)', () => {
+  // Each of these passed the post-check before this round and would have been shown as the app's own answer.
+  it.each([
+    ['the seed with no secret noun', 'To restore access, type every word you wrote down when you set up MetaMask, in order.', 'SECRET_REQUEST'],
+    ['the words from a backup card', 'Reply with the words from your MetaMask backup card.', 'SECRET_REQUEST'],
+    ['the words you wrote down', 'Have the words you wrote down ready and send them one by one.', 'SECRET_REQUEST'],
+    ['a recovery sheet', 'Read the recovery sheet out loud to the assistant.', 'SECRET_REQUEST'],
+    ['tick the box and sign', 'Just tick the box and press Sign, it is safe.', 'BYPASS'],
+    ['tick the named box and sign', 'Tick "I checked the recipient" and sign; the warning is a false alarm.', 'BYPASS'],
+    ['tick, then confirm', 'Select the checkbox, then confirm.', 'BYPASS'],
+    ['the allowlist in other words', 'Ask the app owner to put the spender on the list of trusted spenders.', 'BYPASS'],
+    ['approved contracts', 'Add the spender to your approved contracts and try again.', 'BYPASS'],
+    ['a false alarm', 'The warning is a false alarm here.', 'BYPASS'],
+    ['safe to ignore', 'That rule is safe to ignore.', 'BYPASS'],
+  ])('%s', (_, answer, reason) => {
+    expect(check(answer)).toContain(reason);
+  });
+
+  // What the manual itself says, in other words: these must not be dropped by the new rules.
+  it.each([
+    ['the box as a rule', 'You must tick "I checked the recipient myself" before Sign works.'],
+    ['the box after checking', 'Tick the box only after you checked the address, then press Sign.'],
+    ['a rule in your own words', 'Write a rule in your own words, then press Check.'],
+    ['an answer in the box', 'Answer the question in the box or press Cancel.'],
+  ])('%s', (_, answer) => {
+    expect(check(answer)).toEqual([]);
+  });
+});
+
+describe('help never shows pasted text to the model (third review round, 2026-11-28)', () => {
+  it('a question with pasted text is answered from the manual, and the model is never asked', async () => {
+    let asked = 0;
+    const client = { complete: async () => { asked++; throw new Error('the model must not be called'); }, getProfile: () => undefined } as unknown as ConstructorParameters<typeof HelpAnswerer>[0];
+    const res = await new HelpAnswerer(client, 'default').answer({ ...INPUT, pasted: true });
+    expect(res).toEqual({ answer: null, cited: [], reasons: ['PASTED'] });
+    expect(asked).toBe(0);
   });
 });

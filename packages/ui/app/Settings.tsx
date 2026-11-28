@@ -1,7 +1,8 @@
-import { ArrowRight, Cpu, GearSix, Gauge, Key, Moon, PenNib, Sun, ShieldCheck, SlidersHorizontal, Wallet, Warning, X, type Icon } from '@phosphor-icons/react';
+import { ArrowRight, Cpu, GasPump, GearSix, Gauge, Key, Moon, PenNib, Sun, ShieldCheck, SlidersHorizontal, Wallet, Warning, X, type Icon } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
+import { GAS_MODES, type GasMode } from './gas.ts';
 import { MiniChain } from './Loader.tsx';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 import { defaultWallet, setDefaultWallet, wallets } from './wallet.ts';
@@ -73,7 +74,7 @@ function draftFrom(s: Extract<Loaded, { status: 'ok' }>): Draft {
   return { permission: s.permission, privacy: { ...s.privacy }, preSignSimulation: s.preSignSimulation ?? 'AUTO', trafficJitter: s.trafficJitter ?? 'OFF', walletRoute: s.walletRoute ?? 'WALLET_DEFAULT', limits: Object.fromEntries(s.tokens.map((t) => [t.token, { per_tx: t.per_tx ?? '', daily: t.daily ?? '' }])) };
 }
 
-export function Settings({ token, open, onClose, onNewConversation, onAppRequest, theme, onToggleTheme }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void; theme: 'light' | 'dark'; onToggleTheme: (e: MouseEvent<HTMLButtonElement>) => void }) {
+export function Settings({ token, open, onClose, onNewConversation, onAppRequest, theme, onToggleTheme, gas, onGas }: { token: string; open: boolean; onClose: () => void; onNewConversation: () => void; onAppRequest?: (request_id: string, label: string) => void; theme: 'light' | 'dark'; onToggleTheme: (e: MouseEvent<HTMLButtonElement>) => void; gas: GasMode; onGas: (g: GasMode) => void }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [raises, setRaises] = useState<Raise[] | null>(null);
@@ -215,6 +216,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                 {!loaded.saved && <p className="rounded-xl border border-warn/40 bg-warn/5 px-4 py-3 text-sm text-ink-2">These are the safe defaults. They are not saved yet; saving writes them to <span className="break-all font-mono text-xs">{loaded.path}</span>.</p>}
 
                 <DefaultWallet />
+
+                <GasSpeed gas={gas} onGas={onGas} />
 
                 <Section title="How transactions are signed">
                   <div className="flex flex-col gap-2" role="radiogroup" aria-label="How transactions are signed">
@@ -662,9 +665,25 @@ function DefaultWallet() {
   );
 }
 
+const GAS_TEXT: Record<GasMode, string> = { slow: 'Cheapest, may take longer.', medium: 'Usual fee and speed.', fast: 'Higher fee, mined sooner.' };
+
+/** Kept in this browser (App.tsx keeps it), not the settings file. Applies on click, to the next transaction you sign. */
+function GasSpeed({ gas, onGas }: { gas: GasMode; onGas: (g: GasMode) => void }) {
+  return (
+    <Section title="Gas speed" text="How fast the next transaction you sign is mined. Fees are not part of what you approve, so this never changes the recipient or amount. Saved in this browser straight away.">
+      <div className="flex flex-col gap-2" role="radiogroup" aria-label="Gas speed">
+        {GAS_MODES.map((m) => (
+          <Choice key={m} name="gas" checked={gas === m} label={m[0]!.toUpperCase() + m.slice(1)} text={GAS_TEXT[m]} onSelect={() => onGas(m)} />
+        ))}
+      </div>
+    </Section>
+  );
+}
+
 /** Every section of the page, in order: its anchor, its icon and the colour of its tile. The rail lists these. */
 const SECTIONS: ReadonlyArray<{ title: string; id: string; icon: Icon; tone: string }> = [
   { title: 'Default wallet', id: 'set-wallet', icon: Wallet, tone: 'bg-accent text-on-accent' },
+  { title: 'Gas speed', id: 'set-gas', icon: GasPump, tone: 'bg-warn text-white' },
   { title: 'How transactions are signed', id: 'set-signing', icon: PenNib, tone: 'bg-ink text-bg' },
   { title: 'Session permissions', id: 'set-permissions', icon: Key, tone: 'bg-ok text-white' },
   { title: 'Limits per token', id: 'set-limits', icon: Gauge, tone: 'bg-warn text-white' },
@@ -697,22 +716,35 @@ function Section({ title, text, children }: { title: string; text?: string; chil
 function SettingsNav({ body }: { body: React.RefObject<HTMLDivElement | null> }) {
   const [present, setPresent] = useState<string[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
+  // After a click the clicked section stays highlighted until its smooth scroll settles: the scroll position alone
+  // cannot say which one was meant (the last sections never reach the top, being at the bottom of the page).
+  const clicked = useRef(false);
+  const quiet = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const settle = (ms: number) => {
+    clearTimeout(quiet.current);
+    quiet.current = setTimeout(() => { clicked.current = false; }, ms);
+  };
   useEffect(() => {
     const root = body.current;
     if (!root) return;
-    const seen = () => setPresent(SECTIONS.map((m) => m.id).filter((id) => root.querySelector(`#${id}`)));
+    // The section in view: the last one starting above a line 35% down the panel; scrolled to the end, the last one.
+    const pick = () => {
+      const secs = [...root.querySelectorAll<HTMLElement>('section[id^="set-"]')];
+      if (secs.length === 0) return;
+      const line = root.getBoundingClientRect().top + root.clientHeight * 0.35;
+      const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+      setCurrent((atEnd ? secs.at(-1) : secs.filter((el) => el.getBoundingClientRect().top <= line).at(-1) ?? secs[0])!.id);
+    };
+    const seen = () => {
+      setPresent(SECTIONS.map((m) => m.id).filter((id) => root.querySelector(`#${id}`)));
+      if (!clicked.current) pick();
+    };
     seen();
     const mo = new MutationObserver(seen);
     mo.observe(root, { childList: true, subtree: true });
-    const io = new IntersectionObserver((entries) => {
-      const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (top) setCurrent(top.target.id);
-    }, { root, rootMargin: '0px 0px -65% 0px' });
-    const watch = () => { io.disconnect(); root.querySelectorAll('section[id^="set-"]').forEach((el) => io.observe(el)); };
-    watch();
-    const mo2 = new MutationObserver(watch);
-    mo2.observe(root, { childList: true, subtree: true });
-    return () => { mo.disconnect(); mo2.disconnect(); io.disconnect(); };
+    const onScroll = () => (clicked.current ? settle(150) : pick());
+    root.addEventListener('scroll', onScroll, { passive: true });
+    return () => { mo.disconnect(); root.removeEventListener('scroll', onScroll); clearTimeout(quiet.current); };
   }, [body]);
   return (
     <nav aria-label="Settings sections" className="scroll-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line bg-panel/60 px-3 py-5 md:block">
@@ -725,6 +757,9 @@ function SettingsNav({ body }: { body: React.RefObject<HTMLDivElement | null> })
               <button
                 type="button"
                 onClick={() => {
+                  clicked.current = true;
+                  setCurrent(m.id);
+                  settle(600); // released sooner by the scroll settling, or here if there was nothing to scroll
                   // Scrolls the settings body itself: scrollIntoView does nothing under the dialog's 3D transform.
                   const root = body.current;
                   const el = root?.querySelector(`#${m.id}`);
