@@ -59,7 +59,7 @@ export function SessionList({ turns, selected, onSelect, name, onRename }: {
           <ol className="flex flex-col gap-1">
             {rows.map(({ t, title, label, tone }) => (
               <li key={t.id}>
-                <button onClick={() => onSelect(t.id)} aria-current={t.id === selected} className={`flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-raised ${t.id === selected ? 'bg-raised' : ''}`}>
+                <button onClick={() => onSelect(t.id)} aria-current={t.id === selected} className={`nudge flex w-full flex-col gap-0.5 rounded-lg px-3 py-2 text-left hover:bg-raised ${t.id === selected ? 'bg-raised' : ''}`}>
                   <span className="truncate text-sm text-ink">{title}</span>
                   <span className="flex gap-2 text-[11px]">
                     <span className={tone}>{label}</span>
