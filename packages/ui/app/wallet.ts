@@ -60,6 +60,9 @@ export function setDefaultWallet(rdns: string | null): void {
 export const provider = (): Provider | null =>
   chosen ? (found.get(chosen)?.provider ?? null) : ((window as unknown as { ethereum?: Provider }).ethereum ?? null);
 
+/** The connected (picked) wallet's own name, as it announced itself; MetaMask when none was picked. For labels only. */
+export const walletName = (): string => (chosen && found.get(chosen)?.name) || 'MetaMask';
+
 function choose(rdns: string | null): void {
   chosen = rdns;
   try { rdns ? localStorage.setItem(CHOSEN_KEY, rdns) : localStorage.removeItem(CHOSEN_KEY); } catch { /* private window: this page load only */ }
@@ -160,7 +163,7 @@ export async function connect(chainId: number, rpcUrl: string = DEFAULT_GATEWAY_
   // No announced wallet clears an old pick, so a stale one never blocks `window.ethereum`.
   choose(rdns && found.has(rdns) ? rdns : null);
   const p = provider();
-  const name = (chosen && found.get(chosen)?.name) || 'MetaMask';
+  const name = walletName();
   // The wallet's own words, so a refusal the user did not make (a hidden test network, a pending prompt) is visible.
   const said = (e: any) => (e?.message ? ` (${name}: ${e.message})` : '');
   if (!p) return { error: `${name} was not found in this browser. Install it, then reload this page.` };
