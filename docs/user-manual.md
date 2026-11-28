@@ -17,7 +17,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - On Sepolia, start the server with `pnpm app:server`. On a local Anvil chain, run `pnpm anvil`, then `pnpm anvil:setup`, then `pnpm app:anvil`.
 - Start the page with `pnpm app:ui`, then open the link the server prints. It looks like `http://127.0.0.1:5173/#token=…` and carries a fresh launch token, so open that exact link.
 - The model name shows in the header. If it says Stubbed, some parts run without the model.
-- Settings, Model hardware chooses CPU or GPU for the model. A GPU makes each request several times faster; the checks stay the same.
+- To run the model on the GPU, open Settings (the gear in the header), go to Model hardware and choose GPU. Choose CPU to go back. A GPU makes each request several times faster; the checks stay the same.
 
 ## wallets: Connecting a wallet: MetaMask or the session key
 
@@ -36,9 +36,10 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
 
-## send-tokens: Sending tokens
+## send-tokens: Sending tokens such as USDC, DAI or USDT
 
-- Type for example: send 5 USDC to Alice. Name the token after the amount.
+- To send a token, type the amount, the token and who to pay, for example: send 5 USDC to Bob. Name the token right after the amount.
+- The app checks the request and shows the confirmation screen, as for ETH: check the token, the amount and the recipient, then press Sign, or Reject.
 - The tokens this network supports are the ones listed under Settings, Limits per token.
 - A token with no limit set is stopped ("No limit set: every amount is stopped"). Set a limit in Settings first.
 - Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction, all or nothing, on a MetaMask smart account.
