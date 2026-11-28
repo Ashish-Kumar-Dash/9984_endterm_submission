@@ -16,3 +16,16 @@ export { findHex32 } from './secrets/hex32.ts';
 export { detectEncoded } from './secrets/encoded.ts';
 export { redactForLog, redactSecrets, redactDeep, containsSecret, holdsKeyMaterial, secretKinds, documentRedactions } from './redact.ts';
 export type { RedactOptions, SecretSpan } from './redact.ts';
+export {
+  addCalendarDays,
+  extractDateTimeSpans,
+  formatDueDisplay,
+  isValidCalendarDate,
+  parseDeferredScheduleOnly,
+  parseReminderSchedule,
+  parseReminderSegments,
+  resolveTimeZone,
+  zonedDateParts,
+  zonedLocalToUtcDate,
+} from './schedule.ts';
+export type { AmbiguousDateOption, DateTimeSpan, ScheduleParseOptions, ScheduleParseResult } from './schedule.ts';
