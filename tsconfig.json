@@ -31,5 +31,6 @@
     "experiments/linkability",
     "test/adversarial",
     "vitest.config.ts"
-  ]
+  ],
+  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts"]
 }

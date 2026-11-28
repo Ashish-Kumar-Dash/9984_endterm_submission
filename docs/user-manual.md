@@ -131,7 +131,10 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 ## history: History, Session and the trace
 
-- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending or Failed. The arrow opens the block explorer.
+- To see your past transactions, open the History tab in the side panel. It lists them as Confirmed, Mined, not checked, Pending, Failed or Couldn't check. Couldn't check means it was sent but the RPC providers refused the receipt lookup: it may well have gone through, so open the transaction link before retrying. The arrow opens the block explorer.
+- Press Statement in the History tab to see your transactions by month and day. Print, CSV and Download PDF save it.
+- Clear chat, at the top left of the chat, empties the conversation on screen after asking once. History keeps every transaction.
+- The book icon in the header opens the user manual, and the i icon starts a guided demo tour of the app.
 - The Session tab lists this conversation's requests with their status (Sent, Needs approval, Needs info, Stopped, Failed, Blocked, Answered). You can name the session and search it.
 - The bar above each reply shows the steps of the pipeline. Click it to open the request in the trace on the right (Pipeline).
 - Under an error, "Click for more info" shows the reason code, the rules and the last steps recorded.
