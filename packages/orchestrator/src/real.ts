@@ -464,7 +464,7 @@ export function createReal(opts: RealOptions): Components {
   /** A help question: the manual and catalogue texts code picked, and the model's answer only if it passes the post-check. */
   const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
     const { sections, errors, recent } = retrieve(input.question, input.recent);
-    const res = await help.answer({ question: input.question, sections, errors, recent });
+    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent });
     return {
       status: 'HELP',
       answer: res.answer,
