@@ -15,6 +15,7 @@ export const STAGES = [
 ] as const;
 
 export type StageKey = (typeof STAGES)[number]['key'];
+export const STAGE_ORDER: readonly StageKey[] = STAGES.map((s) => s.key);
 /** `skipped`: a stage this request never needs (a help answer or an explanation is never built or signed). */
 export type StageStatus = 'idle' | 'active' | 'done' | 'waiting' | 'stopped' | 'skipped';
 
@@ -76,7 +77,7 @@ const CHAIN_FAILURES = new Set(['REVERTED', 'K6_MISMATCH', 'RECEIPT_TIMEOUT', 'R
 
 /** The stage an event belongs to. A network read (an `egress` with no transaction) belongs to none: it is in the Audit panel. */
 export function stageOf(e: EventLike): StageKey | null {
-  if (e.event === 'egress') return typeof e.data['tx_hash'] === 'string' ? 'sign' : null;
+  if (e.event === 'egress') return typeof e.data['tx_hash'] === 'string' || e.data['purpose'] === 'broadcast' ? 'sign' : null;
   const to = typeof e.data['to'] === 'string' ? e.data['to'] : undefined;
   const from = typeof e.data['from'] === 'string' ? e.data['from'] : undefined;
   const reason = (e.data['detail'] as { reason?: unknown } | undefined)?.reason;
@@ -88,37 +89,164 @@ export function stageOf(e: EventLike): StageKey | null {
 
 const STOPPED_STATES = new Set(['BLOCKED_SECRET', 'DENIED', 'FAILED']);
 
+interface PipelineAnalysis {
+  cursor: number;
+  doneThrough: number;
+  lastMilestone: number;
+  stoppedAt: number | null;
+}
+
+function analyzePipeline(events: readonly EventLike[]): PipelineAnalysis {
+  let cursor = 0;
+  let doneThrough = -1;
+  let lastMilestone = -1;
+  let stoppedAt: number | null = null;
+
+  for (const e of events) {
+    const st = stageOf(e);
+    if (!st) continue;
+    const idx = STAGE_ORDER.indexOf(st);
+    lastMilestone = Math.max(lastMilestone, idx);
+
+    const to = typeof e.data['to'] === 'string' ? e.data['to'] : undefined;
+    if (to === 'BLOCKED_SECRET' || to === 'DENIED' || to === 'CLARIFYING' || to === 'FAILED') {
+      cursor = idx;
+      doneThrough = Math.min(doneThrough, idx - 1);
+      stoppedAt = idx;
+      continue;
+    }
+
+    if (e.event === 'signed.late') {
+      continue;
+    }
+
+    stoppedAt = null;
+    if (idx > cursor) cursor = idx;
+
+    if (to === 'SANITISED' || e.event === 'sanitised') {
+      doneThrough = Math.max(doneThrough, 0);
+      cursor = Math.max(cursor, 1);
+    } else if (to === 'RESOLVED' || e.event === 'resolved') {
+      doneThrough = Math.max(doneThrough, 1);
+      cursor = Math.max(cursor, 2);
+    } else if (to === 'POLICY_CHECKED') {
+      doneThrough = Math.max(doneThrough, 2);
+      cursor = Math.max(cursor, 3);
+    } else if (to === 'EXPLAINED' || e.event === 'explain.summary_dropped' || e.event === 'help.answer_dropped') {
+      cursor = 2;
+      doneThrough = 1;
+    } else if (e.event === 'intent.help_routed') {
+      cursor = Math.max(cursor, 1);
+    } else if (to === 'PREPARED') {
+      doneThrough = Math.max(doneThrough, 3);
+      cursor = Math.max(cursor, 4);
+    } else if (to === 'VERIFIED' || e.event === 'verified') {
+      doneThrough = Math.max(doneThrough, 4);
+      cursor = Math.max(cursor, 4);
+    } else if (to === 'AWAITING_CONFIRM') {
+      doneThrough = Math.max(doneThrough, 4);
+      cursor = 5;
+    } else if (to === 'AUTO_REDEEM') {
+      doneThrough = Math.max(doneThrough, 5);
+      cursor = 6;
+    } else if (e.event === 'approved' || to === 'SENT_TO_WALLET' || e.event === 'sent_to_wallet') {
+      doneThrough = Math.max(doneThrough, 5);
+      cursor = Math.max(cursor, 6);
+    } else if (e.event === 'signed' || (e.event === 'egress' && st === 'sign') || e.event === 'on_chain') {
+      doneThrough = Math.max(doneThrough, 6);
+      cursor = 7;
+    } else if (to === 'POST_VERIFIED' || e.event === 'post_verified') {
+      doneThrough = 7;
+      cursor = 7;
+    }
+  }
+
+  return { cursor, doneThrough, lastMilestone, stoppedAt };
+}
+
 /** Status of every stage, from the events so far, the request's state, and whether a step is still running. */
 export function stageStatuses(events: readonly EventLike[], state: string | null, running: boolean): Record<StageKey, StageStatus> {
   const out = Object.fromEntries(STAGES.map((s) => [s.key, 'idle'])) as Record<StageKey, StageStatus>;
-  const order = STAGES.map((s) => s.key);
-  let last = -1;
-  for (const e of events) {
-    const stage = stageOf(e);
-    if (stage) last = Math.max(last, order.indexOf(stage));
-  }
-  for (let i = 0; i < last; i++) out[order[i]!] = 'done';
+  const { cursor, doneThrough, lastMilestone, stoppedAt } = analyzePipeline(events);
 
-  if (state === 'AWAITING_CONFIRM' && !running) {
-    for (let i = 0; i <= order.indexOf('verify'); i++) out[order[i]!] = 'done';
-    out.confirm = 'waiting';
+  if (state === 'AWAITING_CONFIRM' && cursor <= 5) {
+    for (let i = 0; i <= 4; i++) out[STAGE_ORDER[i]!] = 'done';
+    out.confirm = running ? 'active' : 'waiting';
     return out;
   }
-  if (last < 0) {
+  if (lastMilestone < 0) {
     if (running) out.sanitise = 'active';
     return out;
   }
-  const lastKey = order[last]!;
-  if (state && STOPPED_STATES.has(state)) out[lastKey] = 'stopped';
-  else if (state === 'CLARIFYING') out[lastKey] = 'waiting';
-  else if (state === 'POST_VERIFIED') out[lastKey] = 'done';
-  else if (state === 'EXPLAINED') {
-    out[lastKey] = 'done';
-    for (let i = last + 1; i < order.length; i++) out[order[i]!] = 'skipped';
+  if (state && STOPPED_STATES.has(state)) {
+    const at = stoppedAt ?? cursor;
+    for (let i = 0; i < at; i++) out[STAGE_ORDER[i]!] = 'done';
+    out[STAGE_ORDER[at]!] = 'stopped';
+    return out;
   }
-  else if (running) out[lastKey] = 'active';
-  else out[lastKey] = 'done';
+  if (state === 'CLARIFYING') {
+    const at = stoppedAt ?? cursor;
+    for (let i = 0; i < at; i++) out[STAGE_ORDER[i]!] = 'done';
+    out[STAGE_ORDER[at]!] = 'waiting';
+    return out;
+  }
+  if (state === 'POST_VERIFIED') {
+    for (let i = 0; i <= 7; i++) out[STAGE_ORDER[i]!] = 'done';
+    return out;
+  }
+  if (state === 'EXPLAINED') {
+    if (running) {
+      for (let i = 0; i < 2; i++) out[STAGE_ORDER[i]!] = 'done';
+      out.policy = 'active';
+    } else {
+      const end = Math.max(doneThrough, lastMilestone);
+      for (let i = 0; i <= end; i++) out[STAGE_ORDER[i]!] = 'done';
+      for (let i = end + 1; i < STAGE_ORDER.length; i++) out[STAGE_ORDER[i]!] = 'skipped';
+    }
+    return out;
+  }
+  if (running) {
+    for (let i = 0; i < cursor; i++) out[STAGE_ORDER[i]!] = 'done';
+    out[STAGE_ORDER[cursor]!] = 'active';
+    return out;
+  }
+  const end = Math.max(doneThrough, lastMilestone);
+  for (let i = 0; i <= end; i++) out[STAGE_ORDER[i]!] = 'done';
   return out;
+}
+
+export function statusesEqual(a: Record<StageKey, StageStatus>, b: Record<StageKey, StageStatus>): boolean {
+  return STAGE_ORDER.every((k) => a[k] === b[k]);
+}
+
+function frontierOf(m: Record<StageKey, StageStatus>): number {
+  for (let i = STAGE_ORDER.length - 1; i >= 0; i--) {
+    const st = m[STAGE_ORDER[i]!];
+    if (st !== 'idle' && st !== 'skipped') return i;
+  }
+  return -1;
+}
+
+/**
+ * Advances `shown` by at most one stage toward `target`, so synchronous stages completed in one poll batch still
+ * animate strictly in pipeline order (`[1a] → [2-5] → [6] → [7-8] → [9] → [U] → [10] → [K6]`).
+ */
+export function stepStageStatuses(
+  shown: Record<StageKey, StageStatus>,
+  target: Record<StageKey, StageStatus>,
+): Record<StageKey, StageStatus> {
+  const sIdx = frontierOf(shown);
+  const tIdx = frontierOf(target);
+  if (tIdx <= sIdx) return target;
+  const nextIdx = sIdx + 1;
+  const next = {} as Record<StageKey, StageStatus>;
+  for (let i = 0; i < STAGE_ORDER.length; i++) {
+    const k = STAGE_ORDER[i]!;
+    if (i < nextIdx) next[k] = 'done';
+    else if (i === nextIdx) next[k] = nextIdx < tIdx ? 'active' : target[k];
+    else next[k] = nextIdx === tIdx ? target[k] : 'idle';
+  }
+  return next;
 }
 
 const short = (v: unknown) => (typeof v === 'string' && v.startsWith('0x') && v.length > 14 ? `${v.slice(0, 10)}…${v.slice(-4)}` : String(v));
