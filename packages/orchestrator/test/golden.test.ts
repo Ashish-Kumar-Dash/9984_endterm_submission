@@ -710,5 +710,19 @@ describe('policy seam & throw hardening', () => {
       turn: 1,
     });
     expect(r2.state).toBe('AWAITING_CONFIRM');
+
+    const r3 = await orchestrator.submit({
+      request_id: 'req-stub-pay-to-recipient',
+      text: 'Pay to Alice 0.0001 ETH',
+      turn: 2,
+    });
+    expect(r3.state).toBe('AWAITING_CONFIRM');
+
+    const r4 = await orchestrator.submit({
+      request_id: 'req-stub-transfer-no-to',
+      text: 'Transfer 0.0001 ETH Alice',
+      turn: 3,
+    });
+    expect(r4.state).toBe('AWAITING_CONFIRM');
   });
 });
