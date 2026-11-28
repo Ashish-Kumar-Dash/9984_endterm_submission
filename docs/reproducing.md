@@ -24,7 +24,7 @@ pnpm run doctor   # scripts/doctor.ts: prints what this machine has and what is 
 | Command | Expected |
 |---|---|
 | `pnpm typecheck` | No output after the `tsc` line |
-| `pnpm exec vitest run --maxWorkers=3` | 0 failed. The pass/skip split depends on the machine: tests that need `anvil` skip without it (counts: [README, At a glance](../README.md#at-a-glance)). Plain `pnpm test` uses the configured worker count (one per 2 GB of RAM, `vitest.config.ts`); on a 16 GB Windows laptop with under 1 GB free its 7 workers crashed (`0xC0000142`), and 3 workers passed |
+| `pnpm exec vitest run --maxWorkers=3` | 0 failed. The pass/skip split depends on the machine: tests that need `anvil` skip without it (counts: [README, At a glance](../README.md#at-a-glance)). Plain `pnpm test` uses the configured worker count (one per 4 GB of RAM, `vitest.config.ts`; 3 on a 16 GB laptop). The earlier one per 2 GB (7 workers) crashed there with under 1 GB free (`0xC0000142`) or timed out |
 | `pnpm schemas && pnpm invariants:doc` | `git diff -- schemas docs/INVARIANTS.md` is empty (CI checks the same) |
 | `forge test` | 0 failed. `packages/assertions/test` has 19 test functions: 12 in `OutcomeAssertions.t.sol` and 7 gas measurements in `OutcomeAssertionsGas.t.sol` (counted from the source 2026-11-24, not re-run then) |
 | `pnpm test:canary` | Matches the committed `results/canary_tests.{json,md}` |
