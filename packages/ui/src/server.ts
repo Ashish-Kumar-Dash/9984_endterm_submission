@@ -42,7 +42,7 @@ import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
-import { confirmGate } from './confirm-gate.ts';
+import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -1690,13 +1690,6 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(() => {
-      // What this click approves: the gateway lets exactly these calls through to a node (broadcast-gate.ts). Recorded
-      // once the admission gate has admitted the confirm, so a refused click cannot leave an approval behind, and at the
-      // approval rather than at the wallet: the wallet's own bytes are what the gate compares against it.
-      if (confirm && s?.pending) {
-        const cap = s.pending.render_model.max_fee_cap_wei !== undefined ? BigInt(s.pending.render_model.max_fee_cap_wei) : undefined;
-        broadcastGate.approvePayload(s.pending.payload, { maxFeeCapWei: cap });
-      }
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };
@@ -1704,7 +1697,10 @@ async function handler(path: string, body: string): Promise<Reply> {
       // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
       const rawFeeCap = s?.pending?.render_model.max_fee_cap_wei;
       const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
-      const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
+      const baseSigner: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
+      // Record the approved calls in BroadcastGate only when signing is actually reached (after o.confirm's
+      // POLICY_CHANGED, FX slippage, and sendToWallet digest checks pass), so a denied confirm leaves no stale approval.
+      const signer: SignerAdapter = confirm ? withBroadcastApproval(baseSigner, broadcastGate, feeCapWei) : baseSigner;
       // Nothing awaited before runInBackground: `busy` is set in the same tick the gate admitted this confirm.
       runInBackground(job, job.logicalRequestId, 'confirm', async () => {
         const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
