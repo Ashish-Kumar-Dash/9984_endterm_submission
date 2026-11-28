@@ -612,7 +612,14 @@ export function App() {
     setLayerSwitching(true);
     try {
       const r = await client.switchLayer(layer);
-      setSession((s) => (s ? { ...s, rpc_tier: r.tier, rpc_trust: r.trust, rpc_mode: r.mode, account_proofs: r.account_proofs } : s));
+      setSession((s) => (s ? {
+        ...s,
+        rpc_tier: r.tier,
+        rpc_trust: r.trust,
+        rpc_mode: r.mode,
+        account_proofs: r.account_proofs,
+        ...(r.tor_status !== undefined ? { tor_status: r.tor_status } : {}),
+      } : s));
       setNotice(r.ok ? null : (r.reason ?? 'The layer was not changed.'));
     } catch (e) {
       setNotice(e instanceof ApiError && e.status === 409 ? 'The layer cannot change while a request is running. Try again when it finishes.' : 'The layer was not changed.');

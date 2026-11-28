@@ -29,7 +29,7 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; broadcast_note?: string | null; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
 type WalletRoute = 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
 interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute: WalletRoute; limits: Record<string, { per_tx: string; daily: string }> }
@@ -250,8 +250,9 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       {draft.privacy.model === 'REMOTE_WITH_PREVIEW' && <p className="text-xs text-warn">Your settings file allows a remote model, but the app only runs one on this computer.</p>}
                     </Group>
                     <Group label="How transactions are sent">
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} disabled={Boolean(loaded.not_available.broadcast?.DIRECT)} unavailable={loaded.not_available.broadcast?.DIRECT} unavailableTag="Active layer requires Tor" label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor. Helios is not used while Tor is on (it connects to its nodes outside Tor), so reads are unverified." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      {loaded.broadcast_note && <p className="text-xs text-ok">{loaded.broadcast_note}</p>}
                       <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
                     </Group>
                     <Group label="MetaMask's traffic">
@@ -739,8 +740,8 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Choice({ name, checked, disabled = false, label, text, unavailable, onSelect }: {
-  name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; onSelect: () => void;
+function Choice({ name, checked, disabled = false, label, text, unavailable, unavailableTag = 'Not available yet', onSelect }: {
+  name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; unavailableTag?: string; onSelect: () => void;
 }) {
   return (
     <label className={`flex gap-3 rounded-xl border p-3.5 ${checked ? 'border-ok/60 bg-ok/5 ring-1 ring-ok/30' : 'border-line bg-panel'} ${disabled ? 'cursor-not-allowed opacity-70' : 'lift-flat cursor-pointer hover:border-ink-3'}`}>
@@ -748,7 +749,7 @@ function Choice({ name, checked, disabled = false, label, text, unavailable, onS
       <span className="min-w-0">
         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
           {label}
-          {unavailable && <span className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-normal text-ink-3">Not available yet</span>}
+          {unavailable && <span className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-normal text-ink-3">{unavailableTag}</span>}
         </span>
         <span className="mt-0.5 block text-sm text-ink-2">{text}</span>
         {unavailable && <span className="mt-1 block text-xs text-ink-3">{unavailable}</span>}
