@@ -39,7 +39,7 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, holdsKeyMaterial, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
+import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate } from './confirm-gate.ts';
@@ -1771,7 +1771,12 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!parsedTime.ok) return { status: 400, body: { error: parsedTime.error } };
     const synth = parseReminderSegments(cl.segments, { timezone: parsedTime.timezone, hasAttachments: cl.documents.length > 0 });
     const strippedSegs = synth.status === 'PARSED' ? synth.stripped_segments : cl.segments.map((s) => ({
-      text: s.pasted ? s.text : s.text.replace(/^(?:please\s+)?remind\s+me(?:\s+(?:on|at|for|to)\b)?\s*/i, '').trim(),
+      text: !s.pasted || isCleanSingleLinePaste(s.text)
+        ? s.text
+            .replace(/^(?:please\s+)?(?:remind\s+me(?:\s+about)?|(?:set|create|add|schedule)\s+(?:a\s+)?(?:payment\s+)?reminder(?:\s+for)?)\s*/i, '')
+            .replace(/^(?:(?:on|for|by)\s+)?\d{1,2}\/\d{1,2}(?:\/\d{4})?\s*(?:at\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|\d{1,2}:\d{2}|noon|midnight)\s*)?(?:to\s+)?/i, '')
+            .trim()
+        : s.text,
       pasted: s.pasted,
     })).filter((s) => s.text.length > 0);
     const analysis = analyzeReminderSegments(strippedSegs, {
@@ -1784,6 +1789,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       .map((id) => vault.documents.get(id))
       .filter((d): d is NonNullable<typeof d> => d !== null)
       .map((d) => ({ id: d.doc.id, label: d.doc.name }));
+    const pastedInput = cl.segments.some((s) => s.pasted);
     delete job.reminderClarify;
     job.reminderProposal = {
       due_at: parsedTime.due_at,
@@ -1798,6 +1804,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       amount_display: analysis.amount_display,
       counterparty: analysis.counterparty,
       pasted_recipient: analysis.pasted_recipient,
+      ...(pastedInput ? { pasted_input: true } : {}),
       typo_warning: analysis.typo_warning,
       documents_meta: docsMeta,
     };
@@ -1981,6 +1988,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           amount_display: analysis.amount_display,
           counterparty: analysis.counterparty,
           pasted_recipient: analysis.pasted_recipient,
+          ...(parsed.pasted_input ? { pasted_input: true } : {}),
           typo_warning: analysis.typo_warning,
           documents_meta: docsMeta,
         },
