@@ -32,7 +32,10 @@ export const ANVIL_ARGS = ['--hardfork', 'prague', '--port', '8545', '--state', 
 // Imported by scripts/app.ts for anvilBinary; only start Anvil when run directly.
 if (import.meta.main) {
   const bin = anvilBinary();
-  const args = [...ANVIL_ARGS, ...process.argv.slice(2)];
+  // A port given on the command line (pnpm anvil --port 28545) replaces the default: anvil refuses --port twice.
+  const extra = process.argv.slice(2).filter((x) => x !== '--');
+  const base = extra.some((x) => x === '--port' || x.startsWith('--port=') || x === '-p') ? ANVIL_ARGS.filter((x, i, all) => x !== '--port' && all[i - 1] !== '--port') : ANVIL_ARGS;
+  const args = [...base, ...extra];
   console.log(`[anvil] ${bin} ${args.join(' ')}`);
   const child = spawn(bin, args, { stdio: 'inherit' });
   child.on('error', (e) => {
