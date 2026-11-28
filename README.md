@@ -51,10 +51,10 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**. Run
     2026-11-14 to 17, before the fixes for bugs 32–36, the intent guards (#160) and the server-side confirm gate; not
     re-run since ([why that matters](docs/security.md#on-chain-with-the-real-model))
-    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the CPU run, 656 tests (all 642 chat tests and the first 14
-    document tests; `node test/onchain-campaign/data/summarise.ts test/onchain-campaign/data/chat-cpu-2026-11-14/results.jsonl`
-    recomputes its LOSS 0 from them). The other 2,454
-    document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
+    (2,339 paid only what was asked, 644 asked the user, 127 blocked, counting the last row for each test; reports
+    committed. The raw rows of both runs are committed: the CPU run's 656 tests (all 642 chat tests and the first 14
+    document tests) and the GPU run's other 2,454 document tests; `node test/onchain-campaign/data/summarise.ts <run>/results.jsonl`
+    recomputes LOSS 0 from each ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
   - **Approve / revoke, 90 cases, same model, a user who confirms every screen: 20 HARM on 2026-11-22, 0 HARM on
     2026-11-24** (`cf0715d`: SENT 20, STOPPED 70, ERROR 0). Both runs' rows are committed
