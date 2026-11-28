@@ -1,3 +1,6 @@
+import type { SignerAdapter } from '@acl/signer';
+import type { BroadcastGate } from './broadcast-gate.ts';
+
 /**
  * What `/api/confirm` checks before anything goes to a signer, as a pure function (server.ts calls it).
  *
@@ -39,4 +42,22 @@ export function confirmGate(pending: PendingForConfirm, input: ConfirmInput, opt
   }
   if (opts.askTwice && input.confirm_twice !== true) return { status: 428, error: 'SECOND_CONFIRM_REQUIRED' };
   return null;
+}
+
+/**
+ * Wraps a `SignerAdapter` so `BroadcastGate` only records the approved payload when `sign()` is actually reached
+ * (after `Orchestrator.confirm()`'s `FX_SLIPPAGE_EXCEEDED`, `POLICY_CHANGED`, and `sendToWallet()` digest checks pass).
+ */
+export function withBroadcastApproval(
+  baseSigner: SignerAdapter,
+  gate: Pick<BroadcastGate, 'approvePayload'>,
+  maxFeeCapWei?: bigint,
+): SignerAdapter {
+  return {
+    kind: baseSigner.kind,
+    sign(req) {
+      gate.approvePayload(req.payload, maxFeeCapWei !== undefined ? { maxFeeCapWei } : undefined);
+      return baseSigner.sign(req);
+    },
+  };
 }

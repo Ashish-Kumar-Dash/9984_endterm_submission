@@ -18,6 +18,7 @@
  * Shared types and the digest come from @acl/interfaces (D-006, D-010). Inputs are parsed with their zod schemas, so
  * the flow keeps its own copies and a schema-invalid verdict (e.g. ALLOW_AUTO without R9) never moves a request.
  */
+import type { CatalogueCode } from '@acl/help/catalogue';
 import {
   AssertionSpec,
   PolicyVerdict,
@@ -113,6 +114,8 @@ export class RequestFlow {
   readonly requestId: string;
   state: State = 'RECEIVED';
   mode: Mode | null = null;
+  /** Why it was refused or failed (`deny`, `fail`); help mode reads it as the request's code. */
+  reason: CatalogueCode | null = null;
   private readonly audit: AuditSink;
   private readonly ttlMs: number;
   private readonly now: () => number;
@@ -272,13 +275,15 @@ export class RequestFlow {
   }
 
   /** Verifier failed (PREPARED) or the user rejected (AWAITING_CONFIRM). */
-  deny(reasonCode: string): void {
+  deny(reasonCode: CatalogueCode): void {
     this.boundDigest = null;
+    this.reason = reasonCode;
     this.go('DENIED', { reason: reasonCode });
   }
 
   /** Wallet rejected, transaction reverted, or K6 mismatch. */
-  fail(reasonCode: string): void {
+  fail(reasonCode: CatalogueCode): void {
+    this.reason = reasonCode;
     this.go('FAILED', { reason: reasonCode });
   }
 

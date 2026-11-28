@@ -33,8 +33,8 @@ import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type ReminderRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
-import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
-import { shouldContinueClarification } from './clarification.ts';
+import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
+import { isAboutPending, shouldContinueClarification } from './clarification.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -42,7 +42,7 @@ import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
 import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
 import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
-import { confirmGate } from './confirm-gate.ts';
+import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
@@ -1008,6 +1008,8 @@ function startRequest(
     timezone?: string;
     skipAutoRedeem?: boolean;
     reminderId?: string;
+    /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
+    keepPending?: boolean;
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -1038,15 +1040,17 @@ function startRequest(
     ...(timezone ? { timezone } : {}),
     ...(reminderId ? { reminderId } : {}),
   };
+  // The user's last requests as catalogue codes, for a help question ("why did that fail?"), before this one is added.
+  const recent = recentOutcomes([...jobs.values()].flatMap((j) => (j.submission ? [j.submission] : [])));
   addJob(jobId, job);
-  lastJobId = jobId;
+  if (!opts?.keepPending) lastJobId = jobId;
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
   runInBackground(job, logicalRequestId, 'submit', async () => {
     await refreshChainTime();
     const s = await o.submit({
-      request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments, recent,
       ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
@@ -2062,13 +2066,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const directReminder = tryHandleReminder(input.segments, freshDocIds);
     if (directReminder) return directReminder;
 
-    const continueJob =
-      prevJob?.submission?.flow.state === 'CLARIFYING' &&
-      !prevJob.hashQuestion &&
-      !prevJob.fxQuestion &&
-      shouldContinueClarification(text)
-        ? prevJob
-        : undefined;
+    const openQuestion = prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion;
+    const continueJob = openQuestion && shouldContinueClarification(text) ? prevJob : undefined;
+    // "why?" while a question is open: answered by help, and the question stays open for the next reply.
+    const keepPending = openQuestion && isAboutPending(text);
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
     const attachments = attachmentsFor(vault.documents, docIds);
     if (!attachments) return notFound;
@@ -2099,8 +2100,16 @@ async function handler(path: string, body: string): Promise<Reply> {
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     return withAdmission(
       () => {
-        if (!continueJob) stopQueues();
-        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, { ...(continueJob ? { continueJob } : {}), ...(input.timezone ? { timezone: input.timezone } : {}) }) } };
+        if (!continueJob && !keepPending) stopQueues();
+        return {
+          status: 200,
+          body: {
+            request_id: startRequest(o, segments, docIds, attachments, [], false, {
+              ...(continueJob ? { continueJob } : keepPending ? { keepPending } : {}),
+              ...(input.timezone ? { timezone: input.timezone } : {}),
+            }),
+          },
+        };
       },
       // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
       continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
@@ -2289,13 +2298,6 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(() => {
-      // What this click approves: the gateway lets exactly these calls through to a node (broadcast-gate.ts). Recorded
-      // once the admission gate has admitted the confirm, so a refused click cannot leave an approval behind, and at the
-      // approval rather than at the wallet: the wallet's own bytes are what the gate compares against it.
-      if (confirm && s?.pending) {
-        const cap = s.pending.render_model.max_fee_cap_wei !== undefined ? BigInt(s.pending.render_model.max_fee_cap_wei) : undefined;
-        broadcastGate.approvePayload(s.pending.payload, { maxFeeCapWei: cap });
-      }
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };
@@ -2303,7 +2305,10 @@ async function handler(path: string, body: string): Promise<Reply> {
       // MetaMask gets the speed from the page (app/gas.ts); the Anvil test signer reads it from eth_gasPrice.
       const rawFeeCap = s?.pending?.render_model.max_fee_cap_wei;
       const feeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
-      const signer: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
+      const baseSigner: SignerAdapter = job.wallet ?? new AnvilTestSigner(withGasPrice(rpc, gas, feeCapWei));
+      // Record the approved calls in BroadcastGate only when signing is actually reached (after o.confirm's
+      // POLICY_CHANGED, FX slippage, and sendToWallet digest checks pass), so a denied confirm leaves no stale approval.
+      const signer: SignerAdapter = confirm ? withBroadcastApproval(baseSigner, broadcastGate, feeCapWei) : baseSigner;
       // Nothing awaited before runInBackground: `busy` is set in the same tick the gate admitted this confirm.
       runInBackground(job, job.logicalRequestId, 'confirm', async () => {
         const isAgentProposal = Boolean(await proposalSink?.status(input.request_id));
