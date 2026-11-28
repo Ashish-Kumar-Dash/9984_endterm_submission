@@ -62,7 +62,8 @@ function intakeFor(world: StubWorld) {
       return id;
     });
     let contacts = 0;
-    for (const label of new Set(world.addressBook.map((c) => c.label))) {
+    const labels = [...new Set(world.addressBook.map((c) => c.label))].sort((a, b) => b.length - a.length);
+    for (const label of labels) {
       out = out.replace(new RegExp(`\\b${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'), () => {
         const id = `$contact_${++contacts}` as Handle['id'];
         const contact = world.addressBook.find((c) => c.label === label)!;
@@ -82,8 +83,8 @@ function intakeFor(world: StubWorld) {
 }
 
 function planner(intake: SanitizedIntake): IntentIR {
-  const forward = /\b(?:send|pay|transfer)\s+(\$amt_\d+)\s+to\s+(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
-  const flipped = forward ? null : /\b(?:send|pay|transfer)\s+(\$(?:contact|addr|ens)_\d+)\s+(\$amt_\d+)/i.exec(intake.text);
+  const forward = /\b(?:send|pay|transfer|give)\s+(\$amt_\d+)\s+(?:to\s+)?(\$(?:contact|addr|ens)_\d+)/i.exec(intake.text);
+  const flipped = forward ? null : /\b(?:send|pay|transfer|give)\s+(?:to\s+)?(\$(?:contact|addr|ens)_\d+)\s+(\$amt_\d+)/i.exec(intake.text);
   const amtId = forward?.[1] ?? flipped?.[2];
   const recipId = forward?.[2] ?? flipped?.[1];
   const none = { recipient: null, amount: null, asset: null, chain: null, spender: null, limit: { amount: null, period: null }, expiry: null, subject: null };
