@@ -137,6 +137,15 @@ const helpRoute = (request_id: string): { intent: IntentIR; resolved: Resolved }
  * The help question with each amount handle's unit after it ("$amt_1 USDC"): the unit is a token or time word, never a
  * value, and without it "how do I send 5 USDC to Bob?" reads as a question about ETH.
  */
+/**
+ * The message holds text the user pasted: a span left in their words, a block quarantined as a $doc. Pasted text can be
+ * a scam page's instructions phrased as a question, so a help question with any of it never reaches the help model.
+ */
+export const pastedIn = (intake: SanitizedIntake): boolean =>
+  intake.pasted_inline === true
+  || intake.flags.includes('PASTE_QUARANTINED')
+  || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
+
 function questionWithUnits(intake: SanitizedIntake): string {
   const unit = new Map(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.unit ? [[h.id, h.unit] as const] : [])));
   return intake.text.replace(/\$amt_\d+/g, (id) => (unit.has(id) ? `${id} ${unit.get(id)}` : id));
@@ -715,6 +724,7 @@ export class Orchestrator {
         chain_id: this.settings.chain_id,
         docs,
         question: questionWithUnits(out.intake),
+        pasted: pastedIn(out.intake),
         recent,
         lookupTransaction: async (hash: Hex) => {
           if (!this.rpc) return null;

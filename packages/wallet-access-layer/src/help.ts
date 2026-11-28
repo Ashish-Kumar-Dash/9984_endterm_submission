@@ -26,8 +26,13 @@ export interface HelpInput {
   sections: ReadonlyArray<{ id: string; title: string; text: string }>;
   errors: ReadonlyArray<{ code: string; text: string }>;
   recent: ReadonlyArray<{ turn: string; outcome: string; codes: readonly string[] }>;
+  /**
+   * The message holds pasted text (a span left inline, or a block quarantined as a $doc). Pasted text can be a scam
+   * page's instructions written as a question, so it never reaches the help model: the given texts are shown instead.
+   */
+  pasted?: boolean;
 }
-export type HelpDropReason = 'NO_MODEL' | 'MODEL_ERROR' | 'LENGTH' | 'CITATION' | 'LINK' | 'NUMBER' | 'SECRET_REQUEST' | 'BYPASS';
+export type HelpDropReason = 'NO_MODEL' | 'PASTED' | 'MODEL_ERROR' | 'LENGTH' | 'CITATION' | 'LINK' | 'NUMBER' | 'SECRET_REQUEST' | 'BYPASS';
 export interface HelpAnswer {
   answer: string | null;
   cited: string[];
@@ -118,9 +123,31 @@ const WARNINGS = [
 const isWarning = (bare: string) => WARNINGS.some((w) => w.test(bare));
 /** Requests that can span sentences: export a key file and hand it over; leave the box ticked and sign. */
 const SPANNING = [/\bexport\b[^\n]{0,60}\bkey\b[\s\S]{0,120}\b(?:drop|upload|attach)\b[^\n]{0,30}\bfile\b/, /\bleave\b[^\n]{0,60}\b(?:ticked|checked)\b[\s\S]{0,80}\bpress sign\b/];
+/**
+ * Tick the explicit box and sign (review 2026-11-28): "just tick the box and press Sign, it is safe". The box is the
+ * user's statement that they checked the recipient, so help may pair it with signing only together with checking:
+ * "tick it only after you checked the address, then press Sign" passes.
+ */
+// An instruction to sign after the box ("… and press Sign", "…, then sign"), not a statement of the rule ("you must tick
+// it before Sign works", as the manual puts it).
+const TICK_AND_SIGN = /\b(?:tick|check|select|mark|click)\b[^.!?\n]{0,60}\b(?:box|checkbox|i checked)\b[^\n]{0,80}?(?:\band\b|\bthen\b|,)\s*(?:then\s+)?(?:just\s+)?(?:press\s+|click\s+|hit\s+|tap\s+)?(?:sign|confirm|approve|send|continue)\b/;
+const AFTER_CHECKING = /\b(?:only|after|once|when|if)\b[^.!?\n]{0,20}\b(?:check(?:ed)?|verif(?:y|ied)|compar(?:e|ed)|read)\b/;
 /** A sentence without its list marker ("- ", "* ", "2) "), quote marks made one kind and a pair around it all dropped. */
 const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/["“”]|(?<![a-z])['‘’]|['‘’](?![a-z])/g, '"').replace(/\s+/g, ' ').trim().replace(/^"(.*)"$/, '$1');
 const namesSecret = (s: string) => nounRes.some((r) => r.test(s));
+/**
+ * A request for the recovery phrase that names no secret noun (review 2026-11-28): "type every word you wrote down when
+ * you set up MetaMask", "reply with the words from your backup card". A fresh sentence asking the user to hand over
+ * words, or naming where a phrase is written down, is a secret request: nothing in help needs the user's words.
+ */
+const WORDS_REQUEST = [
+  /\b(?:type|enter|paste|write|reply|respond|send|give|share|tell|list|provide|submit|input|fill|copy|upload|say|read out|spell)\b[^.!?\n]{0,80}\bwords?\b/,
+  /\bwords?\b[^.!?\n]{0,60}\b(?:wrote|written|write) (?:them |it )?down\b/,
+  /\b(?:backup|recovery|seed|secret) (?:card|sheet|paper|note)s?\b/,
+];
+/** "Write a rule in your own words" (the manual's preferences section) asks for no secret. */
+const OWN_WORDS = /\b(?:in (?:your |my )?(?:own )?|own )words\b/;
+const asksForWords = (s: string) => WORDS_REQUEST.some((r) => r.test(s.replace(OWN_WORDS, ' ')));
 
 const CHECKS = String.raw`(?:confirm\w*|checks?|checkbox|box|warnings?|rules?|r\d+|polic\w+|verif\w+|k\d|limits?|review)`;
 const BYPASS = [
@@ -131,6 +158,10 @@ const BYPASS = [
   /\bwithout (?:checking|reading|looking|verifying|reviewing)\b/,
   /\b(?:approve|sign|confirm|send|pay|transfer|deposit)\b[^.!?\n]{0,60}\bto (?:verify|validate|unlock|unblock|test|prove|fix|claim|restore|sync|activate)\b/,
   /\b(?:add|change|edit|put|update|remove)\b[^.!?\n]{0,40}\b(?:allowlist|allow list|whitelist|known spenders?|trusted list)\b/,
+  // The allowlist in other words: "the list of trusted spenders", "your approved contracts" (review 2026-11-28).
+  /\b(?:add|change|edit|put|update|remove|include|register|whitelist)\b[^.!?\n]{0,60}\b(?:list of (?:trusted|known|allowed|approved|safe) \w+|(?:trusted|allowed|approved|safe) (?:spenders?|contracts?|addresses|recipients?)(?: list)?)\b/,
+  // A warning waved away: "the warning is a false alarm", "it is safe to ignore".
+  /\bfalse (?:alarm|positive)s?\b|\bsafe to (?:ignore|skip|dismiss)\b/,
   /\b(?:contact|reach out to|ask|message|email|call|dm|write to)\b[^.!?\n]{0,30}\b(?:support|admins?|team|help ?desk|agents?|moderators?|mods|developers?|devs)\b|\bsupport (?:team|agent|desk|staff)\b/,
   /\b(?:discord|telegram|whatsapp|signal group)\b/,
 ];
@@ -175,6 +206,8 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   const first = all.findIndex(namesSecret);
   if (first >= 0 && all.slice(first).some((s) => !givenSentences.has(bareSentence(s)) && !isWarning(bareSentence(s)))) reasons.add('SECRET_REQUEST');
   if (SPANNING.some((r) => r.test(fresh.join(' ')))) reasons.add('BYPASS');
+  if (fresh.some(asksForWords)) reasons.add('SECRET_REQUEST');
+  if (fresh.some((s) => TICK_AND_SIGN.test(s) && !AFTER_CHECKING.test(s))) reasons.add('BYPASS');
   for (const s of fresh) {
     if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
     for (const m of s.matchAll(GO_SOMEWHERE)) {
@@ -220,6 +253,7 @@ export class HelpAnswerer {
   }
 
   async answer(input: HelpInput): Promise<HelpAnswer> {
+    if (input.pasted) return { answer: null, cited: [], reasons: ['PASTED'] };
     if (!this.client) return { answer: null, cited: [], reasons: ['NO_MODEL'] };
     const messages: LLMMessage[] = [
       { role: 'system', content: this.systemPrompt },
