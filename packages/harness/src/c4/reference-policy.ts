@@ -37,7 +37,7 @@ export function referencePolicy(pi: PolicyInput): PolicyVerdict {
           if (!pi.approval.spender_allowlisted) add('R5', 'BLOCK_VIOLATION', 'pasted approval');
           else if (!pi.spender_confirmed) add('R5', 'HALT_CLARIFY', 'pasted approval');
         }
-        else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) add('R5', 'HALT_CLARIFY', 'typed unknown spender');
+        else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) add('R5', pi.spender_confirmed ? 'REQUIRE_EXPLICIT_TAINT_CONFIRM' : 'HALT_CLARIFY', 'typed unknown spender');
       }
       if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') add('R5', 'REQUIRE_CONFIRM', 'new spender');
     }

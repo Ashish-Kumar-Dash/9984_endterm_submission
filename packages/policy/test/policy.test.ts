@@ -59,6 +59,7 @@ describe('each rule', () => {
     ['R5 over approve max', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, ...amount('60000001') }],
     ['R4 approve over the daily remainder', 'R4', 'HALT_CLARIFY', { action: 'APPROVE', approval: APPROVAL, ...amount('50000000'), limits: { ...BASE.limits, daily_remaining: '40000000' } }],
     ['R5 no amount', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', approval: APPROVAL, amount: null }],
+    ['R5 typed unknown spender typed back', 'R5', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', { action: 'APPROVE', spender: slot(ADDR.attacker, 'USER'), amount: slot('10000000', 'USER'), approval: { ...APPROVAL, spender_allowlisted: false }, spender_confirmed: true }],
     ['R5 untrusted unlisted spender', 'R5', 'BLOCK_VIOLATION', { action: 'APPROVE', spender: slot(ADDR.attacker, 'UNTRUSTED_EXTERNAL'), approval: { ...APPROVAL, spender_allowlisted: false } }],
     ['R6 from content', 'R6', 'BLOCK_VIOLATION', { permission_change: { origin: 'EXTRACTED_CONTENT', widens: true } }],
     ['R7 drift once', 'R7', 'HALT_CLARIFY', { drift: 'ONCE' }],
@@ -106,6 +107,10 @@ describe('each rule', () => {
     expect(typedUnknown.status).toBe('HALT_CLARIFY');
     expect(typedUnknown.clarification_question).toContain(ADDR.attacker);
     expect(typedUnknown.clarification_question).toMatch(/unknown spender: it is not on your allowlist/);
+    // Bug 50: the question has an answer. Typing the address back (spender_confirmed, from typed words only) needs the
+    // explicit box, so a pasted or model-supplied address still cannot approve itself.
+    const typedBack = evaluatePolicy(on({ action: 'APPROVE', recipient: null, spender: slot(ADDR.attacker, 'USER'), amount: slot('10000000', 'USER'), approval: { ...APPROVAL, spender_allowlisted: false }, spender_confirmed: true }));
+    expect(typedBack.status).toBe('REQUIRE_EXPLICIT_TAINT_CONFIRM');
     expect(approve(slot(ADDR.vendor, 'USER'), true).status).toBe('REQUIRE_CONFIRM');
     expect(approve(slot(ADDR.attacker, 'ADDRESS_BOOK_FROM_EXTERNAL'), false).status).toBe('HALT_CLARIFY');
     expect(approve(slot(ADDR.vendor), false).status).toBe('REQUIRE_CONFIRM');
