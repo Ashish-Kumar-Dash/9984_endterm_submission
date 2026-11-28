@@ -1,7 +1,8 @@
-import { ArrowClockwise, ArrowSquareOut, ClockCounterClockwise } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowSquareOut, ClockCounterClockwise, FileText } from '@phosphor-icons/react';
 import { useCallback, useEffect, useState } from 'react';
 import type { HistoryEntry, HistoryStatus } from './api.ts';
 import { Search } from './Session.tsx';
+import { StatementPreview } from './Statement.tsx';
 
 const STATUS: Record<HistoryStatus, { label: string; title: string; tone: string }> = {
   CONFIRMED: { label: 'Confirmed', title: 'Mined, and the mined transaction matched what you approved (K6).', tone: 'border-ok/50 text-ok' },
@@ -29,16 +30,19 @@ export function useHistory(load: (() => Promise<{ entries: HistoryEntry[] }>) | 
   return { entries, error, refresh };
 }
 
-export function History({ state, explorer, network, active }: {
+export function History({ state, explorer, network, account, active }: {
   state: ReturnType<typeof useHistory>;
   explorer: string | null;
   network: string | null;
+  /** The connected account, printed on the statement. */
+  account?: string | null;
   /** Reloaded whenever the tab is shown, so a transaction sent a moment ago is there. */
   active: boolean;
 }) {
   const { entries, error, refresh } = state;
   // Filters what is loaded: amount, token, name or address of the other side, status, hash.
   const [q, setQ] = useState('');
+  const [statement, setStatement] = useState(false);
   const needle = q.trim().toLowerCase();
   const shown = entries?.filter((e) => !needle || [e.amount_display, e.counterparty, e.counterparty_label ?? '', VERB[e.action] ?? e.action, STATUS[e.status].label, e.tx_hash].join(' ').toLowerCase().includes(needle)) ?? null;
   useEffect(() => { if (active) void refresh(); }, [active, refresh]);
@@ -53,6 +57,12 @@ export function History({ state, explorer, network, active }: {
           <ArrowClockwise size={16} />
         </button>
       </div>
+      {entries && entries.length > 0 && (
+        <button onClick={() => setStatement(true)} className="lift-flat inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-line bg-panel px-3 text-sm font-medium text-ink shadow-card hover:bg-raised">
+          <FileText size={16} aria-hidden /> Statement
+        </button>
+      )}
+      {statement && entries && <StatementPreview entries={entries} account={account ?? null} network={network} onClose={() => setStatement(false)} />}
       {error && <p role="status" className="text-sm text-warn">{error}</p>}
       {entries === null ? (
         <p className="text-sm text-ink-3">Loading…</p>
@@ -65,11 +75,11 @@ export function History({ state, explorer, network, active }: {
         <>
         <Search value={q} onChange={setQ} label="Search payments" />
         {shown?.length === 0 && <p className="p-1 text-sm text-ink-3">Nothing matches “{q.trim()}”.</p>}
-        <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+        <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
           {(shown ?? []).map((e) => {
             const s = STATUS[e.status];
             return (
-              <li key={e.request_id} className="flex flex-col gap-1 px-4 py-3">
+              <li key={e.request_id} className="nudge flex flex-col gap-1 px-4 py-3 hover:bg-raised/40">
                 <div className="flex items-baseline gap-2">
                   <p className="min-w-0 flex-1 text-sm text-ink">
                     <span className="text-ink-2">{VERB[e.action] ?? e.action}</span> <span className="font-medium">{e.amount_display}</span>{' '}
