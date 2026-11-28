@@ -107,6 +107,19 @@ export function roleFallbackFromEnv(env: NodeJS.ProcessEnv = process.env): 'ROLE
   return env.RPC_ROLE_FALLBACK?.trim().toLowerCase() === 'cross-role' ? 'CROSS_ROLE' : 'ROLE_ONLY';
 }
 
+/**
+ * Optional weak-subjectivity checkpoint for Helios (`ACL_HELIOS_CHECKPOINT`), eliminating TOFU on the beacon
+ * endpoint. Fails closed on a malformed value rather than silently falling back to TOFU.
+ */
+export function heliosCheckpointFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.ACL_HELIOS_CHECKPOINT?.trim();
+  if (!raw) return undefined;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(raw)) {
+    throw new Error(`Invalid ACL_HELIOS_CHECKPOINT="${raw}": expected a 32-byte 0x-prefixed hex root (0x + 64 hex chars).`);
+  }
+  return raw;
+}
+
 export type OwnNodeChoice = { url: string } | { ignored: string };
 
 /**
@@ -224,6 +237,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
   const roleSplit = !opts.isAnvil && !disableRoleSplit && !ownNode ? (roleSplitFromEnv(process.env) ?? DEFAULT_ROLE_SPLIT) : null;
 
   const strictHelios = process.env.STRICT_HELIOS === '1' || process.env.STRICT_HELIOS === 'true';
+  const heliosCheckpoint = !opts.isAnvil && !ownNode ? heliosCheckpointFromEnv(process.env) : undefined;
   const roleFallback = roleFallbackFromEnv(process.env);
   if (ownNode && strictHelios) {
     throw new Error('STRICT_HELIOS needs the Helios light client, and SEPOLIA_RPC_URL (your own node) replaces it; unset one of them.');
@@ -246,6 +260,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         exposedPort: opts.egressPort,
         uiOrigin: opts.uiOrigin,
         metamaskOrigin,
+        ...(heliosCheckpoint ? { tier1Helios: { weakSubjectivityCheckpoint: heliosCheckpoint } } : {}),
         ...(roleSplit ? { roleSplit, roleFallback } : {}),
         ...opts.backendConfig,
         // Last, so no default list can bring a public provider back next to the user's node.

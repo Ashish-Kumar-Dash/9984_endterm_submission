@@ -10,7 +10,7 @@ export type Finding =
   | { kind: 'XPUB'; action: 'REDACT'; start: number; end: number }
   /** A WIF key with a bad checksum, or 32 bytes in Base58 that are not a known address's key: never shown. */
   | { kind: 'BASE58_KEY'; action: 'REDACT'; start: number; end: number }
-  | { kind: 'HEX32_PENDING'; action: 'REDACT'; start: number; end: number; ref: string }
+  | { kind: 'HEX32_PENDING'; action: 'REDACT'; start: number; end: number; ref: string; crossTurn?: boolean }
   /** 48..63 hex digits: most of a key (or noise), never shown. */
   | { kind: 'HEX_PARTIAL'; action: 'REDACT'; start: number; end: number }
   | { kind: 'HEX32_HASH'; action: 'KEEP'; start: number; end: number; value: `0x${string}` };

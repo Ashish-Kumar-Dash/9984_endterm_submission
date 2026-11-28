@@ -35,7 +35,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   [`docs/features.md`](docs/features.md#experimental--extras-not-part-of-the-4-headline-claims).
 - **Tests (2026-11-23 at `ac4559f`, Windows 11, Node 24.22.1, Foundry on the PATH):** `pnpm exec vitest run
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
-  under 1 GB free) a plain `pnpm test`, with the configured 7 workers (one per 2 GB, `vitest.config.ts`), crashed
+  under 1 GB free) a plain `pnpm test`, with the 7 workers configured then (one per 2 GB; now one per 4 GB, `vitest.config.ts`), crashed
   workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-28, Node 26, plain `pnpm test`: 7,533
   passed, 21 skipped, 0 failed across 236 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
@@ -347,7 +347,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | Each request takes over a minute | Too many or too few threads, or thinking is on | Leave `ACL_LLAMA_THREADS` unset, keep `ACL_LLM_THINKING=off`; a Q4_K_M 4B model is the tested size |
 | Model hardware says "sees no discrete GPU; running on CPU" | The llama.cpp build has no GPU backend, or only integrated graphics were found | Install a Vulkan or CUDA build of llama.cpp (winget's has Vulkan), or set `ACL_LLAMA_DEVICE` |
 | K1 reports `ethers_fallback` instead of `cast` | Foundry `cast` not found on PATH (K1 falls back to in-process `ethers` v6) | Install Foundry or set `ACL_CAST_PATH` if you want out-of-process `cast` decoding |
-| `Worker exited unexpectedly with exit code 3221225794` (`0xC0000142`) during `pnpm test` | Windows could not start another Node worker, seen with the configured 7 workers on a 16 GB laptop with under 1 GB free | Close memory-heavy programs (a running model), or `pnpm exec vitest run --maxWorkers=3` |
+| `Worker exited unexpectedly with exit code 3221225794` (`0xC0000142`) during `pnpm test` | Windows could not start another Node worker, seen with the 7 workers configured before (one per 2 GB; now one per 4 GB) on a 16 GB laptop with under 1 GB free | Close memory-heavy programs (a running model), or `pnpm exec vitest run --maxWorkers=3` |
 | HTTP 423 on every request | The settings file is invalid | Fix it, or press Reset in the Settings panel |
 | A payment shows `RECEIPT_UNAVAILABLE` ("could not check whether it landed"), and the server log shows `Cross-check failed … cannot cross-check chain state right now` | Every provider of the broadcast pool refused the receipt lookups or was cooling down after a refusal. Receipts go to two of five keyless providers at a time (tatum, nodies, zan, 0xrpc, 1rpc; `DEFAULT_ROLE_SPLIT` in `packages/egress/src/types.ts`); one that refuses is swapped for the next and passed over for 60 s, doubling per refusal in a row up to 30 min. A receipt is trusted only when two of them agree, so it fails once fewer than two will answer. Their limits are per IP: 1rpc allows about 200 requests a day (`-32001`, resets 00:00 UTC), Tatum answers bursts with HTTP 429, ZAN more than a request or two a second ("cu limit exceeded"); a shared Tor exit can use them up for everyone on it. The `[RoleSplit] Rotated broadcast …` lines in the server log name each provider that refused | The payment may well be mined: open the transaction link before retrying, or a retry may pay twice. Providers come back by themselves as their cooldowns and quotas run out. To stop it happening, use your own node (`SEPOLIA_RPC_URL`), or set all three `ROLE_SPLIT_*_RPCS` lists with `ROLE_SPLIT_BROADCAST_RPCS` naming endpoints with higher limits (an API-key URL is a stable identifier: the provider can link your broadcasts) |
 
@@ -368,7 +368,7 @@ pnpm adversarial
 The last one runs only the adversarial tests, grouped by target. Test layout, what needs Foundry or Anvil, CI, fuzzing,
 the campaigns and how to add a test: [`docs/testing.md`](docs/testing.md). Measured on a 12-thread Windows laptop: install
 3–4 min (cold store); the full suite took 235 s on 2026-11-20 on an idle machine and about 19 min on 2026-11-23 with
-`--maxWorkers=3` (the configured 7 workers crashed there with under 1 GB free, see Troubleshooting). Both figures are
+`--maxWorkers=3` (the 7 workers configured then crashed there with under 1 GB free, see Troubleshooting). Both figures are
 in [Resource usage](#resource-usage).
 
 ## Resource usage
