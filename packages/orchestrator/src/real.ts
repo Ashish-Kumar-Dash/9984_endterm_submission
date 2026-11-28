@@ -55,7 +55,7 @@ import { grantJustification, grantSalt, grantScope } from './permissions.ts';
 import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
 
-/** The note for an explain request with no full hash and no signature request to read. */
+/** The note for an explain request with no full transaction hash. */
 const NOTHING_TO_EXPLAIN = "That isn't a full transaction hash: a hash is 0x followed by 64 hex characters. Paste the full hash, or paste the signature request text.";
 
 /** How the builder and the assertion compiler address native ETH. */
@@ -507,7 +507,7 @@ export function createReal(opts: RealOptions): Components {
       if (!td) {
         return {
           status: 'UNSUPPORTED',
-          note: NOTHING_TO_EXPLAIN,
+          note: 'No signature request was found in what you pasted. Paste the full EIP-712 request text, or a transaction hash.',
         };
       }
       const k1 = verifyK1TypedDataDigest(td);
