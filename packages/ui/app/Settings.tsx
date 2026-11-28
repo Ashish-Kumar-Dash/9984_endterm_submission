@@ -2,6 +2,7 @@ import { ArrowRight, Cpu, GearSix, Gauge, Key, Moon, PenNib, Sun, ShieldCheck, S
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { PermissionItem, PermissionsView } from './api.ts';
+import { MiniChain } from './Loader.tsx';
 import { forgetLegacyPreferences, legacyPreferences, preferencesApi, type CompiledDraft, type PreferencesView } from './preferences.ts';
 import { defaultWallet, setDefaultWallet, wallets } from './wallet.ts';
 
@@ -290,7 +291,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
         <div className="flex shrink-0 flex-wrap items-center gap-3 border-t border-line bg-panel px-4 py-3 sm:px-6">
           {message ? <p role="status" className={`min-w-0 flex-1 text-sm ${message.tone === 'ok' ? 'text-ok' : 'text-bad'}`}>{message.text}</p> : <p className="hidden min-w-0 flex-1 text-xs text-ink-3 sm:block">Changes apply from your next request.</p>}
           {loaded?.status === 'ok' && !raises && (
-            <div className="ml-auto flex gap-2">
+            <div className="ml-auto flex items-center gap-2">
+              {saving && <MiniChain />}
               <button onClick={onClose} className="min-h-11 rounded-xl px-4 text-sm text-ink-2 hover:bg-raised hover:text-ink">Close</button>
               <button disabled={saving} onClick={() => void save(false)} className="lift-flat min-h-11 rounded-xl bg-accent px-6 text-sm font-medium text-on-accent shadow-card hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
             </div>
@@ -317,13 +319,19 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
   const [view, setView] = useState<PermissionsView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  /** What a button here is waiting on, shown with the chain loader; the buttons stay off until it answers. */
+  const [working, setWorking] = useState<string | null>(null);
+  const busyWith = async (label: string, f: () => Promise<void>) => {
+    setWorking(label);
+    try { await f(); } finally { setWorking(null); }
+  };
   const load = useCallback(() => {
     void post(token, '/api/permissions').then((r) => (r.status === 200 ? setView(r.body as unknown as PermissionsView) : setError('Could not read the permissions.'))).catch(() => setError('Could not reach the local server.'));
   }, [token]);
   useEffect(load, [load]);
   // The revoke kit (src/exit-kit.ts): each live permission's delegation and the transaction that ends it, to send from
   // any wallet without this app.
-  const saveKit = async () => {
+  const saveKit = () => busyWith('Building the revoke kit…', async () => {
     setError(null);
     const r = await post(token, '/api/permissions/revoke-kit').catch(() => null);
     if (r?.status !== 200) { setError('Could not build the revoke kit. Nothing was changed.'); return; }
@@ -334,22 +342,24 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
     setNote('Saved. It holds no key; keep it private, since it shows your limits and the session address.');
-  };
+  });
   // Returns the session key's ETH to this account: [S] signs a plain transfer to the account its key belongs to, and
   // nothing else (session-worker-core.ts checkSweep).
   const sweep = async () => {
     if (!confirm('Send all of the session key\'s ETH, less the network fee, back to your account? Automatic payments stop until you fund it again.')) return;
+    await busyWith('Sending the ETH back to your account…', async () => {
     setError(null);
     const r = await post(token, '/api/permissions/sweep').catch(() => null);
     if (r?.status === 200) { setNote(`Sent back to your account (tx ${String(r.body.tx_hash).slice(0, 10)}…). The balance updates once it is mined.`); load(); }
     else setError(r?.body.error === 'nothing_to_return' ? 'There is less ETH on the session key than the fee to send it back.' : r?.status === 409 ? 'A request is still running, or the signer refused. Nothing was sent.' : 'That did not go through. Nothing was sent.');
+    });
   };
-  const start = async (route: string, body: unknown, label: string) => {
+  const start = (route: string, body: unknown, label: string) => busyWith('Preparing the request…', async () => {
     setError(null);
     const r = await post(token, route, body).catch(() => null);
     if (r?.status === 200 && typeof r.body.request_id === 'string') onAppRequest(r.body.request_id, label);
     else setError(r?.status === 409 ? 'A request is still running. Try again when it finishes.' : 'That did not go through. Nothing was changed.');
-  };
+  });
   if (!view) return <Section title="Session permissions">{error ? <p className="text-sm text-bad">{error}</p> : <div className="h-16 animate-pulse rounded-xl bg-raised" aria-hidden />}</Section>;
   const liveList = view.permissions.filter((p) => p.status === 'ACTIVE');
   const past = view.permissions.filter((p) => p.status !== 'ACTIVE');
@@ -364,8 +374,8 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
             <p className="text-ink-2">Session key <span className="font-mono text-xs text-ink">{view.session_address}</span></p>
             <p className="mt-1 text-ink-2">Gas: <span className="font-mono">{gas === null ? 'unknown' : `${fmt(gas, 18)} ETH`}</span>{gas !== null && gas < 10n ** 15n ? <span className="text-warn"> (too little to pay for an automatic payment)</span> : null}</p>
             <div className="mt-2 flex flex-wrap gap-2">
-              <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Send it 0.005 ETH for gas</button>
-              {gas !== null && gas > 0n && <button onClick={() => void sweep()} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Return its ETH to my account</button>}
+              <button onClick={() => void start('/api/permissions/fund', { eth: '0.005' }, 'Send 0.005 ETH to the session key for gas')} disabled={working !== null} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised disabled:opacity-40">Send it 0.005 ETH for gas</button>
+              {gas !== null && gas > 0n && <button onClick={() => void sweep()} disabled={working !== null} className="min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised disabled:opacity-40">Return its ETH to my account</button>}
             </div>
             <p className="mt-1 text-xs text-ink-3">Funding is an ordinary transfer from your account, confirmed in your wallet; it links your account and the session key on chain. Returning sends the whole balance, less the fee, to your account only: the session key cannot pay anyone else this way.</p>
           </div>
@@ -379,7 +389,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
               <p className="mt-1 text-ink-2">Until {day(live.expiry)} UTC{left !== null ? <>. Left this period: {amountOf(live, left)}</> : null}.</p>
               {live.recipient && !live.recipient_onchain && <p className="mt-1 text-xs text-warn">The recipient is enforced by this app only (MetaMask permissions cannot name one); the limit and expiry are enforced on chain.</p>}
               <p className="mt-1 text-xs text-ink-3">{live.via === 'ERC7715' ? 'Granted in MetaMask (ERC-7715).' : 'Signed delegation (ERC-7710).'} Delegate {short(live.delegate)}.</p>
-              <button onClick={() => void start('/api/permissions/revoke', { id: live.id }, 'Revoke the session permission')} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90">Revoke</button>
+              <button onClick={() => void start('/api/permissions/revoke', { id: live.id }, 'Revoke the session permission')} disabled={working !== null} className="mt-2 min-h-9 rounded-lg bg-bad px-3 text-sm font-medium text-white hover:opacity-90 disabled:opacity-40">Revoke</button>
             </div>
           );
         }) : (
@@ -389,7 +399,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
           <div className="rounded-xl border border-line p-3">
             <p className="text-ink-2">Revoke without this app</p>
             <p className="mt-1 text-xs text-ink-3">Saves each live permission with the exact transaction that ends it: send it from your account with any wallet (MetaMask's "Show hex data", or <code className="font-mono">cast send</code>), even if this app is gone. Every permission also ends at its expiry, on chain.</p>
-            <button onClick={() => void saveKit()} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised">Save revoke kit</button>
+            <button onClick={() => void saveKit()} disabled={working !== null} className="mt-2 min-h-9 rounded-lg border border-line px-3 text-sm text-ink hover:bg-raised disabled:opacity-40">Save revoke kit</button>
           </div>
         )}
         {past.length > 0 && (
@@ -397,6 +407,7 @@ function Permissions({ token, onAppRequest }: { token: string; onAppRequest: (re
             {past.map((p) => <li key={p.id}><span className={p.status === 'REVOKED' ? 'text-bad' : 'text-warn'}>{p.status === 'REVOKED' ? 'Revoked' : 'Expired'}</span>: up to {amountOf(p, p.period_amount)} per {PERIOD[p.period_seconds] ?? `${p.period_seconds} s`}, granted {p.granted_at.slice(0, 10)}</li>)}
           </ul>
         )}
+        {working && <p role="status" className="flex items-center gap-3 text-sm text-ink-2"><MiniChain />{working}</p>}
         {note && <p role="status" className="text-sm text-ink-2">{note}</p>}
         {error && <p className="text-sm text-bad">{error}</p>}
       </div>
@@ -469,7 +480,7 @@ function ModelCompute({ token }: { token: string }) {
         <Choice name="compute" checked={state?.gpu === false} disabled={!state || waiting} label="CPU" text="Works on any computer. A request takes about half a minute on a laptop." onSelect={() => void choose(false)} />
         <Choice name="compute" checked={state?.gpu === true} disabled={!state || waiting} label="GPU" text="Uses a dedicated graphics card if llama.cpp finds one; integrated graphics are skipped." onSelect={() => void choose(true)} />
       </div>
-      {status && <p className={`mt-2 text-xs ${run?.note ? 'text-warn' : 'text-ink-3'}`} aria-live="polite">{status}</p>}
+      {status && <p className={`mt-2 flex items-center gap-3 text-xs ${run?.note ? 'text-warn' : 'text-ink-3'}`} aria-live="polite">{waiting && <MiniChain />}{status}</p>}
       {state?.source === 'env' && <p className="mt-1 text-xs text-ink-3">From ACL_LLAMA_GPU in .env until you choose here; this choice then wins over .env.</p>}
       {error && <p className="mt-2 text-xs text-bad">{error}</p>}
     </Section>
@@ -566,8 +577,9 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
               {confirmRemove === r.id ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-warn">Remove this? Payments it stops would be allowed again.</span>
-                  <button onClick={() => void remove(r.id)} disabled={busy !== null} className="min-h-9 rounded-lg border border-bad/50 px-3 text-bad hover:bg-raised disabled:opacity-40">Remove</button>
+                  <button onClick={() => void remove(r.id)} disabled={busy !== null} className="min-h-9 rounded-lg border border-bad/50 px-3 text-bad hover:bg-raised disabled:opacity-40">{busy === r.id ? 'Removing…' : 'Remove'}</button>
                   <button onClick={() => setConfirmRemove(null)} className="min-h-9 rounded-lg px-3 text-ink-2 hover:bg-raised">Keep</button>
+                  {busy === r.id && <MiniChain />}
                 </div>
               ) : (
                 <button onClick={() => setConfirmRemove(r.id)} className="mt-2 min-h-9 rounded-lg px-2 text-xs text-ink-2 hover:bg-raised hover:text-ink">Remove…</button>
@@ -591,6 +603,7 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
         <button onClick={() => void check()} disabled={!text.trim() || busy !== null || view?.model_available === false} className="min-h-10 rounded-lg border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
           {busy === 'check' ? 'Reading…' : 'Check'}
         </button>
+        {busy === 'check' && <span className="self-center"><MiniChain /></span>}
       </div>
       {view?.model_available === false && <p className="mt-2 text-xs text-ink-3">Adding a preference needs the local model, which is not running. The ones above still apply.</p>}
 
@@ -606,13 +619,14 @@ function Preferences({ token, open }: { token: string; open: boolean }) {
             ))}
           </ul>
           {draft.problems.map((p) => <p key={p} className="mt-2 text-xs text-warn">{p}</p>)}
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             {draft.draft_id && (
               <button onClick={() => void accept()} disabled={busy !== null} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-40">
                 {draft.rules.length === 1 ? 'Turn this on' : `Turn these ${draft.rules.length} on`}
               </button>
             )}
             <button onClick={() => setDraft(null)} className="min-h-10 rounded-lg px-4 text-sm text-ink-2 hover:bg-raised">{draft.draft_id ? 'Discard' : 'Close'}</button>
+            {busy === 'accept' && <MiniChain />}
           </div>
           {draft.draft_id && <p className="mt-2 text-xs text-ink-3">Nothing is enforced until you turn it on. If this is not what you meant, discard it and say it differently.</p>}
         </div>
@@ -807,7 +821,8 @@ function RaiseConfirm({ raises, saving, onBack, onConfirm }: { raises: Raise[]; 
           </li>
         ))}
       </ul>
-      <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+        {saving && <MiniChain />}
         <button disabled={saving} onClick={onBack} className="min-h-10 rounded-lg border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-50">Go back</button>
         <button disabled={saving} onClick={onConfirm} className="min-h-10 rounded-lg bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Raise these limits'}</button>
       </div>
