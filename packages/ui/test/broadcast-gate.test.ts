@@ -92,6 +92,58 @@ describe('the pre-broadcast approval gate', () => {
     expect(other.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be' as Hex })).valid).toBe(false);
   });
 
+  it('one approved batch lets one self-call through: a second, with other calldata or a new nonce, is refused', () => {
+    const { g } = gate();
+    g.approvePayload({ kind: 'BATCH', chain_id: CHAIN, calls: [{ to: ALICE, value: '1', data: '0x' }] });
+    const approved = tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 7 });
+    expect(g.validate(approved)).toEqual({ valid: true });
+    // For an EIP-7702 account a self-call can execute anything: the approval is used up, not open for ten minutes.
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5beffff' as Hex, nonce: 8 })).valid).toBe(false);
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 8 })).valid).toBe(false);
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5beffff' as Hex, nonce: 7 })).valid).toBe(false);
+  });
+
+  it('the self-call that used a batch approval may be sent again (a resend or a speed-up, same nonce)', () => {
+    const { g } = gate();
+    g.approvePayload({ kind: 'BATCH', chain_id: CHAIN, calls: [{ to: ALICE, value: '1', data: '0x' }] }, { maxFeeCapWei: 50_000_000_000n });
+    const selfCall = (maxFeePerGas: bigint) => tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 7, maxFeePerGas });
+    expect(g.validate(selfCall(10_000_000_000n))).toEqual({ valid: true });
+    expect(g.validate(selfCall(10_000_000_000n))).toEqual({ valid: true });
+    expect(g.validate(selfCall(20_000_000_000n))).toEqual({ valid: true });
+    // A resend is still held to the batch's fee cap.
+    expect(g.validate(selfCall(60_000_000_000n))).toMatchObject({ valid: false, reason: expect.stringMatching(/^FEE_CAP_EXCEEDED/) });
+  });
+
+  it('two approved batches let two different self-calls through', () => {
+    const { g } = gate();
+    const batch = { kind: 'BATCH', chain_id: CHAIN, calls: [{ to: ALICE, value: '1', data: '0x' }] };
+    g.approvePayload(batch);
+    g.approvePayload(batch);
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 7 }))).toEqual({ valid: true });
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0002' as Hex, nonce: 8 }))).toEqual({ valid: true });
+    expect(g.validate(tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0003' as Hex, nonce: 9 })).valid).toBe(false);
+  });
+
+  it('a used batch approval is forgotten after its time to live: not even its own self-call is sent again', () => {
+    const { g, advance } = gate();
+    g.approvePayload({ kind: 'BATCH', chain_id: CHAIN, calls: [{ to: ALICE, value: '1', data: '0x' }] });
+    const first = tx({ to: ACCOUNT, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 7 });
+    expect(g.validate(first)).toEqual({ valid: true });
+    advance(10 * 60_000 + 1);
+    expect(g.validate(first).valid).toBe(false);
+  });
+
+  it('the self-call resend check binds the recovered sender', async () => {
+    const signer = privateKeyToAccount(key);
+    const { g } = gate({ account: () => signer.address, requireSender: true });
+    g.approvePayload({ kind: 'BATCH', chain_id: CHAIN, calls: [{ to: ALICE, value: '1', data: '0x' }] });
+    const call = tx({ to: signer.address, value: 0n, data: '0x34fcd5be0001' as Hex, nonce: 7 });
+    expect(g.validate(call, signer.address)).toEqual({ valid: true });
+    expect(g.validate(call, signer.address)).toEqual({ valid: true });
+    // Signed by anyone else it is not the same transaction, and the approval is already used.
+    expect(g.validate(call, BOB)).toMatchObject({ valid: false, reason: expect.stringMatching(/^NOT_APPROVED/) });
+  });
+
   it('lets the session key return its gas, once this server recorded the sweep', () => {
     const { g } = gate();
     const sweep = { chain_id: CHAIN, to: ACCOUNT, value: 5_000_000_000_000n, data: '0x' };
@@ -180,8 +232,9 @@ describe('the pre-broadcast approval gate', () => {
 
     g.approvePayload({ kind: 'BATCH', chain_id: CHAIN }, { maxFeeCapWei: 3_000_000_000n });
     const batchTx = tx({ to: signerAccount.address, value: 0n, data: '0x1234', maxFeePerGas: 3_000_000_000n });
-    expect(g.validate(batchTx, signerAccount.address)).toEqual({ valid: true });
+    // The wrong signer first: a refused self-call does not use the approval up, the right one then does.
     expect(g.validate(batchTx, sessionKey.address)).toMatchObject({ valid: false, reason: expect.stringMatching(/^SENDER_MISMATCH/) });
+    expect(g.validate(batchTx, signerAccount.address)).toEqual({ valid: true });
   });
 
   it('rejects approved transactions whose gas fee exceeds the bound max_fee_cap_wei', () => {
