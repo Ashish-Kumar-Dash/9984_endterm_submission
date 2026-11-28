@@ -7,7 +7,8 @@ import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { activityOf, describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
+import { useStageProgression } from './useStageProgression.ts';
 import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
 
@@ -236,7 +237,7 @@ const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-
 
 /** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
-  const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
+  const { statuses, catchingUp } = useStageProgression(turn);
   const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle' && statuses[s.key] !== 'skipped');
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
@@ -256,7 +257,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
         })}
       </span>
       <span className={`shrink-0 text-xs ${active ? 'text-ink' : 'text-ink-3'} group-hover:text-ink`}>
-        {turn.running ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
+        {turn.running || catchingUp ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
       </span>
     </button>
   );

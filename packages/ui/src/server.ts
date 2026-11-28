@@ -348,7 +348,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  */
 let chainTime: number | null = null;
 const refreshChainTime = async () => {
-  const b = await client.getBlock().catch(() => null);
+  const b = await runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null));
   if (b) chainTime = Number(b.timestamp);
 };
 
@@ -829,6 +829,11 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+/** Sanitiser flags that mean part of the message was replaced before the model saw it. */
+const REDACTION_FLAGS: ReadonlySet<string> = new Set(['PARTIAL_SEED_REDACTED', 'XPUB_REDACTED', 'CROSS_TURN_SECRET']);
+/** The sanitiser's placeholders for a removed secret-shaped value (`[UNPARSED_HEX]` stands in for a key written as a number). */
+const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
+
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
   const s = job.submission;
@@ -842,6 +847,11 @@ function view(job: Job) {
   return {
     state,
     blocked: s?.intake.blocked ?? null,
+    // Set when the sanitiser redacted part of the message (the model saw a placeholder): the browser must not save the
+    // raw text it still holds (app/saved-turns.ts). `cross_turn_secret`: this message completed a secret begun in
+    // earlier turns, so their text must go too.
+    redacted: s ? REDACTION_MARK.test(s.intake.text) || s.intake.flags.some((f) => REDACTION_FLAGS.has(f)) : false,
+    cross_turn_secret: s?.intake.flags.includes('CROSS_TURN_SECRET') ?? false,
     // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
     prepared_because: because ? SHAPE_NOTE[because] : null,
