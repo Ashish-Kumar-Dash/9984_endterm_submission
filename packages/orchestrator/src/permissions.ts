@@ -9,6 +9,7 @@ import {
   type Delegation, type PermissionScope,
 } from '@acl/builder';
 import { encodeFunctionData, formatUnits, getAddress, hashTypedData, isAddressEqual, keccak256, parseAbi, toBytes, type Address, type Hex } from 'viem';
+import type { CatalogueCode } from '@acl/help/catalogue';
 import type { PermissionRecord, PermissionStore } from './permission-store.ts';
 import type { Resolved } from './registry.ts';
 
@@ -96,7 +97,7 @@ export function permissionPrecheck(
   newScope?: PermissionScope | null,
   /** The user's limits per token (settings). A grant's period cap is checked against them; absent, it is not. */
   limits?: readonly { token: string; hard_cap: string }[],
-): string | null {
+): CatalogueCode | null {
   if (action !== 'GRANT_PERMISSION' && action !== 'REVOKE_PERMISSION') return null;
   if (!perms) return 'PERMISSIONS_UNAVAILABLE';
   const list = active === null ? [] : Array.isArray(active) ? active : [active];

@@ -1,0 +1,16 @@
+{
+  "name": "@acl/help",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Help mode: the error catalogue, the user manual's sections and their retrieval, and the help route. Code only, no model.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./catalogue": "./src/catalogue.ts"
+  },
+  "devDependencies": {
+    "@acl/interfaces": "workspace:*",
+    "@acl/signer": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*"
+  }
+}

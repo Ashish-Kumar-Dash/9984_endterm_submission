@@ -220,7 +220,7 @@ The 3,110-attack injection campaign is committed and summarised in
   (typed, contact, contact saved from a paste, document, agent) and whether it is untrusted.
 - **Panels:** contacts (with laundering checks: a pasted address is saved as untrusted, look-alike names are refused),
   documents (upload, list, delete), history (with receipt status), settings (preset, per-token limits, privacy).
-- **Gas speed** (slow, medium, fast), **network switch** in the header, MetaMask connect, the **"is this a transaction
+- **Gas speed** (slow, medium, fast) in Settings, **network switch** in the header, MetaMask connect, the **"is this a transaction
   hash?"** question, the **FX confirmation** for USD amounts, **agent proposals** in the chat.
 - **Wallets:** signing is tested with MetaMask. Another EIP-6963 wallet (Rabby, Coinbase Wallet, …) may sign too, with a
   warning on the confirmation screen: it is asked only for standard calls (`eth_sendTransaction`,
