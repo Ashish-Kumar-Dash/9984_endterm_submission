@@ -7,21 +7,27 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - 'packages/**'
-      - 'config/**'
-      - 'foundry.toml'
-      - 'pnpm-lock.yaml'
+      - 'source/packages/**'
+      - 'source/config/**'
+      - 'source/foundry.toml'
+      - 'source/pnpm-lock.yaml'
       - '.github/workflows/golden.yml'
 jobs:
   golden:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: source
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: source/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
       - uses: foundry-rs/foundry-toolchain@v1
       - run: pnpm install --frozen-lockfile
       # Also writes out/, which anvil-backstop.test.ts deploys from (it skips itself without it).
