@@ -46,7 +46,7 @@ More leaks turned up in later sweeps, and every one now has a fix PR: see [`../B
 - **Known limit of the harness campaign:** its test target sends only the chat text, so mutated pasted and attached content never reached the product. The on-chain campaign in `../onchain-campaign/` fixes that.
 
 ## Rerun
-From the repository root:
+From `source/` (the project root):
 ```
 corepack pnpm fuzz-ci
 corepack pnpm attack survey
