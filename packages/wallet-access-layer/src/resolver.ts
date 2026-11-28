@@ -165,6 +165,12 @@ const END_PERMISSION_WORDS = /\b(?:stop\w*|end|ends|ending|disabl\w*|turn(?:ing)
 
 /** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
 const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT']);
+/**
+ * Shape questions a reply settles without giving a new amount (a question, a what-if, a later time). The original words
+ * stay in the joined message, so without this every answer was asked the same question again for ever: a dead end. The
+ * user has answered, so the request is prepared for them to sign, not asked again.
+ */
+const REPLY_CLEARS_SHAPES: ReadonlySet<ShapeReason> = new Set(['QUESTION', 'HYPOTHETICAL', 'DEFERRED']);
 
 /** The sanitizer's time units (handles.ts TIME_UNITS). */
 const TIME_UNIT = /^(?:SECONDS|MINUTES|HOURS|DAYS|WEEKS|MONTHS|YEARS)$/;
@@ -2050,7 +2056,9 @@ export class DeterministicResolver {
     // gives the amount the plan now uses. The original words stay in the joined message, so without this every reply
     // was asked the same question again. The request stays prepared (the reason is still in `shapeReasons`).
     const replyGaveAmount = intake.answer !== undefined && intent.slots.amount?.kind === 'handle' && intake.answer.handles.includes(intent.slots.amount.value);
-    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined && !(replyGaveAmount && AMOUNT_SHAPES.has(r)));
+    const askedShape = shapeReasons.find((r) => SHAPE_QUESTION[r] !== undefined
+      && !(replyGaveAmount && AMOUNT_SHAPES.has(r))
+      && !(intake.answer !== undefined && REPLY_CLEARS_SHAPES.has(r)));
     if (askedShape && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE')) {
       if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);

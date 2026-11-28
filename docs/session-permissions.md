@@ -141,10 +141,11 @@ says so; as with batching, the upgrade is the user's choice in MetaMask's own se
 Revoking is the same on both paths: `disableDelegation(delegation)` as a TX from the user's account
 (`buildDisableCall`), confirmed in MetaMask like any transaction, then K6 checks on chain that
 `disabledDelegations(hash)` is true. Revoking in MetaMask's own permissions screen should also work for an ERC-7715
-grant (not yet tried against a real MetaMask). The app does not notice a revoke made outside it: it reads
-`disabledDelegations` only after its own revoke is mined (`isDisabledOnChain` in `pipeline.ts` `settle`), so the
-permission stays listed as live here, and an automatic payment under it reverts on chain (see *Differences from the
-plan*).
+grant (not yet tried against a real MetaMask). A revoke made outside the app is noticed before the session key signs:
+`autoRedeem` reads `disabledDelegations(hash)` on chain (`isDisabledOnChain`, `pipeline.ts`) and stops the automatic
+payment when it is true, and an unreadable chain counts as disabled. The permission is still *listed* as live here until
+the user revokes it in the app, so the list can show a permission the chain no longer honours (see *Differences from
+the plan*).
 
 **Revoking without the app.** `disableDelegation` takes the whole delegation struct, not its hash, and the struct is
 kept only in the encrypted vault, so a user could not build the call from what the app showed. Settings > *Save revoke
@@ -164,7 +165,8 @@ to the RPC it is given, which sees the user's IP.
 there is a **live delegation** for the connected account on the active chain:
 
 - stored as `ACTIVE` in the vault, not past its expiry,
-- `disabledDelegations(hash)` is false on chain (read at connect and at the start of each request),
+- `disabledDelegations(hash)` is false on chain (read before the session key signs an automatic payment, and at the
+  app's own revoke; the setting list itself still reads the vault only),
 - the session key opens in `[S]`, and the session address has enough ETH for one redemption.
 
 Per request, code sets `within_delegation_scope = true` only if the transfer is the delegation's token, to its
@@ -249,12 +251,15 @@ Differences from the plan above:
   no limit set cannot be granted at all (`GRANT_NO_LIMIT`). A grant has no `amount`, so R4 never saw the cap before.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
-- **Liveness is the vault's record, not the chain's.** Decision 4 planned to read `disabledDelegations(hash)` at
-  connect and at each request and to require gas on the session address. Neither is built. A permission is live when
-  the vault has it as `ACTIVE`, it is not past its expiry, and its delegate is this account's session key (`delegation`
-  in `packages/ui/src/server.ts`). A delegation revoked outside the app, or a session address with no ETH, still counts
-  as live: the automatic payment is then attempted and the request ends `FAILED` (a signer error or `REVERTED`);
-  nothing is paid.
+- **Liveness: the vault lists it, the chain decides.** A permission is live when the vault has it as `ACTIVE`, it is
+  not past its expiry, and its delegate is this account's session key (`delegation` in `packages/ui/src/server.ts`).
+  Decision 4's chain read is built where it matters since 2026-11-27: `autoRedeem` asks `disabledDelegations(hash)`
+  before the session key signs anything with no prompt, and stops the payment when it is true (an unreadable chain
+  counts as disabled, so nothing is signed unchecked; `session-permissions-anvil.test.ts` step 6 disables a live
+  delegation behind the app's back and checks that nothing is paid). What is still vault-only: the list of live permissions and the
+  offer of the automatic presets, so a delegation revoked in MetaMask's own screen keeps appearing here until the user
+  revokes it in the app. A session address with no ETH for gas is also still attempted: the request ends `FAILED` (a
+  signer error or `REVERTED`) and nothing is paid.
 - **What is left this period comes only from the enforcer.** `withinDelegationScope` asks the period enforcer's
   `getAvailableAmount`; when that cannot be read the transfer is outside the delegation and the wallet asks. There is
   no fallback to a sent-this-period figure from the vault. `autoRedeem` asks again just before [S] signs.
