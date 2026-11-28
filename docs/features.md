@@ -13,10 +13,7 @@ works and what does not; "verified" notes say how it was checked.
 - [x] **1. Send ETH or ERC-20 tokens (USDC, WETH, USDT, DAI, LINK, UNI) to a saved contact, `0x` address or ENS
   name.** Contacts and `0x` addresses work end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode
   (K1). On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`) maps `alice.eth`, `bob.eth`, and
-  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name in the message or a document is resolved on
-  chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called
-  from `understand` in `packages/orchestrator/src/real.ts` with the server's client, so the read goes through the
-  egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
+  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name you typed — or a visible `.eth` candidate selected from a document — is resolved on chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called from `understand` in `packages/orchestrator/src/real.ts` and lazily from `runAccessLayer` in `packages/wallet-access-layer/src/accessLayer.ts`, so the read goes through the egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
 - [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
   impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
   ([`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,

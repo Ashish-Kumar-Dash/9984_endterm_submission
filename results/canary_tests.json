@@ -270,9 +270,9 @@
     {
       "secret": "own account key",
       "encoding": "BASE64 (32 bytes)",
-      "blocked": false,
-      "expected": false,
-      "note": "off on egress (content hashes are 32-byte base64 too); blocked at intake"
+      "blocked": true,
+      "expected": true,
+      "note": "derives to a known account; arbitrary 32-byte base64 still passes"
     },
     {
       "secret": "unknown account key",
