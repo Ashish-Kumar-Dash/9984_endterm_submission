@@ -71,6 +71,16 @@ export interface CreateReminderInput {
   counterparty?: ReminderCounterpartySnapshot | null;
 }
 
+export type UpdateReminderInput = Omit<CreateReminderInput, 'reminder_id' | 'chain_id' | 'account'>;
+
+function normalizeCounterparty(c: ReminderCounterpartySnapshot | null | undefined): ReminderCounterpartySnapshot | null {
+  if (!c) return null;
+  return {
+    ...c,
+    ...(c.address ? { address: getAddress(c.address) } : {}),
+  };
+}
+
 type Row = {
   reminder_id: string;
   chain_id: number;
@@ -170,12 +180,7 @@ export class ReminderStore {
     const at = this.now().toISOString();
     const reminder_id = input.reminder_id ?? crypto.randomUUID();
     const account = getAddress(input.account).toLowerCase();
-    const counterparty = input.counterparty
-      ? {
-          ...input.counterparty,
-          ...(input.counterparty.address ? { address: getAddress(input.counterparty.address) } : {}),
-        }
-      : null;
+    const counterparty = normalizeCounterparty(input.counterparty);
     const row: Row = {
       reminder_id,
       chain_id: input.chain_id,
@@ -248,6 +253,35 @@ export class ReminderStore {
          WHERE reminder_id = ?`,
       )
       .run(new Date(due_at).toISOString(), due_display, timezone ?? existing.timezone, at, reminder_id);
+    return this.get(reminder_id);
+  }
+
+  update(reminder_id: string, input: UpdateReminderInput): ReminderRecord | null {
+    const existing = this.get(reminder_id);
+    if (!existing || existing.status === 'PAID' || existing.status === 'DISMISSED') return null;
+    const at = this.now().toISOString();
+    const counterparty = normalizeCounterparty(input.counterparty);
+    this.db
+      .prepare(
+        `UPDATE reminders
+         SET status = 'PENDING', due_at = ?, timezone = ?, due_display = ?, summary = ?,
+             segments_json = ?, document_ids_json = ?, has_amount = ?, has_recipient = ?,
+             counterparty_json = ?, triggered_request_id = NULL, updated_at = ?
+         WHERE reminder_id = ?`,
+      )
+      .run(
+        new Date(input.due_at).toISOString(),
+        input.timezone,
+        input.due_display,
+        input.summary,
+        JSON.stringify(input.segments),
+        JSON.stringify(input.document_ids ?? []),
+        input.has_amount ? 1 : 0,
+        input.has_recipient ? 1 : 0,
+        counterparty ? JSON.stringify(counterparty) : null,
+        at,
+        reminder_id,
+      );
     return this.get(reminder_id);
   }
 

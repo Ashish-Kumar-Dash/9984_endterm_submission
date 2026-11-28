@@ -1,4 +1,4 @@
-import { ArrowClockwise, ArrowSquareOut, Bell, BellRinging, Check, Plus, Trash, Warning } from '@phosphor-icons/react';
+import { ArrowClockwise, ArrowSquareOut, Bell, BellRinging, Check, PencilSimple, Plus, Trash, Warning } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError, type ReminderItem, type RemindersResponse } from './api.ts';
 import type { Contact } from './contacts-api.ts';
@@ -116,13 +116,174 @@ function overdueText(dueAt: string): string {
   return `Overdue by ${days}d`;
 }
 
-function nextMidnightIso(): { date: string; time: string } {
-  const now = new Date();
-  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const y = tomorrow.getFullYear();
-  const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
-  const d = String(tomorrow.getDate()).padStart(2, '0');
-  return { date: `${y}-${m}-${d}`, time: '00:00' };
+interface ReminderDraft {
+  recipient: string;
+  recipientPasted: boolean;
+  amount: string;
+  token: string;
+  date: string;
+  time: string;
+}
+
+interface EditDraft extends ReminderDraft {
+  reminderId: string;
+  initialDate: string;
+  initialTime: string;
+  noteFallback: string;
+}
+
+const EMPTY_DRAFT: ReminderDraft = {
+  recipient: '',
+  recipientPasted: false,
+  amount: '',
+  token: 'ETH',
+  date: '',
+  time: '',
+};
+
+function formatDateTimeParts(dueAt: string, timeZone?: string): { date: string; time: string } {
+  const d = new Date(dueAt);
+  if (Number.isNaN(d.getTime())) return { date: '', time: '' };
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || undefined,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    const hour = get('hour') === '24' ? '00' : get('hour');
+    const date = `${get('year')}-${get('month')}-${get('day')}`;
+    const time = `${hour}:${get('minute')}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time)) return { date, time };
+  } catch { /* fall back to browser local parts */ }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return {
+    date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    time: `${pad(d.getHours())}:${pad(d.getMinutes())}`,
+  };
+}
+
+function draftFromReminder(r: ReminderItem): EditDraft {
+  const rawText = r.segments.map((s) => s.text).join('');
+  const recipient = r.counterparty?.kind === 'ADDRESS'
+    ? (r.counterparty.address ?? r.counterparty.label)
+    : (r.counterparty?.label ?? '');
+  const textNoHex = rawText.replace(/\b0x[a-fA-F0-9]+\b/g, ' ');
+  const tokMatch = /(?:^|\b)(\d+(?:[.,]\d+)?)\s*(ETH|USDC|USDT|DAI|WETH|WBTC|LINK|UNI)\b/i.exec(textNoHex);
+  const numMatch = r.has_amount ? /(?:^|\b)(\d+(?:[.,]\d+)?)\b/.exec(textNoHex) : null;
+  const amount = tokMatch?.[1] ?? numMatch?.[1] ?? '';
+  const token = tokMatch?.[2] ? tokMatch[2].toUpperCase() : 'ETH';
+  const { date, time } = formatDateTimeParts(r.due_at, r.timezone);
+  return {
+    reminderId: r.reminder_id,
+    recipient,
+    recipientPasted: Boolean(r.counterparty?.pasted),
+    amount,
+    token,
+    date,
+    time,
+    initialDate: date,
+    initialTime: time,
+    noteFallback: !recipient && !amount ? rawText.trim() : '',
+  };
+}
+
+function reminderFormErrorText(err: unknown): string {
+  const code = err instanceof ApiError ? err.code : null;
+  if (code === 'blocked_secret') return 'Blocked: secret material detected. Nothing was saved.';
+  if (code === 'due_at_in_past') return 'That date and time is already in the past.';
+  if (code === 'missing_payment_context') return 'Enter at least a payee or an amount.';
+  return 'Could not save reminder.';
+}
+
+function ReminderForm({
+  draft,
+  onChange,
+  onSubmit,
+  onCancel,
+  saving,
+  error,
+  submitLabel,
+}: {
+  draft: ReminderDraft;
+  onChange: (next: ReminderDraft) => void;
+  onSubmit: (e: FormEvent) => void;
+  onCancel: () => void;
+  saving: boolean;
+  error: string | null;
+  submitLabel: string;
+}) {
+  return (
+    <form onSubmit={onSubmit} className="flex flex-col gap-2.5 rounded-2xl border border-line bg-panel p-3.5 text-sm shadow-card">
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-ink-2">Payee (contact name, 0x address, or ENS)</span>
+        <input
+          list="acl-reminder-contacts"
+          value={draft.recipient}
+          onPaste={() => onChange({ ...draft, recipientPasted: true })}
+          onChange={(e) => onChange({
+            ...draft,
+            recipient: e.target.value,
+            ...(e.target.value ? {} : { recipientPasted: false }),
+          })}
+          placeholder="Alice or 0x..."
+          className="rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent"
+        />
+      </label>
+      <div className="grid grid-cols-[minmax(0,1fr)_90px] gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-ink-2">Amount (optional)</span>
+          <input
+            value={draft.amount}
+            onChange={(e) => onChange({ ...draft, amount: e.target.value })}
+            placeholder="Ask when due"
+            className="rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-ink-2">Token</span>
+          <select
+            value={draft.token}
+            onChange={(e) => onChange({ ...draft, token: e.target.value })}
+            className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
+          >
+            {TOKENS.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-ink-2">Date (optional if time set)</span>
+          <input
+            type="date"
+            value={draft.date}
+            onChange={(e) => onChange({ ...draft, date: e.target.value })}
+            className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium text-ink-2">Time (default 00:00 AM)</span>
+          <input
+            type="time"
+            value={draft.time}
+            onChange={(e) => onChange({ ...draft, time: e.target.value })}
+            className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
+          />
+        </label>
+      </div>
+      {error && <p className="text-xs text-bad">{error}</p>}
+      <div className="flex justify-end gap-2 pt-1">
+        <button type="button" onClick={onCancel} className="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:bg-raised">Cancel</button>
+        <button type="submit" disabled={saving} className="min-h-9 rounded-lg bg-accent px-3.5 text-xs font-medium text-on-accent hover:opacity-90 disabled:opacity-40">
+          {saving ? 'Saving…' : submitLabel}
+        </button>
+      </div>
+    </form>
+  );
 }
 
 export function RemindersTab({
@@ -144,14 +305,13 @@ export function RemindersTab({
 }) {
   const { reminders, error, refresh } = state;
   const [showNew, setShowNew] = useState(false);
-  const [recipient, setRecipient] = useState('');
-  const [recipientPasted, setRecipientPasted] = useState(false);
-  const [amount, setAmount] = useState('');
-  const [token, setToken] = useState('ETH');
-  const [date, setDate] = useState('');
-  const [time, setTime] = useState('');
+  const [newDraft, setNewDraft] = useState<ReminderDraft>(EMPTY_DRAFT);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const [editing, setEditing] = useState<EditDraft | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
 
   const [notifState, setNotifState] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
@@ -166,7 +326,7 @@ export function RemindersTab({
   const create = async (e: FormEvent) => {
     e.preventDefault();
     if (!client) return;
-    if (!date && !time) {
+    if (!newDraft.date && !newDraft.time) {
       setFormErr('Pick a date or time (date without time defaults to 00:00 AM; time only schedules today or tomorrow).');
       return;
     }
@@ -174,31 +334,53 @@ export function RemindersTab({
     setFormErr(null);
     try {
       await client.createReminder({
-        ...(recipient.trim() ? { recipient: recipient.trim(), recipient_pasted: recipientPasted } : {}),
-        ...(amount.trim() ? { amount: amount.trim(), token } : {}),
-        ...(date ? { date } : {}),
-        ...(time ? { time } : {}),
+        ...(newDraft.recipient.trim() ? { recipient: newDraft.recipient.trim(), recipient_pasted: newDraft.recipientPasted } : {}),
+        ...(newDraft.amount.trim() ? { amount: newDraft.amount.trim(), token: newDraft.token } : {}),
+        ...(newDraft.date ? { date: newDraft.date } : {}),
+        ...(newDraft.time ? { time: newDraft.time } : {}),
       });
-      setRecipient('');
-      setRecipientPasted(false);
-      setAmount('');
-      setDate('');
-      setTime('');
+      setNewDraft(EMPTY_DRAFT);
       setShowNew(false);
       await refresh();
     } catch (err) {
-      const code = err instanceof ApiError ? err.code : null;
-      setFormErr(
-        code === 'blocked_secret'
-          ? 'Blocked: secret material detected. Nothing was saved.'
-          : code === 'due_at_in_past'
-            ? 'That date and time is already in the past.'
-            : code === 'missing_payment_context'
-              ? 'Enter at least a payee or an amount.'
-              : 'Could not save reminder.',
-      );
+      setFormErr(reminderFormErrorText(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const startEdit = (r: ReminderItem) => {
+    setShowNew(false);
+    setEditErr(null);
+    setEditing(draftFromReminder(r));
+  };
+
+  const saveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!client || !editing) return;
+    const scheduleChanged = editing.date !== editing.initialDate || editing.time !== editing.initialTime;
+    if (scheduleChanged && !editing.date && !editing.time) {
+      setEditErr('Pick a date or time.');
+      return;
+    }
+    setEditSaving(true);
+    setEditErr(null);
+    try {
+      const recip = editing.recipient.trim();
+      const amt = editing.amount.trim();
+      await client.updateReminder({
+        reminder_id: editing.reminderId,
+        ...(recip ? { recipient: recip, recipient_pasted: editing.recipientPasted } : {}),
+        ...(amt ? { amount: amt, token: editing.token } : {}),
+        ...(!recip && !amt && editing.noteFallback ? { note: editing.noteFallback } : {}),
+        ...(scheduleChanged ? { ...(editing.date ? { date: editing.date } : {}), ...(editing.time ? { time: editing.time } : {}) } : {}),
+      });
+      setEditing(null);
+      await refresh();
+    } catch (err) {
+      setEditErr(reminderFormErrorText(err));
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -211,6 +393,7 @@ export function RemindersTab({
   const dismiss = async (r: ReminderItem) => {
     if (!client) return;
     await client.dismissReminder(r.reminder_id).catch(() => undefined);
+    if (editing?.reminderId === r.reminder_id) setEditing(null);
     await refresh();
   };
 
@@ -220,6 +403,10 @@ export function RemindersTab({
 
   return (
     <div className="flex flex-col gap-4">
+      <datalist id="acl-reminder-contacts">
+        {contacts.map((c) => <option key={c.contact_id} value={c.label} />)}
+      </datalist>
+
       {dueItems.length > 0 && (
         <ReminderSection
           title={`Due now (${dueItems.length})`}
@@ -227,8 +414,15 @@ export function RemindersTab({
           highlightDue
           busy={busy}
           explorer={explorer}
+          editing={editing}
+          editErr={editErr}
+          editSaving={editSaving}
           onPay={onPay}
           onSnooze={snooze}
+          onEdit={startEdit}
+          onEditChange={(next) => editing && setEditing({ ...editing, ...next })}
+          onSaveEdit={saveEdit}
+          onCancelEdit={() => { setEditing(null); setEditErr(null); }}
           onDismiss={dismiss}
         />
       )}
@@ -247,7 +441,7 @@ export function RemindersTab({
         <button
           type="button"
           disabled={!connected}
-          onClick={() => { setShowNew((s) => !s); setFormErr(null); }}
+          onClick={() => { setShowNew((s) => !s); setEditing(null); setFormErr(null); }}
           className="lift-flat inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-line bg-panel px-3 text-sm font-medium text-ink shadow-card hover:bg-raised disabled:opacity-40"
         >
           <Plus size={15} aria-hidden /> {showNew ? 'Hide form' : 'New reminder'}
@@ -265,73 +459,15 @@ export function RemindersTab({
       </div>
 
       {showNew && (
-        <form onSubmit={(e) => void create(e)} className="flex flex-col gap-2.5 rounded-2xl border border-line bg-panel p-3.5 text-sm shadow-card">
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium text-ink-2">Payee (contact name, 0x address, or ENS)</span>
-            <input
-              list="acl-reminder-contacts"
-              value={recipient}
-              onPaste={() => setRecipientPasted(true)}
-              onChange={(e) => {
-                setRecipient(e.target.value);
-                if (!e.target.value) setRecipientPasted(false);
-              }}
-              placeholder="Alice or 0x..."
-              className="rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent"
-            />
-            <datalist id="acl-reminder-contacts">
-              {contacts.map((c) => <option key={c.contact_id} value={c.label} />)}
-            </datalist>
-          </label>
-          <div className="grid grid-cols-[minmax(0,1fr)_90px] gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-2">Amount (optional)</span>
-              <input
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                placeholder="Ask when due"
-                className="rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm text-ink outline-none focus:border-accent"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-2">Token</span>
-              <select
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
-              >
-                {TOKENS.map((t) => <option key={t} value={t}>{t}</option>)}
-              </select>
-            </label>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-2">Date (optional if time set)</span>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-ink-2">Time (default 00:00 AM)</span>
-              <input
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className="rounded-lg border border-line bg-bg px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
-              />
-            </label>
-          </div>
-          {formErr && <p className="text-xs text-bad">{formErr}</p>}
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" onClick={() => setShowNew(false)} className="min-h-9 rounded-lg border border-line px-3 text-xs text-ink hover:bg-raised">Cancel</button>
-            <button type="submit" disabled={saving} className="min-h-9 rounded-lg bg-accent px-3.5 text-xs font-medium text-on-accent hover:opacity-90 disabled:opacity-40">
-              {saving ? 'Saving…' : 'Save reminder'}
-            </button>
-          </div>
-        </form>
+        <ReminderForm
+          draft={newDraft}
+          onChange={setNewDraft}
+          onSubmit={(e) => void create(e)}
+          onCancel={() => setShowNew(false)}
+          saving={saving}
+          error={formErr}
+          submitLabel="Save reminder"
+        />
       )}
 
       {error && <p role="status" className="text-sm text-warn">{error}</p>}
@@ -350,8 +486,15 @@ export function RemindersTab({
               items={upcoming}
               busy={busy}
               explorer={explorer}
+              editing={editing}
+              editErr={editErr}
+              editSaving={editSaving}
               onPay={onPay}
               onSnooze={snooze}
+              onEdit={startEdit}
+              onEditChange={(next) => editing && setEditing({ ...editing, ...next })}
+              onSaveEdit={saveEdit}
+              onCancelEdit={() => { setEditing(null); setEditErr(null); }}
               onDismiss={dismiss}
             />
           )}
@@ -361,8 +504,15 @@ export function RemindersTab({
               items={closed}
               busy={busy}
               explorer={explorer}
+              editing={editing}
+              editErr={editErr}
+              editSaving={editSaving}
               onPay={onPay}
               onSnooze={snooze}
+              onEdit={startEdit}
+              onEditChange={(next) => editing && setEditing({ ...editing, ...next })}
+              onSaveEdit={saveEdit}
+              onCancelEdit={() => { setEditing(null); setEditErr(null); }}
               onDismiss={dismiss}
             />
           )}
@@ -378,8 +528,15 @@ function ReminderSection({
   highlightDue = false,
   busy,
   explorer,
+  editing,
+  editErr,
+  editSaving,
   onPay,
   onSnooze,
+  onEdit,
+  onEditChange,
+  onSaveEdit,
+  onCancelEdit,
   onDismiss,
 }: {
   title: string;
@@ -387,8 +544,15 @@ function ReminderSection({
   highlightDue?: boolean;
   busy: boolean;
   explorer: string | null;
+  editing: EditDraft | null;
+  editErr: string | null;
+  editSaving: boolean;
   onPay: (r: ReminderItem) => void;
   onSnooze: (r: ReminderItem, opts: { minutes?: number; date?: string; time?: string }) => void;
+  onEdit: (r: ReminderItem) => void;
+  onEditChange: (next: ReminderDraft) => void;
+  onSaveEdit: (e: FormEvent) => void;
+  onCancelEdit: () => void;
   onDismiss: (r: ReminderItem) => void;
 }) {
   return (
@@ -400,6 +564,7 @@ function ReminderSection({
       <ul className={`divide-y overflow-hidden rounded-2xl border shadow-card ${highlightDue ? 'divide-warn/25 border-warn/45 bg-warn/8' : 'divide-line border-line bg-panel'}`}>
         {items.map((r) => {
           const active = r.status === 'PENDING' || r.status === 'SNOOZED' || r.status === 'TRIGGERED';
+          const isEditing = editing?.reminderId === r.reminder_id;
           return (
             <li key={r.reminder_id} className="flex flex-col gap-1.5 px-3.5 py-3">
               <div className="flex items-start justify-between gap-2">
@@ -435,7 +600,20 @@ function ReminderSection({
                   )}
                 </p>
               )}
-              {active && (
+              {active && isEditing && editing && (
+                <div className="mt-1">
+                  <ReminderForm
+                    draft={editing}
+                    onChange={onEditChange}
+                    onSubmit={(e) => void onSaveEdit(e)}
+                    onCancel={onCancelEdit}
+                    saving={editSaving}
+                    error={editErr}
+                    submitLabel="Save changes"
+                  />
+                </div>
+              )}
+              {active && !isEditing && (
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -456,10 +634,10 @@ function ReminderSection({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onSnooze(r, nextMidnightIso())}
-                    className="inline-flex min-h-8 items-center rounded-lg border border-line px-2 text-xs text-ink hover:bg-raised disabled:opacity-40"
+                    onClick={() => onEdit(r)}
+                    className="inline-flex min-h-8 items-center gap-1 rounded-lg border border-line px-2 text-xs text-ink hover:bg-raised disabled:opacity-40"
                   >
-                    Tomorrow
+                    <PencilSimple size={13} aria-hidden /> Edit
                   </button>
                   <button
                     type="button"
