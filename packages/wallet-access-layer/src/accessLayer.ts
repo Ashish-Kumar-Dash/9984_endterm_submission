@@ -153,6 +153,11 @@ export async function runAccessLayer(
   // 1. Ingest into HandleTable [2]
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
+  // A key completed across turns: an open "add the 0x prefix?" question may be about its first 40 digits read as an
+  // address, so it can no longer be answered and the address never becomes a recipient.
+  if (currentIntake.flags.includes('CROSS_TURN_SECRET') && table.getPendingClarification('recipient')?.options.some((o) => o.startsWith(ADDR_TYPO))) {
+    table.clearPendingClarification('recipient');
+  }
   const addressBook = options?.resolverEnv?.addressBook ?? [];
   const activeChainId = configuredChainIdOf(configuredChain);
   // An option code adds to a document's question. Its id is also the handle an answer binds: the sanitiser never mints
@@ -654,9 +659,27 @@ export async function runAccessLayer(
 
   // 6. Deterministic Resolver [5]
   let docEnsRegistry: Record<string, string> | undefined;
-  if (options?.resolveEns) {
+  if (options?.resolveEns && intent.mode !== 'EXPLAIN' && intent.mode !== 'CLARIFY') {
     const byId = new Map(candidates.map((c) => [c.id, c]));
     const selectedEns = new Set<string>();
+    const addEns = (name: string | null | undefined) => {
+      if (name && !options.resolverEnv?.ensRegistry?.[name.toLowerCase().trim()]) selectedEns.add(name);
+    };
+    const addHandleEns = (slot: unknown) => {
+      if (!slot || typeof slot !== 'object') return;
+      const s = slot as { kind?: unknown; value?: unknown };
+      if (s.kind !== 'handle' || typeof s.value !== 'string') return;
+      const entry = table.getEntry(s.value);
+      if (entry?.kind === 'ENS') addEns(entry.value);
+    };
+    addHandleEns(intent.slots.recipient);
+    addHandleEns(intent.slots.spender);
+    if (Array.isArray(intent.slots.batch)) {
+      for (const item of intent.slots.batch) {
+        addHandleEns(item.recipient);
+        addHandleEns(item.spender);
+      }
+    }
     for (const ext of Object.values(extractions)) {
       for (const sel of Object.values(ext.resolved)) {
         if (!sel) continue;
@@ -667,7 +690,7 @@ export async function runAccessLayer(
           : typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')
             ? c.raw
             : null;
-        if (name && !options.resolverEnv?.ensRegistry?.[name.toLowerCase().trim()]) selectedEns.add(name);
+        addEns(name);
       }
     }
     if (selectedEns.size > 0) docEnsRegistry = await options.resolveEns([...selectedEns]);

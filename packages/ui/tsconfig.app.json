@@ -14,5 +14,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["app", "vite.config.ts"]
+  "include": ["app", "vite.config.ts", "test/statement.test.ts", "test/tour.test.ts"]
 }

@@ -87,7 +87,7 @@ export interface SignRequest {
 }
 
 export interface ExplanationView {
-  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED';
+  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED' | 'HELP';
   facts_panel?: string;
   rendered_narrative?: string;
   fallback_narrative?: string;
@@ -96,6 +96,11 @@ export interface ExplanationView {
   rejection_reasons?: string[];
   risk_flags?: string[];
   note?: string;
+  /** HELP: the checked answer, or null when it was dropped and only the texts below are shown. */
+  answer?: string | null;
+  dropped?: boolean;
+  sections?: Array<{ id: string; title: string; text: string }>;
+  errors?: Array<{ code: string; text: string }>;
 }
 
 export interface View {

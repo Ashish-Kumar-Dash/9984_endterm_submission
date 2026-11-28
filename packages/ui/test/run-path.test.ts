@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { auditDbPath } from '../src/audit-key.ts';
+import { heliosCheckpointFromEnv } from '../src/ports.ts';
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..');
 
@@ -27,11 +29,11 @@ describe('run it yourself: what a fresh clone follows', () => {
     expect(Object.values(scripts).filter((c) => c.includes('corepack'))).toEqual([]);
   });
 
-  it('the audit log path: ACL_AUDIT_DB, else the older ACL_AUDIT name, else .demo/ui-audit.db', () => {
-    expect(auditDbPath({ ACL_AUDIT_DB: '/a/new.db', ACL_AUDIT: '/a/old.db' }, '/repo')).toBe('/a/new.db');
-    expect(auditDbPath({ ACL_AUDIT: '/a/old.db' }, '/repo')).toBe('/a/old.db');
-    expect(auditDbPath({ ACL_AUDIT_DB: '  ' }, '/repo')).toBe(join('/repo', '.demo', 'ui-audit.db'));
-    expect(auditDbPath({}, '/repo')).toBe(join('/repo', '.demo', 'ui-audit.db'));
+  it('the audit log path: ACL_AUDIT_DB, else the older ACL_AUDIT name, else ~/.acl/ui-audit.db', () => {
+    expect(auditDbPath({ ACL_AUDIT_DB: '/a/new.db', ACL_AUDIT: '/a/old.db' })).toBe('/a/new.db');
+    expect(auditDbPath({ ACL_AUDIT: '/a/old.db' })).toBe('/a/old.db');
+    expect(auditDbPath({ ACL_AUDIT_DB: '  ' })).toBe(join(homedir(), '.acl', 'ui-audit.db'));
+    expect(auditDbPath({})).toBe(join(homedir(), '.acl', 'ui-audit.db'));
   });
 
   it('.env.example names no variable the app does not read as a required value', () => {
@@ -41,5 +43,13 @@ describe('run it yourself: what a fresh clone follows', () => {
     expect(active).not.toContain('AUDIT_DB_KEY');
     expect(active).not.toContain('SEPOLIA_RPC_URL');
     expect(env).not.toMatch(/REPLACE_ME/);
+  });
+
+  it('ACL_HELIOS_CHECKPOINT accepts a 32-byte 0x hex root and rejects malformed values', () => {
+    const valid = '0x' + 'ab'.repeat(32);
+    expect(heliosCheckpointFromEnv({})).toBeUndefined();
+    expect(heliosCheckpointFromEnv({ ACL_HELIOS_CHECKPOINT: '  ' })).toBeUndefined();
+    expect(heliosCheckpointFromEnv({ ACL_HELIOS_CHECKPOINT: ` ${valid} ` })).toBe(valid);
+    expect(() => heliosCheckpointFromEnv({ ACL_HELIOS_CHECKPOINT: '0x1234' })).toThrow(/Invalid ACL_HELIOS_CHECKPOINT/);
   });
 });

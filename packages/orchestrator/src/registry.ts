@@ -6,6 +6,7 @@
 import type { AssertionSpec, IntentIR, SanitizedIntake, SimulatedBundle, UnsignedPayload } from '@acl/interfaces';
 import type { ResolvedIntentLike } from '@acl/resolver-bridge';
 import type { Hex } from 'viem';
+import type { RecentOutcome } from '@acl/help';
 import type { PermissionBuildContext } from './permissions.ts';
 
 /** What AI1's resolver returns, including the details the UI shows for a look-alike (R15, v2.1 M9). */
@@ -83,6 +84,8 @@ export interface SanitizeInput {
    * is skipped so the request always pauses on the full confirmation screen before signing.
    */
   skip_auto_redeem?: boolean;
+  /** The user's last requests as catalogue codes (`recentOutcomes`), for a help question. Set by the app, never by the page. */
+  recent?: ReadonlyArray<RecentOutcome>;
 }
 
 /** A stored document attached to one turn. `sha256` is of `bytes`; the document stage checks it. */
@@ -143,12 +146,18 @@ export interface ExplainInput {
   resolved: Resolved;
   chain_id: number;
   docs: ReadonlyArray<unknown>;
+  /** The sanitised question (values behind handles), for a help question. */
+  question: string;
+  /** The message holds pasted text (`pastedIn`): help then shows the manual text and never asks the model. */
+  pasted?: boolean;
+  /** Already parsed against the catalogue (`parseRecent`). */
+  recent: ReadonlyArray<RecentOutcome>;
   /** Raw JSON-RPC lookup for an arbitrary tx hash (not restricted to this session's MetaMask sends). */
   lookupTransaction: (hash: Hex) => Promise<{ chainId: number; from: string | null; to: string | null; value: bigint; input: Hex } | null>;
 }
 
 export interface ExplanationOutput {
-  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED';
+  status: 'EXPLAINED' | 'NOT_FOUND' | 'UNSUPPORTED' | 'HELP';
   facts_panel?: string;
   rendered_narrative?: string;
   /** Deterministic fallback summary shown in the UI when the LLM summary is dropped by G10. */
@@ -158,6 +167,12 @@ export interface ExplanationOutput {
   rejection_reasons?: string[];
   risk_flags?: string[];
   note?: string;
+  /** HELP: the checked answer, or null when the post-check dropped it (`rejection_reasons` says why). */
+  answer?: string | null;
+  dropped?: boolean;
+  /** Manual sections: the ones cited, or all given when dropped. */
+  sections?: Array<{ id: string; title: string; text: string }>;
+  errors?: Array<{ code: string; text: string }>;
 }
 
 export interface Components {

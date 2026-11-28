@@ -3,7 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { makeSanitizer, run } from './helpers.ts';
 
-const JSON_KEY = '{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","privateKey":"0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"}';
+// The field is not named "privateKey": that is a key cue and blocks the message outright (hex32-bypasses.test.ts).
+const JSON_KEY = '{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","secret":"0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"}';
 
 describe('pending questions never outlive their value (I1 placeholder ⇔ question)', () => {
   it('a quarantined paste carries no IS_THIS_A_TX_HASH question about its contents', () => {
