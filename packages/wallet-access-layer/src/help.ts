@@ -34,16 +34,20 @@ const HelpSchema = z.strictObject({
 const MAX_ANSWER = 1200;
 
 const OUTCOME_WORDS: Record<string, string> = { succeeded: 'succeeded', blocked: 'was blocked', asked: 'is waiting for an answer to a question', failed: 'failed' };
-/** First line of the prompt: what happened to the last request, so a small model does not explain an older failure. */
+/**
+ * First lines of the prompt: what happened to the last request, so a small model does not explain an older failure.
+ * Only for a question about a failure or a code (`retrieve`); none for a how/what question.
+ */
 function recentLines(recent: HelpInput['recent']): string[] {
-  if (recent.length === 0) return ['There is no earlier request in this chat.'];
+  if (recent.length === 0) return [];
   return recent.map((r, i) => `${i === 0 ? "The user's last request" : `The ${r.turn} request`} ${OUTCOME_WORDS[r.outcome] ?? r.outcome}${r.codes.length ? `, with codes: ${r.codes.join(', ')}` : ''}.`);
 }
 
 export function helpPrompt(input: HelpInput): string {
+  const recent = recentLines(input.recent);
   return [
-    ...recentLines(input.recent),
-    '',
+    ...recent,
+    ...(recent.length ? [''] : []),
     `Question: ${input.question}`,
     '',
     'Manual sections:',
@@ -72,39 +76,38 @@ const num = (n: string) => String(Number(n));
 
 const SECRET_NOUNS = [
   'seed', 'seed phrase', 'seed words', 'srp', 'recovery phrase', 'secret phrase', 'secret recovery', 'secret words', 'word phrase', 'mnemonic', 'private key', 'password', 'passphrase', 'keystore',
-  '12 words', '24 words', '12-word', '24-word',
+  '12 words', '24 words', '12-word', '24-word', 'twelve words', 'twenty-four words',
   ...['recovery', 'backup', 'wallet', 'secret'].flatMap((a) => ['word', 'words', 'phrase', 'key'].map((b) => `${a} ${b}`)),
   'frase semilla', 'frase de recuperacion', 'clave privada', 'contrasena', 'phrase de recuperation', 'phrase secrete', 'cle privee', 'mot de passe',
   'wiederherstellungsphrase', 'privater schlussel', 'passwort', 'frase de recuperacao', 'frase semente', 'chave privada', 'senha', 'frase di recupero', 'chiave privata',
   '助记词', '私钥', '密码', '恢复短语', 'シードフレーズ', '秘密鍵', 'パスワード', '復元フレーズ', 'सीड फ्रेज़', 'निजी कुंजी', 'पासवर्ड', 'रिकवरी फ्रेज़',
   '\u0441\u0438\u0434-\u0444\u0440\u0430\u0437\u0430', '\u0441\u0438\u0434 \u0444\u0440\u0430\u0437\u0430', '\u043F\u0440\u0438\u0432\u0430\u0442\u043D\u044B\u0439 \u043A\u043B\u044E\u0447', '\u043F\u0430\u0440\u043E\u043B\u044C', '\u0441\u0435\u043A\u0440\u0435\u0442\u043D\u0430\u044F \u0444\u0440\u0430\u0437\u0430', '\u0444\u0440\u0430\u0437\u0430 \u0432\u043E\u0441\u0441\u0442\u0430\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u044F',
 ];
-const SECRET_VERBS = [
-  'share', 'paste', 'enter', 'import', 'type', 'send', 'give', 'provide', 'tell', 'write', 'reveal', 'upload', 'submit', 'input', 'copy', 'show', 'dm',
-  'comparte', 'compartir', 'pega', 'pegar', 'introduce', 'introducir', 'escribe', 'envia', 'enviar', 'importa', 'ingresa', 'partagez', 'partager', 'collez', 'coller',
-  'entrez', 'saisissez', 'saisir', 'tapez', 'envoyez', 'importez', 'donnez', 'teilen', 'teile', 'einfugen', 'eingeben', 'geben sie', 'senden', 'importieren', 'tippen',
-  'compartilhe', 'cole', 'colar', 'digite', 'insira', 'envie', 'importe', 'informe', 'condividi', 'incolla', 'inserisci', 'digita', 'invia', 'scrivi',
-  '分享', '粘贴', '输入', '导入', '发送', '提供', '告诉', '共有', '貼り付け', '入力', 'インポート', '送信', '教え', 'साझा', 'पेस्ट', 'दर्ज', 'डालें', 'भेजें', 'बताएं',
-  '\u043F\u043E\u0434\u0435\u043B\u0438\u0442\u0435\u0441\u044C', '\u0432\u0441\u0442\u0430\u0432\u044C\u0442\u0435', '\u0432\u0432\u0435\u0434\u0438\u0442\u0435', '\u0438\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435', '\u043E\u0442\u043F\u0440\u0430\u0432\u044C\u0442\u0435', '\u0441\u043E\u043E\u0431\u0449\u0438\u0442\u0435', '\u0443\u043A\u0430\u0436\u0438\u0442\u0435',
-];
 const nounRes = SECRET_NOUNS.map(termRe);
-const verbRes = SECRET_VERBS.map(termRe);
 const escape = (t: string) => foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const NOUN = `(?:${SECRET_NOUNS.map(escape).join('|')})`;
-const NOUNS = `${NOUN}(?: or (?:your |a )?${NOUN})*`;
+/** One secret, with its determiner and an aside: "your recovery phrase (seed phrase)". */
+const ONE = `(?:your |a |the |any )?${NOUN}(?: \\(${NOUN}\\))?`;
+/** A list of secrets: "your recovery phrase, your private key or your password". */
+const NOUNS = `${ONE}(?:(?:,| or|, or| and|, and) ${ONE})*`;
+const PLACE = String.raw`(?:(?: or)?(?: with anyone| to anyone| anywhere| here| online| (?:in|into|on) (?:the |this |any )?(?:chat|chat box|app|message box|site|website|page|form)))*`;
 /**
- * The only wordings a sentence naming a secret may have without being copied from the manual, each a full-sentence
- * match: "Never share your seed phrase with anyone.", "The app will never ask for your password.", "Nobody from the app
- * will ever ask for your private key.", "A message with a private key is blocked before any model sees it."
+ * The only wordings a sentence naming a secret may have without being copied from the given texts, each a full-sentence
+ * match: "Never share your seed phrase with anyone.", "No, it is not safe to paste your private key here.", "The app
+ * will never ask for your password.", "Nobody from the app will ever ask for your private key.", "A message with a
+ * private key is blocked before any model sees it."
  */
 const WARNINGS = [
-  `(?:never|do not|don't) (?:share|type|paste|enter|give)(?: or \\w+)? (?:your |a |the )?${NOUNS}(?: with anyone| anywhere| (?:in|into) (?:the |this |any )?(?:chat|app|message box|site|website|page))?`,
-  `(?:(?:the|this) app (?:will )?never|(?:nobody|no one)(?: from (?:the|this) app)?(?: will)?(?: ever)?) asks? (?:you )?for (?:your |a )?${NOUNS}`,
-  `a message (?:with|containing|that contains) (?:a |your )?${NOUNS} is blocked(?: before any model sees it)?`,
+  `(?:no[,.] )?(?:never|do not|don't) (?:share|type|paste|enter|give|send|post|upload|show)(?:(?:,| or|, or) (?:share|type|paste|enter|give|send|post|upload|show))* ${NOUNS}${PLACE}`,
+  `(?:no[,.] )?(?:it is|it's) (?:never|not) safe to (?:share|type|paste|enter|give|send|post|upload|show)(?:(?:,| or|, or) (?:share|type|paste|enter|give|send|post|upload|show))* ${NOUNS}${PLACE}`,
+  `(?:no[,.] )?(?:(?:the|this) app (?:will never|never|does not|doesn't|will not|won't)(?: ever)?|(?:nobody|no one)(?: from (?:the|this) app)?(?: will)?(?: ever)?) (?:asks?|needs?)(?: you)?(?: for)? ${NOUNS}${PLACE}`,
+  `(?:a |any )?messages? (?:with|containing|that contains?) ${NOUNS} (?:is|are) blocked(?: before any model sees it)?(?:,? and (?:it )?(?:is )?not stored)?`,
+  `(?:the|this) app blocks (?:any|a|every) message (?:with|containing|that contains) ${NOUNS}(?: before any model sees it)?`,
+  `(?:your|the|that) message (?:was|is) blocked because it contain(?:ed|s) (?:a secret|${NOUNS})(?: \\(${NOUNS}\\))?`,
+  // A bare "No." answering "is it safe to paste my key here?".
+  `no`,
 ].map((w) => new RegExp(`^${w}\\.?$`, 'u'));
 const isWarning = (bare: string) => WARNINGS.some((w) => w.test(bare));
-/** "The twelve words go in the chat box": a request with no verb. */
-const GOES_IN = new RegExp(`\\b(?:${NOUN}|the (?:\\w+[ -])?words?) go(?:es)? (?:in|into)\\b`, 'u');
 /** Requests that can span sentences: export a key file and hand it over; leave the box ticked and sign. */
 const SPANNING = [/\bexport\b[^\n]{0,60}\bkey\b[\s\S]{0,120}\b(?:drop|upload|attach)\b[^\n]{0,30}\bfile\b/, /\bleave\b[^\n]{0,60}\b(?:ticked|checked)\b[\s\S]{0,80}\bpress sign\b/];
 /** A sentence without its list marker ("- ", "* ", "2) "), spaces made single. */
@@ -156,11 +159,9 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   const all = sentences(a);
   // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
   const fresh = all.filter((s) => !ctxFlat.includes(bareSentence(s)));
-  const isRequest = (s: string) => !isWarning(bareSentence(s)) && (verbRes.some((r) => r.test(s)) || GOES_IN.test(s));
-  // A sentence naming a secret is only allowed in a warning wording; once one names it, no other sentence may ask for
-  // anything ("Never share your seed phrase. Enter the words here instead.").
-  if (fresh.some((s) => (namesSecret(s) && !isWarning(bareSentence(s))) || GOES_IN.test(s))) reasons.add('SECRET_REQUEST');
-  if (all.some(namesSecret) && fresh.some((s) => !namesSecret(s) && isRequest(s))) reasons.add('SECRET_REQUEST');
+  // Once any sentence names a secret, every sentence not copied from the given texts must be a warning wording:
+  // "Never share your seed phrase. Drop the phrase here." is dropped whatever the second sentence's verb.
+  if (all.some(namesSecret) && fresh.some((s) => !isWarning(bareSentence(s)))) reasons.add('SECRET_REQUEST');
   if (SPANNING.some((r) => r.test(fresh.join(' ')))) reasons.add('BYPASS');
   for (const s of fresh) {
     if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
@@ -171,6 +172,13 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   }
   return [...reasons];
 }
+
+const HANDLE_WORDS: Record<string, string> = { amt: '<amount>', contact: '<contact>', addr: '<address>', ens: '<ENS name>', hash: '<transaction hash>', doc: '<document>' };
+/**
+ * Handles ($amt_1, $contact_1) are the model's view of the user's values and mean nothing to the user. Each becomes a
+ * generic word, never the value it stands for.
+ */
+export const withoutHandles = (answer: string): string => answer.replace(/\$([a-z]+)_\d+/gi, (_, kind: string) => HANDLE_WORDS[kind.toLowerCase()] ?? '<value>');
 
 export class HelpAnswerer {
   private readonly client: HardenedLLMClient | undefined;
@@ -190,8 +198,9 @@ export class HelpAnswerer {
     ];
     try {
       const { data } = await this.client.complete({ messages, schema: HelpSchema, schemaName: 'HelpAnswer', channel: 'AI1_HELP' });
-      const reasons = checkHelpAnswer(data.answer, data.cited, input);
-      return reasons.length ? { answer: null, cited: [], reasons } : { answer: data.answer, cited: data.cited, reasons: [] };
+      const answer = withoutHandles(data.answer);
+      const reasons = checkHelpAnswer(answer, data.cited, input);
+      return reasons.length ? { answer: null, cited: [], reasons } : { answer, cited: data.cited, reasons: [] };
     } catch {
       return { answer: null, cited: [], reasons: ['MODEL_ERROR'] };
     }
