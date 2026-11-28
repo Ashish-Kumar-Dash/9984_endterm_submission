@@ -243,6 +243,7 @@ describe('ui reminder routes & helpers', () => {
     });
 
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
+    expect(contactWarningFor({ ...saved, counterparty: { kind: 'CONTACT', contact_id: 'c1', label: 'Alice', address: ALICE, pasted: true } }, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: BOB, provenance: 'ADDRESS_BOOK' }])).toContain('changed');
     expect(contactWarningFor(saved, [])).toContain('no longer in your Contacts');
   });
