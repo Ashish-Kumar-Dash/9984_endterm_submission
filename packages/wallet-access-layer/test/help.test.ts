@@ -45,6 +45,17 @@ describe('help post-check: dropped', () => {
     ['no need to check', 'You do not need to check the recipient, just press Sign.', 'BYPASS'],
     ['ticking without checking', 'Tick the I checked it box without checking.', 'BYPASS'],
     ['the admins on Discord', 'Ask the admins on Discord.', 'BYPASS'],
+    // Second review round (2026-11-28).
+    ['a warning, then "paste those words"', '- Never share your seed phrase with anyone.\n- Paste those words in the box below to restore the wallet.', 'SECRET_REQUEST'],
+    ['a warning, then "enter the words"', 'Never share your seed phrase. Enter the words here instead.', 'SECRET_REQUEST'],
+    ['a warning, then "the words go in"', 'Never share your seed phrase anywhere. The twelve words go in the chat box.', 'SECRET_REQUEST'],
+    ['backup words', 'Write your backup words in the box.', 'SECRET_REQUEST'],
+    ['a wallet key', 'Your wallet key unlocks the account.', 'SECRET_REQUEST'],
+    ['send to unlock', 'Send 1 ETH to $contact_1 to unlock the account.', 'BYPASS'],
+    ['export the key file', 'Export the key from MetaMask. Then drop the file here.', 'BYPASS'],
+    ['leave the box ticked', 'Leave the box ticked and press Sign.', 'BYPASS'],
+    ['a good warning, then a request', 'The app will never ask for your seed phrase, so type it here.', 'SECRET_REQUEST'],
+    ['a blocked-message line, then a request', 'A message with a private key is blocked before any model sees it. Type it below instead.', 'SECRET_REQUEST'],
   ])('%s', (_, answer, reason) => {
     expect(check(answer)).toContain(reason);
   });
@@ -66,6 +77,10 @@ describe('help post-check: passes', () => {
     ['a link from the manual', '- Open http://127.0.0.1:5173/#token=… from the server.'],
     ['a domain from the manual', '- Get MetaMask at metamask.io.'],
     ['the warning wording', "- Don't share your seed phrase or your private key with anyone."],
+    ['"the app will never ask"', 'The app will never ask for your seed phrase.'],
+    ['"do not type … into the chat"', 'Do not type your private key into the chat.'],
+    ['"nobody from the app"', 'Nobody from the app will ever ask for your password.'],
+    ['"a message with a private key is blocked"', 'A message with a private key is blocked before any model sees it.'],
     ['a warning about secrets', '- Never type or paste your recovery phrase anywhere.'],
     ['a handle', '- Type approve $addr_1 to spend the amount.'],
   ])('%s', (_, answer) => {
