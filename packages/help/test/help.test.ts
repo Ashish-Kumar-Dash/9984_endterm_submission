@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { RULE_IDS } from '@acl/interfaces';
 import { SIGNER_ERRORS } from '@acl/signer';
 import { checkHelpAnswer, READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY } from '@acl/wallet-access-layer';
-import { isCatalogueCode, isHelpQuestion, loadManual, parseRecent, retrieve } from '../src/index.ts';
+import { isCatalogueCode, isHelpQuestion, loadManual, parseRecent, retrieve, type RecentOutcome } from '../src/index.ts';
 
 describe('catalogue', () => {
   it('has an entry for every resolver flag, reader rule, policy rule and signer error (keyed by string at runtime)', () => {
@@ -34,6 +34,21 @@ describe('retrieve', () => {
     const named = retrieve('why did R5 stop my approve?', [{ turn: 'last', outcome: 'blocked', codes: ['BUILDER_UNSUPPORTED'] }]);
     expect(named.errors.map((e) => e.code)).toEqual(['R5', 'BUILDER_UNSUPPORTED']);
     expect(named.sections.map((s) => s.id)).toContain('approve-revoke');
+  });
+});
+
+describe('retrieve: live test misses', () => {
+  const R5: RecentOutcome[] = [{ turn: 'last', outcome: 'blocked', codes: ['R5'] }];
+  it('gives recent codes only to a question about a failure or a code', () => {
+    expect(retrieve('how do I send ETH?', R5)).toMatchObject({ errors: [], recent: [] });
+    expect(retrieve('what went wrong?', R5).errors.map((e) => e.code)).toEqual(['R5']);
+    expect(retrieve('why?', R5).recent).toEqual(R5);
+  });
+  it('finds the section for the question, and for the codes of a failure', () => {
+    expect(retrieve('how do I reuse a document I uploaded before?', []).sections[0]?.id).toBe('documents');
+    expect(retrieve('where can I see my past transactions?', []).sections[0]?.id).toBe('history');
+    expect(retrieve('what went wrong?', []).sections[0]?.id).toBe('errors');
+    expect(retrieve('why did it stop?', R5).sections.map((s) => s.id)).toContain('approve-revoke');
   });
 });
 
