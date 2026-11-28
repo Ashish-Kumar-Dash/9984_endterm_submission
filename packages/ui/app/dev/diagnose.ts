@@ -78,6 +78,7 @@ export const DENY_TEXT: Record<string, string> = {
   MODEL_ASKED: 'The planner itself answered in CLARIFY mode.',
   REVERTED: 'The transaction was mined but reverted.',
   RECEIPT_TIMEOUT: 'No receipt arrived before the timeout; the transaction may still be pending.',
+  RECEIPT_UNAVAILABLE: 'The receipt RPCs refused every lookup until the timeout (429, quota, or cross-check could not run); whether it mined is unknown. See last_error in the receipt step and the gateway log.',
   K6_MISMATCH: 'What was mined does not match what you approved (K6).',
   REJECTED: 'The wallet rejected the request.',
   POLICY: 'Policy halted with HALT_CLARIFY; see the deciding rules.',
