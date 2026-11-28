@@ -64,6 +64,10 @@ export function contactsApi(token: string) {
 
 export type ContactsClient = ReturnType<typeof contactsApi>;
 
+/** A to Z by name, ignoring case and accents, with numbers in order ("Shivam 2" before "Shivam 10"). */
+export const byName = (list: readonly Contact[]): Contact[] =>
+  [...list].sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }));
+
 /** The book as the page knows it. Every change returns the new list, so the tab and /contacts never go stale. */
 export function useContacts(token: string | null) {
   const client = useMemo(() => (token ? contactsApi(token) : null), [token]);
@@ -72,19 +76,19 @@ export function useContacts(token: string | null) {
 
   const refresh = useCallback(async () => {
     if (!client) return [];
-    const r = await client.list();
-    setContacts(r.contacts);
+    const sorted = byName((await client.list()).contacts);
+    setContacts(sorted);
     setLoaded(true);
-    return r.contacts;
+    return sorted;
   }, [client]);
 
   useEffect(() => { void refresh().catch(() => undefined); }, [refresh]);
 
   const ops = useMemo(() => client && {
     preview: client.preview,
-    save: async (label: string, address: string, pasted: boolean) => { const r = await client.save(label, address, pasted); setContacts(r.contacts); return r.contact; },
-    rename: async (id: string, label: string) => { const r = await client.rename(id, label); setContacts(r.contacts); return r.contact; },
-    remove: async (id: string) => { const r = await client.remove(id); setContacts(r.contacts); },
+    save: async (label: string, address: string, pasted: boolean) => { const r = await client.save(label, address, pasted); setContacts(byName(r.contacts)); return r.contact; },
+    rename: async (id: string, label: string) => { const r = await client.rename(id, label); setContacts(byName(r.contacts)); return r.contact; },
+    remove: async (id: string) => { const r = await client.remove(id); setContacts(byName(r.contacts)); },
   }, [client]);
 
   return useMemo(() => ({ contacts, loaded, refresh, ops }), [contacts, loaded, refresh, ops]);
