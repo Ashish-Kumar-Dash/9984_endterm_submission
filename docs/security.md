@@ -68,7 +68,10 @@ in the message, so "send everything except 5 USDC" resolved to a 5 USDC payment 
 ("twice", "double"). APPROXIMATE ("about", "at most") only prepares; a condition anywhere in the sentence ("… if she
 asks") asks since 2026-11-27. A session permission now needs a permission word in the message (`GRANT_WORDS` in `resolver.ts`), and a grant
 whose message had pasted text is blocked by R6 (`packages/resolver-bridge/src/policy-input.ts`, #64). All of these are
-fixed English patterns: a wording outside them is still read as a plain command.
+fixed English patterns. Since the 2026-11-28 audit (#79-#81) a wording outside them is no longer read as a plain
+command: a message is one only when a clause opens with an action verb, so "I owe Alice 5 USDC" or "the email said:
+send…" is `NO_COMMAND` and prepares, and R9 cannot sign it. A word that changes the amount ("50 cents of USDC"
+was paid as 50 USDC) asks (`AMOUNT_WORDS`), and a session permission keeps the one payee the words name.
 
 ### On chain, with the real model
 

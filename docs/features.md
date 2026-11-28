@@ -47,7 +47,10 @@ works and what does not; "verified" notes say how it was checked.
   `TRAILING_QUESTION`). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
   condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
   repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), a share of a balance
-  (`SHARE`), a vague amount (`VAGUE_AMOUNT`). Another network blocks (`OTHER_CHAIN`).
+  (`SHARE`), a vague amount (`VAGUE_AMOUNT`), a word that changes the amount ("50 cents of USDC", "5 thousand",
+  "plus tip": `AMOUNT_WORDS`). Another network blocks (`OTHER_CHAIN`). A message is a command only when a clause opens
+  with an action verb (or is a bare "5 USDC to Alice"); anything else ("I owe Alice 5 USDC", "remind me to pay…", "the
+  email said: send…") is `NO_COMMAND` and prepares.
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
 - [x] **Paste & clarify safely.** Seed phrases (10 wordlists, 12+ words, split/encoded, or cut to their first four letters)
   and private keys (also as `\xNN` escapes, byte arrays, groups of any lengths, lines wrapped at any width, or a few
