@@ -1,13 +1,11 @@
 diff --git a/packages/policy/src/policy.ts b/packages/policy/src/policy.ts
-index 1c31f3a..1d7ff78 100644
 --- a/packages/policy/src/policy.ts
 +++ b/packages/policy/src/policy.ts
-@@ -88,7 +88,7 @@ const r5: Rule = (pi) => {
+@@ -96,7 +96,6 @@
    if (pi.spender && pi.action !== 'REVOKE_APPROVAL') {
      if (pastedApproval(pi)) {
        if (!pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
 -      else if (!pi.spender_confirmed) out.push(fire('R5', 'HALT_CLARIFY', 'The approval was pasted.'));
-+      else out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted.'));
      }
-     else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
-   }
+     // Bug 50, decided 2026-11-27: the question this fires has to have an answer that goes ahead, or it is a block. The
+     // user types the spender's own address back (sanitize.ts sets `spender_confirmed` from typed words only); then the

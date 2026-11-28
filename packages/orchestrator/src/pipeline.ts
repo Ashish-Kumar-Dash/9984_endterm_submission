@@ -880,8 +880,17 @@ export class Orchestrator {
     if (s.flow.state !== 'AUTO_REDEEM' || !s.auto || !s.resolved) throw new Error('nothing to sign automatically');
     const digest = s.flow.redemptionDigest();
     if (digest !== s.auto.digest) throw new Error('the redemption is not the verified one');
-    // Still inside the delegation now? Another payment may have used the period up since this one was built.
     const active = this.activePermission();
+    // Decision 4, built 2026-11-27: the vault is not the only record of a live permission. A delegation revoked in
+    // MetaMask's own permissions screen is disabled on chain while the vault still lists it, so the chain is asked
+    // first, before the session key signs anything with no prompt. A read that fails counts as disabled: nothing is
+    // signed unchecked. What bounds a redemption is still the delegation's caveats, so this can only refuse, never widen.
+    if (active && (await isDisabledOnChain(active.delegation, this.ethCall).catch(() => true))) {
+      this.log.append({ request_id: s.request_id, event: 'permission.disabled_on_chain', data: { id: active.id } });
+      s.flow.fail('OUTSIDE_DELEGATION');
+      return { ...s, state: s.flow.state };
+    }
+    // Still inside the delegation now? Another payment may have used the period up since this one was built.
     const still = active !== null && active.id === s.permission_record?.id && (await withinDelegationScope(s.resolved, active, this.permissions)) === true;
     if (!still) {
       s.flow.fail('OUTSIDE_DELEGATION');
