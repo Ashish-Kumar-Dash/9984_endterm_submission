@@ -55,12 +55,12 @@ function buildLeafNode(key: Hex, value: Uint8Array): { leafRlp: Uint8Array; root
   return { leafRlp, root: keccak256(bytesToHex(leafRlp)) };
 }
 
-function buildAccountRlp(opts: { nonce?: bigint; balance?: bigint }): Uint8Array {
+function buildAccountRlp(opts: { nonce?: bigint; balance?: bigint; codeHash?: Hex }): Uint8Array {
   return rlpEncodeList([
     rlpEncodeUint(opts.nonce ?? 0n),
     rlpEncodeUint(opts.balance ?? 1_000_000_000_000_000_000n),
     rlpEncodeBytes(hexToBytes(EMPTY_TRIE_ROOT)),
-    rlpEncodeBytes(hexToBytes(EMPTY_CODE)),
+    rlpEncodeBytes(hexToBytes(opts.codeHash ?? EMPTY_CODE)),
   ]);
 }
 
@@ -161,6 +161,8 @@ describe('account proofs (Tier 2)', () => {
       rootAt?: (n: number) => string;
       /** Answer to eth_getProof for the real account (decoys get an empty-account answer). */
       proof?: (tag: string) => { result?: unknown; error?: unknown };
+      /** Answer to eth_getCode for any address (default `0x`: an account with no code). */
+      code?: (address: string, tag: string) => string;
     }
 
     /** A fake Sepolia node; every request it gets is kept in `calls`. */
@@ -189,6 +191,8 @@ describe('account proofs (Tier 2)', () => {
             const r = opts.proof ? opts.proof(String(params[2])) : { result: goodProof() };
             return { jsonrpc: '2.0', id: item.id, ...r };
           }
+          case 'eth_getCode':
+            return ok(opts.code ? opts.code(String(params[0]), String(params[1])) : '0x');
           case 'eth_getBalance':
             return ok(String(params[0]).toLowerCase() === addr ? hex(balance) : '0x0');
           case 'eth_getTransactionCount':
@@ -253,6 +257,52 @@ describe('account proofs (Tier 2)', () => {
       expect((await send(m, 'eth_getTransactionCount', [addr, 'latest'])).body.result).toBe(hex(nonce));
       expect((await send(m, 'eth_getProof', [addr, [], 'latest'])).body.result.balance).toBe(hex(balance));
       expect(sawAccount(witness.calls)).toBe(false);
+    });
+
+    it('answers eth_getCode from code whose keccak256 is the codeHash in the account proof', async () => {
+      const code = '0x60016000556001600055' as Hex;
+      const codeHash = keccak256(code);
+      const account = buildLeafNode(keccak256(addr), buildAccountRlp({ balance, nonce, codeHash }));
+      const read = await node({
+        rootAt: () => account.root,
+        proof: () => ({ result: { ...goodProof(), accountProof: [bytesToHex(account.leafRlp)], codeHash } }),
+        code: () => code,
+      });
+      const witness = await node({ rootAt: () => account.root });
+      const m = await manager([read.url, witness.url]);
+
+      const r = await send(m, 'eth_getCode', [addr, 'latest']);
+      expect(r.status).toBe(200);
+      expect(r.body.result).toBe(code);
+      // The code is read at the block whose root the two providers agreed on.
+      expect(read.calls.find((c) => c.method === 'eth_getCode')?.params).toEqual([addr, '0x1000']);
+      expect(sawAccount(witness.calls)).toBe(false);
+    });
+
+    it('fails closed when the code is not the one the proof commits to', async () => {
+      const codeHash = keccak256('0x6001' as Hex);
+      const account = buildLeafNode(keccak256(addr), buildAccountRlp({ balance, nonce, codeHash }));
+      const read = await node({
+        rootAt: () => account.root,
+        proof: () => ({ result: { ...goodProof(), accountProof: [bytesToHex(account.leafRlp)], codeHash } }),
+        // A node claiming this address holds other code than the account proof commits to.
+        code: () => '0x6002600055',
+      });
+      const witness = await node({ rootAt: () => account.root });
+      const m = await manager([read.url, witness.url]);
+
+      const r = await send(m, 'eth_getCode', [addr, 'latest']);
+      expect(r.status).toBe(503);
+      expect(r.body.error.message).toMatch(/MPT_VERIFICATION_FAILED: the code does not match/);
+    });
+
+    it('answers eth_getCode 0x for an account whose proof has the empty code hash', async () => {
+      const read = await node();
+      const witness = await node();
+      const m = await manager([read.url, witness.url]);
+      const r = await send(m, 'eth_getCode', [addr, 'latest']);
+      expect(r.status).toBe(200);
+      expect(r.body.result).toBe('0x');
     });
 
     it('asks for the proof at the lower head when the two providers are at different heights', async () => {

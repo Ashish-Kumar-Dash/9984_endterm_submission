@@ -90,7 +90,7 @@ const pastedApproval = (pi: PolicyInput) => Boolean(pi.spender?.pasted || pi.amo
 const r5Question = (pi: PolicyInput) =>
   pastedApproval(pi)
     ? 'This approval was pasted. If you mean it, type the name of the spender (for example Permit2) or its address.'
-    : `${pi.spender!.value} is an unknown spender: it is not on your allowlist. Check the address before you approve it.`;
+    : `${pi.spender!.value} is an unknown spender: it is not on your allowlist. Check the address, then type it again below to approve it.`;
 
 const r5: Rule = (pi) => {
   if (!pi.approval) return [];
@@ -104,7 +104,13 @@ const r5: Rule = (pi) => {
       if (!pi.approval.spender_allowlisted) out.push(fire('R5', 'BLOCK_VIOLATION', 'The approval was pasted and its spender is not allowlisted.'));
       else if (!pi.spender_confirmed) out.push(fire('R5', 'HALT_CLARIFY', 'The approval was pasted.'));
     }
-    else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted) out.push(fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
+    // Bug 50, decided 2026-11-27: the question this fires has to have an answer that goes ahead, or it is a block. The
+    // user types the spender's own address back (sanitize.ts sets `spender_confirmed` from typed words only); then the
+    // allowance still needs the explicit "I checked the recipient" box, so a paster or a model cannot supply it.
+    else if (pi.spender.label !== 'ADDRESS_BOOK' && pi.spender.selected_by === null && !pi.approval.spender_allowlisted)
+      out.push(pi.spender_confirmed
+        ? fire('R5', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'Unknown spender, but you typed its address back: not on your allowlist.')
+        : fire('R5', 'HALT_CLARIFY', 'Unknown spender: not on your allowlist.'));
   }
   // A revoke sets the allowance to zero: a spender never approved before is no risk there, only for a new approval.
   if (!pi.approval.spender_seen_before && pi.action !== 'REVOKE_APPROVAL') out.push(fire('R5', 'REQUIRE_CONFIRM', 'New spender.'));

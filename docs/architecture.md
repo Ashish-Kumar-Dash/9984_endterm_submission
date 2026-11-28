@@ -11,7 +11,7 @@ The local model only labels and points. It turns the user's words into an `Inten
 see short windows of a document's text around the addresses and amounts code found in it, so it can say which one is
 the payee; it can only pick among those candidates and never sees a key.) Deterministic code resolves the
 handles, the policy engine decides, code builds the transaction, and an independent verifier decodes it again. The user
-then approves one exact digest in their own wallet. A wrong or hostile model answer can cause a refusal or a question.
+then approves one exact digest on the app's confirmation screen before the transaction is handed to their own wallet (MetaMask shows and signs the transaction itself, and K6 checks what was mined against what was approved). A wrong or hostile model answer can cause a refusal or a question.
 It cannot move funds the user did not approve.
 
 ## Request flow
@@ -99,12 +99,16 @@ answered from the local tier.
    Known issue: Helios 0.12.0's head stops advancing after sync, so Tier 1 cannot be relied on yet. The README has the detail.
 2. **Tier 2, public Sepolia nodes** (`CROSS_CHECKED`): every state read and receipt is asked of two providers of the same
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
-   `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts to 1rpc and
-   tatum. Fee reads are not cross-checked.
-   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`): balance and
-     nonce reads at `latest` or a block number become `eth_getProof`, verified in-process (`merkleVerifier.ts`) against
-     the state root of a block header that two providers agree on. A proof that does not match the agreed root, or two
-     providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
+   `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts and receipt
+   lookups to a pool of five (tatum, nodies, zan, 0xrpc, 1rpc). Fee reads are not cross-checked. Each role uses two of
+   its providers at a time, the sender and the cross-check witness; one that refuses (rate or usage limit) or fails is
+   swapped for the next in its pool, in cyclic order, and passed over while its cooldown runs (60 s, doubled per
+   refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log).
+   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`; `ACL_ACCOUNT_PROOFS=1`
+     makes it the configured layer): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
+     verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
+     code read is answered only with code whose `keccak256` is the `codeHash` in that proof. A proof that does not match
+     the agreed root, or two providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
      have to tell the same lie. It is not a consensus proof; only Helios is `VERIFIED`.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
 
@@ -125,6 +129,26 @@ back to the configured layer.
 
 `SEPOLIA_RPC_URL` replaces all of this with the user's own node (`USER_NODE`), which then becomes the only upstream. See
 the README, [Run on Sepolia](../README.md#4-run-on-sepolia-the-default).
+
+**Before a broadcast.** The gateway recovers the transaction signer (`recoverTransactionAddress`) and calls `rawTxValidator` (`rawTxValidator` in `packages/egress/src/index.ts`, step 6 of
+the listener, and `RpcBackendManager.dispatch`) for every `eth_sendRawTransaction`; the app passes `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`). A
+transaction is let through only when:
+- its chain, destination, value, calldata, recovered sender (`from`), and fee-per-gas ceiling (`max_fee_cap_wei`) match a call the user approved in this app,
+- it is the session key's `redeemDelegations` with `value === 0`, recovered sender equal to the session address, and fee within cap (whose limits the on-chain caveats enforce),
+- it is an approved batch's self-call to and from the connected account within `max_fee_cap_wei`: one per approved
+  batch, since the wallet builds that calldata and a self-call of an EIP-7702 account can execute anything. The first
+  matching self-call uses the approval up; only that same transaction (sender, nonce, calldata: a resend or speed-up) may
+  be sent again, or
+- it is the session key's recorded gas sweep within cap.
+Anything else is refused before a node sees it: HTTP 403 with the JSON-RPC error `{ code: -32003, message:
+"TOCTOU_GATE_REJECTED: <reason>" }` (`NOT_APPROVED`, `SENDER_MISMATCH`, `FEE_CAP_EXCEEDED`, `REDEEM_VALUE_NONZERO`,
+etc.; `gate-errors.ts`), and bytes that do not decode get HTTP 400 with `-32602` `RAW_TX_DECODE_FAILED`. That includes
+transactions the app did not build at all: on the gateway network, MetaMask's own "Cancel" (a zero-value transfer to
+yourself at the stuck nonce) and any other site's transactions are refused; cancel a stuck transaction on a network
+that does not use the gateway. Approvals live for ten minutes and the last 32 are kept;
+nonce and gas limit are the wallet's and are not compared. This closes the gap between the digest you approve and the
+bytes MetaMask signs, but only for traffic that goes through the gateway: a wallet pointed at its own provider still
+bypasses it, and K6 remains the check for that path.
 
 ## Data contracts
 

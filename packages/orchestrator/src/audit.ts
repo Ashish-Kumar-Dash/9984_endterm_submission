@@ -24,6 +24,9 @@ export const AUDIT_EVENTS = [
   'signed.late',
   // Session permissions (docs/session-permissions.md): a grant kept in the vault after K6, a revoke the chain confirmed.
   'permission.granted', 'permission.revoked',
+  // A delegation the app still listed as ACTIVE was found disabled on chain just before an automatic payment, which
+  // was then refused (decision 4; bug 73).
+  'permission.disabled_on_chain',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',
 ] as const;
 const isEvent = (s: string) => (AUDIT_EVENTS as readonly string[]).includes(s) || /^clarify\.[a-z_]+$/.test(s);

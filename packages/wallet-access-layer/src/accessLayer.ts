@@ -98,6 +98,8 @@ export interface AccessLayerOptions {
   confirmFxConversion?: boolean;
   configuredChain?: string;
   profile?: ModelProfile | string;
+  /** Lazily resolves `.eth` names only after Planner [3] and Reader [4] select a document candidate. */
+  resolveEns?: (names: readonly string[]) => Promise<Record<string, string>>;
 }
 
 function findDocForHandle(
@@ -656,10 +658,30 @@ export async function runAccessLayer(
   }
 
   // 6. Deterministic Resolver [5]
+  let docEnsRegistry: Record<string, string> | undefined;
+  if (options?.resolveEns) {
+    const byId = new Map(candidates.map((c) => [c.id, c]));
+    const selectedEns = new Set<string>();
+    for (const ext of Object.values(extractions)) {
+      for (const sel of Object.values(ext.resolved)) {
+        if (!sel) continue;
+        const c = byId.get(sel.candidate_id);
+        if (!c || !c.visible) continue;
+        const name = c.kind === 'ENS' && c.normalized
+          ? c.normalized
+          : typeof c.raw === 'string' && c.raw.toLowerCase().endsWith('.eth')
+            ? c.raw
+            : null;
+        if (name && !options.resolverEnv?.ensRegistry?.[name.toLowerCase().trim()]) selectedEns.add(name);
+      }
+    }
+    if (selectedEns.size > 0) docEnsRegistry = await options.resolveEns([...selectedEns]);
+  }
   const resolverEnv: ResolverEnvironment = {
     configuredChain,
     ...(profileId ? { profileId } : {}),
     ...options?.resolverEnv,
+    ...(docEnsRegistry ? { ensRegistry: { ...options?.resolverEnv?.ensRegistry, ...docEnsRegistry } } : {}),
     ...(options?.confirmFxConversion ? { fxConversionConfirmed: true } : {}),
     attachedDocText: docs.flatMap((d) => d.blocks.map((b) => b.text)),
   };
