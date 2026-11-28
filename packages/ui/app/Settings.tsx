@@ -716,22 +716,35 @@ function Section({ title, text, children }: { title: string; text?: string; chil
 function SettingsNav({ body }: { body: React.RefObject<HTMLDivElement | null> }) {
   const [present, setPresent] = useState<string[]>([]);
   const [current, setCurrent] = useState<string | null>(null);
+  // After a click the clicked section stays highlighted until its smooth scroll settles: the scroll position alone
+  // cannot say which one was meant (the last sections never reach the top, being at the bottom of the page).
+  const clicked = useRef(false);
+  const quiet = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const settle = (ms: number) => {
+    clearTimeout(quiet.current);
+    quiet.current = setTimeout(() => { clicked.current = false; }, ms);
+  };
   useEffect(() => {
     const root = body.current;
     if (!root) return;
-    const seen = () => setPresent(SECTIONS.map((m) => m.id).filter((id) => root.querySelector(`#${id}`)));
+    // The section in view: the last one starting above a line 35% down the panel; scrolled to the end, the last one.
+    const pick = () => {
+      const secs = [...root.querySelectorAll<HTMLElement>('section[id^="set-"]')];
+      if (secs.length === 0) return;
+      const line = root.getBoundingClientRect().top + root.clientHeight * 0.35;
+      const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
+      setCurrent((atEnd ? secs.at(-1) : secs.filter((el) => el.getBoundingClientRect().top <= line).at(-1) ?? secs[0])!.id);
+    };
+    const seen = () => {
+      setPresent(SECTIONS.map((m) => m.id).filter((id) => root.querySelector(`#${id}`)));
+      if (!clicked.current) pick();
+    };
     seen();
     const mo = new MutationObserver(seen);
     mo.observe(root, { childList: true, subtree: true });
-    const io = new IntersectionObserver((entries) => {
-      const top = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (top) setCurrent(top.target.id);
-    }, { root, rootMargin: '0px 0px -65% 0px' });
-    const watch = () => { io.disconnect(); root.querySelectorAll('section[id^="set-"]').forEach((el) => io.observe(el)); };
-    watch();
-    const mo2 = new MutationObserver(watch);
-    mo2.observe(root, { childList: true, subtree: true });
-    return () => { mo.disconnect(); mo2.disconnect(); io.disconnect(); };
+    const onScroll = () => (clicked.current ? settle(150) : pick());
+    root.addEventListener('scroll', onScroll, { passive: true });
+    return () => { mo.disconnect(); root.removeEventListener('scroll', onScroll); clearTimeout(quiet.current); };
   }, [body]);
   return (
     <nav aria-label="Settings sections" className="scroll-thin hidden w-60 shrink-0 overflow-y-auto border-r border-line bg-panel/60 px-3 py-5 md:block">
@@ -744,6 +757,9 @@ function SettingsNav({ body }: { body: React.RefObject<HTMLDivElement | null> })
               <button
                 type="button"
                 onClick={() => {
+                  clicked.current = true;
+                  setCurrent(m.id);
+                  settle(600); // released sooner by the scroll settling, or here if there was nothing to scroll
                   // Scrolls the settings body itself: scrollIntoView does nothing under the dialog's 3D transform.
                   const root = body.current;
                   const el = root?.querySelector(`#${m.id}`);
