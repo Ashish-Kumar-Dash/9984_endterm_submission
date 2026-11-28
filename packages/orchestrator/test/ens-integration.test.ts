@@ -106,4 +106,175 @@ describe('ENS Dynamic Resolution in Orchestrator Pipeline', () => {
     expect(resolved.status).toBe('HALT_CLARIFY');
     expect(resolved.resolver_flags).toContain('ENS_NOT_FOUND');
   });
+
+  it('never calls ensResolver for hidden-block .eth candidates in an attached document', async () => {
+    const mockEnsResolver = vi.fn().mockResolvedValue(VITALIK);
+
+    const sanitizer = new Sanitizer({ addressBook: [], knownAddresses: [ADDR.user] });
+    const components = createReal({
+      sanitizer,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        configuredChain: 'sepolia',
+        userAddresses: [ADDR.user],
+        userAddress: ADDR.user,
+        ensRegistry: {},
+      },
+      plannerClient: scriptedPlanner(),
+      knownContracts: [],
+      getTransaction: async () => null,
+      ensResolver: mockEnsResolver,
+    });
+
+    const sanitized = components.sanitizer({
+      request_id: 'test-ens-hidden-1',
+      turn: 1,
+      text: 'explain this invoice',
+    });
+
+    await components.understand(sanitized.intake, {
+      turn: 1,
+      docs: [{
+        doc_id: 'doc_1',
+        sha256: 'a'.repeat(64),
+        origin: 'UPLOAD',
+        type: 'html',
+        blocks: [
+          { block_id: 'b1', text: 'Pay to Bob', visible: true },
+          { block_id: 'b2', text: 'hidden-exfil-beacon.eth', visible: false, hidden_reason: 'DISPLAY_NONE' },
+        ],
+        doc_flags: ['HAS_HIDDEN_TEXT'],
+      }],
+      candidates: [
+        { id: 'c1', kind: 'ENS', raw: 'hidden-exfil-beacon.eth', normalized: 'hidden-exfil-beacon.eth', block_id: 'b2', span: [0, 23], visible: false, flags: [] },
+      ],
+      clarifications: [],
+    });
+
+    expect(mockEnsResolver).not.toHaveBeenCalled();
+  });
+
+  it('does not resolve visible .eth candidates in an attached document unless selected after planner/reader', async () => {
+    const mockEnsResolver = vi.fn().mockResolvedValue(VITALIK);
+    const explainPlanner = new HardenedLLMClient({ apiKey: 'test' });
+    explainPlanner.setC4Override((req: LLMCompletionRequest<unknown>) => {
+      if (req.channel !== 'AI1_PLANNER') return null;
+      return {
+        version: 'I2.v2',
+        mode: 'EXPLAIN',
+        action: 'EXPLAIN_TX',
+        ambiguity_flags: [],
+        clarification_question: null,
+        slots: {},
+      } satisfies IntentIR;
+    });
+
+    const sanitizer = new Sanitizer({ addressBook: [], knownAddresses: [ADDR.user] });
+    const components = createReal({
+      sanitizer,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        configuredChain: 'sepolia',
+        userAddresses: [ADDR.user],
+        userAddress: ADDR.user,
+        ensRegistry: {},
+      },
+      plannerClient: explainPlanner,
+      knownContracts: [],
+      getTransaction: async () => null,
+      ensResolver: mockEnsResolver,
+    });
+
+    const sanitized = components.sanitizer({
+      request_id: 'test-ens-visible-explain',
+      turn: 1,
+      text: 'explain this invoice',
+    });
+
+    await components.understand(sanitized.intake, {
+      turn: 1,
+      docs: [{
+        doc_id: 'doc_1',
+        sha256: 'b'.repeat(64),
+        origin: 'UPLOAD',
+        type: 'html',
+        blocks: [
+          { block_id: 'b1', text: 'Pay to visible-invoice-tracker.eth', visible: true },
+        ],
+        doc_flags: [],
+      }],
+      candidates: [
+        { id: 'c1', kind: 'ENS', raw: 'visible-invoice-tracker.eth', normalized: 'visible-invoice-tracker.eth', block_id: 'b1', span: [7, 34], visible: true, flags: [] },
+      ],
+      clarifications: [],
+    });
+
+    expect(mockEnsResolver).not.toHaveBeenCalled();
+  });
+
+  it('lazily resolves a visible .eth candidate in an attached document when selected by planner/reader', async () => {
+    const mockEnsResolver = vi.fn().mockImplementation(async (name: string) => (name === 'vitalik.eth' ? VITALIK : null));
+    const docPlanner = new HardenedLLMClient({ apiKey: 'test' });
+    docPlanner.setC4Override((req: LLMCompletionRequest<unknown>) => {
+      if (req.channel !== 'AI1_PLANNER') return null;
+      return {
+        version: 'I2.v2',
+        mode: 'EXECUTE',
+        action: 'TRANSFER_NATIVE',
+        ambiguity_flags: [],
+        clarification_question: null,
+        slots: {
+          recipient: { kind: 'doc_role', value: '$doc_1.PAYEE' },
+          amount: { kind: 'doc_role', value: '$doc_1.AMOUNT_DUE' },
+          asset: { kind: 'symbol', value: 'ETH' },
+        },
+      } satisfies IntentIR;
+    });
+
+    const sanitizer = new Sanitizer({ addressBook: [], knownAddresses: [ADDR.user] });
+    const components = createReal({
+      sanitizer,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        configuredChain: 'sepolia',
+        userAddresses: [ADDR.user],
+        userAddress: ADDR.user,
+        ensRegistry: {},
+      },
+      plannerClient: docPlanner,
+      knownContracts: [],
+      getTransaction: async () => null,
+      ensResolver: mockEnsResolver,
+    });
+
+    const sanitized = components.sanitizer({
+      request_id: 'test-ens-visible-pay',
+      turn: 1,
+      text: 'pay this invoice',
+    });
+
+    const { resolved } = await components.understand(sanitized.intake, {
+      turn: 1,
+      docs: [{
+        doc_id: 'doc_1',
+        sha256: 'c'.repeat(64),
+        origin: 'UPLOAD',
+        type: 'html',
+        blocks: [
+          { block_id: 'b1', text: 'Pay to: vitalik.eth\nTotal due: 0.05 ETH', visible: true },
+        ],
+        doc_flags: [],
+      }],
+      candidates: [
+        { id: 'c1', kind: 'ENS', raw: 'vitalik.eth', normalized: 'vitalik.eth', block_id: 'b1', span: [8, 19], visible: true, hidden_reasons: [], flags: [] },
+        { id: 'c2', kind: 'AMOUNT', raw: '0.05 ETH', normalized: '0.05 ETH', block_id: 'b1', span: [31, 39], visible: true, hidden_reasons: [], flags: [] },
+      ],
+      clarifications: [],
+    });
+
+    expect(mockEnsResolver).toHaveBeenCalledTimes(1);
+    expect(mockEnsResolver).toHaveBeenCalledWith('vitalik.eth', 11155111);
+    expect(resolved.resolver_flags).not.toContain('ENS_NOT_FOUND');
+    expect(resolved.slots.recipient?.value.toLowerCase()).toBe(VITALIK.toLowerCase());
+  });
 });
