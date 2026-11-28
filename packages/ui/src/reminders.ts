@@ -96,6 +96,10 @@ const CreateBody = z.strictObject({
   documents: z.array(z.uuid()).max(10).optional(),
 });
 
+const UpdateBody = CreateBody.extend({
+  reminder_id: z.uuid(),
+});
+
 const SnoozeBody = z.strictObject({
   reminder_id: z.uuid(),
   minutes: z.number().int().min(1).max(43_200).optional(),
@@ -237,9 +241,6 @@ export function contactWarningFor(r: ReminderRecord, book: readonly ContactEntry
     if (!live) return `Saved contact "${c.label}" is no longer in your Contacts. Check the recipient carefully before signing.`;
     if (c.address && live.address.toLowerCase() !== c.address.toLowerCase()) {
       return `Contact "${live.label}"'s address changed since this reminder was saved. Check the address before signing.`;
-    }
-    if (live.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
-      return `Contact "${live.label}" was saved from pasted text — verify the address before signing.`;
     }
   }
   return null;
@@ -451,7 +452,50 @@ function parseJson<T>(schema: z.ZodType<T>, body: string): T | null {
   }
 }
 
-/** Handles `/api/reminders/*`: list, create, snooze, dismiss, pay. Returns null for unrelated paths. */
+/** Builds and analyzes structured reminder form fields shared by create and update routes. */
+function buildReminderContent(
+  input: z.infer<typeof CreateBody>,
+  docIds: readonly string[],
+  ctx: ReminderRouteContext,
+  recipientPasted: boolean,
+): { ok: true; analysis: ReturnType<typeof analyzeReminderSegments> } | { ok: false; reply: Reply } {
+  const segs: ReminderSegment[] = [];
+  const amt = input.amount?.trim();
+  const tok = input.token?.trim();
+  const recip = input.recipient?.trim();
+  const note = input.note?.trim();
+
+  if (amt && tok && recip) {
+    segs.push({ text: `pay ${amt} ${tok} to `, pasted: false });
+    segs.push({ text: recip, pasted: recipientPasted });
+  } else if (amt && recip) {
+    segs.push({ text: `pay ${amt} to `, pasted: false });
+    segs.push({ text: recip, pasted: recipientPasted });
+  } else if (recip) {
+    segs.push({ text: 'pay to ', pasted: false });
+    segs.push({ text: recip, pasted: recipientPasted });
+  } else if (amt) {
+    segs.push({ text: `pay ${amt}${tok ? ` ${tok}` : ''}`, pasted: false });
+  } else if (note) {
+    segs.push({ text: note, pasted: recipientPasted });
+  } else if (docIds.length > 0) {
+    segs.push({ text: 'pay attached document', pasted: false });
+  } else {
+    return { ok: false, reply: { status: 400, body: { error: 'missing_payment_context' } } };
+  }
+
+  const analysis = analyzeReminderSegments(compactSegments(segs), {
+    addressBook: ctx.addressBook(),
+    knownAddresses: ctx.knownAddresses(),
+    documentIds: [...docIds],
+    summaryHint: note || undefined,
+  });
+  if (analysis.blocked) return { ok: false, reply: { status: 400, body: { error: 'blocked_secret' } } };
+  if (analysis.pending_hash_question) return { ok: false, reply: { status: 400, body: { error: 'pending_secret_check' } } };
+  return { ok: true, analysis };
+}
+
+/** Handles `/api/reminders/*`: list, create, update, snooze, dismiss, pay. Returns null for unrelated paths. */
 export function reminderRoutes(ctx: ReminderRouteContext) {
   const bad: Reply = { status: 400, body: { error: 'bad_request' } };
   const notConnected: Reply = { status: 409, body: { error: 'wallet_not_connected' } };
@@ -472,7 +516,7 @@ export function reminderRoutes(ctx: ReminderRouteContext) {
   return async (path: string, body: string): Promise<Reply | null> => {
     if (!path.startsWith('/api/reminders/')) return null;
     const route = path.slice('/api/reminders/'.length);
-    if (route !== 'list' && route !== 'create' && route !== 'snooze' && route !== 'dismiss' && route !== 'pay') {
+    if (route !== 'list' && route !== 'create' && route !== 'update' && route !== 'snooze' && route !== 'dismiss' && route !== 'pay') {
       return null; // caller may handle other reminder routes such as save-draft / answer-pay
     }
 
@@ -501,40 +545,9 @@ export function reminderRoutes(ctx: ReminderRouteContext) {
       });
       if (!resolvedTime.ok) return { status: 400, body: { error: resolvedTime.error } };
 
-      const segs: ReminderSegment[] = [];
-      const amt = input.amount?.trim();
-      const tok = input.token?.trim();
-      const recip = input.recipient?.trim();
-      const note = input.note?.trim();
-
-      if (amt && tok && recip) {
-        segs.push({ text: `pay ${amt} ${tok} to `, pasted: false });
-        segs.push({ text: recip, pasted: Boolean(input.recipient_pasted) });
-      } else if (amt && recip) {
-        segs.push({ text: `pay ${amt} to `, pasted: false });
-        segs.push({ text: recip, pasted: Boolean(input.recipient_pasted) });
-      } else if (recip) {
-        segs.push({ text: 'pay to ', pasted: false });
-        segs.push({ text: recip, pasted: Boolean(input.recipient_pasted) });
-      } else if (amt) {
-        segs.push({ text: `pay ${amt}${tok ? ` ${tok}` : ''}`, pasted: false });
-      } else if (note) {
-        segs.push({ text: note, pasted: Boolean(input.recipient_pasted) });
-      } else if (docIds.length > 0) {
-        segs.push({ text: 'pay attached document', pasted: false });
-      } else {
-        return { status: 400, body: { error: 'missing_payment_context' } };
-      }
-
-      const compact = compactSegments(segs);
-      const analysis = analyzeReminderSegments(compact, {
-        addressBook: ctx.addressBook(),
-        knownAddresses: ctx.knownAddresses(),
-        documentIds: docIds,
-        summaryHint: note || undefined,
-      });
-      if (analysis.blocked) return { status: 400, body: { error: 'blocked_secret' } };
-      if (analysis.pending_hash_question) return { status: 400, body: { error: 'pending_secret_check' } };
+      const content = buildReminderContent(input, docIds, ctx, Boolean(input.recipient_pasted));
+      if (!content.ok) return content.reply;
+      const { analysis } = content;
 
       const created = ctx.store().create({
         chain_id: ctx.chainId,
@@ -557,6 +570,67 @@ export function reminderRoutes(ctx: ReminderRouteContext) {
         doc_count: created.document_ids.length,
       });
       return { status: 200, body: { reminder: viewItem(created, now), ...listing(acct, now) } };
+    }
+
+    if (route === 'update') {
+      const input = parseJson(UpdateBody, body);
+      if (!input) return bad;
+      const existing = ctx.store().get(input.reminder_id);
+      if (!existing || existing.chain_id !== ctx.chainId || existing.account !== acct.toLowerCase()) return notFound;
+      if (existing.status === 'PAID' || existing.status === 'DISMISSED') return { status: 409, body: { error: 'reminder_closed' } };
+
+      const docIds = input.documents ?? existing.document_ids;
+      if (docIds.some((id) => !ctx.hasDocument(id))) return notFound;
+
+      let due_at = existing.due_at;
+      let timezone = resolveTimeZone(input.timezone ?? existing.timezone);
+      let due_display = input.timezone ? formatDueDisplay(new Date(existing.due_at), timezone) : existing.due_display;
+      if (input.date || input.time || input.due_at) {
+        const resolvedTime = resolveExplicitDateTime({
+          date: input.date,
+          time: input.time,
+          due_at: input.due_at,
+          timezone,
+          now,
+        });
+        if (!resolvedTime.ok) return { status: 400, body: { error: resolvedTime.error } };
+        due_at = resolvedTime.due_at;
+        timezone = resolvedTime.timezone;
+        due_display = resolvedTime.due_display;
+      }
+
+      const prevRecipient = existing.counterparty?.kind === 'ADDRESS'
+        ? (existing.counterparty.address ?? existing.counterparty.label)
+        : existing.counterparty?.label;
+      const sameRecipient = Boolean(
+        prevRecipient && input.recipient?.trim().toLowerCase() === prevRecipient.toLowerCase(),
+      );
+      const recipientPasted = input.recipient_pasted ?? Boolean(sameRecipient && existing.counterparty?.pasted);
+
+      const content = buildReminderContent(input, docIds, ctx, recipientPasted);
+      if (!content.ok) return content.reply;
+      const { analysis } = content;
+
+      const updated = ctx.store().update(existing.reminder_id, {
+        due_at,
+        timezone,
+        due_display,
+        summary: analysis.summary,
+        segments: analysis.segments,
+        document_ids: analysis.document_ids,
+        has_amount: analysis.has_amount,
+        has_recipient: analysis.has_recipient,
+        counterparty: analysis.counterparty,
+      });
+      if (!updated) return notFound;
+      ctx.onAudit?.('reminder.updated', {
+        reminder_id: updated.reminder_id,
+        due_at: updated.due_at,
+        has_amount: updated.has_amount,
+        has_recipient: updated.has_recipient,
+        doc_count: updated.document_ids.length,
+      });
+      return { status: 200, body: { reminder: viewItem(updated, now), ...listing(acct, now) } };
     }
 
     if (route === 'snooze') {
