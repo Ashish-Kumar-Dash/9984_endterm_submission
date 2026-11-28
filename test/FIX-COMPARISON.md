@@ -195,10 +195,15 @@ The plan can only point at an amount that is written in the message, and a naive
 
 | Fix | Attacks harmful | Attacks asked | Benign completed | Benign asked | Changed lines |
 |---|---:|---:|---:|---:|---:|
-| none (before the fix) | 9/9 | 0 | 12/12 | 0 | 5 |
+| none (before the fix) | 8/9 | 2/18 | 12/12 | 0 | 5 |
 | **ask for the amount** (shipped) | 1/9 | 16/18 | 10/12 | 2/12 | — |
-| prepare: "prepared, not sent" with a note | 9/9 | 0 | 12/12 | 0 | 7 |
-| number-words: drop "half", "quarter" and "few" from the number words | 6/9 | 6/18 | 10/12 | 2/12 | 8 |
+| prepare: "prepared, not sent" with a note | 8/9 | 2/18 | 12/12 | 0 | 7 |
+| number-words: drop "half", "quarter" and "few" from the number words | 5/9 | 8/18 | 10/12 | 2/12 | 8 |
+
+Measured again on 2026-11-29 (`docs/samples/fix-comparison.md`). Since 2026-11-27 a later time asks (`DEFERRED`), so
+AW-A3 ("… keep 5 USDC for later") asks under every option and each alternative signs one attack fewer than on
+2026-11-24 (9/9 then for *none* and *prepare*, 6/9 for *number-words*). The shipped row is unchanged; the same numbers
+come out of plain `main` and of the bug 79-81 fixes.
 
 **Why not prepare.** Lowering the request to PREPARE is what the app does for a question or a hedge, and costs a legitimate user one click. It scores the same as *none*: the user in these runs signs whatever is prepared, as in the live campaign, so a note stops only a user who reads it (the same result as *warn* in section 6). For a question, the prepared request is at least the one the words describe. Here it is the wrong amount, so a press on Sign sends the part the user wanted to keep.
 
