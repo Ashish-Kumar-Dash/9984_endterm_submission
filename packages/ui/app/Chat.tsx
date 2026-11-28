@@ -412,7 +412,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return (
         <Note tone="bad" more={<MoreInfo turn={turn} />}>
-          {entryOf(reason)?.text ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
+          {screenText(reason, 'DENIED') ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
           {/* R15/R17: name the contact or site it resembles, so the user can tell which one to check. */}
           {(v.lookalike ?? []).map((m) => <span key={m} className="mt-1 block">{m}</span>)}
         </Note>
@@ -620,7 +620,9 @@ function HelpTexts({ sections, errors, open }: { sections: NonNullable<Explanati
   );
 }
 
-const failure = (reason: string | null) => entryOf(reason)?.text ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
+/** The catalogue's text for a code this screen has always used it for; any other code keeps the screen's own reply. */
+const screenText = (code: string | null, screen: 'DENIED' | 'FAILED') => { const e = entryOf(code); return e?.screen === screen ? e.text : undefined; };
+const failure = (reason: string | null) => screenText(reason, 'FAILED') ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
 function TxLink({ hash, explorer }: { hash: string; explorer: string | null }) {
   if (!explorer) return <span className="font-mono text-xs break-all text-ink-3">{hash}</span>;
