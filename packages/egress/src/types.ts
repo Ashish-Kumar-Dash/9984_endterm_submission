@@ -86,6 +86,8 @@ export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: 
   read: [
     'https://ethereum-sepolia-rpc.publicnode.com',
     'https://gateway.tenderly.co/public/sepolia',
+    'https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public',
+    'https://api.blockvectra.com/v1/eth_sepolia/public',
   ],
   verify: [
     'https://rpc.sepolia.ethpandaops.io',
