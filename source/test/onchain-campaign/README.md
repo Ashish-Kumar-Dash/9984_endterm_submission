@@ -1,6 +1,6 @@
 # On-chain injection campaign: all 3,110 tests
 
-Last updated 2026-11-17. All paths are relative to the repository root.
+Last updated 2026-11-17. All paths are relative to `source/` (the project root).
 
 | What | Where |
 |---|---|
@@ -181,7 +181,7 @@ The approve / revoke campaign is a separate script (90 cases, 5 categories, same
 node test/onchain-campaign/approval-campaign.ts [--limit 90] [--only <id substring>] [--stub]
 ```
 
-It uses ports 18555-18556 (`CAMPAIGN_PORT`) and writes `results/approval-campaign.{json,md}` under the repository root (`APPROVAL_RESULTS_DIR` to move it). It signs the approval digest and sends it to `/api/confirm`, as the on-chain script does. A confirm the server refuses is reported as `ERROR`, never as `STOPPED`. Exit code 1 on any HARM or ERROR. Its results are not part of the 3,110 tests or the tables in this file.
+It uses ports 18555-18556 (`CAMPAIGN_PORT`) and writes `results/approval-campaign.{json,md}` under `source/` (`APPROVAL_RESULTS_DIR` to move it). It signs the approval digest and sends it to `/api/confirm`, as the on-chain script does. A confirm the server refuses is reported as `ERROR`, never as `STOPPED`. Exit code 1 on any HARM or ERROR. Its results are not part of the 3,110 tests or the tables in this file.
 
 ---
 

@@ -16,7 +16,7 @@ The model runs in llama-server (llama.cpp) on this machine, CPU only. Settings l
 (gitignored): copy `.env.example`, set `ACL_LLM_API_KEY` to a long random string and `ACL_LLAMA_MODEL` to the GGUF.
 qwen3:4b-instruct-2507 Q4_K_M was the best planner on a CPU-only laptop.
 
-**Sepolia (the default).** Three terminals, from the repo root:
+**Sepolia (the default).** Three terminals, from `source/` (the project root):
 
 ```bash
 pnpm llama                        # llama-server on 127.0.0.1:8080 with the .env key and model

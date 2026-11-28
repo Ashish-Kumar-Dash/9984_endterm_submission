@@ -173,7 +173,7 @@ expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/mod
 
 ### 4. Run on Sepolia (the default)
 
-Three terminals, from the repo root.
+Three terminals, from `source/` (the project root).
 
 ```bash
 pnpm llama
@@ -393,7 +393,7 @@ Measured on 2026-11-20 unless a source is given. Laptop: Intel Core i5-13420H (8
 
 ## Environment variables
 
-Put them in `.env` at the repo root (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
+Put them in `.env` in `source/` (copy [`.env.example`](.env.example)). `.env` is loaded by the API server and by
 `pnpm llama`, `pnpm anvil`, `pnpm audit:log`, `pnpm exit:kit`, `pnpm run doctor` and the app supervisor, as their first import
 (`packages/ui/src/load-env.ts`), so it is in place before any module reads a variable. A variable set in the shell wins.
 Nothing else loads `.env`: `pnpm app:ui` (Vite), `pnpm settings`, `pnpm tui`, `pnpm demo`, `pnpm anvil:setup` run by
@@ -443,7 +443,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 
 | Variable | Default |
 |---|---|
-| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (the repo root for `pnpm app:*`); its key is `<db>.key` beside it |
+| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (`source/` for `pnpm app:*`); its key is `<db>.key` beside it |
 | `ACL_AUDIT_RETENTION_DAYS` | `30` (`0` keeps everything) |
 | `ACL_VAULT` | `~/.acl/vault.db` |
 | `ACL_SETTINGS` | `~/.acl/settings.json` |
