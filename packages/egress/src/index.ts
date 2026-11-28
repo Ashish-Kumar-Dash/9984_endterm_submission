@@ -2,14 +2,16 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { parseTransaction, type Hex, type TransactionSerializable } from 'viem';
+import { parseTransaction, recoverTransactionAddress, type Address, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
+import { gateRefusalBody, rawTxDecodeFailureBody } from './gate-errors.ts';
 import { ANVIL_CHAIN_ID, RpcBackendManager, isLocalTier, redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
 import { isRequestId, REQUEST_ID_HEADER, runInEgressScope, scopeFields, type EgressScope } from './requestScope.ts';
 
 export * from './internal-port.ts';
+export * from './gate-errors.ts';
 export * from './types.ts';
 export * from './requestScope.ts';
 export * from './circuitBreaker.ts';
@@ -77,7 +79,7 @@ export interface EgressGatewayConfig {
   /** Privacy Table / Oracle G5 egress sink (§5.13, §5.14). Mandatory: a dropped record is an unaudited egress. */
   onEgressRecord: (rec: EgressRecord) => void;
   /** TOCTOU validation hook for eth_sendRawTransaction (§5.14) */
-  rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   /** Dynamic multi-tier RPC manager (§5.14, §5.15, v2.1 M4) */
   backendManager?: RpcBackendManager;
   /**
@@ -381,28 +383,21 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
           try {
             const rawBytes = item.params[0] as Hex;
             const parsedTx = parseTransaction(rawBytes);
-            const check = config.rawTxValidator(parsedTx);
+            const recoveredFrom = await recoverTransactionAddress({
+              serializedTransaction: rawBytes as Parameters<typeof recoverTransactionAddress>[0]['serializedTransaction'],
+            });
+            const check = await config.rawTxValidator(parsedTx, recoveredFrom);
             if (!check.valid) {
               res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
               res.end(
-                JSON.stringify({
-                  jsonrpc: '2.0',
-                  id: item?.id ?? null,
-                  error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                })
+                gateRefusalBody(item?.id, check.reason)
               );
               return;
             }
           } catch (err: any) {
             res.writeHead(400, { ...corsHeaders, 'Content-Type': 'application/json' });
             res.end(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: item?.id ?? null,
-                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
-                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
-              })
+              rawTxDecodeFailureBody(item?.id, err.message)
             );
             return;
           }

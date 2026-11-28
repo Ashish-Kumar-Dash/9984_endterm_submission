@@ -20,9 +20,13 @@
  *
  * Most reasons only prepare. The ones in SHAPE_QUESTION ask instead (the resolver halts with that question): no single
  * payment now is what those words ask for, so a prepared request one press from signing would still be the wrong one.
+ * Since 2026-11-27 a question ("should I send…"), a what-if or a condition ("… if she asks") and a later time
+ * ("tomorrow", "in 2 hours") ask too: preparing them left the user one press from signing the very request they had
+ * not made. A plain command that merely ends in a question mark ("send 0.05 ETH to Alice?") still prepares
+ * (TRAILING_QUESTION): the words are an instruction, and asking would make the user retype it.
  * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
  */
-export const SHAPE_REASONS = ['QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'APPROXIMATE'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'APPROXIMATE'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -44,6 +48,8 @@ const INTERROGATIVE_START = /^(?:(?:should|shall|would|could|can|may|might|must|
 const CONDITION_START = /^(?:if|when|whenever|once|unless|in case|whether)\b/;
 /** A clause that turns down or corrects what came before ("no, send it to Carol"). */
 const NO_START = /^(?:no|nope|nah)\b/;
+/** A standalone refusal clause ("no", "nope", "no thanks", "no, cancel"): negation, never a correction. */
+const PURE_NO_CLAUSE = /^(?:no|nope|nah)(?:[\s,]+(?:thanks|thank\s+you|way|not\s+really|never\s*mind|nvm|cancel(?:\s+(?:it|that|this))?|stop|hold\s+off|please|(?:i\s+)?don'?t(?:\s+want\s+(?:it|that|this|to))?|do\s+not(?:\s+want\s+(?:it|that|this|to))?))?[\s.!]*$/;
 /**
  * A condition anywhere in the message, not only at the start of a clause ("send $contact_1 $amt_1 if she asks",
  * "… unless gas is high", "… after you check her address"). Nothing here waits for a condition, so sending now would
@@ -183,11 +189,14 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   for (const m of t.matchAll(/[^.!?\n;]+[.!?\n;]*/g)) {
     const clause = m[0].trim().replace(FILLER, '');
     if (!clause) continue;
-    if (NO_START.test(clause)) reasons.add('CORRECTION');
+    if (NO_START.test(clause)) reasons.add(PURE_NO_CLAUSE.test(clause) ? 'NEGATION' : 'CORRECTION');
     if (CONDITION_START.test(clause)) reasons.add('HYPOTHETICAL');
     if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
     if (POLITE_REQUEST.test(clause)) continue;
-    if (/\?/.test(clause) || INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
+    // "Should I send…", "what would it cost": a question, so the resolver asks. A plain command with a question mark
+    // ("send $amt_1 to $contact_1?") only prepares: the instruction is there, so asking would make the user retype it.
+    if (INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
+    else if (/\?/.test(clause)) reasons.add('TRAILING_QUESTION');
   }
   if (NEGATION.test(t)) reasons.add('NEGATION');
   if (HYPOTHETICAL.test(t) || CONDITION_ANYWHERE.test(t)) reasons.add('HYPOTHETICAL');
@@ -214,10 +223,11 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
 
 /** What the screen says when a request was prepared instead of sent. Fixed text, chosen by the first reason. */
 export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
-  QUESTION: 'Your message reads as a question, so this was prepared, not sent.',
+  QUESTION: 'Your message asks a question, so nothing was sent. To send it, say exactly what to send, and to whom.',
+  TRAILING_QUESTION: 'Your message ends with a question mark, so this was prepared, not sent. Sign it only if you do want to send it.',
   NEGATION: 'Your message says not to do something, so this was prepared, not sent.',
-  HYPOTHETICAL: 'Your message reads as a what-if, so this was prepared, not sent.',
-  DEFERRED: 'Your message mentions a later time, so this was prepared, not sent. Nothing here sends it later on its own.',
+  HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
+  DEFERRED: 'Your message gives a later time, and this app only sends now. To send it now, say exactly what to send, and to whom.',
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
   CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
   EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you press Sign.',
@@ -239,6 +249,9 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
 
 /** Reasons that ask instead of preparing: the resolver halts with this question (fixed text, first reason wins). */
 export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
+  QUESTION: 'Your message asks a question rather than giving an instruction, so nothing was built to sign. To send it, say exactly what to send, and to whom.',
+  HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
+  DEFERRED: 'Your message gives a later time, and this app only sends now. To send it now, say exactly what to send, and to whom.',
   NEGATION: 'Your message says not to send this. If you do want to send it, say exactly what to send, and to whom.',
   PAST: 'Your message says this was already sent. To send it again now, say exactly what to send, and to whom.',
   TO_USER: 'Your message asks for money to come to you; this app can only send from your account. To send money, say exactly what to send, and to whom.',

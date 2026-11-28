@@ -153,6 +153,12 @@ export interface HistoryEntry {
   counterparty_label: string | null;
   tx_hash: string;
   status: HistoryStatus;
+  /**
+   * PENDING only because the RPCs refused the receipt lookup just now, so whether it was mined is unknown. The history
+   * route always sends it; optional so entries built elsewhere (statements, tests) and an older server's answers,
+   * which have no such field, read as "checked".
+   */
+  unchecked?: boolean;
 }
 
 export type WalletOutcome =
