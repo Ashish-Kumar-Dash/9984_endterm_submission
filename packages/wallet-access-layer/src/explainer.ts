@@ -39,6 +39,9 @@ const ExplainerProseSchema = z.strictObject({
 export { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE, containsFolded, checkG10, type ExplainerInput, type G10Violation } from './g10.ts';
 import { HIGH_FLAGS, FLAG_KEYWORDS, REASSURANCE_RES, containsFolded, foldForCheck, hasAccentedSur } from './g10.ts';
 
+/** Standard names whose digits are not values (ERC-20, EIP-712): taken out before a prose's numbers are checked. */
+export const STANDARDS = /\b(?:ERC-?20|ERC-?721|ERC-?1155|Permit2|EIP-?712|EIP-?2612|EIP-?7702|ERC-?7715|ERC-?7710|EIP-?5792)\b/gi;
+
 /**
  * Replaces untrusted decoded fields (`field.untrusted === true`) with `<STR_n>` placeholders
  * before the quarantined explainer LLM sees the bundle.
@@ -177,7 +180,7 @@ export function verifyExplainerProse(
   );
   const strippedForNumbers = proseWithoutPlaceholders
     .replace(/0x[0-9a-fA-F]+/g, '')
-    .replace(/\b(?:ERC-?20|ERC-?721|ERC-?1155|Permit2|EIP-?712|EIP-?2612|EIP-?7702|ERC-?7715)\b/gi, '');
+    .replace(STANDARDS, '');
   const proseNumbers = strippedForNumbers.match(/\b\d+(?:\.\d+)?\b/g) ?? [];
   for (const numStr of proseNumbers) {
     const normalized = String(Number(numStr));

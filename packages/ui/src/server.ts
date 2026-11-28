@@ -33,8 +33,8 @@ import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
 import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
-import { createDocumentStage, simulatePayload } from '@acl/orchestrator';
-import { shouldContinueClarification } from './clarification.ts';
+import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
+import { isAboutPending, shouldContinueClarification } from './clarification.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -896,6 +896,8 @@ function startRequest(
     continueJob?: Job;
     /** The queued payment this request runs. A turn that continues a step (an answer to its question) stays that step. */
     queue?: { q: TransferQueue; index: number };
+    /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
+    keepPending?: boolean;
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -912,15 +914,17 @@ function startRequest(
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
   const queue = opts?.queue ?? continueJob?.queue;
   const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}), ...(queue ? { queue } : {}) };
+  // The user's last requests as catalogue codes, for a help question ("why did that fail?"), before this one is added.
+  const recent = recentOutcomes([...jobs.values()].flatMap((j) => (j.submission ? [j.submission] : [])));
   addJob(jobId, job);
-  lastJobId = jobId;
+  if (!opts?.keepPending) lastJobId = jobId;
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
   runInBackground(job, logicalRequestId, 'submit', async () => {
     await refreshChainTime();
     const s = await o.submit({
-      request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments,
+      request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments, recent,
       ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
@@ -1467,13 +1471,10 @@ async function handler(path: string, body: string): Promise<Reply> {
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
-    const continueJob =
-      prevJob?.submission?.flow.state === 'CLARIFYING' &&
-      !prevJob.hashQuestion &&
-      !prevJob.fxQuestion &&
-      shouldContinueClarification(text)
-        ? prevJob
-        : undefined;
+    const openQuestion = prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion;
+    const continueJob = openQuestion && shouldContinueClarification(text) ? prevJob : undefined;
+    // "why?" while a question is open: answered by help, and the question stays open for the next reply.
+    const keepPending = openQuestion && isAboutPending(text);
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
     const attachments = attachmentsFor(vault.documents, docIds);
     if (!attachments) return notFound;
@@ -1506,8 +1507,8 @@ async function handler(path: string, body: string): Promise<Reply> {
     const segments = continueJob && continueJob.segments.length ? [...continueJob.segments, { text: '\n', pasted: false }, ...input.segments] : input.segments;
     return withAdmission(
       () => {
-        if (!continueJob) stopQueues();
-        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : undefined) } };
+        if (!continueJob && !keepPending) stopQueues();
+        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : keepPending ? { keepPending } : undefined) } };
       },
       // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
       continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},

@@ -19,5 +19,6 @@ export * from './accessLayer.ts';
 // Decoupled from the L2–L5 reader/resolver intake flow (§6 line 773, §5.4b).
 // It strictly consumes I5 SimulatedBundle (post-verifier, Task T3 only, Oracle G10).
 export * from './explainer.ts';
+export * from './help.ts';
 // Names of the shared G10 module not already re-exported by the explainer (D-024).
 export { foldForCheck, REASSURANCE_RES, hasAccentedSur } from './g10.ts';

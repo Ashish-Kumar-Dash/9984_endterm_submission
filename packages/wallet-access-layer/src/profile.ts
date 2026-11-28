@@ -23,6 +23,7 @@ export const ModelProfileSchema = z.strictObject({
       planner: z.string().optional(),
       reader: z.string().optional(),
       explainer: z.string().optional(),
+      help: z.string().optional(),
     })
     .optional()
     .default({}),
