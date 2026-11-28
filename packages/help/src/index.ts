@@ -94,7 +94,13 @@ export function parseRecent(x: unknown): RecentOutcome[] {
   });
 }
 
-const QUESTION_CUE = /^(?:what|how|why|where|can i|help)\b/i;
+/** How a help question starts (the backup route), and the replies that ask about an open clarifying question. */
+export const QUESTION_CUES = ['what', 'how', 'why', 'where', 'can i', 'help'] as const;
+const QUESTION_CUE = new RegExp(`^(?:${QUESTION_CUES.join('|')})\\b`, 'i');
+const ABOUT_PENDING = new Set(['why', 'why are you asking', 'why do you ask', 'why is that', 'what does that mean', 'what do you mean', 'what is this', 'help']);
+
+/** "why?" while a question is open: help answers it and the question stays open. `folded`: the text after foldForCheck. */
+export const isAboutPending = (folded: string): boolean => ABOUT_PENDING.has(folded.trim().replace(/[\s?!.]+$/, '').replace(/\s+/g, ' '));
 
 /**
  * The backup route (pipeline.ts): a message that is a help question even if the planner did not say so. Either it has
