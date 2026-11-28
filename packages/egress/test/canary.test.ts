@@ -229,8 +229,8 @@ describe('Cross-Egress Canary Secret Leak Suite', () => {
         secret: 'own account key',
         encoding: 'BASE64 (32 bytes)',
         data: Buffer.from(KEY, 'hex').toString('base64'),
-        expected: false,
-        note: 'off on egress (content hashes are 32-byte base64 too); blocked at intake',
+        expected: true,
+        note: 'derives to a known account; arbitrary 32-byte base64 still passes',
       },
       { secret: 'unknown account key', encoding: 'RAW 0x', data: `0x${OTHER_KEY}`, expected: false, note: 'a tx hash looks the same: only keys of known accounts are recognisable' },
     ];

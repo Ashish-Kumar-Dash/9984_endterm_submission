@@ -88,9 +88,9 @@ export function DocumentsList({ docs, attachedIds, canAttach, onUse, onDelete }:
       {docs.length === 0 ? (
         <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-ink-3">No documents yet. Attach one with the paperclip next to the message box.</p>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+        <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
           {docs.map((d) => (
-            <li key={d.id} className="flex items-center gap-3 px-4 py-3">
+            <li key={d.id} className="nudge flex items-center gap-3 px-4 py-3 hover:bg-raised/40">
               <FileText size={20} className="shrink-0 text-ink-3" aria-hidden />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm text-ink" title={d.name}>{d.name}</p>

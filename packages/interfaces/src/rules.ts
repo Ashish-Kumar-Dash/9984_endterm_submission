@@ -24,7 +24,9 @@ export const RULE_OUTCOMES: Record<RuleId, readonly PolicyStatus[]> = {
   R2: ['BLOCK_VIOLATION'],
   R3: ['REQUIRE_CONFIRM', 'REQUIRE_EXPLICIT_TAINT_CONFIRM'],
   R4: ['REQUIRE_CONFIRM', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'HALT_CLARIFY', 'BLOCK_VIOLATION'],
-  R5: ['REQUIRE_CONFIRM', 'HALT_CLARIFY', 'BLOCK_VIOLATION'],
+  // REQUIRE_EXPLICIT_TAINT_CONFIRM: an unknown spender the user typed back by its own address (bug 50, 2026-11-27):
+  // the allowance goes ahead only through the "I checked the recipient" box, never with a plain confirm.
+  R5: ['REQUIRE_CONFIRM', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'HALT_CLARIFY', 'BLOCK_VIOLATION'],
   R6: ['REQUIRE_CONFIRM', 'BLOCK_VIOLATION'],
   R7: ['HALT_CLARIFY', 'BLOCK_VIOLATION'],
   R8: ['HALT_CLARIFY'],

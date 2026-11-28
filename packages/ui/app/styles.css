@@ -9,18 +9,34 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
 :root {
-  --bg: #f4f5f2;
+  /* Light, ivory #fffff0: white cards with soft warm shadows on an ivory ground, deep emerald ink. */
+  --bg: #fcfbf5;
+  /* The page behind everything: a glow centred on the message box, easing out to the edges. */
+  --bg-grad: radial-gradient(ellipse 100% 115% at 50% 100%, #ffffff 0%, #fcfbf5 35%, #f3f1e8 70%, #e9e6da 100%);
   --panel: #ffffff;
-  --raised: #eceeea;
-  --line: #dadfd8;
-  --ink: #141816;
-  --ink-2: #4e5751;
-  --ink-3: #636c66;
-  --accent: #c8f135;
-  --on-accent: #141816;
-  --ok: #1d7f55;
-  --warn: #9a6008;
-  --bad: #c3303a;
+  --raised: #f1efe7;
+  --line: #e2dfd4;
+  --ink: #0d2419;
+  --ink-2: #45473a;
+  --ink-3: #5f6055;
+  /* The accent #45c08b takes dark text: white on it would be about 2.4:1. */
+  --accent: #45c08b;
+  --on-accent: #06261b;
+  /* The same green, a step lighter, for small text on the dark manual cover. */
+  --accent-soft: #6fd6a8;
+  --ok: #137548;
+  --warn: #8c5600;
+  --bad: #bf2533;
+  --shadow: 0 1px 2px rgb(70 58 30 / 0.06), 0 6px 16px -8px rgb(70 58 30 / 0.16);
+  --shadow-lift: 0 2px 4px rgb(70 58 30 / 0.07), 0 16px 32px -14px rgb(70 58 30 / 0.28);
+  /* The manual's hard cover: emerald on the ivory theme, near-black green in dark. */
+  --cover: #0b4a34;
+  --cover-edge: #16654a;
+  --binding: #03201a;
+  /* The front cover page and its ink: emerald with white in light, ivory with deep green in dark. */
+  --cover-page: #0b4a34;
+  --cover-ink: #ffffff;
+  --cover-title: #6fd6a8;
   /* Pasted text (untrusted): a highlight behind it and a dotted underline, so it does not rely on colour alone. */
   --paste: #fbe6b4;
   --paste-line: #9a6008;
@@ -29,39 +45,59 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #0e1110;
-    --panel: #141816;
-    --raised: #1c211e;
-    --line: #29302c;
-    --ink: #e6eae7;
-    --ink-2: #a3aca7;
-    --ink-3: #848e88;
-    --accent: #c8f135;
-    --on-accent: #0e1110;
+    --bg: #191a1b;
+    --bg-grad: linear-gradient(#191a1b, #191a1b);
+    --panel: #212324;
+    --raised: #2a2c2e;
+    --line: #36393b;
+    --ink: #eceeed;
+    --ink-2: #b3b8b5;
+    --ink-3: #9ba19d;
+    --accent: #45c08b;
+    --on-accent: #06261b;
+    --accent-soft: #6fd6a8;
     --ok: #45c08b;
     --warn: #e6a23c;
     --bad: #f0707a;
     --paste: #46360f;
     --paste-line: #e6a23c;
+    --shadow: none;
+    --cover: #0a0d0b;
+    --cover-edge: #cfcbb3;
+    --binding: #ecead8;
+    --cover-page: #f6f4e6;
+    --cover-ink: #0d2419;
+    --cover-title: #137548;
+    --shadow-lift: 0 16px 32px -14px rgb(0 0 0 / 0.7);
     color-scheme: dark;
   }
 }
 
 :root[data-theme='dark'] {
-  --bg: #0e1110;
-  --panel: #141816;
-  --raised: #1c211e;
-  --line: #29302c;
-  --ink: #e6eae7;
-  --ink-2: #a3aca7;
-  --ink-3: #848e88;
-  --accent: #c8f135;
-  --on-accent: #0e1110;
+  --bg: #191a1b;
+  --bg-grad: linear-gradient(#191a1b, #191a1b);
+  --panel: #212324;
+  --raised: #2a2c2e;
+  --line: #36393b;
+  --ink: #eceeed;
+  --ink-2: #b3b8b5;
+  --ink-3: #9ba19d;
+  --accent: #45c08b;
+  --on-accent: #06261b;
+  --accent-soft: #6fd6a8;
   --ok: #45c08b;
   --warn: #e6a23c;
   --bad: #f0707a;
   --paste: #46360f;
   --paste-line: #e6a23c;
+  --shadow: none;
+  --cover: #0a0d0b;
+  --cover-edge: #cfcbb3;
+  --binding: #ecead8;
+  --cover-page: #f6f4e6;
+  --cover-ink: #0d2419;
+  --cover-title: #137548;
+  --shadow-lift: 0 16px 32px -14px rgb(0 0 0 / 0.7);
   color-scheme: dark;
 }
 
@@ -75,6 +111,7 @@
   --color-ink-3: var(--ink-3);
   --color-accent: var(--accent);
   --color-on-accent: var(--on-accent);
+  --color-accent-soft: var(--accent-soft);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-bad: var(--bad);
@@ -82,6 +119,13 @@
   --color-paste-line: var(--paste-line);
   --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --shadow-card: var(--shadow);
+  --color-cover: var(--cover);
+  --color-cover-edge: var(--cover-edge);
+  --color-binding: var(--binding);
+  --color-cover-page: var(--cover-page);
+  --color-cover-ink: var(--cover-ink);
+  --color-cover-title: var(--cover-title);
 }
 
 /* Theme switch: App.tsx grows the new theme as a circle from the toggle, so the default cross-fade is turned off. */
@@ -99,7 +143,7 @@
   }
 
   body {
-    background: var(--bg);
+    background: var(--bg-grad, var(--bg)) fixed;
     color: var(--ink);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -153,6 +197,176 @@
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
   }
+
+  /* Smooth motion where the page moves on its own: in-page jumps, and disclosures easing open instead of popping. */
+  @media (prefers-reduced-motion: no-preference) {
+    html,
+    .scroll-thin {
+      scroll-behavior: smooth;
+    }
+    details[open] > :not(summary) {
+      animation: reveal 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .panel-in {
+      animation: reveal 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+
+  input,
+  textarea,
+  select {
+    transition: border-color 150ms ease, background-color 150ms ease;
+  }
+
+  /* Hover depth. .lift: a card rises and tips back slightly in 3D. .lift-flat: rises without tipping, for cards with
+     buttons you aim at. .nudge: a list row slides toward the pointer. Reduced motion keeps only the shadow. */
+  .lift,
+  .lift-flat,
+  .nudge {
+    transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 260ms ease, background-color 150ms ease, border-color 150ms ease;
+  }
+  .lift:hover,
+  .lift-flat:hover {
+    box-shadow: var(--shadow-lift);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .lift:hover {
+      transform: perspective(900px) translateY(-3px) rotateX(2deg);
+    }
+    .lift-flat:hover {
+      transform: translateY(-2px);
+    }
+    .nudge:hover {
+      transform: translateX(3px);
+    }
+  }
+}
+
+/* The blockchain loader (Chat.tsx ChainLoader): grey, see-through isometric cubes, each linked to the next by a line
+   that grows out of it, looping while a request is in progress. Pure CSS 3D; still under reduced motion. */
+.chain {
+  --cube: 30px;
+  --cycle: 4.8s;
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.chain-cube {
+  /* Fades and rises; the 3D lives on the box inside, because animating opacity here would flatten it. */
+  width: var(--cube);
+  height: var(--cube);
+  margin: 0 8px;
+  animation: chain-cube var(--cycle) cubic-bezier(0.16, 1, 0.3, 1) infinite both;
+  animation-delay: calc(var(--i) * var(--cycle) / 9);
+}
+.chain-box {
+  /* Three-quarter view, not true isometric: a see-through cube at the isometric angle reads as a hexagon. */
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transform: rotateX(-24deg) rotateY(-36deg);
+}
+.chain-box > i {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in oklab, var(--ink-3) 70%, transparent);
+  background: color-mix(in oklab, var(--ink-3) 10%, transparent);
+}
+/* front, back, right, left, top, bottom; the faces turned away are fainter so the box reads solid. */
+.chain-box > i:nth-child(1) { transform: translateZ(calc(var(--cube) / 2)); background: color-mix(in oklab, var(--ink-3) 14%, transparent); }
+.chain-box > i:nth-child(2) { transform: rotateY(180deg) translateZ(calc(var(--cube) / 2)); border-color: color-mix(in oklab, var(--ink-3) 28%, transparent); background: transparent; }
+.chain-box > i:nth-child(3) { transform: rotateY(90deg) translateZ(calc(var(--cube) / 2)); background: color-mix(in oklab, var(--ink-3) 24%, transparent); }
+.chain-box > i:nth-child(4) { transform: rotateY(-90deg) translateZ(calc(var(--cube) / 2)); border-color: color-mix(in oklab, var(--ink-3) 28%, transparent); background: transparent; }
+.chain-box > i:nth-child(5) { transform: rotateX(90deg) translateZ(calc(var(--cube) / 2)); background: color-mix(in oklab, var(--ink-3) 32%, transparent); }
+.chain-box > i:nth-child(6) { transform: rotateX(-90deg) translateZ(calc(var(--cube) / 2)); border-color: color-mix(in oklab, var(--ink-3) 28%, transparent); background: transparent; }
+.chain-link {
+  width: 34px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in oklab, var(--ink-3) 75%, transparent);
+  transform-origin: left center;
+  animation: chain-link var(--cycle) ease-in-out infinite both;
+  animation-delay: calc(var(--i) * var(--cycle) / 9);
+}
+@keyframes chain-cube {
+  0% { opacity: 0; transform: translateY(12px) scale(0.6); }
+  14% { opacity: 1; transform: translateY(0) scale(1); }
+  82% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(0) scale(1); }
+}
+@keyframes chain-link {
+  0% { opacity: 0; transform: scaleX(0); }
+  4% { opacity: 1; transform: scaleX(0); }
+  18% { opacity: 1; transform: scaleX(1); }
+  82% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1); }
+}
+/* The pixel pickaxe: hovers above each block just before it fades out and chops while it goes, then moves to the next
+   block due to fade. With the chain's stagger (cycle / 9 per element) the blocks fade at about 4-22% (2nd), 26-44%
+   (3rd), 49-67% (4th) and 82-100% (1st) of the cycle. Blocks sit 80px apart (30px cube, 2 x 8px margin, 34px link). */
+.chain-pick {
+  position: absolute;
+  left: -4px;
+  top: -24px;
+  animation: chain-pick var(--cycle) linear infinite both;
+  pointer-events: none;
+}
+.chain-pick-swing {
+  display: grid;
+  grid-template-columns: repeat(10, 2px);
+  grid-auto-rows: 2px;
+  transform-origin: 0% 100%;
+  animation: chain-pick-swing 0.42s steps(4, jump-none) infinite;
+}
+@keyframes chain-pick-swing {
+  0% { transform: rotate(-28deg); }
+  50% { transform: rotate(14deg); }
+  100% { transform: rotate(-28deg); }
+}
+@keyframes chain-pick {
+  0% { opacity: 1; transform: translateX(80px); }
+  12% { opacity: 1; transform: translateX(80px); }
+  14% { opacity: 0; transform: translateX(80px); }
+  17% { opacity: 1; transform: translateX(160px); }
+  34% { opacity: 1; transform: translateX(160px); }
+  36% { opacity: 0; transform: translateX(160px); }
+  39% { opacity: 1; transform: translateX(240px); }
+  57% { opacity: 1; transform: translateX(240px); }
+  59% { opacity: 0; transform: translateX(240px); }
+  71% { opacity: 0; transform: translateX(0); }
+  74% { opacity: 1; transform: translateX(0); }
+  92% { opacity: 1; transform: translateX(0); }
+  94% { opacity: 0; transform: translateX(0); }
+  97% { opacity: 0; transform: translateX(80px); }
+  100% { opacity: 1; transform: translateX(80px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chain-cube,
+  .chain-link {
+    animation: none;
+  }
+  .chain-pick {
+    display: none;
+  }
+}
+
+/* Paper grain for the manual's pages: an inline SVG noise tile, nothing fetched. */
+.paper-grain {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  opacity: 0.09;
+  mix-blend-mode: multiply;
+}
+[data-theme='dark'] .paper-grain {
+  mix-blend-mode: normal;
+  opacity: 0.12;
 }
 
 /* A disabled accent button reads as unavailable, not as a faded accent. Unlayered, so it wins over the utilities'

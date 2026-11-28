@@ -6,7 +6,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import {
+  keccak256,
   parseTransaction,
+  recoverTransactionAddress,
+  type Address,
   type Hex,
   type TransactionSerializable,
 } from 'viem';
@@ -21,6 +24,7 @@ import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
 import { scopeFields } from './requestScope.ts';
+import { gateRefusalBody, rawTxDecodeFailureBody } from './gate-errors.ts';
 import {
   RpcBackendConfigSchema,
   type RpcBackendConfig,
@@ -165,16 +169,18 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
 
 /** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
 const PROVIDER_REFUSAL =
-  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync/i;
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable|\bcu limit|too fast/i;
 
 /**
  * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
  * refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as it is. Seen in
  * practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt, and HTTP 200 with
- * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider.
+ * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider. ZAN
+ * answers HTTP 200 with a bare `{"error":"cu limit exceeded; Request too fast per second. ..."}` and no `id`
+ * (2026-11-28); sent back as it was, the wallet got that body as the answer to its request.
  */
 export function providerRefused(status: number, body: string): boolean {
-  if (status === 429 || status >= 500) return true;
+  if (status === 402 || status === 429 || status >= 500) return true;
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -188,6 +194,33 @@ export function providerRefused(status: number, body: string): boolean {
     const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
     return code === -32005 || code === -32029 || (typeof message === 'string' && PROVIDER_REFUSAL.test(message));
   });
+}
+
+function sanitizeLogText(text: string): string {
+  return text.replace(/https?:\/\/\S+/gi, '[URL]').replace(/\s+/g, ' ').trim().slice(0, 80);
+}
+
+/** Concise, URL-free reason for logs when `providerRefused(status, body)` is true. */
+function describeProviderRefusal(status: number, body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    const msg = sanitizeLogText(body);
+    return msg ? `HTTP ${status}: ${msg}` : `HTTP ${status}`;
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed];
+  for (const it of items) {
+    const e = (it as { error?: unknown } | null)?.error;
+    if (typeof e === 'string') return `RPC: ${sanitizeLogText(e)}`;
+    const { code, message } = (e ?? {}) as { code?: unknown; message?: unknown };
+    if (code !== undefined || typeof message === 'string') {
+      const codeStr = code !== undefined ? `RPC ${String(code)}` : 'RPC error';
+      const msgStr = typeof message === 'string' && message.trim() ? `: ${sanitizeLogText(message)}` : '';
+      return `${codeStr}${msgStr}`;
+    }
+  }
+  return `HTTP ${status}`;
 }
 
 function validateRoleSplit(config: RoleEndpointsConfig): RoleSplitManager {
@@ -295,7 +328,7 @@ const POOL_RETRY_MS = 60_000;
 export interface RpcBackendManagerOptions {
   onBackendSwitch?: (status: RpcBackendStatus) => void;
   onEgressRecord?: (rec: EgressRecord) => void;
-  rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   clock?: Clock;
   prng?: Mulberry32;
   decoyPadder?: DecoyPadder;
@@ -334,7 +367,7 @@ export class RpcBackendManager {
 
   private readonly onBackendSwitch?: (status: RpcBackendStatus) => void;
   private onEgressRecord?: (rec: EgressRecord) => void;
-  private readonly rawTxValidator?: (tx: TransactionSerializable) => { valid: boolean; reason?: string };
+  private readonly rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
   private readonly centralEgress: CentralEgress;
   private readonly jitterManager: JitterManager;
   private readonly roleSplitManager: RoleSplitManager | null;
@@ -1110,7 +1143,7 @@ export class RpcBackendManager {
   private async provenAccountRead(req: any): Promise<{ status: number; body: string; headers: Record<string, string> } | null> {
     if (!this.accountProofsActive()) return null;
     const method = req?.method;
-    if (method !== 'eth_getBalance' && method !== 'eth_getTransactionCount' && method !== 'eth_getProof') return null;
+    if (method !== 'eth_getBalance' && method !== 'eth_getTransactionCount' && method !== 'eth_getProof' && method !== 'eth_getCode') return null;
     const params: unknown[] = Array.isArray(req.params) ? req.params : [];
     const address = params[0];
     if (typeof address !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(address)) return null;
@@ -1170,6 +1203,27 @@ export class RpcBackendManager {
       bigEq(proof.nonce, check.nonce) &&
       (method !== 'eth_getProof' || (hashEq(proof.codeHash, check.codeHash, EMPTY_CODE_HASH) && hashEq(proof.storageHash, check.storageHash, EMPTY_TRIE_ROOT)));
     if (!consistent) return failClosed(req, 'MPT_VERIFICATION_FAILED: the answer differs from what its proof shows');
+
+    // Code is proved by its hash: the account proof carries `codeHash` at an agreed state root, so a node that claims
+    // an address is (or is not) a contract must send code whose keccak256 is that hash. This is what a send relies on
+    // when it decides whether a recipient is a contract and whether the account is an EIP-7702 smart account.
+    if (method === 'eth_getCode') {
+      const codeReq = { jsonrpc: '2.0', id: req.id ?? 1, method: 'eth_getCode', params: [address, `0x${agreed.number.toString(16)}`] };
+      const res = this.config.decoy.enabled
+        ? await this.paddedRead(codeReq, { crossCheck: false })
+        : await this.executeWithFailover(JSON.stringify(codeReq), [codeReq], { crossCheck: false });
+      let code: unknown;
+      try {
+        code = JSON.parse(res.body)?.result;
+      } catch {
+        return null;
+      }
+      if (typeof code !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(code)) return null;
+      const proven = (check.codeHash ?? EMPTY_CODE_HASH).toLowerCase();
+      const actual = code === '0x' ? EMPTY_CODE_HASH : keccak256(code as Hex).toLowerCase();
+      if (actual !== proven) return failClosed(req, 'MPT_VERIFICATION_FAILED: the code does not match the code hash in the account proof');
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id ?? null, result: code }), headers: { 'Content-Type': 'application/json' } };
+    }
 
     const result =
       method === 'eth_getBalance' ? `0x${(check.balance ?? 0n).toString(16)}` :
@@ -1231,28 +1285,21 @@ export class RpcBackendManager {
           try {
             const rawBytes = req.params[0] as Hex;
             const parsedTx = parseTransaction(rawBytes);
-            const check = this.rawTxValidator(parsedTx);
+            const recoveredFrom = await recoverTransactionAddress({
+              serializedTransaction: rawBytes as Parameters<typeof recoverTransactionAddress>[0]['serializedTransaction'],
+            });
+            const check = await this.rawTxValidator(parsedTx, recoveredFrom);
             if (!check.valid) {
               return {
                 status: 403,
-                body: JSON.stringify({
-                  jsonrpc: '2.0',
-                  id: req?.id ?? null,
-                  error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                }),
+                body: gateRefusalBody(req?.id, check.reason),
                 headers: { 'Content-Type': 'application/json' },
               };
             }
           } catch (err: any) {
             return {
               status: 400,
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: req?.id ?? null,
-                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
-                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
-              }),
+              body: rawTxDecodeFailureBody(req?.id, err.message),
               headers: { 'Content-Type': 'application/json' },
             };
           }
@@ -1345,12 +1392,13 @@ export class RpcBackendManager {
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
     /** The last provider refusal, returned as it is if every attempt is refused (better than a generic 503). */
     let lastRefusal: { status: number; body: string } | null = null;
     const primaryMethod = typeof requests[0]?.method === 'string' ? requests[0].method : '';
     const role: RpcRole = this.roleSplitManager?.routeMethod(primaryMethod)
       ?? (primaryMethod === 'eth_sendRawTransaction' ? 'broadcast' : 'read');
+    const canRoleSplit = this.roleSplitManager !== null && !isLocalTier(this.status.tier) && this.status.tier === 2;
+    const maxAttempts = canRoleSplit ? Math.max(3, this.roleSplitManager!.endpoints(role).length) : 3;
 
     // Apply bounded timing jitter ONLY on non-local tiers when enabled (Tor or trafficJitter=ON)
     if (!isLocalTier(this.status.tier) && this.jitterManager.isEnabled()) {
@@ -1406,7 +1454,7 @@ export class RpcBackendManager {
           lastRefusal = { status: res.status, body: res.body };
           let fallback: { url: string; res: typeof res } | null = null;
           if (useRoleSplit) {
-            this.roleSplitManager!.failover(role, targetUrl);
+            this.roleSplitManager!.failover(role, targetUrl, describeProviderRefusal(res.status, res.body));
             if (attempts >= this.roleSplitManager!.endpoints(role).length) {
               fallback = await this.firstFallbackAnswer(role, bodyStr, timeoutMs, requests);
             }
@@ -1419,6 +1467,7 @@ export class RpcBackendManager {
           res = fallback.res;
           servedBy = fallback.url;
         }
+        this.roleSplitManager?.noteSuccess(servedBy);
 
         // Keep the active decoy pool fresh by harvesting active senders/recipients from block responses
         if (requests.some((r: any) => r?.method === 'eth_getBlockByNumber')) {
@@ -1466,7 +1515,7 @@ export class RpcBackendManager {
           };
         }
         if (useRoleSplit) {
-          this.roleSplitManager!.failover(role, targetUrl);
+          this.roleSplitManager!.failover(role, targetUrl, sanitizeLogText(err?.message || 'transport error'));
         } else {
           await this.handleActiveFailure(err.message);
         }
@@ -1496,6 +1545,7 @@ export class RpcBackendManager {
    * passes through here first.
    */
   private recordEgress(url: string, body: string, purpose: string, extra: { role?: RpcRole; padded?: number } = {}): void {
+    if (extra.role) this.roleSplitManager?.noteSent(url);
     if (!this.onEgressRecord) return;
     let items: any[] = [];
     try {
@@ -1522,15 +1572,36 @@ export class RpcBackendManager {
   }
 
   private async rpcJson(url: string, body: string, timeoutMs: number, purpose: string, role?: RpcRole): Promise<any> {
+    const rotateRoleOnFailure = (reason: string) => {
+      if (role !== undefined && this.roleSplitManager && !isLocalTier(this.status.tier) && this.status.tier === 2) {
+        this.roleSplitManager.failover(role, url, reason);
+      }
+    };
     this.recordEgress(url, body, purpose, role ? { role } : {});
-    const res = await this.centralEgress.dispatch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-      timeoutMs,
-      ...(role ? { role } : {}),
-    });
-    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP status ${res.status}`);
+    let res: Awaited<ReturnType<CentralEgress['dispatch']>>;
+    try {
+      res = await this.centralEgress.dispatch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+        timeoutMs,
+        ...(role ? { role } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof ProxyUnreachableError)) {
+        rotateRoleOnFailure('request error/timeout');
+      }
+      throw err;
+    }
+    if (providerRefused(res.status, res.body)) {
+      const reason = describeProviderRefusal(res.status, res.body);
+      rotateRoleOnFailure(reason);
+      throw new Error(`Provider refused (${reason})`);
+    }
+    if (res.status < 200 || res.status >= 300) {
+      rotateRoleOnFailure(`HTTP ${res.status}`);
+      throw new Error(`HTTP status ${res.status}`);
+    }
     return JSON.parse(res.body);
   }
 
@@ -1545,9 +1616,10 @@ export class RpcBackendManager {
     const usable = (ep: string) => ep !== primaryUrl && (this.tier2Breakers.get(ep)?.isAvailable() ?? true);
     const tier2 = this.config.tier2PublicRpc.endpoints;
     if (!this.roleSplitManager || role === undefined) return tier2.filter(usable).slice(0, 3);
-    const own = this.roleSplitManager.endpoints(role);
+    const orderedOwn = this.roleSplitManager.orderedEndpoints(role);
+    const allOwn = this.roleSplitManager.endpoints(role);
     const otherRoles = new Set(ROLES.filter((r) => r !== role).flatMap((r) => this.roleSplitManager!.endpoints(r)));
-    return [...own, ...tier2.filter((ep) => !own.includes(ep) && !otherRoles.has(ep))].filter(usable).slice(0, 3);
+    return [...orderedOwn, ...tier2.filter((ep) => !allOwn.includes(ep) && !otherRoles.has(ep))].filter(usable);
   }
 
   /**
@@ -1654,13 +1726,26 @@ export class RpcBackendManager {
 
     const uniqueChecked = Array.from(new Set(checked.map((r) => r.method))).join(',');
     const purpose = `cross-check:${uniqueChecked}`;
-    for (const witness of this.witnessesFor(primaryUrl, role)) {
+    const tried = new Set<string>([primaryUrl]);
+    const rotateWitness = (wUrl: string, reason: string) => {
+      if (role !== undefined && this.roleSplitManager && !isLocalTier(this.status.tier) && this.status.tier === 2) {
+        this.roleSplitManager.failover(role, wUrl, reason);
+      }
+    };
+    while (true) {
+      const witness = this.witnessesFor(primaryUrl, role).find((u) => !tried.has(u));
+      if (!witness) break;
+      tried.add(witness);
       try {
         const answer = early?.url === witness ? await early.answer : await this.rpcJson(witness, bodyStr, timeoutMs, purpose, role);
         if (answer instanceof Error) throw answer;
         const w = answer as any;
         const verdict = compare(primaryById, byId(asList(w)), checked);
-        if (verdict === 'noanswer') continue;
+        if (verdict === 'noanswer') {
+          rotateWitness(witness, 'RPC error response');
+          continue;
+        }
+        this.roleSplitManager?.noteSuccess(witness);
         if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
         if (verdict === 'agree') {
           const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
@@ -1684,7 +1769,10 @@ export class RpcBackendManager {
           const out = asList(p2).map((r) => p2ById.get(JSON.stringify(r?.id ?? null)) ?? r);
           return { ok: true, body: JSON.stringify(Array.isArray(p2) ? out : out[0]) };
         }
-        if (again === 'noanswer') continue;
+        if (again === 'noanswer') {
+          rotateWitness(witness, 'RPC error response on pinned block');
+          continue;
+        }
         return { ok: false, reason: 'RPC providers disagree about chain state' };
       } catch (err) {
         if (err instanceof ProxyUnreachableError) throw err;
@@ -1694,8 +1782,6 @@ export class RpcBackendManager {
     // Every witness this role may use was unavailable or gave no answer. Only when the user chose CROSS_ROLE is a
     // provider of another role asked (it then sees this role's request); by default the read fails closed below.
     if (role !== undefined && this.roleSplitManager && this.config.roleFallback === 'CROSS_ROLE') {
-      const tried = new Set(this.witnessesFor(primaryUrl, role));
-      tried.add(primaryUrl);
       const fallbacks = this.witnessesFor(primaryUrl, undefined).filter((u) => !tried.has(u));
       for (const witness of fallbacks) {
         try {

@@ -47,7 +47,7 @@ import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.
 import { SIGNER_ERRORS, SessionKeyAdapter, SessionSignerProcess, SignerError, type Eip1193, type SignOutcome, type SignRequest, type SignerAdapter } from '@acl/signer';
 // Resolves to the real test signer only under `--conditions=acl-test-build`; otherwise its constructor throws.
 import { AnvilTestSigner } from '@acl/signer/anvil-test';
-import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, type Address, type Hex } from 'viem';
+import { createPublicClient, erc20Abi, getAddress, http as viemHttp, keccak256, parseEther, TransactionReceiptNotFoundError, type Address, type Hex } from 'viem';
 import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
@@ -69,6 +69,7 @@ import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
+import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
 
 /**
@@ -189,6 +190,22 @@ if (walletOrigins.rejected.length > 0) {
   console.warn(`[ui-server] Ignored in ACL_WALLET_ORIGINS, not a browser extension Origin: ${walletOrigins.rejected.join(', ')}.`);
 }
 
+/**
+ * The pre-broadcast approval gate (broadcast-gate.ts): the gateway refuses a `eth_sendRawTransaction` whose destination,
+ * amount and calldata are not an approved call, the session key's redemption, an approved batch's self-call, or the
+ * session key's gas sweep. `account` is read per transaction: the user can switch accounts at any time.
+ */
+const broadcastGate = new BroadcastGate({
+  chainId: (isAnvil ? ANVIL_CONFIG : SEPOLIA_CONFIG).chainId,
+  delegationManager: DELEGATION_FRAMEWORK.contracts.DelegationManager,
+  account: () => account,
+  sessionAddress: () => sessionSigner?.address() ?? null,
+  requireSender: true,
+  redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
+});
+/** `ACL_ACCOUNT_PROOFS=1` starts the Sepolia gateway on Tier 2 with account proofs on instead of off. */
+const accountProofsOnBoot = /^(1|on|true|yes)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '');
+
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
   rawEgressPort: process.env.ACL_EGRESS_PORT,
@@ -205,6 +222,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   onEgressRecord: recordEgress,
   onExtensionRpc: (method, params) => walletRoute.observe(method, params),
   ownNodeUrl,
+  rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+  accountProofs: accountProofsOnBoot,
   backendConfig: {
     tor: {
       enabled: initialTorEnabled,
@@ -388,7 +407,7 @@ const preferences = new PreferencesApi({
     ? async ({ messages, schema, sensitiveTerms }) => (await prefsModel.complete({ messages, schema, schemaName: 'preferences', channel: 'PREFERENCES_COMPILER', sensitiveTerms, temperature: 0 })).data
     : undefined,
   // The stricter check: a preference has no hash question, so a bare 32-byte value or part of a phrase is refused too.
-  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: account ? [account] : [] }),
+  containsSecret: (text) => holdsKeyMaterial(text, { knownAddresses: ownAccounts.list() }),
 });
 console.log(`[ui-server] preferences: ${preferences.describe()}`);
 
@@ -568,7 +587,7 @@ function orchestratorFor(from: string): Orchestrator {
   // Pasted blocks and attached documents: [1b] + [1c] in front of [4], every time (src/documents.ts, README).
   const documents = createDocumentStage({
     candidateOptions: { userAddresses: [from], addressBook: BOOK, registry: Object.values(network.registryTokens).map((t) => ({ symbol: t.symbol, address: t.address, decimals: t.decimals, chainId: network.chainId })), chainId: network.chainId },
-    secrets: { knownAddresses: [from] },
+    secrets: { knownAddresses: ownAccounts.list() },
   });
   return new Orchestrator({
     registry: createRegistry(config, stubs, real),
@@ -1056,13 +1075,15 @@ const computeRoute = computeRoutes(() => busy);
 /** /api/contacts/*: refused with 409 while a request runs. */
 const contactRoute = contactRoutes(contactBook, () => busy);
 // `log` is reopened when the transcripts setting changes (same file and key), so the routes read the current one.
-const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: account ? [account] : [] }) });
+const docRoutes = documentRoutes(() => vault.documents, { secrets: () => ({ knownAddresses: ownAccounts.list() }) });
 /** Receipt status from the node the app already uses: never an explorer or indexer, so no address leaves the machine. */
 const receipt: ReceiptCheck = async (hash) => {
   try {
     return (await client.getTransactionReceipt({ hash })).status;
-  } catch {
-    return null; // not mined yet, or unknown to this node
+  } catch (e) {
+    // The node answered "no receipt": not mined yet. Any other error (rate limit, used-up quota, a cross-check with no
+    // second answer) is not an answer, so History can say it could not check rather than "pending".
+    return e instanceof TransactionReceiptNotFoundError ? null : 'unavailable';
   }
 };
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
@@ -1377,6 +1398,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         return { status: 409, body: { error: 'signer_refused', code } };
       }
       if (!sweepRawMatches(raw_tx, { to: owner, value, chain_id: network.chainId })) return { status: 500, body: { error: 'payload_mismatch' } };
+      // The session key's return transfer has no approval screen: this server builds it, so the gate is told to allow it.
+      broadcastGate.approveCall({ chain_id: network.chainId, to: owner, value, from: session, maxFeeCapWei: gasPrice });
       log.append({ request_id, event: 'signed', data: { signer: 'SessionKey', automatic: false, to: owner, value: value.toString() } });
       let tx_hash: Hex;
       try {
@@ -1667,6 +1690,13 @@ async function handler(path: string, body: string): Promise<Reply> {
       return { status: 200, body: { ok: true } };
     }
     return withAdmission(() => {
+      // What this click approves: the gateway lets exactly these calls through to a node (broadcast-gate.ts). Recorded
+      // once the admission gate has admitted the confirm, so a refused click cannot leave an approval behind, and at the
+      // approval rather than at the wallet: the wallet's own bytes are what the gate compares against it.
+      if (confirm && s?.pending) {
+        const cap = s.pending.render_model.max_fee_cap_wei !== undefined ? BigInt(s.pending.render_model.max_fee_cap_wei) : undefined;
+        broadcastGate.approvePayload(s.pending.payload, { maxFeeCapWei: cap });
+      }
       if (wallet === 'metamask') {
         job.wallet = new BrowserWallet();
         if (s) job.walletApproved = { submission: s };

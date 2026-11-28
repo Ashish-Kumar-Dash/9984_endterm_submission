@@ -2,7 +2,7 @@
  * Document upload, list and delete on the local API (src/documents.ts), and the browser's own pre-checks
  * (app/documents-api.ts). The size limit and the type check are tested on both sides; only the server's count.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +67,31 @@ describe('document routes', () => {
     const r = routes();
     expect(await r.upload('backup.txt', `${INVOICE}${SEED}`)).toEqual({ status: 422, body: { error: 'contains_secret', kind: 'BIP39' } });
     expect(r.log.documents.list()).toEqual([]);
+  });
+
+  it('refuses to store a document holding the session key private key when knownAddresses includes it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ui-docs-sess-'));
+    const log = new Vault({ path: join(dir, 'vault.db'), keyHex: 'cd'.repeat(32) });
+    cleanup.push(() => { log.close(); rmSync(dir, { recursive: true, force: true }); });
+    const SESSION_PK = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
+    const SESSION_ADDR = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const handle = documentRoutes(() => log.documents, {
+      secrets: () => ({ knownAddresses: [SESSION_ADDR] }),
+      sandbox: false,
+    });
+    const res = await handle(UPLOAD_PATH, JSON.stringify({
+      name: 'session-backup.txt',
+      data: Buffer.from(`Invoice note: ${SESSION_PK}`, 'utf8').toString('base64'),
+    }));
+    expect(res).toEqual({ status: 422, body: { error: 'contains_secret', kind: 'PRIVATE_KEY' } });
+    expect(log.documents.list()).toEqual([]);
+
+    // Verify server.ts wires ownAccounts.list() (which includes sessionSigner.address()) into
+    // PreferencesApi, createDocumentStage, and documentRoutes rather than only the connected account.
+    const serverSrc = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+    expect(serverSrc).toMatch(/containsSecret:\s*\(text\)\s*=>\s*holdsKeyMaterial\(text,\s*\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}\)/);
+    expect(serverSrc).toMatch(/documentRoutes\(\(\)\s*=>\s*vault\.documents,\s*\{\s*secrets:\s*\(\)\s*=>\s*\(\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}\)\s*\}\)/);
+    expect(serverSrc).toMatch(/createDocumentStage\(\{[\s\S]*?secrets:\s*\{\s*knownAddresses:\s*ownAccounts\.list\(\)\s*\}/);
   });
 
   it('refuses malformed input and leaves other paths to the server', async () => {
