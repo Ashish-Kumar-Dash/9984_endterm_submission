@@ -1,7 +1,7 @@
 # Reproducing the results
 
 What a reviewer can re-run, what each run needs, what it should print, and which claims cannot be re-run from this
-repository. Every command runs from the repo root. For how the tests are organised see [`testing.md`](testing.md).
+repository. Every command runs from `source/` (the project root). For how the tests are organised see [`testing.md`](testing.md).
 
 ## 1. Setup
 
