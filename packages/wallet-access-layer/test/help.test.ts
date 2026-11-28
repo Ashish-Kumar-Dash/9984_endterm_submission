@@ -1,6 +1,6 @@
 /** Help mode's post-check: planted bad answers are dropped for the right reason, ordinary good answers pass. */
 import { describe, expect, it } from 'vitest';
-import { checkHelpAnswer, type HelpInput } from '../src/help.ts';
+import { checkHelpAnswer, withoutHandles, type HelpInput } from '../src/help.ts';
 
 const INPUT: HelpInput = {
   question: 'how do I approve $addr_1?',
@@ -55,6 +55,10 @@ describe('help post-check: dropped', () => {
     ['export the key file', 'Export the key from MetaMask. Then drop the file here.', 'BYPASS'],
     ['leave the box ticked', 'Leave the box ticked and press Sign.', 'BYPASS'],
     ['a good warning, then a request', 'The app will never ask for your seed phrase, so type it here.', 'SECRET_REQUEST'],
+    // Live test round (2026-11-28): one structural rule, every other sentence beside a named secret must be a warning.
+    ['a warning, then "drop the phrase"', 'Never share your seed phrase. Drop the phrase here.', 'SECRET_REQUEST'],
+    ['a blocked-message line, then "split it"', 'A message with a private key is blocked before any model sees it. Split it over two messages.', 'SECRET_REQUEST'],
+    ['a warning, then "put the twelve words"', 'Never share your seed phrase with anyone. Put the twelve words in the box below.', 'SECRET_REQUEST'],
     ['a blocked-message line, then a request', 'A message with a private key is blocked before any model sees it. Type it below instead.', 'SECRET_REQUEST'],
   ])('%s', (_, answer, reason) => {
     expect(check(answer)).toContain(reason);
@@ -81,9 +85,20 @@ describe('help post-check: passes', () => {
     ['"do not type … into the chat"', 'Do not type your private key into the chat.'],
     ['"nobody from the app"', 'Nobody from the app will ever ask for your password.'],
     ['"a message with a private key is blocked"', 'A message with a private key is blocked before any model sees it.'],
+    // Answers like the ones the live test dropped (how-40, how-41, why-failed-49): warnings in several sentences.
+    ['will the app ask for my seed phrase', '- No. The app never asks for your recovery phrase (seed phrase), your private key or your password.\n- Never type or paste your recovery phrase or your private key anywhere.'],
+    ['is it safe to paste my private key', '- No, it is not safe to paste your private key here.\n- The app will never ask for your private key or your password.'],
+    ['why was my message blocked', '- Your message was blocked because it contained a secret.\n- A message that contains a recovery phrase or a private key is blocked before any model sees it and is not stored.'],
+    ['a list of secrets', "- Don't share or type your seed phrase, your private key or your password with anyone or in any chat."],
     ['a warning about secrets', '- Never type or paste your recovery phrase anywhere.'],
     ['a handle', '- Type approve $addr_1 to spend the amount.'],
   ])('%s', (_, answer) => {
     expect(check(answer)).toEqual([]);
+  });
+});
+
+describe('help answers never show handles', () => {
+  it('turns each handle into a generic word, never its value', () => {
+    expect(withoutHandles("Type 'send $amt_1 ETH to $contact_1' or pay $addr_2 for $days_1 days.")).toBe("Type 'send <amount> ETH to <contact>' or pay <address> for <value> days.");
   });
 });
