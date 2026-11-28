@@ -5,11 +5,13 @@ import type { AddressInfo } from 'node:net';
 import { parseTransaction, recoverTransactionAddress, type Address, type Hex, type TransactionSerializable } from 'viem';
 import { containsSecret } from '@acl/sanitizer';
 import { INTERNAL_SECRET_HEADER, internalRequestAllowed } from './internal-port.ts';
+import { gateRefusalBody, rawTxDecodeFailureBody } from './gate-errors.ts';
 import { ANVIL_CHAIN_ID, RpcBackendManager, isLocalTier, redactUrl } from './rpcBackendManager.ts';
 import type { EgressRecord } from './types.ts';
 import { isRequestId, REQUEST_ID_HEADER, runInEgressScope, scopeFields, type EgressScope } from './requestScope.ts';
 
 export * from './internal-port.ts';
+export * from './gate-errors.ts';
 export * from './types.ts';
 export * from './requestScope.ts';
 export * from './circuitBreaker.ts';
@@ -388,24 +390,14 @@ export function startCheckingRpcListener(config: EgressGatewayConfig): http.Serv
             if (!check.valid) {
               res.writeHead(403, { ...corsHeaders, 'Content-Type': 'application/json' });
               res.end(
-                JSON.stringify({
-                  jsonrpc: '2.0',
-                  id: item?.id ?? null,
-                  error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                })
+                gateRefusalBody(item?.id, check.reason)
               );
               return;
             }
           } catch (err: any) {
             res.writeHead(400, { ...corsHeaders, 'Content-Type': 'application/json' });
             res.end(
-              JSON.stringify({
-                jsonrpc: '2.0',
-                id: item?.id ?? null,
-                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
-                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
-              })
+              rawTxDecodeFailureBody(item?.id, err.message)
             );
             return;
           }
