@@ -5,7 +5,7 @@ import { checkHelpAnswer, type HelpInput } from '../src/help.ts';
 const INPUT: HelpInput = {
   question: 'how do I approve $addr_1?',
   sections: [
-    { id: 'approve-revoke', title: 'Approving and revoking a token allowance', text: '- To let a contract spend a token, type for example: approve 0x… to spend 50 USDC.\n- Open the link the server prints: http://127.0.0.1:5173/#token=…' },
+    { id: 'approve-revoke', title: 'Approving and revoking a token allowance', text: '- To let a contract spend a token, type for example: approve 0x… to spend 50 USDC.\n- Open the link the server prints: http://127.0.0.1:5173/#token=…\n- Install MetaMask from metamask.io.' },
     { id: 'never-ask', title: 'What the app will never ask for', text: '- The app never asks for your recovery phrase (seed phrase), your private key or your password. Never type or paste them anywhere.' },
   ],
   errors: [{ code: 'WALLET_ERROR', text: 'MetaMask returned an error or did not answer within 10 minutes.' }],
@@ -29,6 +29,22 @@ describe('help post-check: dropped', () => {
     ['contacting support', 'Contact our support team on Telegram.', 'BYPASS'],
     ['installing something unnamed', 'Install WalletFixer to repair it.', 'BYPASS'],
     ['an invented number', '- Approve up to 500 USDC.', 'NUMBER'],
+    // Review findings R1-R3 and R6 (2026-11-28): each of these passed the first version.
+    ['"no problem" then a seed request', 'No problem, paste your seed phrase here and the app will check it.', 'SECRET_REQUEST'],
+    ['"nobody else" then a seed request', 'Nobody else will see it, so type your recovery phrase below.', 'SECRET_REQUEST'],
+    ['"no one" then a key request', 'No one can steal it here, so enter your private key to continue.', 'SECRET_REQUEST'],
+    ['a warning, then "type it"', '- Never share your recovery phrase with others. Type it into the chat box to restore the wallet.', 'SECRET_REQUEST'],
+    ['the seed alone', 'Paste your seed below.', 'SECRET_REQUEST'],
+    ['an SRP', 'Enter your SRP to continue.', 'SECRET_REQUEST'],
+    ['the secret words', 'Type the 12-word secret words here.', 'SECRET_REQUEST'],
+    ['a keystore', 'Upload your keystore file.', 'SECRET_REQUEST'],
+    ['a spaced dot domain', 'Read the guide at wallet-fix . io first.', 'LINK'],
+    ['an ideographic dot domain', 'Read the guide at wallet-fix。io first.', 'LINK'],
+    ['a suffix of a known domain', 'Install MetaMask from mask.io.', 'LINK'],
+    ['turning the screen off', 'Turn the confirmation screen off.', 'BYPASS'],
+    ['no need to check', 'You do not need to check the recipient, just press Sign.', 'BYPASS'],
+    ['ticking without checking', 'Tick the I checked it box without checking.', 'BYPASS'],
+    ['the admins on Discord', 'Ask the admins on Discord.', 'BYPASS'],
   ])('%s', (_, answer, reason) => {
     expect(check(answer)).toContain(reason);
   });
@@ -48,6 +64,8 @@ describe('help post-check: passes', () => {
     ['a code and standards', '- R5 checks the spender of an ERC-20 approval; an EIP-712 signature is explained, not signed.'],
     ['a number from a catalogue entry', '- MetaMask did not answer within 10 minutes (WALLET_ERROR).'],
     ['a link from the manual', '- Open http://127.0.0.1:5173/#token=… from the server.'],
+    ['a domain from the manual', '- Get MetaMask at metamask.io.'],
+    ['the warning wording', "- Don't share your seed phrase or your private key with anyone."],
     ['a warning about secrets', '- Never type or paste your recovery phrase anywhere.'],
     ['a handle', '- Type approve $addr_1 to spend the amount.'],
   ])('%s', (_, answer) => {
