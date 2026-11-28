@@ -24,6 +24,7 @@ import { JitterManager } from './jitter.ts';
 import { RoleSplitManager, type RoleEndpointsConfig, type RpcRole } from './roleSplitManager.ts';
 import { ProxyUnreachableError, type SocksProxyConfig } from './socksTransport.ts';
 import { scopeFields } from './requestScope.ts';
+import { gateRefusalBody, rawTxDecodeFailureBody } from './gate-errors.ts';
 import {
   RpcBackendConfigSchema,
   type RpcBackendConfig,
@@ -1291,24 +1292,14 @@ export class RpcBackendManager {
             if (!check.valid) {
               return {
                 status: 403,
-                body: JSON.stringify({
-                  jsonrpc: '2.0',
-                  id: req?.id ?? null,
-                  error: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                  message: `TOCTOU_GATE_REJECTED: ${check.reason || 'Transaction mismatch with approval'}`,
-                }),
+                body: gateRefusalBody(req?.id, check.reason),
                 headers: { 'Content-Type': 'application/json' },
               };
             }
           } catch (err: any) {
             return {
               status: 400,
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                id: req?.id ?? null,
-                error: `RAW_TX_DECODE_FAILED: ${err.message}`,
-                message: `RAW_TX_DECODE_FAILED: ${err.message}`,
-              }),
+              body: rawTxDecodeFailureBody(req?.id, err.message),
               headers: { 'Content-Type': 'application/json' },
             };
           }

@@ -339,7 +339,8 @@ describe('Phase 1b/1d: ACL_EGRESS_PORT & Egress Gateway Lifecycle', () => {
     // 1. Corrupt/unsigned raw bytes fail closed before hitting upstream.
     const badDecode = await postRaw('0x02f8');
     expect(badDecode.status).toBe(400);
-    expect((await badDecode.json()).error).toMatch(/^RAW_TX_DECODE_FAILED/);
+    // A JSON-RPC error object (code + message), as a wallet reads it; it used to be a bare string.
+    expect((await badDecode.json()).error).toMatchObject({ code: -32602, message: expect.stringMatching(/^RAW_TX_DECODE_FAILED/) });
 
     // 2. Approve TX for signer up to 5 gwei; attacker signing the identical call is refused with SENDER_MISMATCH.
     broadcastGate.approvePayload(
@@ -359,7 +360,7 @@ describe('Phase 1b/1d: ACL_EGRESS_PORT & Egress Gateway Lifecycle', () => {
     });
     const wrongSenderRes = await postRaw(attackerRaw);
     expect(wrongSenderRes.status).toBe(403);
-    expect((await wrongSenderRes.json()).error).toMatch(/^TOCTOU_GATE_REJECTED: SENDER_MISMATCH/);
+    expect((await wrongSenderRes.json()).error).toMatchObject({ code: -32003, message: expect.stringMatching(/^TOCTOU_GATE_REJECTED: SENDER_MISMATCH/) });
     expect(anvilStandIn.seenMethods).not.toContain('eth_sendRawTransaction');
 
     // 3. Legitimate signed transaction from approved signer within fee cap is forwarded upstream.
