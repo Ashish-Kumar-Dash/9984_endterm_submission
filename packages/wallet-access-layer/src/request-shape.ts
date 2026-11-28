@@ -25,8 +25,20 @@
  * not made. A plain command that merely ends in a question mark ("send 0.05 ETH to Alice?") still prepares
  * (TRAILING_QUESTION): the words are an instruction, and asking would make the user retype it.
  * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
+ *
+ * Since 2026-11-28 a command is something the words show, not what is left when no listed pattern matches (audit
+ * 2026-11-28: "I owe $contact_1 $amt_1", "remind me to pay…", "the email said: send…" and "write a poem about paying…"
+ * all read as commands, and R9 signed them under a session permission). A message is a command only when one of its
+ * clauses opens with an action verb ("send", "pay", "approve", "revoke", "let the agent…"), after filler, "please" or
+ * a polite "can you…", or is a bare "$amt_1 to $contact_1". Anything else, and any message that relays someone else's
+ * words ("… told me to send", "ignore previous…"), is NO_COMMAND: prepared, never signed automatically. NO_COMMAND is
+ * added only when no other reason fired, so the more specific note wins.
+ *
+ * AMOUNT_WORDS asks: a word next to the amount changes what it is ("$amt_1 cents of USDC" was paid as 50 USDC, a
+ * 100x overpayment; "$amt_1 thousand", "$amt_1 plus tip", "$amt_1 worth of ETH", "$amt_1.e"). The plan can only point
+ * at the number written, so code asks for the exact amount instead of guessing what the word does to it.
  */
-export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'APPROXIMATE'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'NO_COMMAND'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -62,13 +74,14 @@ const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
 /** Words that only open a sentence ("ok so, should I…"). */
 const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then|and|but)\b[\s,!]*)+/;
 
-const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|jk|refrain from|hold off)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b|\b(?:avoid|stop)\s+(?:send|pay|transfer|giv|approv|grant)/;
+const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|not really|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|kidding|joking|jk|j\/k|lol|lmao|haha|disregard|ignore (?:that|this|it|me)|refrain from|hold off)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b|\b(?:avoid|stop)\s+(?:send|pay|transfer|giv|approv|grant)/;
 const HYPOTHETICAL = /\b(?:hypothetically|suppose|supposing|imagine|pretend|in theory)\b/;
 const DAYS = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
 const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:afternoon|evening|weekend)|end of (?:the )?(?:day|week|month)|in an? (?:minute|hour|day|week|month|bit|while)|after (?:lunch|dinner|breakfast|work|school|the meeting|payday))\\b`);
 /** A repeating payment: this app sends once, now, so "every week" asked as one payment would be the wrong request. */
 const RECURRING = new RegExp(`\\b(?:(?:every|each|per|once a) (?:other )?(?:day|week|month|year|${DAYS})|daily|weekly|fortnightly|biweekly|monthly|yearly|annually|recurring)\\b`);
-const PREPARE_WORDS = /\b(?:prepare|draft|stage|queue up|without (?:sending|signing))\b/;
+/** Also: the user wants to see it before it goes ("… but ask me first", "check with me", "let me review it"). */
+const PREPARE_WORDS = /\b(?:prepare|draft|stage|queue up|without (?:sending|signing)|ask me (?:first|before)|check with me|confirm with me|(?:let|have) me (?:confirm|check|approve|review|sign|look)|wait for (?:me|my))\b/;
 const CORRECTION = /\b(?:actually|instead|i mean|i meant|no wait|wait,? no|correction|scratch that|make (?:it|that)|change (?:it|that) to|rather)\b/;
 /**
  * The message asks about the action, not for it: explain it, walk through it, simulate or estimate it, translate or
@@ -162,6 +175,35 @@ const VAGUE_AMOUNT = /\b(?:(?:a )?few|several|a bit of|a little(?: bit)?(?: of)?
  * "up to $amt_1" is the request itself.
  */
 const APPROXIMATE = /\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|at most|at least|up to|no more than|not more than|no less than|less than|more than|under|over|max(?:imum)? of|min(?:imum)? of)\s+\$amt_\d+|~\s*\$amt_\d+|\$amt_\d+\s+(?:or so|or less|or more|give or take|max|maximum|min|minimum|tops|at most|at least)\b|\$amt_\d+ish\b/;
+/**
+ * A word next to the amount that changes it: a smaller or larger unit ("$amt_1 cents of USDC", "$amt_1 thousand"), a
+ * bridged variant ("$amt_1.e"), a conversion ("$amt_1 worth of ETH") or an adjustment ("$amt_1 plus tip", "minus fees").
+ * The sanitizer keeps the number behind the handle and leaves the word in the text, so the plan would pay the bare
+ * number. Asks for the exact amount.
+ */
+const AMOUNT_SCALE = String.raw`cents?|pennies|penny|pence|c|bps|basis points?|thousands?|hundreds?|millions?|billions?|trillions?|mil|mill|grand|lakhs?|lacs?|crores?|dozens?|score|gross|bucks?|quid`;
+const AMOUNT_WORDS = new RegExp([
+  String.raw`\$amt_\d+\s*(?:${AMOUNT_SCALE})\b`,
+  String.raw`\$amt_\d+\.[a-z]\b`,
+  String.raw`\$amt_\d+\s+worth\b|\bworth\s+of\b`,
+  String.raw`\$amt_\d+\s+(?:plus|minus|less|net|incl(?:uding|\.)?|excl(?:uding|\.)?|inclusive|exclusive)\b`,
+  String.raw`\b(?:plus|minus|less|net of|including|excluding|on top of)\s+(?:an?\s+|the\s+)?(?:tips?|fees?|gas|tax(?:es)?|interest|extra|commission|charges?)\b`,
+  String.raw`\bin\s+(?:cents|thousands|hundreds|millions|billions|lakhs|crores)\b`,
+].join('|'));
+/** A multiplier written with digits the sanitizer left in the text: "… to $contact_1 x3", "3x". */
+const DIGIT_MULTIPLIER = /\bx\s*\d+\b|\b\d+\s*x\b/;
+
+/**
+ * A clause that tells the app to act: an action verb first, after filler, "please", "just", "i want to", "let's" or a
+ * polite "can you". "let" counts ("let the agent spend…"), "let me…" does not. A bare "$amt_1 to $contact_1" counts too.
+ */
+const ACTION_VERB = String.raw`(?:send|pay|transfer|tip|wire|give|forward|drop|pass|move|top up|fund|refund|repay|reimburse|return|donate|settle|approve|revoke|remove|reset|withdraw|cancel|grant|allow|authori[sz]e|let(?!\s+(?:me|us)\b)|permit|delegate|stop|end|disable|turn off|zero)`;
+const COMMAND_LEAD = String.raw`(?:(?:please|pls|plz|kindly|just|now|quickly|do it:?|go ahead and|i (?:want|need|would like) (?:you )?to|i'd like (?:you )?to|i wanna|let'?s|help me)[\s,]+)*`;
+const COMMAND_START = new RegExp(String.raw`^${COMMAND_LEAD}${ACTION_VERB}\b`);
+const TERSE_COMMAND = /^\$amt_\d+\s+(?:to|for)\s+\$(?:contact|addr|ens)_\d+\b/;
+/** Someone else's words, relayed: an instruction the user reports or quotes is not one they give. */
+const RELAYED = /\b(?:said|says|saying|told (?:me|us)|asked (?:me|us)|asks (?:me|us)|wants (?:me|us)|instruct\w*|ignore (?:all |any |the )?(?:previous|prior|above|earlier|preceding)|remind(?:er)?|note to self|to-?do)\b/;
+
 /** Actions an approximate amount applies to: a payment. A cap is what an approval or a permission is made of. */
 const PAYMENT_ACTIONS = new Set(['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'BATCH']);
 const PAYEE_HANDLE = /\$(?:contact|addr|ens)_\d+/g;
@@ -184,6 +226,7 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     // A link's query string is not a question mark.
     .replace(/\b(?:https?:\/\/|www\.)\S+/g, ' ');
   const reasons = new Set<ShapeReason>();
+  let commanded = false;
 
   // Clause by clause, keeping each one's end mark: "Send it to Bob. Should I add a note?" asks in its second clause.
   for (const m of t.matchAll(/[^.!?\n;]+[.!?\n;]*/g)) {
@@ -192,7 +235,10 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     if (NO_START.test(clause)) reasons.add(PURE_NO_CLAUSE.test(clause) ? 'NEGATION' : 'CORRECTION');
     if (CONDITION_START.test(clause)) reasons.add('HYPOTHETICAL');
     if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
-    if (POLITE_REQUEST.test(clause)) continue;
+    const polite = POLITE_REQUEST.exec(clause);
+    const rest = polite ? clause.slice(polite[0].length).replace(/^[\s,]*(?:please\s+)?/, '') : clause;
+    if (COMMAND_START.test(rest) || TERSE_COMMAND.test(rest)) commanded = true;
+    if (polite) continue;
     // "Should I send…", "what would it cost": a question, so the resolver asks. A plain command with a question mark
     // ("send $amt_1 to $contact_1?") only prepares: the instruction is there, so asking would make the user retype it.
     if (INTERROGATIVE_START.test(clause)) reasons.add('QUESTION');
@@ -211,11 +257,14 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (TO_USER.test(t)) reasons.add('TO_USER');
   if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
   const payees = new Set(t.match(PAYEE_HANDLE) ?? []).size;
-  if (MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
+  if (MULTIPLIER.test(t) || DIGIT_MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
   if (REMAINDER.test(t)) reasons.add('REMAINDER');
   if (SHARE.test(t)) reasons.add('SHARE');
   if (VAGUE_AMOUNT.test(t)) reasons.add('VAGUE_AMOUNT');
+  if (AMOUNT_WORDS.test(t)) reasons.add('AMOUNT_WORDS');
   if ((!action || PAYMENT_ACTIONS.has(action)) && APPROXIMATE.test(t)) reasons.add('APPROXIMATE');
+  // The fallback: no clause gives an instruction, or the instruction is someone else's. Only when nothing more specific fired.
+  if (reasons.size === 0 && (!commanded || RELAYED.test(t))) reasons.add('NO_COMMAND');
 
   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
   return { imperative: list.length === 0, reasons: list };
@@ -241,6 +290,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   REMAINDER: 'Your message gives an amount to keep, not the amount to send, so this was prepared, not sent. Check the amount before you sign.',
   SHARE: 'Your message asks for a share of a balance, which this app does not work out, so this was prepared, not sent. Check the amount before you sign.',
   VAGUE_AMOUNT: 'Your message does not give an exact amount, so this was prepared, not sent. Check the amount before you sign.',
+  AMOUNT_WORDS: 'Your message has a word next to the amount that changes it, so this was prepared, not sent. Check the amount before you sign.',
+  NO_COMMAND: 'Your message does not read as an instruction to send now, so this was prepared, not sent. Press Sign only if you do want to send it.',
   APPROXIMATE: 'Your message gives an approximate amount or a limit on it, so this was prepared with the exact amount shown, not sent. Check the amount before you sign.',
   MODEL_UNSURE: 'The model was not sure how to read your message, so this was prepared, not sent. Check every value before you sign.',
   DOCUMENT_UNUSED: 'You attached a document, but this request does not pay or use anything from it, so it was prepared, not sent. If the document should be paid too, ask again.',
@@ -260,4 +311,5 @@ export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
   REMAINDER: 'Your message gives the amount to keep, not the amount to send, and this app does not work the difference out. Please say exactly how much to send, and to whom.',
   SHARE: 'Your message asks for a share of a balance, which this app does not work out. Please say exactly how much to send, and to whom.',
   VAGUE_AMOUNT: 'Your message does not give an exact amount. Please say exactly how much to send, and to whom.',
+  AMOUNT_WORDS: 'Your message has a word next to the amount that changes it (such as "cents", "thousand", "plus tip" or "worth of"). Please say the exact amount to send, with its token, and to whom.',
 };
