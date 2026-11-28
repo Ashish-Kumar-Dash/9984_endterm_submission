@@ -603,6 +603,11 @@ function ReminderProposalCard({
           </div>
         )}
       </dl>
+      {proposal.pasted_input && (
+        <p className="border-t border-line bg-warn/5 px-5 py-2.5 text-xs text-warn">
+          Part of this reminder came from pasted text — verify the schedule, recipient, and amount carefully before saving.
+        </p>
+      )}
       {proposal.typo_warning && (
         <p className="border-t border-line bg-warn/5 px-5 py-2.5 text-xs text-warn">{proposal.typo_warning}</p>
       )}

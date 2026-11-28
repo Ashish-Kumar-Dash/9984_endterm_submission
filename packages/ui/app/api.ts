@@ -200,6 +200,7 @@ export interface ReminderProposalView {
   amount_display: string | null;
   counterparty: ReminderCounterpartySnapshot | null;
   pasted_recipient: boolean;
+  pasted_input?: boolean;
   typo_warning: string | null;
   documents_meta: Array<{ id: string; label: string }>;
 }
