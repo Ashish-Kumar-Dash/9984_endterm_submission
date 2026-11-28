@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Vault } from '@acl/orchestrator';
+import { AuditLog, Vault } from '@acl/orchestrator';
 import { shouldContinueClarification } from '../src/clarification.ts';
 import {
   analyzeReminderSegments,
@@ -251,5 +251,40 @@ describe('ui reminder routes & helpers', () => {
     expect(shouldContinueClarification('0.05 ETH')).toBe(true);
     expect(shouldContinueClarification('remind me to pay Bob tomorrow')).toBe(false);
     expect(shouldContinueClarification('send 0.05 ETH to Bob')).toBe(false);
+  });
+
+  it('writes reminder lifecycle events to a real AuditLog without throwing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rem-audit-'));
+    dirs.push(dir);
+    const vault = setup(() => NOW);
+    const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY, now: () => NOW });
+    try {
+      const route = reminderRoutes({
+        store: () => vault.reminders,
+        chainId: 11155111,
+        account: () => ME,
+        addressBook: () => [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }],
+        knownAddresses: () => [ME],
+        hasDocument: () => false,
+        now: () => NOW,
+        onAudit: (event, data) => {
+          log.append({ request_id: `reminder:${String(data.reminder_id ?? 'none')}`, event, data });
+        },
+        onPay: () => ({ status: 200, body: { request_id: 'req-pay' } }),
+      });
+
+      log.append({ request_id: 'req-prop', event: 'reminder.proposed', data: { due_at: '2026-11-29T00:00:00Z', has_amount: true, has_recipient: true, doc_count: 0 } });
+      const created = await route('/api/reminders/create', JSON.stringify({ recipient: 'Alice', amount: '0.0001 ETH', date: '2026-11-29', timezone: TZ }));
+      expect(created?.status).toBe(200);
+      const id = (created?.body as { reminder: { reminder_id: string } }).reminder.reminder_id;
+      log.append({ request_id: 'req-prop', event: 'reminder.saved', data: { reminder_id: id, due_at: '2026-11-29T00:00:00Z', has_amount: true, has_recipient: true } });
+      expect((await route('/api/reminders/snooze', JSON.stringify({ reminder_id: id, minutes: 30 })))?.status).toBe(200);
+      log.append({ request_id: 'req-pay', event: 'reminder.pay_started', data: { reminder_id: id, missing_amount: false, missing_recipient: false } });
+      expect((await route('/api/reminders/dismiss', JSON.stringify({ reminder_id: id })))?.status).toBe(200);
+
+      expect(log.verify()).toMatchObject({ ok: true, rows: 6 });
+    } finally {
+      log.close();
+    }
   });
 });
