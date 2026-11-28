@@ -250,6 +250,18 @@ importers:
         specifier: workspace:*
         version: link:../signer
 
+  packages/help:
+    devDependencies:
+      '@acl/interfaces':
+        specifier: workspace:*
+        version: link:../interfaces
+      '@acl/signer':
+        specifier: workspace:*
+        version: link:../signer
+      '@acl/wallet-access-layer':
+        specifier: workspace:*
+        version: link:../wallet-access-layer
+
   packages/interfaces:
     dependencies:
       viem:
@@ -302,6 +314,9 @@ importers:
       '@acl/docnorm':
         specifier: workspace:*
         version: link:../docnorm
+      '@acl/help':
+        specifier: workspace:*
+        version: link:../help
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces
@@ -441,6 +456,9 @@ importers:
       '@acl/egress':
         specifier: workspace:*
         version: link:../egress
+      '@acl/help':
+        specifier: workspace:*
+        version: link:../help
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces

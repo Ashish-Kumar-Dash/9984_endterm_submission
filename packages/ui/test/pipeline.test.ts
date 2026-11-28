@@ -49,6 +49,15 @@ describe('trace stages', () => {
     const clarify = [...T1.slice(0, 4), ev('clarify.asked', { from: 'INTERPRETED', to: 'CLARIFYING' })];
     expect(stageStatuses(clarify, 'CLARIFYING', false)).toMatchObject({ sanitise: 'done', understand: 'waiting', policy: 'idle' });
   });
+
+  it('marks the stages a help answer never needs as skipped, and network reads move no stage', () => {
+    const help = [...T1.slice(0, 6), ev('egress', { methods: ['eth_call'], dest: 'x' }), ev('state.transition', { from: 'POLICY_CHECKED', to: 'EXPLAINED' })];
+    expect(stageStatuses(help, 'EXPLAINED', false)).toMatchObject({ policy: 'done', build: 'skipped', confirm: 'skipped', sign: 'skipped', chain: 'skipped' });
+    const prepared = [...T1.slice(0, 9), ev('egress', { methods: ['eth_getBalance'] })];
+    expect(stageStatuses(prepared, 'VERIFIED', false)).toMatchObject({ verify: 'done', confirm: 'idle', sign: 'idle' });
+    expect(describeEvent(ev('egress', { methods: ['eth_call'] }))).toBe('RPC eth_call');
+    expect(describeEvent(ev('egress', {}))).not.toContain('undefined');
+  });
 });
 
 describe('event lines', () => {

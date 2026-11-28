@@ -64,7 +64,7 @@ export function foldForCheck(s: string): string {
     .replace(TYPOGRAPHIC_APOSTROPHE, "'")
     .replace(TYPOGRAPHIC_HYPHEN, '-');
 }
-const termRe = (t: string) => {
+export const termRe = (t: string): RegExp => {
   const f = foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // Latin terms match whole words; other scripts match as substrings (no spaces between words).
   return /^[\x20-\x7e]+$/.test(f) ? new RegExp(`(?<![\\p{L}\\p{N}])${f}(?![\\p{L}\\p{N}])`, 'u') : new RegExp(f, 'u');
