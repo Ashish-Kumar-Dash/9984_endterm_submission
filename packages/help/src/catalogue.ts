@@ -65,7 +65,7 @@ const ENTRIES = {
   R2: { text: 'The request names a network other than the one this app is on, or one it does not support.' },
   R3: { text: 'Every recipient or spender needs your confirmation; one that came from pasted text or a document needs the explicit "I checked it" box.' },
   R4: { text: "The amount is checked against your limits for that token. Above the Per transaction limit, or above what is left of today's limit, you are asked; above the Per day limit, or in the wrong token, it is stopped. Limits are in Settings." },
-  R5: { text: 'An approval must have a set amount, and a spender that is not on the allowlist, or came from pasted text or a document, is asked about or stopped. A spender you never approved before needs your confirmation.' },
+  R5: { text: 'An approval must have a set amount: an unlimited approval is stopped. A spender that is not on the allowlist, or came from pasted text or a document, is asked about or stopped. A spender you never approved before needs your confirmation.' },
   R6: { text: 'A permission change needs your confirmation, and it can never come from a document or pasted text.' },
   R7: { text: 'A value changed from what you said earlier in this request, so you are asked which one to use; if it keeps changing, the request is stopped.' },
   R8: { text: 'A detail the action needs is missing or unclear (who, how much, which token), so you are asked for it.' },
