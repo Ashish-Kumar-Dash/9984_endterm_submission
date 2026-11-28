@@ -348,7 +348,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  */
 let chainTime: number | null = null;
 const refreshChainTime = async () => {
-  const b = await client.getBlock().catch(() => null);
+  const b = await runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null));
   if (b) chainTime = Number(b.timestamp);
 };
 
