@@ -8,7 +8,8 @@
  *   - route: HELP (EXPLAINED with a help answer), EXPLAIN (another explanation), or the state it stopped at;
  *   - drop: whether the post-check dropped the answer, and its reasons (to catch false drops);
  *   - sections / codes: the expected ids among the sections and codes the reply carried.
- * Writes help-eval.jsonl (one row per question, as it finishes) and summary.json to --out (default
+ * Writes help-eval.jsonl (one row per question, as it finishes; a dropped answer's redacted text is in `dropped_text`, from
+ * the server's ACL_HELP_DEBUG log) and summary.json to --out (default
  * test/help-eval/data/<profile>-<date>). Ports: HELP_EVAL_PORT (Anvil) and the next five.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
@@ -74,7 +75,7 @@ async function startAnvil(): Promise<ChildProcess> {
   throw new Error(`anvil did not answer on ${ANVIL_URL}`);
 }
 
-async function startServer(dir: string, logPath: string, proxyUrl: string): Promise<{ child: ChildProcess; token: string; exited: Promise<void> }> {
+async function startServer(dir: string, logPath: string, proxyUrl: string): Promise<{ child: ChildProcess; token: string; exited: Promise<void>; dropped: string[] }> {
   const now = new Date().toISOString();
   const book = [
     { contact_id: 'alice', label: 'Alice', address: ADDR.alice, provenance: 'ADDRESS_BOOK', added_at: now },
@@ -88,6 +89,8 @@ async function startServer(dir: string, logPath: string, proxyUrl: string): Prom
     ACL_API_PORT: String(API_PORT),
     // Its own MCP bridge port, so a run never takes the app's default 43123.
     ACL_GATEWAY_PORT: String(ANVIL_PORT + 5),
+    // Dev-only: a dropped help answer goes to stderr (redacted), so false drops can be read in the rows.
+    ACL_HELP_DEBUG: '1',
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
@@ -101,6 +104,13 @@ async function startServer(dir: string, logPath: string, proxyUrl: string): Prom
   const log = createWriteStream(logPath);
   child.stdout!.pipe(log);
   child.stderr!.pipe(log);
+  const dropped: string[] = [];
+  let pending = '';
+  child.stderr!.on('data', (d: Buffer) => {
+    const lines = (pending + d.toString()).split('\n');
+    pending = lines.pop() ?? '';
+    dropped.push(...lines.filter((l) => l.startsWith('[help] dropped ')));
+  });
   const exited = new Promise<void>((r) => child.once('exit', () => { log.end(); r(); }));
   const token = await new Promise<string>((ok, fail) => {
     let buf = '';
@@ -116,7 +126,7 @@ async function startServer(dir: string, logPath: string, proxyUrl: string): Prom
     await exited;
     throw e;
   });
-  return { child, token, exited };
+  return { child, token, exited, dropped };
 }
 
 async function api(token: string, path: string, body: unknown): Promise<{ status: number; body: any }> {
@@ -211,6 +221,8 @@ try {
       setup_states: setupStates, route, expected_route: q.expected_route, route_ok: routeOk(route, q.expected_route),
       state: view?.state ?? null, status: exp?.status ?? null,
       answer: exp?.answer ?? null, dropped: exp?.dropped ?? null, drop_reasons: exp?.rejection_reasons ?? [],
+      // The dropped answer as the server's dev log printed it (redacted), for reading false drops.
+      dropped_text: srv?.dropped ?? [],
       note: exp?.note ?? null,
       sections, expected_section_ids: q.expected_section_ids, section_hit: hit(sections, q.expected_section_ids),
       codes, expected_codes: q.expected_codes, code_hit: hit(codes, q.expected_codes),
