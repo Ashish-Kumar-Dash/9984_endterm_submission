@@ -244,8 +244,93 @@ describe('ui reminder routes & helpers', () => {
 
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
     expect(contactWarningFor({ ...saved, counterparty: { kind: 'CONTACT', contact_id: 'c1', label: 'Alice', address: ALICE, pasted: true } }, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
+    expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' }])).toBeNull();
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: BOB, provenance: 'ADDRESS_BOOK' }])).toContain('changed');
     expect(contactWarningFor(saved, [])).toContain('no longer in your Contacts');
+  });
+
+  it('updates reminder details and schedule via /api/reminders/update safely', async () => {
+    let clock = new Date('2026-11-28T16:00:27.000Z');
+    const vault = setup(() => clock);
+    const route = reminderRoutes({
+      store: () => vault.reminders,
+      chainId: 11155111,
+      account: () => ME,
+      addressBook: () => [
+        { contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' },
+        { contact_id: 'c2', label: 'Bob', address: BOB, provenance: 'ADDRESS_BOOK' },
+      ],
+      knownAddresses: () => [ME],
+      hasDocument: () => false,
+      now: () => clock,
+      onPay: () => ({ status: 200, body: { request_id: 'req-pay' } }),
+    });
+
+    const created = await route('/api/reminders/create', JSON.stringify({
+      recipient: 'Alice',
+      recipient_pasted: true,
+      amount: '0.01',
+      token: 'ETH',
+      date: '2026-11-28',
+      time: '22:00',
+      timezone: TZ,
+    }));
+    expect(created?.status).toBe(200);
+    const item = (created?.body as { reminder: { reminder_id: string; due_at: string; contact_warning: string | null } }).reminder;
+    expect(item.contact_warning).toBeNull();
+
+    // Advance clock past due_at; updating only amount preserves due_at and recipient pasted provenance.
+    clock = new Date('2026-11-28T17:00:00.000Z');
+    const editedAmount = await route('/api/reminders/update', JSON.stringify({
+      reminder_id: item.reminder_id,
+      recipient: 'Alice',
+      amount: '0.25',
+      token: 'USDC',
+      timezone: TZ,
+    }));
+    expect(editedAmount?.status).toBe(200);
+    const afterAmt = (editedAmount?.body as { reminder: { due_at: string; summary: string; is_due: boolean; counterparty?: { pasted?: boolean } } }).reminder;
+    expect(afterAmt.due_at).toBe(item.due_at);
+    expect(afterAmt.is_due).toBe(true);
+    expect(afterAmt.summary).toContain('0.25 USDC');
+    expect(afterAmt.counterparty?.pasted).toBe(true);
+
+    // Rejects secret material before touching existing reminder
+    const secretEdit = await route('/api/reminders/update', JSON.stringify({
+      reminder_id: item.reminder_id,
+      note: SEED,
+    }));
+    expect(secretEdit?.status).toBe(400);
+    expect((secretEdit?.body as { error: string }).error).toBe('blocked_secret');
+
+    // Editing recipient + schedule moves reminder back to upcoming PENDING
+    const editedFull = await route('/api/reminders/update', JSON.stringify({
+      reminder_id: item.reminder_id,
+      recipient: 'Bob',
+      recipient_pasted: false,
+      amount: '0.5',
+      token: 'ETH',
+      date: '2026-11-30',
+      time: '09:30',
+      timezone: TZ,
+    }));
+    expect(editedFull?.status).toBe(200);
+    const afterFull = (editedFull?.body as { reminder: { is_due: boolean; status: string; summary: string; counterparty?: { label: string; pasted?: boolean } } }).reminder;
+    expect(afterFull.status).toBe('PENDING');
+    expect(afterFull.is_due).toBe(false);
+    expect(afterFull.summary).toContain('Bob');
+    expect(afterFull.counterparty?.label).toBe('Bob');
+    expect(afterFull.counterparty?.pasted).toBeFalsy();
+
+    // Closed reminders cannot be edited
+    await route('/api/reminders/dismiss', JSON.stringify({ reminder_id: item.reminder_id }));
+    const closedEdit = await route('/api/reminders/update', JSON.stringify({
+      reminder_id: item.reminder_id,
+      recipient: 'Bob',
+      amount: '1',
+      token: 'ETH',
+    }));
+    expect(closedEdit?.status).toBe(409);
   });
 
   it('treats brand-new commands including "remind me..." as new requests rather than clarification replies', () => {
@@ -279,11 +364,12 @@ describe('ui reminder routes & helpers', () => {
       expect(created?.status).toBe(200);
       const id = (created?.body as { reminder: { reminder_id: string } }).reminder.reminder_id;
       log.append({ request_id: 'req-prop', event: 'reminder.saved', data: { reminder_id: id, due_at: '2026-11-29T00:00:00Z', has_amount: true, has_recipient: true } });
+      expect((await route('/api/reminders/update', JSON.stringify({ reminder_id: id, recipient: 'Alice', amount: '0.0002', token: 'ETH', date: '2026-11-30', timezone: TZ })))?.status).toBe(200);
       expect((await route('/api/reminders/snooze', JSON.stringify({ reminder_id: id, minutes: 30 })))?.status).toBe(200);
       log.append({ request_id: 'req-pay', event: 'reminder.pay_started', data: { reminder_id: id, missing_amount: false, missing_recipient: false } });
       expect((await route('/api/reminders/dismiss', JSON.stringify({ reminder_id: id })))?.status).toBe(200);
 
-      expect(log.verify()).toMatchObject({ ok: true, rows: 6 });
+      expect(log.verify()).toMatchObject({ ok: true, rows: 7 });
     } finally {
       log.close();
     }
