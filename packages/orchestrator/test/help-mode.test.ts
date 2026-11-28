@@ -123,6 +123,26 @@ describe('help mode', () => {
     expect(h.helpCalls).toEqual([]);
   });
 
+  it('keeps only the codes that stopped a refused request (T12: R5, not the amount-words question beside it)', () => {
+    const denied = { request_id: 'd1', flow: { state: 'DENIED', reason: null }, verdict: { outcomes: [{ rule_id: 'R5', status: 'BLOCK_VIOLATION' }, { rule_id: 'R8', status: 'HALT_CLARIFY' }] }, resolved: { resolver_flags: ['WORDS_TO_NUMBER_MISMATCH', 'LOOKALIKE_ADDRESS'], fired_reader_rules: [] } };
+    expect(recentOutcomes([denied as never])).toEqual([{ turn: 'last', outcome: 'blocked', codes: ['R5', 'LOOKALIKE_ADDRESS'] }]);
+  });
+
+  it('tells help the token of an amount, so a token question finds the token section (T10)', async () => {
+    const h = setup(() => intent('EXPLAIN', 'NONE'), { answer: '- Type send 5 USDC to Bob.', cited: ['send-tokens'] });
+    const s = await h.submit('How do I send 5 USDC to Bob?');
+    expect(h.helpCalls[0]).toMatch(/\$amt_1 USDC/);
+    expect(s.explanation?.sections?.map((x) => x.id)).toEqual(['send-tokens']);
+  });
+
+  it('gives the hash note, not the signature note, for a short 0x value the planner read as a signature', async () => {
+    for (const text of ['explain 0x1234', 'what did tx 0xabc123 do?']) {
+      const h = setup(() => intent('EXPLAIN', 'EXPLAIN_SIGNATURE'));
+      const s = await h.submit(text);
+      expect(s.explanation?.note).toMatch(/^That isn't a full transaction hash/);
+    }
+  });
+
   it('sends only action NONE to help: another action explained has no help answer', async () => {
     const h = setup(() => intent('EXPLAIN', 'REVOKE_PERMISSION'));
     const s = await h.submit('explain revoking the session permission');
