@@ -78,10 +78,13 @@ const PERIOD_WORDS: Record<number, string> = { 3600: 'hour', 86_400: 'day', 604_
 export const periodWords = (s: number) => PERIOD_WORDS[s] ?? (s % 86_400 === 0 ? `${s / 86_400} days` : `${s} seconds`);
 const dateOf = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 10);
 
-/** The text MetaMask shows beside an ERC-7715 request. Code-built, from the scope. */
+/**
+ * The text MetaMask shows beside an ERC-7715 request. Code-built, from the scope. A grant with no recipient says "to
+ * anyone" out loud: leaving the words out made an open grant read like one to the payee the user had in mind.
+ */
 export function grantJustification(scope: PermissionScope, asset: { symbol: string; decimals?: number }): string {
   const amount = typeof asset.decimals === 'number' ? `${formatUnits(scope.period_amount, asset.decimals)} ${asset.symbol}` : `${scope.period_amount} base units of ${asset.symbol}`;
-  return `Automatic payments of up to ${amount} per ${periodWords(scope.period_seconds)}${scope.recipient ? ` to ${scope.recipient}` : ''}, until ${dateOf(scope.expiry)}.`;
+  return `Automatic payments of up to ${amount} per ${periodWords(scope.period_seconds)}${scope.recipient ? ` to ${scope.recipient}` : ' to anyone'}, until ${dateOf(scope.expiry)}.`;
 }
 
 const sameToken = (a: PermissionScope['token'], b: PermissionScope['token']): boolean =>

@@ -164,7 +164,7 @@ const GRANT_WORDS = /\b(?:let|allow\w*|permi\w*|authori[sz]\w*|grant\w*|delegat\
 const END_PERMISSION_WORDS = /\b(?:stop\w*|end|ends|ending|disabl\w*|turn(?:ing)? off|switch(?:ing)? off|delet\w*)\b/i;
 
 /** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
-const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT']);
+const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
 /**
  * Shape questions a reply settles without giving a new amount (a question, a what-if, a later time). The original words
  * stay in the joined message, so without this every answer was asked the same question again for ever: a dead end. The
@@ -936,7 +936,16 @@ export class DeterministicResolver {
         if (durations.length === 1) filled.expiry = durations[0]!.id;
         else if (durations.length > 1) conflict('expiry');
       }
+      // The payee the user named. A plan that left it out resolved to a permission that pays anyone, with no flag
+      // (audit 2026-11-28: "let the agent pay Alice up to 5 USDC a day"). One named payee binds the permission to it,
+      // which can only narrow what the user asked for; two or more ask which one.
+      if (!filled.recipient) {
+        const named = [...new Set(intake.handles.flatMap((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS' ? [h.id] : [])))];
+        if (named.length === 1) filled.recipient = { kind: 'handle', value: named[0]! };
+        else if (named.length > 1) conflict('recipient');
+      }
       if (
+        filled.recipient !== intent.slots.recipient ||
         filled.asset !== intent.slots.asset ||
         filled.expiry !== intent.slots.expiry ||
         filled.limit !== intent.slots.limit
