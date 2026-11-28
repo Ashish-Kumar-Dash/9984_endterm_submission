@@ -28,6 +28,10 @@ function knownKeySpans(work: string, known: ReadonlySet<string>): { start: numbe
   const out: { start: number; end: number }[] = [];
   const isKnown = (hex: string) => known.has(deriveAddress(hex) ?? '');
   for (const m of findHex32(work)) if (isKnown(m.hex)) out.push({ start: m.start, end: m.end });
+  for (const m of findBase64Bytes32(work)) {
+    const hex = Buffer.from(work.slice(m.start, m.end).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('hex');
+    if (isKnown(hex)) out.push(m);
+  }
   let words = 0;
   for (const m of work.matchAll(LONG_HEX)) {
     const hex = m[1]!;
