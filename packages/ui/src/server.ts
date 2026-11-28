@@ -184,7 +184,7 @@ const accountProofsOnBoot = (() => {
     return false;
   }
 })();
-const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR' || accountProofsOnBoot;
+const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
 if (initialTorEnabled) {
   await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
@@ -261,20 +261,12 @@ let backendManager: RpcBackendManager | null = gateway.backendManager;
 const st = backendManager.getStatus();
 console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
 
-const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings for private account-proof and network requests.';
-const layerRequiresTor = (): boolean => backendManager?.getStatus().accountProofs === true;
 function syncPrivacyTransport(next: UserSettings | null): void {
   backendManager?.updatePrivacyTransport({
-    torEnabled: (next?.privacy.broadcast === 'TOR') || layerRequiresTor(),
+    torEnabled: next?.privacy.broadcast === 'TOR',
     torProxyUrl: next?.tor_proxy,
     jitterEnabled: next?.trafficJitter === 'ON',
   });
-}
-if (st.accountProofs && !initialTorEnabled) {
-  await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
-    console.warn(`[ui-server] Tor is enabled for Tier 2 + account proofs but could not be started: ${e.message}`)
-  );
-  syncPrivacyTransport(initialSettings);
 }
 
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
@@ -403,7 +395,6 @@ const userSettings = new SettingsApi({
   },
   // From the vault's history, so the daily limit still counts earlier sends after a restart.
   spentToday: () => (account ? vault.history.spentToday(network.chainId, account) : new Map()),
-  torRequired: () => ({ required: layerRequiresTor(), reason: TOR_FOR_ACCOUNT_PROOFS }),
   // The audit log takes keepRawText when it opens, so a transcripts change reopens it (same file and key) and starts a
   // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
   // rather than confirmed later. Saving is refused while a request runs.
@@ -1469,23 +1460,8 @@ async function handler(path: string, body: string): Promise<Reply> {
         },
       };
     }
-    const saved = userSettings.current();
-    const savedTor = saved?.privacy.broadcast === 'TOR';
-    // When Tor was only enabled because of Tier 2 + account proofs, restore the saved setting before selectLayer runs so switching to Tier 1 (Helios) or Tier 2 returns to the earlier mode.
-    if (input.layer !== 'tier2-proofs' && !savedTor) {
-      backendManager.updatePrivacyTransport({
-        torEnabled: false,
-        torProxyUrl: saved?.tor_proxy,
-        jitterEnabled: saved?.trafficJitter === 'ON',
-      });
-    }
     const res = await backendManager.selectLayer(input.layer);
-    if (res.ok && input.layer === 'tier2-proofs') {
-      await ensureTor(saved?.tor_proxy).catch((e: Error) =>
-        console.warn(`[ui-server] Tor is enabled for Tier 2 + account proofs but could not be started: ${e.message}`)
-      );
-    }
-    syncPrivacyTransport(saved);
+    syncPrivacyTransport(userSettings.current());
     userSettings.syncEffective();
     const torStatus = await backendManager.probeTorStatus();
     const st = backendManager.getStatus();
