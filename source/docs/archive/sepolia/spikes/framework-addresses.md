@@ -52,4 +52,4 @@ pnpm --filter sepolia-layer check-framework
 
 This performs read-only JSON-RPC `eth_getCode` requests against your configured `SEPOLIA_RPC_URL` (without private keys or transactions).
 
-Refer to [docs/sepolia/MANUAL_STEPS.md](file:///c:/Users/bajpa/Desktop/mp2/final_clean/MP2/docs/sepolia/MANUAL_STEPS.md) `[MS-007]` for instructions on executing this check against Sepolia and recording the output.
+Refer to [docs/sepolia/MANUAL_STEPS.md](../../../sepolia/MANUAL_STEPS.md) `[MS-007]` for instructions on executing this check against Sepolia and recording the output.
