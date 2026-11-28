@@ -78,11 +78,19 @@ describe('help mode', () => {
     expect(s.pending).toBeUndefined();
   });
 
-  it('looks up a bare code, in any case, and pins its catalogue entry', async () => {
-    const h = setup(() => intent('CLARIFY', 'NONE'), { answer: '- R5 checks approvals.', cited: ['R5'] });
+  it('answers a bare code, in any case, before the planner runs, and pins its catalogue entry', async () => {
+    // A planner that reads "r5" as an approval (live test, after Cancel) is never asked.
+    const h = setup(() => intent('EXECUTE', 'APPROVE'), { answer: '- R5 checks approvals.', cited: ['R5'] });
     const s = await h.submit('r5');
     expect(s.explanation?.status).toBe('HELP');
     expect(s.explanation?.errors?.map((e) => e.code)).toEqual(['R5']);
+    expect(h.events('help-1')).not.toContain('intent.proposed');
+  });
+
+  it('answers a how-question the planner placed as an explanation of an action', async () => {
+    const h = setup(() => intent('EXPLAIN', 'REVOKE_PERMISSION'));
+    const s = await h.submit('how do I revoke the session permission?');
+    expect(s.explanation?.status).toBe('HELP');
   });
 
   it('never replaces a planned action, and never routes a message with handles', async () => {
@@ -106,11 +114,12 @@ describe('help mode', () => {
     expect(pending.flow.state).toBe('CLARIFYING');
   });
 
-  it('shows the manual\'s explain-tx section under the note for a malformed hash', async () => {
+  it('says in plain words what a full hash is, for a malformed one', async () => {
     const h = setup(() => intent('EXPLAIN', 'EXPLAIN_TX'));
     const s = await h.submit('explain 0x1234');
     expect(s.explanation).toMatchObject({ status: 'UNSUPPORTED' });
-    expect(s.explanation?.sections?.map((x) => x.id)).toEqual(['explain-tx']);
+    expect(s.explanation?.note).toBe("That isn't a full transaction hash: a hash is 0x followed by 64 hex characters. Paste the full hash, or paste the signature request text.");
+    expect(s.explanation?.sections).toBeUndefined();
     expect(h.helpCalls).toEqual([]);
   });
 

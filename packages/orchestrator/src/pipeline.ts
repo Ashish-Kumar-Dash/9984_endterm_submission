@@ -6,7 +6,7 @@
  * always real.
  */
 import { approvalDigest, chainLabel, precedence, SanitizedIntake, type UserPreference, type AssertionSpec, type IntentIR, type PolicyInput, type PolicyVerdict, type RenderModel, type SimulatedBundle, type UnsignedPayload } from '@acl/interfaces';
-import { isHelpQuestion, parseRecent, type CatalogueCode, type RecentOutcome } from '@acl/help';
+import { isCodeQuestion, isHelpQuestion, parseRecent, type CatalogueCode, type RecentOutcome } from '@acl/help';
 import { findLookalike, type KnownAddress } from '@acl/lookalike';
 import { evaluatePolicies } from '@acl/policy';
 import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifier';
@@ -123,6 +123,12 @@ export function recentOutcomes(subs: readonly Submission[]): RecentOutcome[] {
     return { outcome: OUTCOME[state], codes };
   }));
 }
+
+/** A help question: mode EXPLAIN, action NONE, no slots. It ends at EXPLAINED, which has no way out. */
+const helpRoute = (request_id: string): { intent: IntentIR; resolved: Resolved } => ({
+  intent: { version: 'I2.v2', mode: 'EXPLAIN', action: 'NONE', slots: {}, ambiguity_flags: [], clarification_question: null },
+  resolved: { request_id, mode: 'EXPLAIN', action: 'NONE', slots: {}, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' },
+});
 
 /** Receipt polling starts fast (Anvil mines at once) and backs off, so a public testnet RPC is not hammered. */
 const RECEIPT_POLL_MS = 100;
@@ -506,22 +512,28 @@ export class Orchestrator {
     const out: Submission = { request_id, flow, state: flow.state, intake };
     if (intake.blocked) return { ...out, state: flow.state };
 
-    let { intent, resolved } = await c.understand(intake, {
-      turn: input.turn,
-      docs,
-      candidates,
-      clarifications: input.clarifications ?? [],
-      ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
-    });
+    // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
+    // and help has no authority. A reply to a clarifying question (answer_from) continues that request instead, and a
+    // question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
+    const helpable = input.answer_from === undefined && intake.pending_questions.length === 0;
+    const codeOnly = helpable && intake.handles.length === 0 && isCodeQuestion(intake.text);
+    let { intent, resolved } = codeOnly
+      ? helpRoute(request_id)
+      : await c.understand(intake, {
+        turn: input.turn,
+        docs,
+        candidates,
+        clarifications: input.clarifications ?? [],
+        ...(input.confirm_fx_conversion ? { confirm_fx_conversion: true } : {}),
+      });
     // `action` stays the planner's proposal (audit); the resolver's correction, if any, is logged next to it.
-    this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
-    // The backup route for a help question ("how do I…?", "R5"): it only replaces a plan that asked or did nothing, so it
-    // can never override an action. A reply to a clarifying question (answer_from) continues that request instead, and
-    // a question [1a] asked (is this 64-hex value a transaction hash?) is never answered for the user.
-    if (input.answer_from === undefined && intake.pending_questions.length === 0 && (intent.mode === 'CLARIFY' || intent.action === 'NONE') && isHelpQuestion(intake.text, intake.handles.length)) {
-      this.log.append({ request_id, event: 'intent.help_routed', data: { from_mode: intent.mode, from_action: intent.action } });
-      intent = { version: 'I2.v2', mode: 'EXPLAIN', action: 'NONE', slots: {}, ambiguity_flags: [], clarification_question: null };
-      resolved = { request_id, mode: 'EXPLAIN', action: 'NONE', slots: {}, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' };
+    if (!codeOnly) this.logFrom('understand', request_id, 'intent.proposed', { mode: intent.mode, action: intent.action, ...(resolved.action !== intent.action ? { resolved_action: resolved.action } : {}), slots: intent.slots, ambiguity_flags: intent.ambiguity_flags });
+    // The backup route for a help question ("how do I…?"): it only replaces a plan that asked, did nothing, or only
+    // explains (mode EXPLAIN never signs) something other than a transaction or a signature, so it never overrides an action.
+    const placed = intent.mode === 'EXPLAIN' ? ['EXPLAIN_TX', 'EXPLAIN_SIGNATURE', 'NONE'].includes(intent.action) : intent.mode !== 'CLARIFY' && intent.action !== 'NONE';
+    if (codeOnly || (helpable && !placed && isHelpQuestion(intake.text, intake.handles.length))) {
+      this.log.append({ request_id, event: 'intent.help_routed', data: codeOnly ? { from: 'CATALOGUE_CODE' } : { from_mode: intent.mode, from_action: intent.action } });
+      ({ intent, resolved } = helpRoute(request_id));
     }
     // The model may lower a request, never raise one: when the user's words are not a command to act now, the resolver
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
