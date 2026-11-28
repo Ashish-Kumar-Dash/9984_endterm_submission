@@ -3,6 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildAllowedHosts,
+  CentralEgress,
   DEFAULT_ROLE_SPLIT,
   providerRefused,
   RpcBackendConfigSchema,
@@ -318,5 +319,63 @@ describe('5-provider cyclic 2-active broadcast/receipt pool with cross-check', (
     modes[3] = 'limit';
     expect((await getReceipt(m)).status).toBe(200);
     expect((m as any).roleSplitManager.getActivePair('broadcast')).toEqual([v(nodes[4]!.url), v(nodes[1]!.url)]);
+  });
+});
+
+describe('Tor HTML/WAF block handling and read pool redundancy', () => {
+  it('providerRefused treats non-JSON HTML blocks (403 Forbidden, 200 challenge) as refusals', () => {
+    expect(providerRefused(403, '\n<html><head><title>403 Forbidden</title></head></html>')).toBe(true);
+    expect(providerRefused(200, ' <html><head><title>Just a moment...</title></head></html>')).toBe(true);
+  });
+
+  it('DEFAULT_ROLE_SPLIT.read includes 4 distinct keyless endpoints (including blockreq and blockvectra)', () => {
+    expect(DEFAULT_ROLE_SPLIT.read).toEqual([
+      'https://ethereum-sepolia-rpc.publicnode.com',
+      'https://gateway.tenderly.co/public/sepolia',
+      'https://ethereum-sepolia-rpc.blockreq.com/v1/rpc/public',
+      'https://api.blockvectra.com/v1/eth_sepolia/public',
+    ]);
+  });
+
+  it('fails over when primary returns 403 HTML on eth_feeHistory and never forwards raw HTML on total refusal', async () => {
+    const html403 = () => ({
+      status: 403,
+      body: () => '\n<html><head><title>403 Forbidden</title></head><body>Forbidden</body></html>',
+    });
+    const okFee = () => ({
+      status: 200,
+      body: (id: unknown) => JSON.stringify({ jsonrpc: '2.0', id, result: { baseFeePerGas: ['0x1'] } }),
+    });
+
+    const htmlPrimary = await node(html403);
+    const healthyBackup = await node(okFee);
+    const m = await manager(htmlPrimary.url, healthyBackup.url);
+
+    const res = await m
+      .dispatch(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_feeHistory', params: [1, 'latest', []] }))
+      .then((r) => ({ status: r.status, body: JSON.parse(r.body) }));
+    expect(res.status).toBe(200);
+    expect(res.body.result).toEqual({ baseFeePerGas: ['0x1'] });
+
+    const htmlA = await node(html403);
+    const htmlB = await node(html403);
+    const mAllHtml = await manager(htmlA.url, htmlB.url);
+    const allRefused = await mAllHtml
+      .dispatch(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'eth_feeHistory', params: [1, 'latest', []] }))
+      .then((r) => ({ status: r.status, body: JSON.parse(r.body) }));
+    expect(allRefused.status).toBe(503);
+    expect(allRefused.body.error.message).toBe('cannot verify chain state right now');
+  });
+
+  it('CentralEgress.rotateRoleCircuit rotates only the affected role SOCKS5 credentials', () => {
+    const egress = new CentralEgress({ allowedHosts: [] });
+    egress.setCircuitIsolation({ username: 'acl-test', password: 'pw' });
+    const read0 = egress.credentialsFor('read')?.username;
+    const bcast0 = egress.credentialsFor('broadcast')?.username;
+    egress.rotateRoleCircuit('read');
+    const read1 = egress.credentialsFor('read')?.username;
+    const bcast1 = egress.credentialsFor('broadcast')?.username;
+    expect(read1).not.toBe(read0);
+    expect(bcast1).toBe(bcast0);
   });
 });
