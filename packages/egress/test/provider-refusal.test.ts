@@ -29,6 +29,8 @@ describe('providerRefused', () => {
     ['HTTP 200, too many requests (onfinality)', 200, rpcError(-32029, 'Too Many Requests, Please apply an OnFinality API key')],
     ['HTTP 200, batch with one rate-limited item', 200, JSON.stringify([{ jsonrpc: '2.0', id: 1, result: '0x1' }, { jsonrpc: '2.0', id: 2, error: { code: -32005, message: 'limit' } }])],
     ['HTTP 403, plain-text rate limit', 403, 'Rate limit reached'],
+    ['HTTP 402, batch on a keyless plan (tatum)', 402, rpcError(-16402, 'Batch calls are available for paid plans only.')],
+    ['HTTP 200, bare string error and no id (zan, 2026-11-28)', 200, JSON.stringify({ timestamp: '2026-11-27T20:39:51Z', status: 200, error: 'cu limit exceeded; Request too fast per second. Please visit https://zan.top/ and register to unlock more.', path: '/eth-sepolia' })],
   ])('%s: ask another provider', (_name, status, body) => {
     expect(providerRefused(status, body)).toBe(true);
   });
@@ -39,6 +41,8 @@ describe('providerRefused', () => {
     ['a revert', 200, rpcError(3, 'execution reverted: ERC20: transfer amount exceeds balance')],
     ['insufficient funds', 200, rpcError(-32000, 'insufficient funds for gas * price + value')],
     ['a bad parameter, HTTP 400', 400, rpcError(-32602, 'invalid argument 0: hex string has odd length')],
+    ['over the block gas limit', 200, rpcError(-32000, 'exceeds block gas limit')],
+    ['"cu limit" inside a word', 200, rpcError(-32000, 'ecu limit')],
   ])('%s: goes back to the caller as it is', (_name, status, body) => {
     expect(providerRefused(status, body)).toBe(false);
   });
@@ -170,13 +174,13 @@ describe('5-provider cyclic 2-active broadcast/receipt pool with cross-check', (
       .dispatch(JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'eth_getTransactionReceipt', params: [HASH] }))
       .then((r) => ({ status: r.status, body: JSON.parse(r.body) }));
 
-  it('DEFAULT_ROLE_SPLIT.broadcast includes all 5 providers with tatum and 1rpc first, and all hosts are allowlisted', () => {
+  it('DEFAULT_ROLE_SPLIT.broadcast includes all 5 providers, 1rpc last, and all hosts are allowlisted', () => {
     expect(DEFAULT_ROLE_SPLIT.broadcast).toEqual([
       'https://ethereum-sepolia.gateway.tatum.io',
-      'https://1rpc.io/sepolia',
       'https://ethereum-sepolia-public.nodies.app',
-      'https://0xrpc.io/sep',
       'https://api.zan.top/eth-sepolia',
+      'https://0xrpc.io/sep',
+      'https://1rpc.io/sepolia',
     ]);
     const allowed = buildAllowedHosts(RpcBackendConfigSchema.parse({ roleSplit: DEFAULT_ROLE_SPLIT }));
     expect(allowed).toEqual(

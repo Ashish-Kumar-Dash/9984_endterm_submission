@@ -165,13 +165,15 @@ export function roleSplitFromEnv(env: NodeJS.ProcessEnv = process.env): RoleEndp
 
 /** What keyless public RPCs say when they refuse for capacity or plan, never about the request itself. */
 const PROVIDER_REFUSAL =
-  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable/i;
+  /rate.?limit|too many requests|free plan|paid plan|upgrade your plan|api.?key|quota|usage.?limit|upgrade here|credits? exhausted|out of sync|rps.?limit|qps.?limit|request.?limit|daily.?limit|monthly.?limit|plan.?limit|capacity.?exceeded|throughput.?exceeded|overloaded|temporarily unavailable|\bcu limit|too fast/i;
 
 /**
  * The provider refused the request for its own reasons (capacity, plan), so another provider should be asked. Not a
  * refusal of the request: "nonce too low", a revert or a bad parameter goes back to the caller as it is. Seen in
  * practice: 1rpc answering HTTP 400 with drpc's "chain is not available on free plan" for a receipt, and HTTP 200 with
- * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider.
+ * JSON-RPC -32005 "rate limit exceeded" for a broadcast; before this only 429 and 5xx moved to the next provider. ZAN
+ * answers HTTP 200 with a bare `{"error":"cu limit exceeded; Request too fast per second. ..."}` and no `id`
+ * (2026-11-28); sent back as it was, the wallet got that body as the answer to its request.
  */
 export function providerRefused(status: number, body: string): boolean {
   if (status === 402 || status === 429 || status >= 500) return true;
@@ -1447,6 +1449,7 @@ export class RpcBackendManager {
           res = fallback.res;
           servedBy = fallback.url;
         }
+        this.roleSplitManager?.noteSuccess(servedBy);
 
         // Keep the active decoy pool fresh by harvesting active senders/recipients from block responses
         if (requests.some((r: any) => r?.method === 'eth_getBlockByNumber')) {
@@ -1524,6 +1527,7 @@ export class RpcBackendManager {
    * passes through here first.
    */
   private recordEgress(url: string, body: string, purpose: string, extra: { role?: RpcRole; padded?: number } = {}): void {
+    if (extra.role) this.roleSplitManager?.noteSent(url);
     if (!this.onEgressRecord) return;
     let items: any[] = [];
     try {
@@ -1723,6 +1727,7 @@ export class RpcBackendManager {
           rotateWitness(witness, 'RPC error response');
           continue;
         }
+        this.roleSplitManager?.noteSuccess(witness);
         if (verdict === 'disagree') return { ok: false, reason: 'RPC providers disagree about chain state' };
         if (verdict === 'agree') {
           const out = asList(primary).map((r) => primaryById.get(JSON.stringify(r?.id ?? null)) ?? r);
