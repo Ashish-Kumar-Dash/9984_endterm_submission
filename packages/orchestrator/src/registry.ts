@@ -163,7 +163,7 @@ export interface ExplanationOutput {
   /** HELP: the checked answer, or null when the post-check dropped it (`rejection_reasons` says why). */
   answer?: string | null;
   dropped?: boolean;
-  /** Manual sections: the ones cited, or all given when dropped. Also the explain-tx section under a NOT_FOUND or UNSUPPORTED note. */
+  /** Manual sections: the ones cited, or all given when dropped. */
   sections?: Array<{ id: string; title: string; text: string }>;
   errors?: Array<{ code: string; text: string }>;
 }
