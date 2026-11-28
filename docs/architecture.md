@@ -11,7 +11,7 @@ The local model only labels and points. It turns the user's words into an `Inten
 see short windows of a document's text around the addresses and amounts code found in it, so it can say which one is
 the payee; it can only pick among those candidates and never sees a key.) Deterministic code resolves the
 handles, the policy engine decides, code builds the transaction, and an independent verifier decodes it again. The user
-then approves one exact digest in their own wallet. A wrong or hostile model answer can cause a refusal or a question.
+then approves one exact digest on the app's confirmation screen before the transaction is handed to their own wallet (MetaMask shows and signs the transaction itself, and K6 checks what was mined against what was approved). A wrong or hostile model answer can cause a refusal or a question.
 It cannot move funds the user did not approve.
 
 ## Request flow
