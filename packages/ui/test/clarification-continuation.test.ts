@@ -20,7 +20,7 @@ describe('shouldContinueClarification', () => {
   });
 
   it('sends a question about the open question ("why?") to help instead of continuing it', () => {
-    for (const t of ['why?', 'Why', ' WHY ARE YOU ASKING? ', 'what does that mean']) {
+    for (const t of ['why?', 'Why', ' WHY ARE YOU ASKING? ', 'what does that mean', 'why is it asking me that?', 'R5', 'p2_payee_unlabelled']) {
       expect(isAboutPending(t)).toBe(true);
       expect(shouldContinueClarification(t)).toBe(false);
     }

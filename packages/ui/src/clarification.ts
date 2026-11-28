@@ -1,10 +1,13 @@
-import { isAboutPending as aboutPending } from '@acl/help';
+import { isAboutPending as aboutPending, isCodeQuestion } from '@acl/help';
 import { foldForCheck } from '@acl/wallet-access-layer';
 
 const NEW_COMMAND_RE = /^(?:send|pay|transfer|approve|revoke|swap|grant|explain|let\s+the\s+session|cancel|never\s*mind|\/\w+)\b/i;
 
-/** A reply that asks about the open question instead of answering it ("why?"): it goes to help, and the question stays open. */
-export const isAboutPending = (text: string): boolean => aboutPending(foldForCheck(text));
+/**
+ * A reply that asks about the open question instead of answering it ("why?"), or is one catalogue code ("R5"): it goes
+ * to help, and the question stays open.
+ */
+export const isAboutPending = (text: string): boolean => aboutPending(foldForCheck(text)) || isCodeQuestion(text);
 
 /**
  * Returns true when a typed message looks like a short answer to an open clarifying question rather than a brand-new

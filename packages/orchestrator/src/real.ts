@@ -20,7 +20,7 @@
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { loadManual, retrieve } from '@acl/help';
+import { retrieve } from '@acl/help';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
@@ -54,6 +54,9 @@ import { withAttachmentHandles } from './documents.ts';
 import { grantJustification, grantSalt, grantScope } from './permissions.ts';
 import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
+
+/** The note for an explain request with no full hash and no signature request to read. */
+const NOTHING_TO_EXPLAIN = "That isn't a full transaction hash: a hash is 0x followed by 64 hex characters. Paste the full hash, or paste the signature request text.";
 
 /** How the builder and the assertion compiler address native ETH. */
 export const NATIVE_TOKEN: Address = '0x0000000000000000000000000000000000000000';
@@ -457,13 +460,11 @@ export function createReal(opts: RealOptions): Components {
 
   const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
   const help = new HelpAnswerer(opts.explainerClient ?? opts.plannerClient, opts.profile);
-  /** What a valid hash looks like, under a note about one that is malformed or was not found. */
-  const explainTxSection = () => loadManual().filter((s) => s.id === 'explain-tx');
 
   /** A help question: the manual and catalogue texts code picked, and the model's answer only if it passes the post-check. */
   const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
-    const { sections, errors } = retrieve(input.question, input.recent);
-    const res = await help.answer({ question: input.question, sections, errors, recent: input.recent });
+    const { sections, errors, recent } = retrieve(input.question, input.recent);
+    const res = await help.answer({ question: input.question, sections, errors, recent });
     return {
       status: 'HELP',
       answer: res.answer,
@@ -489,8 +490,7 @@ export function createReal(opts: RealOptions): Components {
       if (!tx) {
         return {
           status: 'NOT_FOUND',
-          note: 'Transaction was not found on the configured RPC (or no RPC is configured).',
-          sections: explainTxSection(),
+          note: 'That transaction was not found on this network. Check that the hash is complete and that the app is on the network it was sent on.',
         };
       }
       isContractCreation = tx.to === null;
@@ -507,7 +507,7 @@ export function createReal(opts: RealOptions): Components {
       if (!td) {
         return {
           status: 'UNSUPPORTED',
-          note: 'No EIP-712 typed-data signature payload was found in the pasted or attached text.',
+          note: NOTHING_TO_EXPLAIN,
         };
       }
       const k1 = verifyK1TypedDataDigest(td);
@@ -525,8 +525,7 @@ export function createReal(opts: RealOptions): Components {
     } else {
       return {
         status: 'UNSUPPORTED',
-        note: 'Provide a transaction hash (EXPLAIN_TX) or paste/attach an EIP-712 typed-data payload (EXPLAIN_SIGNATURE).',
-        ...(action === 'EXPLAIN_TX' ? { sections: explainTxSection() } : {}),
+        note: NOTHING_TO_EXPLAIN,
       };
     }
 
