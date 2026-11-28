@@ -127,6 +127,8 @@ export function App() {
   /** Whether MetaMask was verified to be routing traffic through this computer's local gateway (127.0.0.1:8545). */
   const [walletOnGateway, setWalletOnGateway] = useState<boolean | null>(null);
   const [walletChoices, setWalletChoices] = useState<WalletChoice[] | null>(null);
+  /** True from the wallet prompt until the server knows the account: the chat shows the chain loader meanwhile. */
+  const [connecting, setConnecting] = useState(false);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
   const [theme, setTheme] = useState<Theme>(initialTheme);
@@ -490,13 +492,18 @@ export function App() {
     if (rdns === undefined && preferred && found.some((w) => w.rdns === preferred)) rdns = preferred;
     if (rdns === undefined && found.length > 1) return setWalletChoices(found);
     setWalletChoices(null);
-    const r = await walletConnect(session.chain_id, session.rpc_url, rdns ?? found[0]?.rdns);
-    if ('error' in r) setNotice(r.error);
-    else {
-      // We only know the wallet is on the gateway when this call is what put it there.
-      // Built-in Sepolia (11155111) cannot be switched via wallet_addEthereumChain from a web page.
-      setGatewayOffer(session.wallet === 'metamask' && session.chain_id !== 11155111 && !r.gatewayAdded);
-      await switchAccount(r.address);
+    setConnecting(true);
+    try {
+      const r = await walletConnect(session.chain_id, session.rpc_url, rdns ?? found[0]?.rdns);
+      if ('error' in r) setNotice(r.error);
+      else {
+        // We only know the wallet is on the gateway when this call is what put it there.
+        // Built-in Sepolia (11155111) cannot be switched via wallet_addEthereumChain from a web page.
+        setGatewayOffer(session.wallet === 'metamask' && session.chain_id !== 11155111 && !r.gatewayAdded);
+        await switchAccount(r.address);
+      }
+    } finally {
+      setConnecting(false);
     }
   }, [session, switchAccount]);
 
@@ -841,7 +848,7 @@ export function App() {
               )}
             </>
           ) : (
-            <button data-tour="wallet" onClick={() => void connectWallet()} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90">
+            <button data-tour="wallet" onClick={() => void connectWallet()} disabled={connecting} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
               <Wallet size={18} weight="bold" aria-hidden /> <span className="hidden sm:inline">Connect wallet</span><span className="sm:hidden">Connect</span>
             </button>
           ))}
@@ -882,7 +889,7 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread onClear={() => { setTurns([]); setSelected(null); setNotice(null); }} turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread onClear={() => { setTurns([]); setSelected(null); setNotice(null); }} turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} pending={connecting ? 'Connecting your wallet… approve it in the wallet window.' : switching ? 'Switching network… the server is restarting.' : layerSwitching ? 'Switching how this app reads the chain…' : null} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {routeBlocked && session && (

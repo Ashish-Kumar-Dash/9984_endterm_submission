@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shouldContinueClarification } from '../src/clarification.ts';
+import { isAboutPending, shouldContinueClarification } from '../src/clarification.ts';
 
 describe('shouldContinueClarification', () => {
   it('continues on short answers to a clarifying question', () => {
@@ -17,5 +17,13 @@ describe('shouldContinueClarification', () => {
     expect(shouldContinueClarification('/save Bob 0x2222222222222222222222222222222222222222')).toBe(false);
     expect(shouldContinueClarification('a'.repeat(121))).toBe(false);
     expect(shouldContinueClarification('   ')).toBe(false);
+  });
+
+  it('sends a question about the open question ("why?") to help instead of continuing it', () => {
+    for (const t of ['why?', 'Why', ' WHY ARE YOU ASKING? ', 'what does that mean', 'why is it asking me that?', 'R5', 'p2_payee_unlabelled']) {
+      expect(isAboutPending(t)).toBe(true);
+      expect(shouldContinueClarification(t)).toBe(false);
+    }
+    expect(isAboutPending('why not Alice')).toBe(false);
   });
 });

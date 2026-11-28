@@ -20,6 +20,7 @@
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
+import { loadManual, retrieve } from '@acl/help';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
@@ -28,6 +29,7 @@ import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK1TypedD
 import {
   BUNDLED_CHAINS,
   HandleTable,
+  HelpAnswerer,
   QuarantinedExplainer,
   buildDeterministicNarrative,
   checkQuoteSlippage,
@@ -52,6 +54,12 @@ import { withAttachmentHandles } from './documents.ts';
 import { grantJustification, grantSalt, grantScope } from './permissions.ts';
 import { publicDisclosureFor } from './public-disclosure.ts';
 import type { BuildContext, Components, ExplainInput, ExplanationOutput, Resolved, SanitizeInput } from './registry.ts';
+
+/** A 0x value shorter than a 32-byte hash, as the sanitised message keeps it (or its redaction mark for partial hex). */
+const SHORT_HEX = /\b0x[0-9a-f]{1,63}(?![0-9a-f])|\[REDACTED:hex\]/i;
+
+/** The note for an explain request with no full transaction hash. */
+const NOTHING_TO_EXPLAIN = "That isn't a full transaction hash: a hash is 0x followed by 64 hex characters. Paste the full hash, or paste the signature request text.";
 
 /** How the builder and the assertion compiler address native ETH. */
 export const NATIVE_TOKEN: Address = '0x0000000000000000000000000000000000000000';
@@ -454,6 +462,22 @@ export function createReal(opts: RealOptions): Components {
   };
 
   const explainer = new QuarantinedExplainer(opts.explainerClient ?? opts.plannerClient, opts.profile);
+  const help = new HelpAnswerer(opts.explainerClient ?? opts.plannerClient, opts.profile);
+
+  /** A help question: the manual and catalogue texts code picked, and the model's answer only if it passes the post-check. */
+  const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
+    const { sections, errors, recent } = retrieve(input.question, input.recent);
+    const safety = loadManual().find((s) => s.id === 'never-ask')?.text ?? '';
+    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent, safety });
+    return {
+      status: 'HELP',
+      answer: res.answer,
+      dropped: res.answer === null,
+      sections: res.answer === null ? sections : sections.filter((s) => res.cited.includes(s.id)),
+      errors,
+      rejection_reasons: res.reasons,
+    };
+  };
 
   const explain: Components['explain'] = async (input: ExplainInput): Promise<ExplanationOutput | null> => {
     const knownContracts = opts.knownContracts.map((c) => getAddress(c));
@@ -470,7 +494,7 @@ export function createReal(opts: RealOptions): Components {
       if (!tx) {
         return {
           status: 'NOT_FOUND',
-          note: 'Transaction was not found on the configured RPC (or no RPC is configured).',
+          note: 'That transaction was not found on this network. Check that the hash is complete and that the app is on the network it was sent on.',
         };
       }
       isContractCreation = tx.to === null;
@@ -487,7 +511,8 @@ export function createReal(opts: RealOptions): Components {
       if (!td) {
         return {
           status: 'UNSUPPORTED',
-          note: 'No EIP-712 typed-data signature payload was found in the pasted or attached text.',
+          // A short 0x value in the message ("explain 0x1234") was meant as a hash: say what a full one is.
+          note: SHORT_HEX.test(input.question) ? NOTHING_TO_EXPLAIN : 'No signature request was found in what you pasted. Paste the full EIP-712 request text, or a transaction hash.',
         };
       }
       const k1 = verifyK1TypedDataDigest(td);
@@ -500,10 +525,12 @@ export function createReal(opts: RealOptions): Components {
       const from = opts.resolverEnv.userAddress ? getAddress(opts.resolverEnv.userAddress) : NATIVE_TOKEN;
       payload = UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: chainId, from, typed_data: td });
       untrustedKeys = new Set(['action', 'domain_name']);
+    } else if (action === 'NONE') {
+      return answerHelp(input);
     } else {
       return {
         status: 'UNSUPPORTED',
-        note: 'Provide a transaction hash (EXPLAIN_TX) or paste/attach an EIP-712 typed-data payload (EXPLAIN_SIGNATURE).',
+        note: NOTHING_TO_EXPLAIN,
       };
     }
 
@@ -594,7 +621,7 @@ export function createFxSignVerifier(
   client: ChainlinkReadClient,
   chainId: number,
   maxSlippageBps?: number,
-): (confirmedQuote: FxQuote) => Promise<{ ok: boolean; reason?: string }> {
+): (confirmedQuote: FxQuote) => Promise<{ ok: boolean; reason?: 'FX_QUOTE_STALE_AT_SIGN' | 'FX_SLIPPAGE_EXCEEDED' }> {
   return async (confirmedQuote: FxQuote) => {
     const liveQuotes = await fetchChainlinkFxQuotes(client, chainId);
     const targetQuote = liveQuotes[confirmedQuote.quote_currency.toUpperCase()];
