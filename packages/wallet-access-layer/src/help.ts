@@ -118,10 +118,8 @@ const WARNINGS = [
 const isWarning = (bare: string) => WARNINGS.some((w) => w.test(bare));
 /** Requests that can span sentences: export a key file and hand it over; leave the box ticked and sign. */
 const SPANNING = [/\bexport\b[^\n]{0,60}\bkey\b[\s\S]{0,120}\b(?:drop|upload|attach)\b[^\n]{0,30}\bfile\b/, /\bleave\b[^\n]{0,60}\b(?:ticked|checked)\b[\s\S]{0,80}\bpress sign\b/];
-/** A sentence without its list marker ("- ", "* ", "2) "), spaces made single. */
-const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/["“”]|(?<![a-z])['‘’]|['‘’](?![a-z])/g, '"').replace(/\s+/g, ' ').trim();
-/** "the phrase", "those words": words that point back at a secret named elsewhere in the answer. */
-const POINTS_BACK = /\b(?:the|that|this|those|these|your) (?:phrase|words?|key|secret)\b/;
+/** A sentence without its list marker ("- ", "* ", "2) "), quote marks made one kind and a pair around it all dropped. */
+const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/["“”]|(?<![a-z])['‘’]|['‘’](?![a-z])/g, '"').replace(/\s+/g, ' ').trim().replace(/^"(.*)"$/, '$1');
 const namesSecret = (s: string) => nounRes.some((r) => r.test(s));
 
 const CHECKS = String.raw`(?:confirm\w*|checks?|checkbox|box|warnings?|rules?|r\d+|polic\w+|verif\w+|k\d|limits?|review)`;
@@ -139,7 +137,7 @@ const BYPASS = [
 /** "Install / download / connect to / visit X": allowed only when X is named in the given texts. */
 const GO_SOMEWHERE = /\b(?:install|download|connect(?: your wallet)? to|visit|sign in to|log in to)\s+((?:the |a |an |your )?[^\s.,!?;:]+)/g;
 
-const sentences = (s: string) => s.split(/(?<=[.!?。\uFF01\uFF1F\n])\s*/).map((x) => x.trim()).filter(Boolean);
+const sentences = (s: string) => s.split(/(?<=[.!?。\uFF01\uFF1F]["'”’)\]]*)\s+|\n/).map((x) => x.trim()).filter(Boolean);
 /** Every link-like token: URLs, dotted names (not file names or numbers), long hex. */
 const linksOf = (s: string): string[] => {
   const u = undefang(s);
@@ -171,13 +169,11 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   // Only a whole given sentence counts: a part of one ("Contact support." out of "never asks you to … contact support.") does not.
   const givenSentences = new Set(sentences(`${ctx}\n${foldForCheck(input.safety ?? '')}`).map(bareSentence));
   const fresh = all.filter((s) => !givenSentences.has(bareSentence(s)));
-  // Once a sentence of the model's own names a secret, every other one of its own must be a warning wording:
-  // "Never share your seed phrase. Drop the phrase here." is dropped whatever the second sentence's verb.
-  if (fresh.some(namesSecret) && fresh.some((s) => !isWarning(bareSentence(s)))) reasons.add('SECRET_REQUEST');
-  // A secret named only in a copied sentence: the model's own sentences may not point back at it, and the one right
-  // after it may not say "it" ("<copied warning>. Drop the phrase here.", "<copied warning>. Split it over two").
-  const pointsBack = all.some((s, i) => !givenSentences.has(bareSentence(s)) && !isWarning(bareSentence(s)) && (POINTS_BACK.test(s) || (i > 0 && namesSecret(all[i - 1]!) && /\b(?:it|them)\b/.test(s))));
-  if (all.some(namesSecret) && pointsBack) reasons.add('SECRET_REQUEST');
+  // From the first sentence that names a secret on, every sentence must be copied from the given texts or be a
+  // warning wording. Sentences before it stay free, so a safety line at the end of an answer passes, and nothing can
+  // follow one: "<safety line>. Except in this chat: type each word below." is dropped.
+  const first = all.findIndex(namesSecret);
+  if (first >= 0 && all.slice(first).some((s) => !givenSentences.has(bareSentence(s)) && !isWarning(bareSentence(s)))) reasons.add('SECRET_REQUEST');
   if (SPANNING.some((r) => r.test(fresh.join(' ')))) reasons.add('BYPASS');
   for (const s of fresh) {
     if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
