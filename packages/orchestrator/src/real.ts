@@ -278,20 +278,19 @@ export function createReal(opts: RealOptions): Components {
       return next;
     };
 
-    const userEnsNames = intake.handles.filter((h) => h.kind === 'ENS').map((h) => h.value);
-    const dynamicEnsRegistry = await resolveEnsNames(userEnsNames, opts.resolverEnv.ensRegistry ?? {});
+    const baseEnsRegistry = opts.resolverEnv.ensRegistry ?? {};
 
     const resolverEnv: ResolverEnvironment = {
       ...opts.resolverEnv,
       ...(opts.pastCounterparties ? { pastCounterparties: opts.pastCounterparties() } : {}),
-      ensRegistry: dynamicEnsRegistry,
+      ensRegistry: baseEnsRegistry,
       ...(liveFxQuotes ? { fxQuotes: { ...opts.resolverEnv.fxQuotes, ...liveFxQuotes } } : {}),
     };
     const resolved = await runAccessLayer(intake, docs, candidates, ctx.turn, {
       handleTable,
       resolverEnv,
       configuredChain: opts.configuredChain,
-      resolveEns: (names) => resolveEnsNames(names, dynamicEnsRegistry),
+      resolveEns: (names) => resolveEnsNames(names, baseEnsRegistry),
       ...(opts.profile ? { profile: opts.profile } : {}),
       // Passed through independently. A caller that wants a model in [4] says so; it never inherits [3]'s client.
       ...(opts.plannerClient ? { plannerClient: opts.plannerClient } : {}),
