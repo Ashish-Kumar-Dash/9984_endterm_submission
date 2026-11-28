@@ -36,8 +36,9 @@ if they differ. After an intended change, rewrite them with
 - **Unit and integration tests** sit next to their code, in `packages/<pkg>/test/**/*.test.ts`. The root
   [`vitest.config.ts`](../vitest.config.ts) also picks up `test/adversarial/**/*.test.ts` and `experiments/**/*.test.ts`.
 - **Config:** Node environment, a 60 s per-test timeout (D-018: heavy property tests on a loaded laptop),
-  `--max-old-space-size=4096`, and (#154) one worker per 2 GB of RAM, at most one per core minus one
-  (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout.
+  `--max-old-space-size=4096`, and (#154) one worker per 4 GB of RAM, at most one per core minus one
+  (`maxWorkers` in `vitest.config.ts`). With a worker per core, a 16 GB laptop swapped and 2 s tests hit the timeout; with
+  one per 2 GB (7 workers there) the document sandbox hit its 10 s parse limit and the exit-kit CLI tests timed out.
   The slowest suites (C4 mutants, the audit CLI, ablation) carry their own longer timeouts as hang guards, not speed checks. Path aliases point `@acl/interfaces`, `@acl/policy`, `@acl/lookalike`, `@acl/sanitizer`,
   `@acl/config` and `@acl/harness` at their `src/index.ts`, so no build step is needed.
 - **Largest suites** by file count: `ui` 39, `orchestrator` 29, `wallet-access-layer` 28, `sanitizer` 25, `egress` 19,

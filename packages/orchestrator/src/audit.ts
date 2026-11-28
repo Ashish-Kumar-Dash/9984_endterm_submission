@@ -20,6 +20,8 @@ export const AUDIT_EVENTS = [
   'sent_to_wallet', 'signed', 'on_chain', 'post_verified', 'egress',
   // The user's words were not a command to act now, so code lowered the model's EXECUTE to PREPARE (request-shape.ts).
   'intent.mode_lowered',
+  // Help mode: the backup route sent a question the planner did not place to help; the help answer failed its post-check.
+  'intent.help_routed', 'help.answer_dropped',
   // MetaMask reported a transaction after the app stopped waiting for it: recorded unverified (K6 never ran on it).
   'signed.late',
   // Session permissions (docs/session-permissions.md): a grant kept in the vault after K6, a revoke the chain confirmed.

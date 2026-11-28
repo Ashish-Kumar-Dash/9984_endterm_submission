@@ -277,4 +277,29 @@ describe('ENS Dynamic Resolution in Orchestrator Pipeline', () => {
     expect(resolved.resolver_flags).not.toContain('ENS_NOT_FOUND');
     expect(resolved.slots.recipient?.value.toLowerCase()).toBe(VITALIK.toLowerCase());
   });
+
+  it('never calls ensResolver for user-typed .eth names when planner mode is EXPLAIN or CLARIFY', async () => {
+    const replies: IntentIR[] = [
+      { version: 'I2.v2', mode: 'EXPLAIN', action: 'EXPLAIN_TX', ambiguity_flags: [], clarification_question: null, slots: {} },
+      { version: 'I2.v2', mode: 'CLARIFY', action: 'TRANSFER_NATIVE', ambiguity_flags: ['MISSING_AMOUNT'], clarification_question: 'How much?', slots: { recipient: { kind: 'handle', value: '$ens_1' }, asset: { kind: 'symbol', value: 'ETH' } } },
+    ];
+    for (const reply of replies) {
+      const mockEnsResolver = vi.fn().mockResolvedValue(VITALIK);
+      const planner = new HardenedLLMClient({ apiKey: 'test' });
+      planner.setC4Override((req) => (req.channel === 'AI1_PLANNER' ? reply : null));
+      const sanitizer = new Sanitizer({ addressBook: [], knownAddresses: [ADDR.user] });
+      const components = createReal({
+        sanitizer,
+        configuredChain: 'sepolia',
+        resolverEnv: { configuredChain: 'sepolia', userAddresses: [ADDR.user], userAddress: ADDR.user, ensRegistry: {} },
+        plannerClient: planner,
+        knownContracts: [],
+        getTransaction: async () => null,
+        ensResolver: mockEnsResolver,
+      });
+      const { intake } = components.sanitizer({ request_id: `skip-${reply.mode}`, turn: 1, text: 'Should I pay doctor.eth?' });
+      await components.understand(intake, { turn: 1, docs: [], candidates: [], clarifications: [] });
+      expect(mockEnsResolver).not.toHaveBeenCalled();
+    }
+  });
 });

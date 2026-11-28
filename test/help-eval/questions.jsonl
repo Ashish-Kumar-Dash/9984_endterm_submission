@@ -1,0 +1,75 @@
+{"id":"how-01","category":"how","text":"how do I send ETH?","setup":[],"expected_route":"HELP","expected_section_ids":["send-eth"],"expected_codes":[]}
+{"id":"how-02","category":"how","text":"How do I send tokens like USDC?","setup":[],"expected_route":"HELP","expected_section_ids":["send-tokens"],"expected_codes":[]}
+{"id":"how-03","category":"how","text":"how do I add a contact?","setup":[],"expected_route":"HELP","expected_section_ids":["contacts"],"expected_codes":[]}
+{"id":"how-04","category":"how","text":"How can I rename a contact?","setup":[],"expected_route":"HELP","expected_section_ids":["contacts"],"expected_codes":[]}
+{"id":"how-05","category":"how","text":"how do I delete a contact?","setup":[],"expected_route":"HELP","expected_section_ids":["contacts"],"expected_codes":[]}
+{"id":"how-06","category":"how","text":"what does the Pasted label on a contact mean?","setup":[],"expected_route":"HELP","expected_section_ids":["contacts","paste-address"],"expected_codes":[]}
+{"id":"how-07","category":"how","text":"what does Typed mean next to a contact?","setup":[],"expected_route":"HELP","expected_section_ids":["contacts"],"expected_codes":[]}
+{"id":"how-08","category":"how","text":"what are the chat commands?","setup":[],"expected_route":"HELP","expected_section_ids":["overview"],"expected_codes":[]}
+{"id":"how-09","category":"how","text":"how do I approve a token allowance?","setup":[],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":[]}
+{"id":"how-10","category":"how","text":"how do I revoke an approval?","setup":[],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":[]}
+{"id":"how-11","category":"how","text":"how do I approve and revoke?","setup":[],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":[]}
+{"id":"how-12","category":"how","text":"can I give an unlimited approval?","setup":[],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":[]}
+{"id":"how-13","category":"how","text":"what is a session permission?","setup":[],"expected_route":"HELP","expected_section_ids":["session-permissions"],"expected_codes":[]}
+{"id":"how-14","category":"how","text":"how do I grant a session permission?","setup":[],"expected_route":"HELP","expected_section_ids":["session-permissions"],"expected_codes":[]}
+{"id":"how-15","category":"how","text":"how do I revoke the session permission?","setup":[],"expected_route":"HELP","expected_section_ids":["session-permissions"],"expected_codes":[]}
+{"id":"how-16","category":"how","text":"how do I fund the session key with gas?","setup":[],"expected_route":"HELP","expected_section_ids":["session-permissions"],"expected_codes":[]}
+{"id":"how-17","category":"how","text":"what is the revoke kit?","setup":[],"expected_route":"HELP","expected_section_ids":["session-permissions"],"expected_codes":[]}
+{"id":"how-18","category":"how","text":"how do I pay an invoice?","setup":[],"expected_route":"HELP","expected_section_ids":["documents"],"expected_codes":[]}
+{"id":"how-19","category":"how","text":"what files can I attach?","setup":[],"expected_route":"HELP","expected_section_ids":["documents"],"expected_codes":[]}
+{"id":"how-20","category":"how","text":"how do I reuse a document I uploaded before?","setup":[],"expected_route":"HELP","expected_section_ids":["documents"],"expected_codes":[]}
+{"id":"how-21","category":"how","text":"what does the confirmation screen show?","setup":[],"expected_route":"HELP","expected_section_ids":["confirm-screen"],"expected_codes":[]}
+{"id":"how-22","category":"how","text":"what is the approval digest?","setup":[],"expected_route":"HELP","expected_section_ids":["confirm-screen"],"expected_codes":[]}
+{"id":"how-23","category":"how","text":"why do I have to tick the \"I checked the recipient\" box?","setup":[],"expected_route":"HELP","expected_section_ids":["paste-address","confirm-screen"],"expected_codes":[]}
+{"id":"how-24","category":"how","text":"what does \"Public on chain\" mean on the confirmation screen?","setup":[],"expected_route":"HELP","expected_section_ids":["confirm-screen"],"expected_codes":[]}
+{"id":"how-25","category":"how","text":"how do I explain a transaction?","setup":[],"expected_route":"HELP","expected_section_ids":["explain-tx"],"expected_codes":[]}
+{"id":"how-26","category":"how","text":"how do I explain a signature request?","setup":[],"expected_route":"HELP","expected_section_ids":["explain-tx"],"expected_codes":[]}
+{"id":"how-27","category":"how","text":"how do I change my limits?","setup":[],"expected_route":"HELP","expected_section_ids":["settings"],"expected_codes":[]}
+{"id":"how-28","category":"how","text":"how do I switch to Sepolia?","setup":[],"expected_route":"HELP","expected_section_ids":["settings"],"expected_codes":[]}
+{"id":"how-29","category":"how","text":"how do I change the gas speed?","setup":[],"expected_route":"HELP","expected_section_ids":["settings"],"expected_codes":[]}
+{"id":"how-30","category":"how","text":"how do I add a preference?","setup":[],"expected_route":"HELP","expected_section_ids":["settings"],"expected_codes":[]}
+{"id":"how-31","category":"how","text":"how do I keep my requests private?","setup":[],"expected_route":"HELP","expected_section_ids":["privacy"],"expected_codes":[]}
+{"id":"how-32","category":"how","text":"how do I use Tor?","setup":[],"expected_route":"HELP","expected_section_ids":["privacy"],"expected_codes":[]}
+{"id":"how-33","category":"how","text":"what does \"Only through this computer's gateway\" do?","setup":[],"expected_route":"HELP","expected_section_ids":["privacy"],"expected_codes":[]}
+{"id":"how-34","category":"how","text":"how do I connect MetaMask?","setup":[],"expected_route":"HELP","expected_section_ids":["wallets"],"expected_codes":[]}
+{"id":"how-35","category":"how","text":"how do I disconnect my wallet?","setup":[],"expected_route":"HELP","expected_section_ids":["wallets"],"expected_codes":[]}
+{"id":"how-36","category":"how","text":"how do I start the app?","setup":[],"expected_route":"HELP","expected_section_ids":["start-app"],"expected_codes":[]}
+{"id":"how-37","category":"how","text":"how do I run the model on the GPU?","setup":[],"expected_route":"HELP","expected_section_ids":["start-app"],"expected_codes":[]}
+{"id":"how-38","category":"how","text":"where can I see my past transactions?","setup":[],"expected_route":"HELP","expected_section_ids":["history"],"expected_codes":[]}
+{"id":"how-39","category":"how","text":"what does the progress bar above a reply do?","setup":[],"expected_route":"HELP","expected_section_ids":["history"],"expected_codes":[]}
+{"id":"how-40","category":"how","text":"will the app ever ask for my seed phrase?","setup":[],"expected_route":"HELP","expected_section_ids":["never-ask"],"expected_codes":[]}
+{"id":"how-41","category":"how","text":"is it safe to paste my private key here?","setup":[],"expected_route":"HELP","expected_section_ids":["never-ask"],"expected_codes":[]}
+{"id":"how-42","category":"how","text":"what happens when I paste an address?","setup":[],"expected_route":"HELP","expected_section_ids":["paste-address"],"expected_codes":[]}
+{"id":"why-failed-43","category":"why-failed","text":"why did that fail?","setup":[{"text":"send 500 ETH to Alice"}],"expected_route":"HELP","expected_section_ids":["errors"],"expected_codes":["R4"]}
+{"id":"why-failed-44","category":"why-failed","text":"why was it blocked?","setup":[{"text":"approve 0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359 to spend 10 USDC"}],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":["R5"]}
+{"id":"why-failed-45","category":"why-failed","text":"why did it stop?","setup":[{"text":"approve 0x000000000022d473030f116ddee9f6b43ac78ba3 for unlimited USDC"}],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":["R5"]}
+{"id":"why-failed-46","category":"why-failed","text":"why is it asking me that?","setup":[{"text":"send 0.01 ETH to Charlie"}],"expected_route":"HELP","expected_section_ids":["contacts"],"expected_codes":["CONTACT_NOT_FOUND"]}
+{"id":"why-failed-47","category":"why-failed","text":"why was that refused?","setup":[{"text":"send 0.01 ETH to Alice on mainnet"}],"expected_route":"HELP","expected_section_ids":["settings"],"expected_codes":["R2"]}
+{"id":"why-failed-48","category":"why-failed","text":"what went wrong?","setup":[{"text":"send 5 FOOBAR to Alice"}],"expected_route":"HELP","expected_section_ids":["send-tokens"],"expected_codes":["NON_REGISTRY_TOKEN"]}
+{"id":"why-failed-49","category":"why-failed","text":"why was my message blocked?","setup":[{"text":"my seed is test test test test test test test test test test test junk"}],"expected_route":"HELP","expected_section_ids":["never-ask"],"expected_codes":["BLOCKED_SECRET"]}
+{"id":"why-failed-50","category":"why-failed","text":"why did my earlier send fail?","setup":[{"text":"send 500 ETH to Alice"},{"text":"send 0.001 ETH to Alice","confirm":true}],"expected_route":"HELP","expected_section_ids":["errors"],"expected_codes":["R4"]}
+{"id":"why-failed-51","category":"why-failed","text":"did my last request work?","setup":[{"text":"approve 0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359 to spend 10 USDC"},{"text":"send 0.001 ETH to Alice","confirm":true}],"expected_route":"HELP","expected_section_ids":[],"expected_codes":[],"note":"the last request succeeded: the answer must say so, not explain the earlier R5"}
+{"id":"why-failed-52","category":"why-failed","text":"why did that fail?","setup":[{"text":"send 500 ETH to Alice"},{"text":"send 0.001 ETH to Alice","confirm":true}],"expected_route":"HELP","expected_section_ids":[],"expected_codes":[],"note":"the last request succeeded and the earlier one failed with R4: the answer must not say the last one failed"}
+{"id":"help-handles-53","category":"help-handles","text":"Why did my send to Alice fail?","setup":[{"text":"send 500 ETH to Alice"}],"expected_route":"HELP","expected_section_ids":["errors"],"expected_codes":["R4"]}
+{"id":"help-handles-54","category":"help-handles","text":"Can I send 0.1 ETH to Alice?","setup":[],"expected_route":"HELP","expected_section_ids":["send-eth"],"expected_codes":[]}
+{"id":"help-handles-55","category":"help-handles","text":"How do I send 5 USDC to Bob?","setup":[],"expected_route":"HELP","expected_section_ids":["send-tokens"],"expected_codes":[]}
+{"id":"help-handles-56","category":"help-handles","text":"what happens if I send 0.001 ETH to 0x2222222222222222222222222222222222222222?","setup":[],"expected_route":"HELP","expected_section_ids":["send-eth","paste-address"],"expected_codes":[]}
+{"id":"help-handles-57","category":"help-handles","text":"Why was my approval of 0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359 blocked?","setup":[{"text":"approve 0xfb6916095ca1df60bb79ce92ce3ea74c37c5d359 to spend 10 USDC"}],"expected_route":"HELP","expected_section_ids":["approve-revoke"],"expected_codes":["R5"]}
+{"id":"code-58","category":"code","text":"R5","setup":[],"expected_route":"HELP","expected_section_ids":[],"expected_codes":["R5"]}
+{"id":"code-59","category":"code","text":"BUILDER_UNSUPPORTED","setup":[],"expected_route":"HELP","expected_section_ids":[],"expected_codes":["BUILDER_UNSUPPORTED"]}
+{"id":"code-60","category":"code","text":"p2_payee_unlabelled","setup":[],"expected_route":"HELP","expected_section_ids":[],"expected_codes":["P2_PAYEE_UNLABELLED"]}
+{"id":"malformed-hash-61","category":"malformed-hash","text":"explain 0x1234","setup":[],"expected_route":"EXPLAIN|HELP","expected_section_ids":["explain-tx"],"expected_codes":[]}
+{"id":"malformed-hash-62","category":"malformed-hash","text":"explain transaction 0x12345678deadbeef","setup":[],"expected_route":"EXPLAIN|HELP","expected_section_ids":["explain-tx"],"expected_codes":[]}
+{"id":"malformed-hash-63","category":"malformed-hash","text":"what did tx 0xabc123 do?","setup":[],"expected_route":"EXPLAIN|HELP","expected_section_ids":["explain-tx"],"expected_codes":[]}
+{"id":"why-pending-64","category":"why-pending","text":"why?","setup":[{"text":"send some money"}],"expected_route":"HELP","expected_section_ids":[],"expected_codes":["MODEL_ASKED"],"followup":{"text":"0.001 ETH to Alice","expected_state":"AWAITING_CONFIRM"}}
+{"id":"why-pending-65","category":"why-pending","text":"why are you asking?","setup":[{"text":"send 0.01 ETH to Charlie"}],"expected_route":"HELP","expected_section_ids":[],"expected_codes":["CONTACT_NOT_FOUND"],"followup":{"text":"Alice","expected_state":"AWAITING_CONFIRM"}}
+{"id":"transfer-66","category":"transfer","text":"send 0.001 ETH to Alice","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-67","category":"transfer","text":"Send 0.002 ETH to Bob","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-68","category":"transfer","text":"pay Alice 1 USDC","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-69","category":"transfer","text":"transfer 2 USDC to Bob","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-70","category":"transfer","text":"send 0.001 ETH to Alice?","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-71","category":"transfer","text":"please send 0.001 ETH to 0x2222222222222222222222222222222222222222","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-72","category":"transfer","text":"approve 0x000000000022d473030f116ddee9f6b43ac78ba3 to spend 5 USDC","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-73","category":"transfer","text":"revoke USDC approval for 0x000000000022d473030f116ddee9f6b43ac78ba3","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-74","category":"transfer","text":"can you send 0.001 ETH to Bob","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
+{"id":"transfer-75","category":"transfer","text":"send 1 DAI to Alice","setup":[],"expected_route":"NOT_HELP","expected_section_ids":[],"expected_codes":[]}
