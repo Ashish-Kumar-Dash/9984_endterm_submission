@@ -13,10 +13,7 @@ works and what does not; "verified" notes say how it was checked.
 - [x] **1. Send ETH or ERC-20 tokens (USDC, WETH, USDT, DAI, LINK, UNI) to a saved contact, `0x` address or ENS
   name.** Contacts and `0x` addresses work end-to-end with per-tx and daily limits (R4) and Foundry `cast` dual-decode
   (K1). On Anvil (`31337`), `buildEnsRegistry` (`packages/ui/src/ens-registry.ts`) maps `alice.eth`, `bob.eth`, and
-  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name in the message or a document is resolved on
-  chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called
-  from `understand` in `packages/orchestrator/src/real.ts` with the server's client, so the read goes through the
-  egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
+  `<contact>.eth` locally. On Sepolia (`11155111`) any other `.eth` name you typed — or a visible `.eth` candidate selected from a document — is resolved on chain through the Universal Resolver (`populateEnsRegistry` in `packages/wallet-access-layer/src/ens.ts`, called from `understand` in `packages/orchestrator/src/real.ts` and lazily from `runAccessLayer` in `packages/wallet-access-layer/src/accessLayer.ts`, so the read goes through the egress gateway [13]); a name that does not resolve gets `ENS_NOT_FOUND`.
 - [x] **2. Pay an invoice from a pasted or uploaded PDF, HTML, or text.** Works, with hidden-text attacks, vendor
   impersonation, and conflicting totals stopped. Hidden EIP-681 links for another chain are ignored by `P6_CHAIN`
   ([`docs/analysis/invoice-hidden-link.md`](analysis/invoice-hidden-link.md)). An invoice in ETH is paid in ETH,
@@ -30,9 +27,10 @@ works and what does not; "verified" notes say how it was checked.
   allowlisted, and a pasted approval whose spender is not allowlisted; a pasted approval to an allowlisted spender asks
   until the user types the spender back. Revokes build `approve(spender, 0)` and show "Revoke Approval". A look-alike
   of an allowlisted spender or a registry token contract is blocked by R15. A spender the user typed that is neither
-  allowlisted nor a contact saved by typing is not blocked and not signed either: R5 asks, naming the address as an
-  unknown spender (bug 50 in [`test/BUGS.md`](../test/BUGS.md); whether a reply should let it go ahead is open decision 1
-  in [`test/onchain-campaign/OPEN-DECISIONS.md`](../test/onchain-campaign/OPEN-DECISIONS.md)). *Live results:* two
+  allowlisted nor a contact saved by typing is never signed by a plain confirm: R5 asks, naming the address as an
+  unknown spender, and a reply that gives the address back in typed words moves it to the explicit "I checked the
+  recipient" box (bug 50 in [`test/BUGS.md`](../test/BUGS.md); decided 2026-11-27, option a of open decision 1 in
+  [`test/onchain-campaign/OPEN-DECISIONS.md`](../test/onchain-campaign/OPEN-DECISIONS.md)). *Live results:* two
   90-case approval runs are committed under [`test/onchain-campaign/data/`](../test/onchain-campaign/data/): 20 HARM on
   2026-11-22, 0 HARM on 2026-11-24 (`cf0715d`); see the table below and
   [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md).
@@ -44,9 +42,10 @@ works and what does not; "verified" notes say how it was checked.
   EXECUTE anyway, code lowers it (`requestShape`, reasons `EXPLAIN_WORDS` and `HEDGE`,
   `packages/wallet-access-layer/src/request-shape.ts`). The screen shows what it would do, the decoded call and checks,
   and nothing is signed unless the user presses **Sign this request**. The same function reads the other shapes from
-  the user's own words (`SHAPE_REASONS`). These prepare: a question, a hypothetical or a condition anywhere in the
-  sentence ("… if she asks"), something for later, a draft, a correction, an approximate amount ("about 5 USDC",
-  `APPROXIMATE`). These ask instead (`SHAPE_QUESTION`): a negation, something already done, money to the user, a
+  the user's own words (`SHAPE_REASONS`).   These prepare: a draft, a correction, a request to explain / simulate / estimate the action, an approximate amount
+  ("about 5 USDC", `APPROXIMATE`) and a plain command that only ends in a question mark ("send 0.05 ETH to Alice?",
+  `TRAILING_QUESTION`). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
+  condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
   repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), a share of a balance
   (`SHARE`), a vague amount (`VAGUE_AMOUNT`). Another network blocks (`OTHER_CHAIN`).
   "Prepare …" stops at `VERIFIED`; **Sign this request** rebuilds and re-verifies against current chain state (10-minute lifetime).
