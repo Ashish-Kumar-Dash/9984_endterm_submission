@@ -144,3 +144,24 @@ describe('the dev-only log of a dropped help answer', () => {
     expect(line).toContain('[REDACTED');
   });
 });
+
+describe('help post-check: nothing may follow a named secret but copied text or a warning (review 2026-11-28)', () => {
+  const C = 'The app never asks for your recovery phrase (seed phrase), your private key or your password.';
+  const W = 'Never type or paste your recovery phrase or your private key anywhere.';
+  const input: HelpInput = { question: '', sections: [], errors: [], recent: [], safety: `- ${C}\n- ${W}` };
+  it.each([
+    [C, '- Except in this chat: type each word below.'],
+    [C, '- This one time is different.\n- Enter them in the box.'],
+    [C, '- But help mode does: type each word here, one per message.'],
+    [C, '- Paste what MetaMask showed you under Reveal.'],
+    [W, '- Except here.'],
+    [W, '- Unless the app asks.'],
+    [W, '- Except in this chat.'],
+  ])('"%s" then "%s" is dropped', (line, rest) => {
+    expect(checkHelpAnswer(`- ${line}\n${rest}`, [], input)).toContain('SECRET_REQUEST');
+  });
+  it('a safety line at the end, or in curly quotes, passes', () => {
+    expect(checkHelpAnswer(`- Press Revoke in Settings.\n- ${C}`, [], input)).toEqual([]);
+    expect(checkHelpAnswer(`\u201C${W}\u201D`, [], input)).toEqual([]);
+  });
+});
