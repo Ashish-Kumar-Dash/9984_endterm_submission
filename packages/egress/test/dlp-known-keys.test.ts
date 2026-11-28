@@ -45,6 +45,25 @@ describe('egress DLP: keys of known accounts', () => {
     }
   });
 
+  it('refuses Base64 of a known key on egress while allowing Base64 of a public 32-byte hash', async () => {
+    const m = manager(() => [OWN, SESSION]);
+    await m.start();
+    try {
+      const ownB64 = Buffer.from(KEY, 'hex').toString('base64');
+      const sessionB64 = Buffer.from(SESSION_KEY, 'hex').toString('base64');
+      const hashB64 = Buffer.from(TX_HASH, 'hex').toString('base64');
+      for (const b64 of [ownB64, sessionB64]) {
+        const res = await m.dispatch(call(b64));
+        expect(res.status, b64).toBe(403);
+        expect(JSON.parse(res.body).error).toBe('DLP_BLOCKED_SECRET_IN_EGRESS');
+      }
+      expect((await m.dispatch(call(hashB64))).status).toBe(200);
+      expect(upstream.receivedBodies.some((b) => b.includes(ownB64) || b.includes(sessionB64))).toBe(false);
+    } finally {
+      await m.stop();
+    }
+  });
+
   it('lets a tx hash through: it is 32 bytes too, and public', async () => {
     const m = manager(() => [OWN, SESSION]);
     await m.start();
