@@ -2,9 +2,12 @@
 
 The generated recommendation below was filtered, not adopted. What the UI actually uses:
 
-- **Palette** (styles.css tokens, both themes): bg `#f4f5f2`/`#0e1110`, panel `#ffffff`/`#141816`, ink `#141816`/`#e6eae7`,
-  one accent `#c8f135` (lime), status ok `#1d7f55`, warn `#9a6008`, bad `#c3303a`. Green-tinted neutrals only.
-  Rejected: the generated gold + purple (AI-purple ban).
+- **Palette** (styles.css tokens; changed 2026-11-28 at the user's request): light bg soft ivory `#fcfbf5` (was `#fffff0`: too yellow), radial glow centred on the message box, panel `#ffffff`,
+  ink deep emerald `#0d2419`; dark bg `#191a1b` (user's choice), panel `#212324`, raised `#2a2c2e`, ink `#eceeed`. One accent, green `#45c08b` in both
+  themes, always with dark text `#06261b` on it (white would be 2.4:1); `--accent-soft` `#6fd6a8` only for small text on
+  the dark manual cover. Status
+  ok `#137548`, warn `#8c5600`, bad `#bf2533`. Rejected: the generated gold + purple (AI-purple ban); the first lime
+  accent `#c8f135` and a royal-blue light theme (user: dull / too bad).
 - **Type**: IBM Plex Sans (UI, 400/500/600) + IBM Plex Mono (addresses, hashes, amounts, digests), bundled via
   @fontsource. Never a font CDN: a wallet UI must not tell a third party when it is open. Rejected: Fira via Google Fonts.
 - **Layout**: three-pane console. Left: contacts / history / documents (docked, resizable). Centre: conversation.
@@ -12,7 +15,15 @@ The generated recommendation below was filtered, not adopted. What the UI actual
 - **Signature element**: the pipeline rail (stage dots on a line, each with its audit events) and the approval digest
   shown in 8-character groups with the first group highlighted, matching what the wallet signs.
 - **Icons**: Phosphor only. **Motion**: motion/react, short fades and rises, reduced-motion respected.
-- **Dials**: variance 4, motion 4, density 6.
+- **Dials**: variance 4, motion 6, density 5.
+- **Status colour**: every state is coloured by meaning, green ok / amber attention / red stopped; header chips are tinted
+  (`bg-ok/10 text-ok`), selects keep a border.
+- **Depth and motion** (2026-11-28): the light theme lifts white cards off a green-tinted ground with `shadow-card`;
+  `.lift` (3D tip on hover), `.lift-flat` (rise, for cards with buttons) and `.nudge` (rows) live in styles.css; chat
+  messages and trace rows enter with a small 3D spring. All of it drops its movement under reduced motion.
+- **User manual**: a magazine bound as a book (Manual.tsx): cover, contents, one spread per chapter (picture page +
+  article), a 3D page turn over the spine, paper grain, page stacks and gutter shading. Tokens `--cover`, `--binding`.
+- **No emoji** in the UI; Phosphor icons only (typographic marks such as ✓ → × are fine).
 - Rejected from the generated data: glassmorphism, gradient buttons, pulsing status dots, landing-page pattern.
 
 ---
