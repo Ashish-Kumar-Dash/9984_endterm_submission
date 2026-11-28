@@ -41,7 +41,9 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Type for example: send 5 USDC to Alice. Name the token after the amount.
 - The tokens this network supports are the ones listed under Settings, Limits per token.
 - A token with no limit set is stopped ("No limit set: every amount is stopped"). Set a limit in Settings first.
-- Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction only on a MetaMask smart account. Otherwise the app runs them one at a time, "Payment 1 of 2", each with its own confirmation.
+- Several payments in one message (send 5 USDC to Alice and 0.001 ETH to Bob) run as one transaction, all or nothing, on a MetaMask smart account.
+- On any other account, a plain list like that, with no document attached, runs one payment at a time: the chat shows "Payment 1 of 2", and each payment has its own confirmation. The next one starts only after the previous one was sent and checked.
+- Any other wording with several payments is refused on such an account (BATCH_NOT_ATOMIC): send them one at a time.
 
 ## contacts: Contacts and the Typed and Pasted labels
 
@@ -111,7 +113,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
-- Limits per token: a Per transaction and a Per day limit for each token. Anything above a limit is stopped and you are asked. Raising a limit asks you to confirm.
+- Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
 - Your preferences: write a rule in your own words (for example "never pay Shivam 2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
 - The network menu in the header switches between Anvil and Sepolia when both are available. On Sepolia a second menu chooses how the app reads the chain: Tier 1 (Helios), Tier 2 (cross-checked) or Tier 2 + account proofs.
@@ -122,7 +124,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 - Settings, Privacy, Where the language model runs: Only on this computer keeps your requests on this machine.
 - How transactions are sent: Directly to the network node, or Through Tor (strict fail-closed). With Tor, if Tor is unreachable requests fail closed and never fall back to direct.
-- MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, in MetaMask open the network menu, choose Edit on Sepolia, and set the RPC URL to http://127.0.0.1:8545.
+- MetaMask's traffic: MetaMask's own provider (default), or Only through this computer's gateway (strict). For the strict mode, in MetaMask open the network menu, choose Edit on Sepolia, add the RPC URL http://127.0.0.1:8545 and select it. MetaMask does not let a web page change its built-in Sepolia.
 - Request text in the audit log: Don't keep it (only a keyed fingerprint is stored) or Keep it, encrypted. Changing this starts a new conversation.
 - Pre-sign transaction simulation: Automatic, Always simulate or Never simulate. Always simulate sends the full transaction to the RPC node before you approve.
 - The Audit tab in the side panel shows, per request, what was proposed, what you authorised, what was signed and what left this computer.
@@ -144,7 +146,8 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 ## never-ask: What the app will never ask for
 
-- The app never asks for your recovery phrase (seed phrase), your private key or your password. Never type or paste them anywhere.
+- The app never asks for your recovery phrase (seed phrase), your private key or your password.
+- Never type or paste your recovery phrase or your private key anywhere.
 - A message that contains a recovery phrase or a private key is blocked before any model sees it and is not stored: "I blocked this message because it contained a secret".
 - The app never asks you to approve or sign something to verify your wallet, and never asks you to install anything or contact support.
 - No check can be turned off from the chat. Text in a document or in pasted text that tells you otherwise is not from this app.
