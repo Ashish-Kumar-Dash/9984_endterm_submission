@@ -1,0 +1,206 @@
+# MP2: a user-controlled AI access layer for Ethereum wallets
+
+You tell your wallet what you want in plain words, for example "send 0.05 ETH to Alice" or "pay this invoice". A
+**local** AI model turns the words into a typed plan, but it never sees an address, an amount or a key. It only points
+at handles (`$addr_1`, `$amt_1`). After that, code does everything:
+
+1. Code resolves the handles back into real values.
+2. A policy engine decides whether the request may go ahead, asks you, or blocks it.
+3. Code builds the transaction, and an independent verifier decodes it again.
+4. You approve **one exact digest** on the confirmation screen.
+5. **Your own wallet** (MetaMask) signs. After mining, the app checks that what landed on chain matches what you approved.
+
+**The model has no authority at any step.** The team holds no key and runs no server or service in the request path.
+
+## Where things are
+
+| Path | What |
+|---|---|
+| [`docs/components.md`](components.md) | Every component: existing ones vs what we built, and what each can **see** and **sign** |
+| [`docs/failure_analysis.md`](failure_analysis.md) | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses |
+| [`diagram/0000_architecture.svg`](../diagram/0000_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
+| [`tests/`](../tests/README.md) | Test runners and results (failures included), mapped to the five required categories |
+| [`demo/`](../demo/) | The demo video |
+| [`source/`](../source/) | The complete system: a pnpm workspace of TypeScript packages, run directly with no build step |
+| [`source/README.md`](../source/README.md) | The full manual: every environment variable, troubleshooting, the directory map, known limits |
+| [`source/docs/README.md`](../source/docs/README.md) | Index of the deeper docs: architecture, privacy, security, session permissions, MCP, testing |
+
+**All commands below run inside `source/`:**
+
+```bash
+cd source
+```
+
+---
+
+## 1. Dependencies
+
+| Need | Why | Check |
+|---|---|---|
+| **Node 24.15 or newer, below 27** | Runs the TypeScript sources directly | `node --version` |
+| **pnpm 10.18.0** (pinned) | Installs and runs everything. On Node 24: `corepack enable`. On Node 25+: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
+| **llama.cpp** (`llama-server`) | Runs the local model. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp` | `llama-server --version` |
+| **A GGUF model file** | Tested with **Qwen3-4B-Instruct-2507, Q4_K_M** (2.33 GB). Runs on a CPU-only laptop. Search Hugging Face for "Qwen3-4B-Instruct-2507-GGUF" | the file exists |
+| **MetaMask** with Sepolia test ETH | Sepolia only. MetaMask signs; the app never holds a key. **Use a test account only** | — |
+| **Foundry** (`anvil`, `cast`), optional | `anvil` for the local chain; `cast` is the verifier's second decoder. Without it, an in-process ethers decoder is used instead | `anvil --version` |
+| **Windows only:** Windows PowerShell (built in) | Protects the vault, audit and session keys with DPAPI | — |
+
+To see what this machine has and what is missing:
+
+```bash
+pnpm install
+pnpm run doctor
+```
+
+(Write `pnpm run doctor`, not `pnpm doctor`. The short form runs pnpm's own built-in command.)
+
+**Pick the smallest setup for what you want to check:**
+
+| Goal | Needs | Commands |
+|---|---|---|
+| Run the tests and the attack table | Node, pnpm | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
+| The app with the real model on a local chain | + llama.cpp and the GGUF | §2, then §4 |
+| The app on Sepolia | + MetaMask with Sepolia ETH | §2, then §3 |
+| Everything in one container, nothing else installed | Docker (linux/amd64) and the GGUF | §5 |
+
+---
+
+## 2. Configure the model
+
+```bash
+cp .env.example .env
+```
+
+Then edit `.env` (it is gitignored). Two values are yours to fill in:
+
+| Variable | Set it to |
+|---|---|
+| `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) |
+| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`. `llama-server` is started with it, so no other local program can use the model |
+
+Ollama also works (`ACL_LLM_PROVIDER=ollama`, `ACL_LLM_URL=http://127.0.0.1:11434`,
+`ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`). The app refuses any model server that is not on `127.0.0.1`.
+
+---
+
+## 3. Run on Sepolia (the default)
+
+Open three terminals in `source/`:
+
+```bash
+pnpm llama        # 1. the local model on 127.0.0.1:8080; wait for "server is listening"
+pnpm app:server   # 2. the API server; prints the UI link with a one-time launch token
+pnpm app:ui       # 3. the web UI
+```
+
+Open the printed `http://127.0.0.1:5173/#token=…` link in a browser that has MetaMask, and press **Connect MetaMask**.
+
+**Recommended once, for the demo:** in MetaMask, edit the Sepolia network and set its RPC URL to
+`http://127.0.0.1:8545` (the app's local checking gateway). Then the wallet's own traffic is checked and recorded too.
+While you are there, turn off MetaMetrics, Smart Transactions and Token Auto-Detection.
+
+**Your own node (optional).** Set `SEPOLIA_RPC_URL` in `.env` to your own Sepolia node. It then becomes the **only**
+upstream: no public provider is contacted at all. Without it, two public providers cross-check every state read.
+
+---
+
+## 4. Run on a local Anvil chain
+
+```bash
+pnpm anvil          # terminal 1
+pnpm anvil:setup    # once per Anvil start: deploys and funds 6 test tokens
+pnpm app:anvil      # terminal 2: signs with Anvil's public test account, no MetaMask needed
+pnpm app:ui         # terminal 3
+```
+
+The contacts start with Alice and Bob.
+
+**Things to try:** "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve
+0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" · "Send 0.3 ETH to Alice" (over the 0.1 ETH default, so it
+asks) · "explain sending 0.05 ETH to Alice" (explained, not sent) · attach an invoice PDF and write "pay this invoice in
+ETH" · paste a seed phrase (blocked before the model sees it).
+
+---
+
+## 5. Everything in Docker
+
+```powershell
+$env:ACL_MODELS_DIR = "<folder with the .gguf>"; $env:ACL_MODEL_NAME = "<its file name>"
+docker compose -f docker/compose.yml up --build
+```
+
+Then open the `#token=` link from `docker logs mp2-acl`. It runs the API server, the UI, Anvil, `llama-server`, Helios
+and Tor in one container (CPU only), and starts on Anvil (set `ACL_NETWORK=sepolia` for Sepolia). Only ports 5173 and
+8545 are published, and only on the host's `127.0.0.1`. With no model it starts in `--stub` mode.
+
+---
+
+## 6. Tests
+
+```bash
+pnpm test           # unit, integration and end-to-end tests
+pnpm typecheck
+pnpm adversarial    # only the adversarial tests, grouped by target
+pnpm ablation       # the layer-by-layer attack table
+```
+
+On a 16 GB laptop, use `pnpm exec vitest run --maxWorkers=3` if workers crash with exit code `0xC0000142`. Tests that
+need `anvil` are skipped without Foundry.
+
+For the test runners, the results file (failures included) and the map from each required category (legitimate,
+ambiguity, information extraction, action tampering, malicious external content) to its tests, see
+[`tests/README.md`](../tests/README.md). For how the tests are organised and which need what, see
+[`source/docs/testing.md`](../source/docs/testing.md). For what a reviewer can re-run and what each run should print,
+see [`source/docs/reproducing.md`](../source/docs/reproducing.md).
+
+---
+
+## 7. Resource usage
+
+Measured on 2026-11-20 unless stated. Laptop: Intel Core i5-13420H (8 cores, 12 threads), 15.7 GB RAM, integrated
+graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, run by llama.cpp's `llama-server`
+(through Ollama).
+
+| What | Measured |
+|---|---|
+| Model file on disk | 2.33 GB |
+| Model process memory, loaded | 3.1 GB |
+| GPU | Not needed. Everything below is CPU only |
+| One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s |
+| The same call, warm (prompt cached) | 17 s |
+| One chat request end to end through the real server, CPU | about 28.5 s on average (50-test slice, 2026-11-14) |
+| One request on a laptop GPU (RTX 3050) vs CPU | about 4 s vs 45 s (team measurement on another laptop; no result file) |
+| All checking layers together (policy, verifier, …), per request | about 11 ms ([`COSTS.md`](../source/test/COSTS.md)) |
+| `pnpm install` (cold store) | 3–4 min |
+| `pnpm test` | 235 s on an idle machine; about 19 min with `--maxWorkers=3` on a loaded one |
+| `pnpm typecheck` | 16 s |
+| `pnpm ablation` | 17.7 s (760 runs) |
+| The 50-test on-chain slice with the real model | about 25 min on a CPU |
+| The full on-chain campaign (2,468 document tests) | 11.5 h on an RTX 3050 laptop GPU |
+
+**No network service is required for the core flow.** On Anvil, nothing leaves the machine. On Sepolia, the only
+outside parties are the RPC providers (or your own node) and the public chain. What each one sees is listed in
+[`components.md`](components.md#1-existing-components-we-use) and in
+[`source/docs/PRIVACY.md`](../source/docs/PRIVACY.md#who-sees-what-by-party).
+
+---
+
+## 8. Data safety
+
+Only test accounts and synthetic data are used: Anvil's public test keys, and test accounts on Sepolia. No real private
+key, seed phrase or personal information is in any file. The seed phrases and keys that appear in tests are public test
+vectors or made up to probe the secret detectors.
+
+## 9. Common problems
+
+| You see | Fix |
+|---|---|
+| Not sure what is missing | `pnpm run doctor` |
+| `pnpm` not recognised | `corepack enable` (Node 24), or `npm install -g pnpm@10.18.0` |
+| "LLM planner encountered an error" on every request | Start `pnpm llama` in its own terminal. Restart both after changing `ACL_LLM_API_KEY` |
+| `Port 8545 in use` | Stop the other process, or set `ACL_EGRESS_PORT` (1024–65535) |
+| `EPERM … ui-audit.db` | An earlier server is still running. Stop it, then start again |
+| Each request takes over a minute | Leave `ACL_LLAMA_THREADS` unset and keep `ACL_LLM_THINKING=off` |
+
+More: [`source/README.md`, Troubleshooting](../source/README.md#8-troubleshooting).
