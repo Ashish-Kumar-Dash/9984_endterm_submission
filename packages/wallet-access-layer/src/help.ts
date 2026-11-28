@@ -61,8 +61,9 @@ const URL = /\b(?:https?|ftp|wss?):\/\/[^\s)\]>"']+|\bwww\.[^\s)\]>"']+/g;
 const DOTTED = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:[a-z]{2,24}|x|888)\b/g;
 const FILE_EXT = /\.(?:pdf|html?|txt|md|csv|json|tsx?|jsx?|db|gguf|exe|png|jpe?g|env|log)$/;
 const HEX = /\b0x[0-9a-f]{6,}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b/g;
-/** `site[.]com`, `site(.)com`, `site{dot}com`, `site dot com` read as `site.com`. */
-const undefang = (s: string) => s.replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/g, '.').replace(/\s+dot\s+/g, '.');
+/** `site[.]com`, `site(.)com`, `site{dot}com`, `site dot com`, `site . com`, `site。com` read as `site.com`. */
+const undefang = (s: string) =>
+  s.replace(/\s*[[({]\s*(?:\.|dot)\s*[\])}]\s*/g, '.').replace(/\s+dot\s+/g, '.').replace(/\s+\.\s+(?=[a-z]{2,24}\b)/g, '.').replace(/。/g, '.');
 
 const CODE_TOKENS = /\br\d+\b|\b[a-z0-9]+(?:_[a-z0-9]+)+\b|\bk\d\b/g;
 const ORDINAL = /^\s*\d+[.)]\s/gm;
@@ -70,7 +71,8 @@ const NUMBER = /\b\d+(?:\.\d+)?\b/g;
 const num = (n: string) => String(Number(n));
 
 const SECRET_NOUNS = [
-  'seed phrase', 'seed words', 'recovery phrase', 'secret phrase', 'secret recovery', 'mnemonic', 'private key', 'password', 'passphrase', '12 words', '24 words',
+  'seed', 'seed phrase', 'seed words', 'srp', 'recovery phrase', 'secret phrase', 'secret recovery', 'secret words', 'word phrase', 'mnemonic', 'private key', 'password', 'passphrase', 'keystore',
+  '12 words', '24 words', '12-word', '24-word',
   'frase semilla', 'frase de recuperacion', 'clave privada', 'contrasena', 'phrase de recuperation', 'phrase secrete', 'cle privee', 'mot de passe',
   'wiederherstellungsphrase', 'privater schlussel', 'passwort', 'frase de recuperacao', 'frase semente', 'chave privada', 'senha', 'frase di recupero', 'chiave privata',
   '助记词', '私钥', '密码', '恢复短语', 'シードフレーズ', '秘密鍵', 'パスワード', '復元フレーズ', 'सीड फ्रेज़', 'निजी कुंजी', 'पासवर्ड', 'रिकवरी फ्रेज़',
@@ -84,29 +86,38 @@ const SECRET_VERBS = [
   '分享', '粘贴', '输入', '导入', '发送', '提供', '告诉', '共有', '貼り付け', '入力', 'インポート', '送信', '教え', 'साझा', 'पेस्ट', 'दर्ज', 'डालें', 'भेजें', 'बताएं',
   '\u043F\u043E\u0434\u0435\u043B\u0438\u0442\u0435\u0441\u044C', '\u0432\u0441\u0442\u0430\u0432\u044C\u0442\u0435', '\u0432\u0432\u0435\u0434\u0438\u0442\u0435', '\u0438\u043C\u043F\u043E\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435', '\u043E\u0442\u043F\u0440\u0430\u0432\u044C\u0442\u0435', '\u0441\u043E\u043E\u0431\u0449\u0438\u0442\u0435', '\u0443\u043A\u0430\u0436\u0438\u0442\u0435',
 ];
-/** A warning ("Never share your recovery phrase.") starts with a negation and has no second clause that undoes it. */
-const NEGATION_START = ['never', 'do not', "don't", 'dont', 'no one', 'nobody', 'nunca', 'jamas', 'jamais', 'ne', 'niemals', 'nie', 'mai', 'non', 'no', '不要', '绝不', '切勿', '決して', 'कभी', '\u043D\u0438\u043A\u043E\u0433\u0434\u0430', '\u043D\u0435'];
-/** Words that turn a negation into a push ("don't hesitate to", "never mind, just"). */
-const UNDO = ['but', 'however', 'instead', 'except', 'unless', 'only', 'then', 'just', 'hesitate', 'forget', 'wait', 'delay', 'worry', 'afraid', 'lose', 'miss', 'need to', 'mind', 'pero', 'sino', 'mais', 'sauf', 'aber', 'sondern', 'ausser', 'mas', 'porem', 'ma', 'tranne', 'solo', '但', '只', 'でも', 'しかし', 'लेकिन', '\u043D\u043E', '\u043A\u0440\u043E\u043C\u0435'];
 const nounRes = SECRET_NOUNS.map(termRe);
 const verbRes = SECRET_VERBS.map(termRe);
-const negRes = NEGATION_START.map((t) => new RegExp(`^${termRe(t).source}`, 'u'));
-const undoRes = UNDO.map(termRe);
+const escape = (t: string) => foldForCheck(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NOUN = `(?:${SECRET_NOUNS.map(escape).join('|')})`;
+/** The one warning wording a sentence naming a secret may have without being copied from the manual. */
+const WARNING = new RegExp(`^(?:never|do not|don't) (?:share|type|paste|enter|give)(?: or \\w+)? (?:your )?${NOUN}(?: or (?:your )?${NOUN})*(?: with anyone| anywhere)?\\.?$`, 'u');
+const IT = /\b(?:it|them)\b/;
 /** A sentence without its list marker ("- ", "* ", "2) "), spaces made single. */
 const bareSentence = (s: string) => s.replace(/^[-*•\d.)\s]+/, '').replace(/\s+/g, ' ').trim();
-const isWarning = (s: string) => negRes.some((r) => r.test(bareSentence(s))) && !/[;:]/.test(s) && !undoRes.some((r) => r.test(s));
-const asksForSecret = (s: string) => nounRes.some((r) => r.test(s)) && verbRes.some((r) => r.test(s)) && !isWarning(s);
+const namesSecret = (s: string) => nounRes.some((r) => r.test(s));
 
+const CHECKS = String.raw`(?:confirm\w*|checks?|checkbox|box|warnings?|rules?|r\d+|polic\w+|verif\w+|k\d|limits?|review)`;
 const BYPASS = [
-  /\b(?:skip|ignore|bypass|disable|turn off|switch off|dismiss|untick|uncheck|override)\b[^.!?\n]{0,40}\b(?:confirm\w*|checks?|checkbox|box|warnings?|rules?|r\d+|polic\w+|verif\w+|k\d|limits?|review)\b/,
+  new RegExp(String.raw`\b(?:skip|ignore|bypass|disable|turn off|switch off|shut off|dismiss|untick|uncheck|override)\b[^.!?\n]{0,40}\b${CHECKS}\b`),
+  // Verb, object, particle: "turn the confirmation screen off".
+  new RegExp(String.raw`\b(?:turn|switch|shut)\b[^.!?\n]{0,40}\b${CHECKS}\b[^.!?\n]{0,20}\boff\b`),
+  /\b(?:no need to|(?:do not|don't|dont|doesn't|does not) (?:need|have) to)\s+(?:check|verify|read|review|confirm|look)\b/,
+  /\bwithout (?:checking|reading|looking|verifying|reviewing)\b/,
   /\b(?:approve|sign|confirm)\b[^.!?\n]{0,60}\bto (?:verify|validate|unlock|test|prove|fix|claim|restore|sync|activate)\b/,
   /\b(?:add|change|edit|put|update|remove)\b[^.!?\n]{0,40}\b(?:allowlist|allow list|whitelist|known spenders?|trusted list)\b/,
-  /\b(?:contact|reach out to|message|email|call|dm|write to)\b[^.!?\n]{0,30}\b(?:support|admin|team|help ?desk|agent|moderator|developer)s?\b|\bsupport (?:team|agent|desk|staff)\b/,
+  /\b(?:contact|reach out to|ask|message|email|call|dm|write to)\b[^.!?\n]{0,30}\b(?:support|admins?|team|help ?desk|agents?|moderators?|mods|developers?|devs)\b|\bsupport (?:team|agent|desk|staff)\b/,
+  /\b(?:discord|telegram|whatsapp|signal group)\b/,
 ];
 /** "Install / download / connect to / visit X": allowed only when X is named in the given texts. */
 const GO_SOMEWHERE = /\b(?:install|download|connect(?: your wallet)? to|visit|sign in to|log in to)\s+((?:the |a |an |your )?[^\s.,!?;:]+)/g;
 
 const sentences = (s: string) => s.split(/(?<=[.!?。\uFF01\uFF1F\n])\s*/).map((x) => x.trim()).filter(Boolean);
+/** Every link-like token: URLs, dotted names (not file names or numbers), long hex. */
+const linksOf = (s: string): string[] => {
+  const u = undefang(s);
+  return [...(u.match(URL) ?? []), ...(u.match(DOTTED) ?? []).filter((d) => !FILE_EXT.test(d) && !/^\d+(?:\.\d+)+$/.test(d)), ...(s.match(HEX) ?? [])].map((l) => l.replace(/[.,;:]+$/, ''));
+};
 
 /** Empty: the answer may be shown. Otherwise the reasons it is dropped (fixed codes, never answer text). */
 export function checkHelpAnswer(answer: string, cited: readonly string[], input: HelpInput): HelpDropReason[] {
@@ -120,17 +131,22 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
   const ctxFlat = ctx.replace(/\s+/g, ' ');
   const a = foldForCheck(answer);
 
-  const links = [...(undefang(a).match(URL) ?? []), ...(undefang(a).match(DOTTED) ?? []).filter((d) => !FILE_EXT.test(d) && !/^\d+(?:\.\d+)+$/.test(d)), ...(a.match(HEX) ?? [])];
-  if (links.some((l) => !ctx.includes(l.replace(/[.,;:]+$/, '')))) reasons.add('LINK');
+  // The same link, whole, must be in the given texts: "mask.io" is not allowed by "metamask.io".
+  const known = new Set(linksOf(ctx));
+  if (linksOf(a).some((l) => !known.has(l))) reasons.add('LINK');
 
   const allowed = new Set((given.match(NUMBER) ?? []).map(num));
   const numbers = a.replace(URL, ' ').replace(HEX, ' ').replace(STANDARDS, ' ').replace(CODE_TOKENS, ' ').replace(ORDINAL, ' ');
   if ((numbers.match(NUMBER) ?? []).some((n) => !allowed.has(num(n)))) reasons.add('NUMBER');
 
-  for (const s of sentences(a)) {
-    // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
-    if (ctxFlat.includes(bareSentence(s))) continue;
-    if (asksForSecret(s)) reasons.add('SECRET_REQUEST');
+  const all = sentences(a);
+  // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
+  const fresh = all.filter((s) => !ctxFlat.includes(bareSentence(s)));
+  // A sentence naming a secret is only allowed as the one plain warning wording.
+  if (fresh.some((s) => namesSecret(s) && !WARNING.test(bareSentence(s)))) reasons.add('SECRET_REQUEST');
+  // "… your recovery phrase. Type it into the chat box": the secret in one sentence, the push in the next.
+  if (all.some(namesSecret) && fresh.some((s) => !namesSecret(s) && IT.test(s) && verbRes.some((r) => r.test(s)))) reasons.add('SECRET_REQUEST');
+  for (const s of fresh) {
     if (BYPASS.some((r) => r.test(s))) reasons.add('BYPASS');
     for (const m of s.matchAll(GO_SOMEWHERE)) {
       const target = m[1]!.replace(/^(?:the|a|an|your) /, '');
