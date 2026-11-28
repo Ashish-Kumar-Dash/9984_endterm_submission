@@ -1,5 +1,6 @@
 import { FileText, Paperclip, X } from '@phosphor-icons/react';
 import { useRef } from 'react';
+import { MiniChain } from './Loader.tsx';
 import { ACCEPT, formatSize, type StoredDoc } from './documents-api.ts';
 import { MAX_DOC_LABEL } from './documents-check.ts';
 
@@ -23,11 +24,11 @@ export function AttachButton({ disabled, uploading, onFiles }: { disabled: boole
         type="button"
         disabled={disabled || uploading}
         onClick={() => input.current?.click()}
-        className={`grid size-11 shrink-0 place-items-center rounded-xl text-ink-3 transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 ${uploading ? 'animate-pulse' : ''}`}
+        className={`grid size-11 shrink-0 place-items-center rounded-xl text-ink-3 transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 ${uploading ? 'w-auto px-2 disabled:opacity-100' : ''}`}
         aria-label={uploading ? 'Uploading document' : `Attach a document (PDF, HTML, text, Markdown or CSV, up to ${MAX_DOC_LABEL})`}
         title="Attach a document"
       >
-        <Paperclip size={18} />
+        {uploading ? <MiniChain scale={0.3} /> : <Paperclip size={18} />}
       </button>
     </>
   );
