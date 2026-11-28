@@ -91,9 +91,20 @@ export const DEFAULT_ROLE_SPLIT: { read: string[]; verify: string[]; broadcast: 
     'https://rpc.sepolia.ethpandaops.io',
   ],
   broadcast: [
-    // No batch calls on the keyless plan, so it is not a Tier 2 endpoint (decoy reads are batches); a broadcast and
-    // a receipt lookup are single requests.
+    // Five keyless endpoints used two at a time (RoleSplitManager): the first sends, the second is the cross-check
+    // witness for receipts. One that refuses (rate or usage limit) or fails is replaced by the next in this list, in
+    // cyclic order, and passed over while its cooldown runs. Broadcasts and receipt lookups are single JSON-RPC
+    // requests (tatum's keyless plan refuses batches).
+    //
+    // Order (checked 2026-11-28): every pair mixes a provider at the chain head (tatum, zan) with one that trails it by
+    // a block or two (nodies, 0xrpc); a receipt counts as found only once both have it. 1rpc is last: its free plan is
+    // a small per-IP daily quota, already used up on a home IP that day, and a Tor exit's is shared with everyone on it.
     'https://ethereum-sepolia.gateway.tatum.io',
+    'https://ethereum-sepolia-public.nodies.app',
+    // Refuses more than a request or two a second without a key ("cu limit exceeded"), then rotates out.
+    'https://api.zan.top/eth-sepolia',
+    // Dropped from the read pool for staleness (D-039); for receipts a block or two behind only delays "mined".
+    'https://0xrpc.io/sep',
     'https://1rpc.io/sepolia',
   ],
 };
