@@ -2,7 +2,7 @@
 <!--
   MP2 architecture: components, signing controls, information flows.
   This file IS the editable source. Edit it in any text editor, Inkscape or draw.io (File > Import).
-  After editing, copy it to diagram/0000_architecture.svg (see diagram/source/README.md).
+  After editing, copy it to diagram/9984_architecture.svg (see diagram/source/README.md).
   Stage numbers [1a]..[13] match source/docs/architecture.md.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1240" viewBox="0 0 1680 1240"
