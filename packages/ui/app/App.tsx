@@ -7,7 +7,7 @@ import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
 import { Audit } from './Audit.tsx';
-import { DueReminderBanner, RemindersTab, useReminders } from './Reminders.tsx';
+import { RemindersTab, useReminders } from './Reminders.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
@@ -181,6 +181,27 @@ export function App() {
   const reminders = useReminders(client, turnsKey);
   const remindersRefreshRef = useRef(reminders.refresh);
   remindersRefreshRef.current = reminders.refresh;
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const openedDueIds = useRef(new Set<string>());
+  useEffect(() => {
+    openedDueIds.current.clear();
+  }, [turnsKey]);
+  useEffect(() => {
+    if (reminders.due.length === 0) return;
+    let hasNewDue = false;
+    for (const r of reminders.due) {
+      if (!openedDueIds.current.has(r.reminder_id)) {
+        openedDueIds.current.add(r.reminder_id);
+        hasNewDue = true;
+      }
+    }
+    if (hasNewDue) {
+      showTab('reminders');
+      if (wideRef.current) setLeftOpen(true);
+      else setPanelOpen(true);
+    }
+  }, [reminders.due, showTab]);
   const loadedKey = useRef<string | null>(null);
   useEffect(() => {
     if (!session?.from) return;
@@ -941,18 +962,6 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <DueReminderBanner
-          due={reminders.due}
-          busy={busy}
-          onPay={(r) => void payReminder(r)}
-          onSnooze={(r, opts) => void client?.snoozeReminder(r.reminder_id, opts).then(() => reminders.refresh())}
-          onDismiss={(r) => void client?.dismissReminder(r.reminder_id).then(() => reminders.refresh())}
-          onOpenAll={() => {
-            showTab('reminders');
-            if (wide) setLeftOpen(true);
-            else setPanelOpen(true);
-          }}
-        />
         <Thread
           onClear={() => { setTurns([]); setSelected(null); setNotice(null); }}
           turns={turns}
@@ -1061,7 +1070,7 @@ export function App() {
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
       <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
-      {token && <Settings theme={theme} onToggleTheme={toggleTheme} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      {token && <Settings theme={theme} onToggleTheme={toggleTheme} token={token} open={settingsOpen} onClose={() => { setSettingsOpen(false); void client?.session().then(setSession).catch(() => undefined); }} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }
