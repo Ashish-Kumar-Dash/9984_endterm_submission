@@ -153,6 +153,11 @@ export async function runAccessLayer(
   // 1. Ingest into HandleTable [2]
   const table = options?.handleTable ?? new HandleTable(`sess-${currentIntake.request_id || 'default'}`);
   table.ingestIntake(currentIntake);
+  // A key completed across turns: an open "add the 0x prefix?" question may be about its first 40 digits read as an
+  // address, so it can no longer be answered and the address never becomes a recipient.
+  if (currentIntake.flags.includes('CROSS_TURN_SECRET') && table.getPendingClarification('recipient')?.options.some((o) => o.startsWith(ADDR_TYPO))) {
+    table.clearPendingClarification('recipient');
+  }
   const addressBook = options?.resolverEnv?.addressBook ?? [];
   const activeChainId = configuredChainIdOf(configuredChain);
   // An option code adds to a document's question. Its id is also the handle an answer binds: the sanitiser never mints
