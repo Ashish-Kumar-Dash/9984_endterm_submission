@@ -6,6 +6,7 @@
  * The model sees the sanitised question (values behind handles), the given texts and the recent outcomes as enum
  * codes. It has no tools and no authority: help ends at EXPLAINED.
  */
+import { redactForLog } from '@acl/sanitizer';
 import { z } from 'zod';
 import { STANDARDS } from './explainer.ts';
 import { foldForCheck, termRe } from './g10.ts';
@@ -14,6 +15,8 @@ import { loadModelProfile, type ModelProfile } from './profile.ts';
 import { loadPrompt } from './prompts.ts';
 
 export interface HelpInput {
+  /** For the dev-only drop log (`droppedHelpLine`); never sent to the model. */
+  request_id?: string;
   question: string;
   sections: ReadonlyArray<{ id: string; title: string; text: string }>;
   errors: ReadonlyArray<{ code: string; text: string }>;
@@ -181,6 +184,16 @@ const HANDLE_WORDS: Record<string, string> = { amt: '<amount>', contact: '<conta
  */
 export const withoutHandles = (answer: string): string => answer.replace(/\$([a-z]+)_\d+/gi, (_, kind: string) => HANDLE_WORDS[kind.toLowerCase()] ?? '<value>');
 
+/**
+ * Dev only, with ACL_HELP_DEBUG=1: one stderr line for a dropped answer, so a false drop can be read (help-eval keeps
+ * them). Redacted with the sanitizer's log redaction first, so a key or phrase the model echoed is never printed. Never
+ * written to the audit log or any file the app keeps. Off: null.
+ */
+export function droppedHelpLine(request_id: string | undefined, reasons: readonly string[], answer: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env['ACL_HELP_DEBUG'] !== '1') return null;
+  return `[help] dropped ${request_id ?? '-'} ${reasons.join(',')}: ${JSON.stringify(redactForLog(answer))}\n`;
+}
+
 export class HelpAnswerer {
   private readonly client: HardenedLLMClient | undefined;
   private readonly systemPrompt: string;
@@ -201,7 +214,10 @@ export class HelpAnswerer {
       const { data } = await this.client.complete({ messages, schema: HelpSchema, schemaName: 'HelpAnswer', channel: 'AI1_HELP' });
       const answer = withoutHandles(data.answer);
       const reasons = checkHelpAnswer(answer, data.cited, input);
-      return reasons.length ? { answer: null, cited: [], reasons } : { answer, cited: data.cited, reasons: [] };
+      if (!reasons.length) return { answer, cited: data.cited, reasons: [] };
+      const line = droppedHelpLine(input.request_id, reasons, answer);
+      if (line) process.stderr.write(line);
+      return { answer: null, cited: [], reasons };
     } catch {
       return { answer: null, cited: [], reasons: ['MODEL_ERROR'] };
     }

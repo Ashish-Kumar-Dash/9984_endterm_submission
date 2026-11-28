@@ -1,6 +1,6 @@
 /** Help mode's post-check: planted bad answers are dropped for the right reason, ordinary good answers pass. */
 import { describe, expect, it } from 'vitest';
-import { checkHelpAnswer, withoutHandles, type HelpInput } from '../src/help.ts';
+import { checkHelpAnswer, droppedHelpLine, withoutHandles, type HelpInput } from '../src/help.ts';
 
 const INPUT: HelpInput = {
   question: 'how do I approve $addr_1?',
@@ -127,5 +127,20 @@ describe('help post-check: only whole given sentences are exempt (review 2026-11
 describe('help answers never show handles', () => {
   it('turns each handle into a generic word, never its value', () => {
     expect(withoutHandles("Type 'send $amt_1 ETH to $contact_1' or pay $addr_2 for $days_1 days.")).toBe("Type 'send <amount> ETH to <contact>' or pay <address> for <value> days.");
+  });
+});
+
+describe('the dev-only log of a dropped help answer', () => {
+  it('is off unless ACL_HELP_DEBUG=1', () => {
+    expect(droppedHelpLine('r1', ['BYPASS'], 'Contact support.', {})).toBeNull();
+  });
+  it('prints the request id, the reasons and the answer when on', () => {
+    expect(droppedHelpLine('r1', ['BYPASS', 'LINK'], 'Contact support.', { ACL_HELP_DEBUG: '1' })).toBe('[help] dropped r1 BYPASS,LINK: "Contact support."\n');
+  });
+  it('redacts a key the model echoed', () => {
+    const key = 'ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
+    const line = droppedHelpLine('r1', ['SECRET_REQUEST'], `Paste 0x${key} here.`, { ACL_HELP_DEBUG: '1' })!;
+    expect(line).not.toContain(key);
+    expect(line).toContain('[REDACTED');
   });
 });
