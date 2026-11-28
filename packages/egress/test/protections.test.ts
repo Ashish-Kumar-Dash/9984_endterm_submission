@@ -80,6 +80,40 @@ describe('Phase 2B: Access Layer Protections', () => {
       expect(next).toBe('https://read-2.example.com');
       expect(mgr.getActiveEndpoint('read')).toBe('https://read-2.example.com');
     });
+
+    it('rotates a 5-endpoint pool two at a time in cyclic order when either active endpoint fails', () => {
+      const tatum = 'https://ethereum-sepolia.gateway.tatum.io';
+      const oneRpc = 'https://1rpc.io/sepolia';
+      const nodies = 'https://ethereum-sepolia-public.nodies.app';
+      const zeroX = 'https://0xrpc.io/sep';
+      const zan = 'https://api.zan.top/eth-sepolia';
+
+      const mgr = new RoleSplitManager({
+        read: ['https://read-1.example.com'],
+        verify: ['https://verify-1.example.com'],
+        broadcast: [tatum, oneRpc, nodies, zeroX, zan],
+      });
+
+      expect(mgr.getActivePair('broadcast')).toEqual([tatum, oneRpc]);
+
+      // Witness (1rpc) hits limit -> replaced by nodies; tatum stays primary
+      mgr.failover('broadcast', oneRpc, 'RPC -32001: usage limit');
+      expect(mgr.getActivePair('broadcast')).toEqual([tatum, nodies]);
+
+      // Primary (tatum) hits limit -> nodies promoted to primary, 0xrpc becomes witness
+      mgr.failover('broadcast', tatum, 'HTTP 429');
+      expect(mgr.getActivePair('broadcast')).toEqual([nodies, zeroX]);
+
+      // Continue cycling through zan -> 1rpc -> tatum (longest-rested order)
+      mgr.failover('broadcast', nodies, 'HTTP 429');
+      expect(mgr.getActivePair('broadcast')).toEqual([zeroX, zan]);
+
+      mgr.failover('broadcast', zeroX, 'HTTP 429');
+      expect(mgr.getActivePair('broadcast')).toEqual([zan, oneRpc]);
+
+      mgr.failover('broadcast', zan, 'HTTP 429');
+      expect(mgr.getActivePair('broadcast')).toEqual([oneRpc, tatum]);
+    });
   });
 
   describe('3. Jitter Bounds & Virtual Clock', () => {
