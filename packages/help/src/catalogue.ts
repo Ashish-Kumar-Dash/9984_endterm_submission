@@ -4,64 +4,67 @@
  * the same thing. `deny` and `fail` take a `CatalogueCode`, so a new code without an entry does not typecheck; the
  * resolver flags and reader rules are checked by a test (their maps are keyed by string at runtime).
  *
- * `more` is the longer text "More info" shows under a failure. No entry holds a value from a request.
+ * `more` is the longer text "More info" shows under a failure; `screen` marks the codes the chat's reply uses `text` for. No entry holds a value from a request.
  */
 export interface CatalogueEntry {
   text: string;
   more?: string;
+  /** The chat shows `text` as the reply for a request that ended DENIED or FAILED with this code; other codes keep their own reply there. */
+  screen?: 'DENIED' | 'FAILED';
 }
 
 const ENTRIES = {
   // Refusals before anything is signed (pipeline.ts, server.ts).
-  BUILDER_UNSUPPORTED: { text: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.' },
-  BATCH_NOT_ATOMIC: { text: "Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask's settings and reconnect). On this account, send them one at a time. Nothing was signed." },
-  VERIFIER_FAILED: { text: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.' },
-  POLICY_CHANGED: { text: "Your limits changed after this was shown (another payment used part of today's limit, or a setting changed), so it was stopped. Nothing was signed." },
+  BUILDER_UNSUPPORTED: { screen: 'DENIED', text: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.' },
+  BATCH_NOT_ATOMIC: { screen: 'DENIED', text: "Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask's settings and reconnect). On this account, send them one at a time. Nothing was signed." },
+  VERIFIER_FAILED: { screen: 'DENIED', text: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.' },
+  POLICY_CHANGED: { screen: 'DENIED', text: "Your limits changed after this was shown (another payment used part of today's limit, or a setting changed), so it was stopped. Nothing was signed." },
   POLICY_ERROR: { text: 'The policy check could not give an answer for this request, so it was stopped. Nothing was signed.' },
-  NO_SESSION_KEY: { text: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.' },
-  NOT_A_SMART_ACCOUNT: { text: "A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask's settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed." },
-  PERMISSION_ALREADY_ACTIVE: { text: 'A session permission for this token and recipient is already live. Revoke it in Settings, Permissions, before granting another. Nothing was signed.' },
-  NO_ACTIVE_PERMISSION: { text: 'There is no live session permission to revoke.' },
-  PERMISSIONS_UNAVAILABLE: { text: 'Session permissions are not set up in this app. Nothing was signed.' },
-  GRANT_ABOVE_LIMIT: { text: 'That permission would let the session key move more at once than your limit for this token allows. Ask for a smaller limit, or raise your limit in Settings first. Nothing was signed.' },
-  GRANT_NO_LIMIT: { text: 'You have not set a limit for this token, so no permission can be granted for it. Set one in Settings first. Nothing was signed.' },
+  NO_SESSION_KEY: { screen: 'DENIED', text: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.' },
+  NOT_A_SMART_ACCOUNT: { screen: 'DENIED', text: "A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask's settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed." },
+  PERMISSION_ALREADY_ACTIVE: { screen: 'DENIED', text: 'A session permission for this token and recipient is already live. Revoke it in Settings, Permissions, before granting another. Nothing was signed.' },
+  NO_ACTIVE_PERMISSION: { screen: 'DENIED', text: 'There is no live session permission to revoke.' },
+  PERMISSIONS_UNAVAILABLE: { screen: 'DENIED', text: 'Session permissions are not set up in this app. Nothing was signed.' },
+  GRANT_ABOVE_LIMIT: { screen: 'DENIED', text: 'That permission would let the session key move more at once than your limit for this token allows. Ask for a smaller limit, or raise your limit in Settings first. Nothing was signed.' },
+  GRANT_NO_LIMIT: { screen: 'DENIED', text: 'You have not set a limit for this token, so no permission can be granted for it. Set one in Settings first. Nothing was signed.' },
   FX_QUOTE_STALE_AT_SIGN: { text: 'The exchange rate could not be read again fresh when you signed, so the conversion was stopped. Nothing was signed.' },
   USER_REJECTED: { text: 'You pressed Reject on the confirmation screen. Nothing was signed.' },
   BLOCKED_SECRET: { text: 'Your message contained a secret (a recovery phrase or a private key), so it was stopped before any model saw it, and it was not stored. Never share your recovery phrase.' },
   MODEL_ASKED: { text: 'The model could not tell from your words what to do, so it asked you. Say who to pay, how much and which token.' },
 
   // Failures after the request reached the wallet (pipeline.ts, the signer's codes).
-  REJECTED: { text: 'You declined in MetaMask. Nothing was sent.', more: 'MetaMask reported that you pressed Reject. No transaction was created.' },
-  WRONG_CHAIN: { text: 'MetaMask is on a different network. Switch it back and try again.', more: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.' },
-  ACCOUNT_MISMATCH: { text: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.' },
-  WALLET_ERROR: {
+  REJECTED: { screen: 'FAILED', text: 'You declined in MetaMask. Nothing was sent.', more: 'MetaMask reported that you pressed Reject. No transaction was created.' },
+  WRONG_CHAIN: { screen: 'FAILED', text: 'MetaMask is on a different network. Switch it back and try again.', more: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.' },
+  ACCOUNT_MISMATCH: { screen: 'FAILED', text: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.' },
+  WALLET_ERROR: { screen: 'FAILED',
     text: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send. If it does send while this page is open, it appears in History as unverified and counts toward the daily limit.',
     more: 'MetaMask returned an error, did not answer within 10 minutes, or a batch it sent did not land within 5 minutes. What MetaMask reported, if anything, is shown here. If its prompt is still open, reject it there.',
   },
-  UNSUPPORTED_KIND: { text: 'This payload kind (batch or typed data) cannot be signed from this page yet.' },
-  SIGNATURE_MISMATCH: { text: 'The signature did not recover to your account, so it was thrown away.' },
+  UNSUPPORTED_KIND: { text: 'This payload kind (batch or typed data) cannot be signed from this page yet.', more: 'This payload kind (batch or typed data) cannot be signed from this page yet.' },
+  SIGNATURE_MISMATCH: { text: 'The signature did not recover to your account, so it was thrown away.', more: 'The signature did not recover to your account, so it was thrown away.' },
   PAYLOAD_MISMATCH: { text: 'What the wallet was asked to sign is not what you approved, so it was stopped. Nothing was sent.' },
   NOT_A_TEST_ACCOUNT: { text: 'The test signer only signs for the local test account. Nothing was sent.' },
   NOT_A_TEST_BUILD: { text: 'The test signer only runs in a test build. Nothing was sent.' },
-  POLICY_REFUSED: { text: 'The session signer refused this payment, so nothing was sent.' },
-  FEE_CAP_EXCEEDED: { text: 'Network fees are above the fee cap this approval allows, so nothing was sent. Try again when fees are lower.' },
+  POLICY_REFUSED: { screen: 'FAILED', text: 'The session signer refused this payment, so nothing was sent.' },
+  FEE_CAP_EXCEEDED: { screen: 'FAILED', text: 'Network fees are above the fee cap this approval allows, so nothing was sent. Try again when fees are lower.' },
   SIGNER_ERROR: { text: 'The signer stopped with an error. Nothing was sent.' },
   ATOMIC_UNSUPPORTED: { text: 'The wallet cannot send these calls together as one transaction, so nothing was sent.' },
   BATCH_FAILED: { text: 'The batch did not land as one checked transaction.' },
-  OUTSIDE_DELEGATION: { text: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.' },
-  RECEIPT_TIMEOUT: { text: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.', more: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.' },
+  OUTSIDE_DELEGATION: { screen: 'FAILED', text: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.' },
+  RECEIPT_TIMEOUT: { screen: 'FAILED', text: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.', more: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.' },
   RECEIPT_UNAVAILABLE: {
+    screen: 'FAILED',
     text: 'Sent, but the app could not check whether it landed: the RPC providers refused to answer (rate limit). It may well have gone through, so check the explorer before retrying.',
     more: 'The transaction was sent, but for 3 minutes the RPC providers this app checks receipts with refused to answer (free-plan rate limit or daily quota used up, or the two providers could not be compared). The app cannot tell whether it was mined. It often was: open the transaction link before retrying, or a retry may pay twice. To stop it happening again, wait for the provider limit to reset or start the app with other providers in ROLE_SPLIT_BROADCAST_RPCS.',
   },
-  REVERTED: { text: 'The transaction was mined but reverted.', more: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.' },
-  K6_MISMATCH: { text: 'The mined transaction does not match what you approved (K6).', more: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.' },
+  REVERTED: { screen: 'FAILED', text: 'The transaction was mined but reverted.', more: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.' },
+  K6_MISMATCH: { screen: 'FAILED', text: 'The mined transaction does not match what you approved (K6).', more: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.' },
 
   // Policy rules (packages/policy).
   R1: { text: 'This kind of action cannot be started from the chat (for example an unlimited approval or a signature that hands over control of your account).' },
   R2: { text: 'The request names a network other than the one this app is on, or one it does not support.' },
   R3: { text: 'Every recipient or spender needs your confirmation; one that came from pasted text or a document needs the explicit "I checked it" box.' },
-  R4: { text: 'The amount is checked against your limits for that token. Over the per-transaction or daily limit you are asked; over the hard cap, or in the wrong token, it is stopped. Limits are in Settings.' },
+  R4: { text: "The amount is checked against your limits for that token. Above the Per transaction limit, or above what is left of today's limit, you are asked; above the Per day limit, or in the wrong token, it is stopped. Limits are in Settings." },
   R5: { text: 'An approval must have a set amount, and a spender that is not on the allowlist, or came from pasted text or a document, is asked about or stopped. A spender you never approved before needs your confirmation.' },
   R6: { text: 'A permission change needs your confirmation, and it can never come from a document or pasted text.' },
   R7: { text: 'A value changed from what you said earlier in this request, so you are asked which one to use; if it keeps changing, the request is stopped.' },

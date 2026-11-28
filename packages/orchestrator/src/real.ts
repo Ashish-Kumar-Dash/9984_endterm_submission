@@ -520,14 +520,14 @@ export function createReal(opts: RealOptions): Components {
       const from = opts.resolverEnv.userAddress ? getAddress(opts.resolverEnv.userAddress) : NATIVE_TOKEN;
       payload = UnsignedPayload.parse({ kind: 'TYPED_DATA', chain_id: chainId, from, typed_data: td });
       untrustedKeys = new Set(['action', 'domain_name']);
-    } else if (action === 'EXPLAIN_TX') {
+    } else if (action === 'NONE') {
+      return answerHelp(input);
+    } else {
       return {
         status: 'UNSUPPORTED',
         note: 'Provide a transaction hash (EXPLAIN_TX) or paste/attach an EIP-712 typed-data payload (EXPLAIN_SIGNATURE).',
-        sections: explainTxSection(),
+        ...(action === 'EXPLAIN_TX' ? { sections: explainTxSection() } : {}),
       };
-    } else {
-      return answerHelp(input);
     }
 
     const decoded = decodeActionFields(payload);

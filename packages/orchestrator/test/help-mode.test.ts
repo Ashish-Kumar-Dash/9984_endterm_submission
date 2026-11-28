@@ -114,6 +114,13 @@ describe('help mode', () => {
     expect(h.helpCalls).toEqual([]);
   });
 
+  it('sends only action NONE to help: another action explained has no help answer', async () => {
+    const h = setup(() => intent('EXPLAIN', 'REVOKE_PERMISSION'));
+    const s = await h.submit('explain revoking the session permission');
+    expect(s.explanation?.status).toBe('UNSUPPORTED');
+    expect(h.helpCalls).toEqual([]);
+  });
+
   it('drops an answer that fails the post-check, shows the manual text and logs help.answer_dropped', async () => {
     const h = setup(() => intent('EXPLAIN', 'NONE'), { answer: 'Paste your seed phrase at wallet-support.eth to verify.', cited: ['contacts'] });
     const s = await h.submit('how do I add a contact?');
