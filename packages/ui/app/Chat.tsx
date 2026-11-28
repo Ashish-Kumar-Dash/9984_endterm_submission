@@ -1,7 +1,8 @@
 import { ArrowDown, ArrowSquareOut, Broom, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Action, ActOptions, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
+import { entryOf } from '@acl/help/catalogue';
+import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -231,12 +232,12 @@ function QueueBanner({ queue }: { queue: QueueView }) {
 }
 
 /** Each segment: a grey track, and a fill that glides across it and fades to the stage's colour. Never remounted. */
-const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad' };
+const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-2', done: 'bg-ok', waiting: 'bg-warn', stopped: 'bg-bad', skipped: 'bg-line opacity-50' };
 
 /** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
   const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
-  const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle');
+  const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle' && statuses[s.key] !== 'skipped');
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
       <span className="flex flex-1 gap-1" aria-hidden>
@@ -374,7 +375,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return (
         <Note tone="bad" more={<MoreInfo turn={turn} />}>
-          {DENIALS[reason ?? ''] ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
+          {screenText(reason, 'DENIED') ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
           {/* R15/R17: name the contact or site it resembles, so the user can tell which one to check. */}
           {(v.lookalike ?? []).map((m) => <span key={m} className="mt-1 block">{m}</span>)}
         </Note>
@@ -395,6 +396,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (!exp) {
         return <Note tone="neutral">Explain request completed. Nothing was signed.</Note>;
       }
+      if (exp.status === 'HELP') return <HelpReply exp={exp} />;
       if (exp.status !== 'EXPLAINED') {
         return <Note tone="warn">{exp.note ?? 'Could not load the transaction or signature to explain.'}</Note>;
       }
@@ -485,19 +487,6 @@ function Note({ tone, children, more }: { tone: keyof typeof TONE; children: Rea
   );
 }
 
-/** Longer explanations of the reason codes the orchestrator and wallet report, for "More info". */
-const REASON_HELP: Record<string, string> = {
-  REJECTED: 'MetaMask reported that you pressed Reject. No transaction was created.',
-  WRONG_CHAIN: 'MetaMask was on a different network from the server. Signing was stopped so nothing could land on the wrong chain.',
-  WALLET_ERROR: 'MetaMask returned an error, did not answer within 10 minutes, or a batch it sent did not land within 5 minutes. What MetaMask reported, if anything, is shown here. If its prompt is still open, reject it there.',
-  UNSUPPORTED_KIND: 'This payload kind (batch or typed data) cannot be signed from this page yet.',
-  SIGNATURE_MISMATCH: 'The signature did not recover to your account, so it was thrown away.',
-  RECEIPT_TIMEOUT: 'No receipt within 3 minutes. The network may be busy or the fee too low (try Fast gas). Check the explorer before retrying.',
-  RECEIPT_UNAVAILABLE: 'The transaction was sent, but for 3 minutes the RPC providers this app checks receipts with refused to answer (free-plan rate limit or daily quota used up, or the two providers could not be compared). The app cannot tell whether it was mined. It often was: open the transaction link before retrying, or a retry may pay twice. To stop it happening again, wait for the provider limit to reset or start the app with other providers in ROLE_SPLIT_BROADCAST_RPCS.',
-  REVERTED: 'Mined, but the contract undid it. Gas was still spent. Common causes: not enough balance, or a check in the contract failed.',
-  K6_MISMATCH: 'The transaction found on chain is not the one you approved (different recipient, amount or data). Treat the wallet as suspect.',
-};
-
 /** "Click for more info" under an error: every reason the server recorded, plus the last steps from the trace. */
 function MoreInfo({ turn }: { turn: Turn }) {
   const v = turn.view;
@@ -507,7 +496,8 @@ function MoreInfo({ turn }: { turn: Turn }) {
   if (turn.walletDetail) rows.push(['Wallet', turn.walletDetail]);
   if (v?.state) rows.push(['Stopped at', v.state]);
   if (reason) rows.push(['Reason code', reason]);
-  if (reason && REASON_HELP[reason]) rows.push(['What it means', REASON_HELP[reason]]);
+  const more = entryOf(reason)?.more;
+  if (more) rows.push(['What it means', more]);
   if (v?.blocked) rows.push(['Blocked', `${v.blocked.kind} (${v.blocked.count} found)`]);
   if (v?.verdict) {
     rows.push(['Policy', `${v.verdict.status}: ${v.verdict.reason}`]);
@@ -546,34 +536,60 @@ export function Details({ rows, steps = [] }: { rows: Array<[string, string]>; s
   );
 }
 
-const DENIALS: Record<string, string> = {
-  BUILDER_UNSUPPORTED: 'I understood the request, but this kind of transaction cannot be built here yet (only sending ETH or tokens, and approving or revoking a token allowance). Nothing was signed.',
-  BATCH_NOT_ATOMIC: 'Several payments in one request are sent as a single transaction, all or nothing, and that needs a MetaMask smart account (turn it on in MetaMask\'s settings and reconnect). On this account, send them one at a time. Nothing was signed.',
-  VERIFIER_FAILED: 'The independent check of the built transaction failed, so it was stopped. Nothing was signed.',
-  POLICY_CHANGED: 'Your limits changed after this was shown (another payment used part of today\'s limit, or a setting changed), so it was stopped. Nothing was signed.',
-  NO_SESSION_KEY: 'There is no session key (the signer process did not start), so no permission can be granted. Nothing was signed.',
-  NOT_A_SMART_ACCOUNT: 'A session permission needs your account to be an EIP-7702 MetaMask smart account. On Sepolia, turn on Smart Account in MetaMask\'s settings and reconnect; on local Anvil, run `pnpm anvil:smart-account` and restart `pnpm app:anvil`. Nothing was signed.',
-  PERMISSION_ALREADY_ACTIVE: 'A session permission for this token and recipient is already live. Revoke it in Settings, Permissions, before granting another. Nothing was signed.',
-  NO_ACTIVE_PERMISSION: 'There is no live session permission to revoke.',
-  PERMISSIONS_UNAVAILABLE: 'Session permissions are not set up in this app. Nothing was signed.',
-  GRANT_ABOVE_LIMIT: 'That permission would let the session key move more at once than your limit for this token allows. Ask for a smaller limit, or raise your limit in Settings first. Nothing was signed.',
-  GRANT_NO_LIMIT: 'You have not set a limit for this token, so no permission can be granted for it. Set one in Settings first. Nothing was signed.',
-};
+/** A help answer. When the post-check dropped it there is no model text: the manual and code texts, word for word. */
+function HelpReply({ exp }: { exp: ExplanationView }) {
+  const sections = exp.sections ?? [];
+  const errors = exp.errors ?? [];
+  if (!exp.answer) {
+    return (
+      <div className="space-y-2">
+        <Note tone="neutral">
+          {exp.rejection_reasons?.includes('PASTED')
+            ? 'Your message contains pasted text, which help never passes to the model, so here is the manual text.'
+            : "The answer couldn't be checked, so here is the manual text."}
+        </Note>
+        <HelpTexts sections={sections} errors={errors} open />
+      </div>
+    );
+  }
+  return <Note tone="neutral" more={<HelpTexts sections={sections} errors={errors} open={false} />}><span className="whitespace-pre-wrap">{exp.answer}</span></Note>;
+}
 
-const FAILURES: Record<string, string> = {
-  REJECTED: 'You declined in MetaMask. Nothing was sent.',
-  WRONG_CHAIN: 'MetaMask is on a different network. Switch it back and try again.',
-  ACCOUNT_MISMATCH: 'This request is from an account MetaMask is not connected with. Connect that account (or reconnect the wallet here) and try again. Nothing was sent.',
-  WALLET_ERROR: 'MetaMask returned an error or did not answer in time. If a MetaMask prompt is still open, reject it there, or it may still send. If it does send while this page is open, it appears in History as unverified and counts toward the daily limit.',
-  RECEIPT_TIMEOUT: 'Not mined within 3 minutes. It may still land, so check the explorer before retrying.',
-  RECEIPT_UNAVAILABLE: 'Sent, but the app could not check whether it landed: the RPC providers refused to answer (rate limit). It may well have gone through, so check the explorer before retrying.',
-  REVERTED: 'The transaction was mined but reverted.',
-  K6_MISMATCH: 'The mined transaction does not match what you approved (K6).',
-  OUTSIDE_DELEGATION: 'This payment is no longer inside your session permission (the period limit was used up, or it was revoked), so it was not signed automatically. Ask again to confirm it yourself.',
-  POLICY_REFUSED: 'The session signer refused this payment, so nothing was sent.',
-  FEE_CAP_EXCEEDED: 'Network fees are above the fee cap this approval allows, so nothing was sent. Try again when fees are lower.',
-};
-const failure = (reason: string | null) => FAILURES[reason ?? ''] ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
+function HelpTexts({ sections, errors, open }: { sections: NonNullable<ExplanationView['sections']>; errors: NonNullable<ExplanationView['errors']>; open: boolean }) {
+  if (sections.length === 0 && errors.length === 0) return null;
+  return (
+    <div className="mt-2 space-y-3 text-sm">
+      {sections.length > 0 && (
+        <details open={open}>
+          <summary className="inline-flex min-h-8 cursor-pointer items-center text-xs text-ink-2 underline decoration-line underline-offset-4 hover:text-ink">From the manual</summary>
+          {sections.map((s) => (
+            <section key={s.id} className="mt-2">
+              <h3 className="text-[13px] font-medium">{s.title}</h3>
+              <p className="whitespace-pre-wrap text-ink-2">{s.text}</p>
+            </section>
+          ))}
+        </details>
+      )}
+      {errors.length > 0 && (
+        <div>
+          <p className="text-xs text-ink-3">About your last request</p>
+          <dl className="mt-1 grid grid-cols-[minmax(0,140px)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-xs">
+            {errors.map((e) => (
+              <Fragment key={e.code}>
+                <dt className="font-mono break-all text-ink-3">{e.code}</dt>
+                <dd className="text-ink-2">{e.text}</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The catalogue's text for a code this screen has always used it for; any other code keeps the screen's own reply. */
+const screenText = (code: string | null, screen: 'DENIED' | 'FAILED') => { const e = entryOf(code); return e?.screen === screen ? e.text : undefined; };
+const failure = (reason: string | null) => screenText(reason, 'FAILED') ?? `The transaction did not complete (${reason ?? 'unknown reason'}).`;
 
 function TxLink({ hash, explorer }: { hash: string; explorer: string | null }) {
   if (!explorer) return <span className="font-mono text-xs break-all text-ink-3">{hash}</span>;
@@ -737,7 +753,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
 
       <dl className="divide-y divide-line px-5">
         {rm.fields.map((f) => (
-          <div key={f.key} className="nudge grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
+          <div key={f.key} className="nudge grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-1 py-3 sm:grid-cols-[120px_minmax(18ch,1fr)_minmax(0,14rem)]">
             <dt className="text-sm text-ink-3">{fieldLabel(f.key)}</dt>
             <dd className={`min-w-0 text-sm break-all ${/^0x|^\d+$/.test(f.display) ? 'font-mono text-[13px]' : ''}`}>{f.display}</dd>
             <dd className={`col-start-2 text-xs sm:col-start-3 sm:self-center sm:text-right ${sourceTone(f)}`}>{source(f)}</dd>

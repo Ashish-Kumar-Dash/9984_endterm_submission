@@ -15,7 +15,8 @@ export const STAGES = [
 ] as const;
 
 export type StageKey = (typeof STAGES)[number]['key'];
-export type StageStatus = 'idle' | 'active' | 'done' | 'waiting' | 'stopped';
+/** `skipped`: a stage this request never needs (a help answer or an explanation is never built or signed). */
+export type StageStatus = 'idle' | 'active' | 'done' | 'waiting' | 'stopped' | 'skipped';
 
 interface EventLike {
   event: string;
@@ -30,6 +31,9 @@ const BY_EVENT: Record<string, StageKey> = {
   'doc.normalised': 'sanitise',
   'intent.proposed': 'understand',
   'intent.mode_lowered': 'understand',
+  'intent.help_routed': 'understand',
+  'explain.summary_dropped': 'policy',
+  'help.answer_dropped': 'policy',
   'reader.labels': 'understand',
   'reader.rule': 'understand',
   resolved: 'understand',
@@ -40,7 +44,6 @@ const BY_EVENT: Record<string, StageKey> = {
   sent_to_wallet: 'sign',
   signed: 'sign',
   'signed.late': 'sign',
-  egress: 'sign',
   on_chain: 'chain',
   post_verified: 'chain',
 };
@@ -71,7 +74,9 @@ const STOPPED_FROM: Record<string, StageKey> = {
 
 const CHAIN_FAILURES = new Set(['REVERTED', 'K6_MISMATCH', 'RECEIPT_TIMEOUT', 'RECEIPT_UNAVAILABLE']);
 
-export function stageOf(e: EventLike): StageKey {
+/** The stage an event belongs to. A network read (an `egress` with no transaction) belongs to none: it is in the Audit panel. */
+export function stageOf(e: EventLike): StageKey | null {
+  if (e.event === 'egress') return typeof e.data['tx_hash'] === 'string' ? 'sign' : null;
   const to = typeof e.data['to'] === 'string' ? e.data['to'] : undefined;
   const from = typeof e.data['from'] === 'string' ? e.data['from'] : undefined;
   const reason = (e.data['detail'] as { reason?: unknown } | undefined)?.reason;
@@ -88,7 +93,10 @@ export function stageStatuses(events: readonly EventLike[], state: string | null
   const out = Object.fromEntries(STAGES.map((s) => [s.key, 'idle'])) as Record<StageKey, StageStatus>;
   const order = STAGES.map((s) => s.key);
   let last = -1;
-  for (const e of events) last = Math.max(last, order.indexOf(stageOf(e)));
+  for (const e of events) {
+    const stage = stageOf(e);
+    if (stage) last = Math.max(last, order.indexOf(stage));
+  }
   for (let i = 0; i < last; i++) out[order[i]!] = 'done';
 
   if (state === 'AWAITING_CONFIRM' && !running) {
@@ -103,7 +111,11 @@ export function stageStatuses(events: readonly EventLike[], state: string | null
   const lastKey = order[last]!;
   if (state && STOPPED_STATES.has(state)) out[lastKey] = 'stopped';
   else if (state === 'CLARIFYING') out[lastKey] = 'waiting';
-  else if (state === 'POST_VERIFIED' || state === 'EXPLAINED') out[lastKey] = 'done';
+  else if (state === 'POST_VERIFIED') out[lastKey] = 'done';
+  else if (state === 'EXPLAINED') {
+    out[lastKey] = 'done';
+    for (let i = last + 1; i < order.length; i++) out[order[i]!] = 'skipped';
+  }
   else if (running) out[lastKey] = 'active';
   else out[lastKey] = 'done';
   return out;
@@ -133,6 +145,8 @@ export function describe(e: EventLike): string {
     case 'signed': return `Signed by ${String(d['signer'] ?? 'wallet')}`;
     // An RPC read the gateway sent for this request carries methods, not a transaction hash.
     case 'egress': return typeof d['tx_hash'] === 'string' ? `Broadcast ${short(d['tx_hash'])}` : `RPC ${Array.isArray(d['methods']) ? (d['methods'] as string[]).join(', ') : 'request'}${d['tor'] === true ? ' via Tor' : ''}`;
+    case 'intent.help_routed': return 'Answered as a help question';
+    case 'help.answer_dropped': return `Help answer withheld by its check${Array.isArray(d['reasons']) && d['reasons'].length ? ` (${(d['reasons'] as string[]).join(', ')})` : ''}`;
     case 'on_chain': return `Mined in block ${Number(d['block'])}`;
     case 'post_verified': return 'K6 match: mined tx equals approved payload';
     case 'state.refused': return `Transition refused: ${String(d['reason'])}`;
