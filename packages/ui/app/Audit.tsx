@@ -121,9 +121,9 @@ export function Audit({ client, active }: { client: ReturnType<typeof api> | nul
             {report.count > report.rows.length ? `The ${report.rows.length} most recent of ${report.count} requests. ` : ''}The whole log as Markdown and JSON: <code className="font-mono">pnpm audit:log report</code>.
           </p>
           {shown?.length === 0 && <p className="p-1 text-sm text-ink-3">Nothing matches “{q.trim()}”.</p>}
-          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel">
+          <ul className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
             {(shown ?? []).map((row) => (
-              <li key={row.request_id} className="flex flex-col gap-1.5 px-4 py-3">
+              <li key={row.request_id} className="flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-raised/40">
                 <div className="flex items-baseline gap-2 text-xs text-ink-3">
                   <time dateTime={row.first_ts}>{new Date(row.first_ts).toLocaleString()}</time>
                   <span aria-hidden>·</span>
@@ -131,13 +131,13 @@ export function Audit({ client, active }: { client: ReturnType<typeof api> | nul
                     ? <span>Outside any request: balances, fees, the permissions panel, your wallet's polling. Each kind of call once per hour.</span>
                     : <span className="font-mono" title={row.request_id}>{short(row.request_id)}</span>}
                 </div>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-sm">
+                <dl className="flex flex-col gap-2 text-sm">
                   {(isBackground(row.request_id) ? COLUMNS.filter((c) => c.key === 'disclosed') : COLUMNS).map((c) => {
                     const lines = c.lines(row[c.key]);
                     return (
-                      <div key={c.key} className="contents">
-                        <dt className="text-xs text-ink-3">{c.label}</dt>
-                        <dd className={lines.length ? 'text-ink' : 'text-ink-3'}>
+                      <div key={c.key} className="min-w-0">
+                        <dt className={`flex items-center gap-1.5 text-[11px] font-medium tracking-wide uppercase ${!lines.length ? 'text-ink-3' : c.key === 'authorised' || c.key === 'signed' ? 'text-ok' : c.key === 'disclosed' ? 'text-warn' : 'text-ink-2'}`}>{c.label}</dt>
+                        <dd className={`mt-0.5 break-words ${lines.length ? 'text-ink' : 'text-ink-3'}`}>
                           {lines.length ? lines.map((line, i) => <span key={i} className="block">{line}</span>) : c.none}
                         </dd>
                       </div>

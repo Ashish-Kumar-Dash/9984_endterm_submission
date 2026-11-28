@@ -2,6 +2,9 @@ import { createServer as createHttpServer, type Server as HttpServer } from 'nod
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer } from 'node:net';
 import { ANVIL_CHAIN_ID, LAUNCH_TOKEN_HEADER, SEPOLIA_CHAIN_ID, newInternalSecret } from '@acl/egress';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Hex } from 'viem';
+import { privateKeyToAccount } from 'viem/accounts';
+import { BroadcastGate } from '../src/broadcast-gate.ts';
 import {
   ANVIL_DEFAULT_EGRESS_PORT,
   ANVIL_DEFAULT_PORT,
@@ -298,5 +301,81 @@ describe('Phase 1b/1d: ACL_EGRESS_PORT & Egress Gateway Lifecycle', () => {
     expect(gw3.backendManager.getStatus().chainId).toBe(SEPOLIA_CHAIN_ID);
     await gw3.stop();
     expect(await isPortFree(sepoliaPort)).toBe(true);
+  });
+
+  it('enforces recovered sender and BroadcastGate approvals over HTTP eth_sendRawTransaction', async () => {
+    const anvilStandIn = await startRpcStandIn('0x7a69');
+    cleanups.push(() => closeHttpServer(anvilStandIn.server));
+    const gatewayPort = await allocPort();
+
+    const signer = privateKeyToAccount(('0x' + '11'.repeat(32)) as Hex);
+    const attacker = privateKeyToAccount(('0x' + '22'.repeat(32)) as Hex);
+    const recipient = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+    const broadcastGate = new BroadcastGate({
+      chainId: ANVIL_CHAIN_ID,
+      account: () => signer.address,
+      requireSender: true,
+    });
+
+    const gw = await startEgressGateway({
+      isAnvil: true,
+      egressPort: gatewayPort,
+      anvilPort: anvilStandIn.port,
+      uiOrigin: UI_ORIGIN,
+      launchToken: TOKEN,
+      internalSecret: SECRET,
+      onEgressRecord: () => {},
+      rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
+    });
+    cleanups.push(gw.stop);
+
+    const postRaw = async (rawHex: string) =>
+      fetch(`http://127.0.0.1:${gatewayPort}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [LAUNCH_TOKEN_HEADER]: TOKEN },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_sendRawTransaction', params: [rawHex] }),
+      });
+
+    // 1. Corrupt/unsigned raw bytes fail closed before hitting upstream.
+    const badDecode = await postRaw('0x02f8');
+    expect(badDecode.status).toBe(400);
+    // A JSON-RPC error object (code + message), as a wallet reads it; it used to be a bare string.
+    expect((await badDecode.json()).error).toMatchObject({ code: -32602, message: expect.stringMatching(/^RAW_TX_DECODE_FAILED/) });
+
+    // 2. Approve TX for signer up to 5 gwei; attacker signing the identical call is refused with SENDER_MISMATCH.
+    broadcastGate.approvePayload(
+      { kind: 'TX', chain_id: ANVIL_CHAIN_ID, calls: [{ to: recipient, value: '100', data: '0x' }] },
+      { maxFeeCapWei: 5_000_000_000n },
+    );
+
+    const attackerRaw = await attacker.signTransaction({
+      chainId: ANVIL_CHAIN_ID,
+      to: recipient,
+      value: 100n,
+      data: '0x',
+      nonce: 0,
+      gas: 21_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+    });
+    const wrongSenderRes = await postRaw(attackerRaw);
+    expect(wrongSenderRes.status).toBe(403);
+    expect((await wrongSenderRes.json()).error).toMatchObject({ code: -32003, message: expect.stringMatching(/^TOCTOU_GATE_REJECTED: SENDER_MISMATCH/) });
+    expect(anvilStandIn.seenMethods).not.toContain('eth_sendRawTransaction');
+
+    // 3. Legitimate signed transaction from approved signer within fee cap is forwarded upstream.
+    const signerRaw = await signer.signTransaction({
+      chainId: ANVIL_CHAIN_ID,
+      to: recipient,
+      value: 100n,
+      data: '0x',
+      nonce: 0,
+      gas: 21_000n,
+      maxFeePerGas: 2_000_000_000n,
+      maxPriorityFeePerGas: 1_000_000_000n,
+    });
+    const okRes = await postRaw(signerRaw);
+    expect(okRes.status).toBe(200);
+    expect(anvilStandIn.seenMethods).toContain('eth_sendRawTransaction');
   });
 });

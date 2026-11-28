@@ -180,7 +180,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert }
   };
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 focus-within:border-ink-3">
+    <form onSubmit={(e) => { e.preventDefault(); void submit(); }} className="rounded-2xl border border-line bg-panel p-2 shadow-card transition-colors focus-within:border-ink-3">
       <div className="flex items-end gap-2">
         {attachButton}
         <label htmlFor="composer" className="sr-only">Message</label>
@@ -210,7 +210,7 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert }
             className={`${BOX} relative block max-h-48 min-h-11 w-full resize-none bg-transparent text-ink placeholder:text-ink-3 focus:outline-none [field-sizing:content]`}
           />
         </div>
-        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3" aria-label="Send">
+        <button type="submit" disabled={!canSend} className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-on-accent transition-[transform,background-color,opacity] hover:-translate-y-0.5 hover:opacity-90 disabled:cursor-not-allowed disabled:bg-raised disabled:text-ink-3 disabled:hover:translate-y-0" aria-label="Send">
           <ArrowUp size={18} weight="bold" />
         </button>
       </div>

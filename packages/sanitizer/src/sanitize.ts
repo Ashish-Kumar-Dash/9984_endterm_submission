@@ -417,6 +417,14 @@ export class Sanitizer {
     const named = new Set(refused ? [] : Object.entries(this.#ctx.allowlistedSpenders ?? {})
       .filter(([name, a]) => words.has(name.toLowerCase()) || typedAddrs.has(a.toLowerCase()))
       .map(([, a]) => getAddress(a)));
+    // Bug 50: a spender the user typed which is not on the allowlist had a question with no answer that went ahead (a
+    // block in disguise). A typed reply that gives the full address back is the answer; a pasted one cannot supply it,
+    // because only the reply's typed segments are read here.
+    if (!refused && named.size === 0) {
+      for (const h of handles) {
+        if (h.kind === 'ADDRESS' && typedAddrs.has(h.value.toLowerCase())) named.add(getAddress(h.value));
+      }
+    }
     return { handles: handles.filter((h) => given.has(valueKey(h))).map((h) => h.id), flags: [...flags], ...(named.size === 1 ? { spender: [...named][0]! } : {}) };
   }
 }
