@@ -50,6 +50,8 @@ export class CentralEgress {
   private onEgressRecord?: (rec: EgressRecord) => void;
   /** SOCKS credentials sent with every proxied request unless a request names its own: Tor isolates circuits by them. */
   private isolation: { username: string; password?: string } | undefined;
+  /** Per-role circuit bump counter so failed/blocked Tor exits rotate to a fresh circuit without breaking role separation. */
+  private readonly roleCircuitNonce = new Map<RpcRole, number>();
 
   constructor(config: CentralEgressConfig) {
     this.allowedHosts = new Set(
@@ -69,6 +71,12 @@ export class CentralEgress {
 
   setCircuitIsolation(credentials: { username: string; password?: string } | undefined): void {
     this.isolation = credentials;
+    this.roleCircuitNonce.clear();
+  }
+
+  /** Forces subsequent Tor-proxied requests for `role` onto a fresh exit circuit via IsolateSOCKSAuth credentials. */
+  rotateRoleCircuit(role: RpcRole): void {
+    this.roleCircuitNonce.set(role, (this.roleCircuitNonce.get(role) ?? 0) + 1);
   }
 
   /**
@@ -81,7 +89,9 @@ export class CentralEgress {
   credentialsFor(role?: RpcRole): { username: string; password?: string } | undefined {
     if (!role) return this.isolation;
     const base = this.isolation ?? { username: 'acl' };
-    return { username: `${base.username}-${role}`, ...(base.password !== undefined ? { password: base.password } : {}) };
+    const nonce = this.roleCircuitNonce.get(role) ?? 0;
+    const username = nonce > 0 ? `${base.username}-${role}-${nonce}` : `${base.username}-${role}`;
+    return { username, ...(base.password !== undefined ? { password: base.password } : {}) };
   }
 
   updateProxyConfig(proxyConfig: SocksProxyConfig): void {

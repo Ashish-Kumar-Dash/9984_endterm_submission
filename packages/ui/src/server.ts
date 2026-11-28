@@ -68,6 +68,7 @@ import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
@@ -172,6 +173,11 @@ const initialSettings = (() => {
 })();
 const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
+if (initialTorEnabled) {
+  await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
+    console.warn(`[ui-server] Tor is enabled in Settings but could not be started: ${e.message}`)
+  );
+}
 
 /**
  * Accounts whose private keys must never leave or be logged: the connected account and its session key. A raw 32-byte
@@ -1116,7 +1122,14 @@ const withAdmission = admissionGate({ busy: () => busy, onConfiguredChain, begin
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
-  if (settingsReply) return settingsReply;
+  if (settingsReply) {
+    if (settingsReply.status === 200 && userSettings.privacy().broadcast === 'TOR') {
+      await ensureTor(userSettings.current()?.tor_proxy).catch((e: Error) =>
+        console.warn(`[ui-server] Tor is enabled in Settings but could not be started: ${e.message}`)
+      );
+    }
+    return settingsReply;
+  }
   const preferencesReply = await preferences.handle(path, body);
   if (preferencesReply) return preferencesReply;
   const computeReply = computeRoute(path, body);
