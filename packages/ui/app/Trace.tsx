@@ -20,10 +20,10 @@ const STATUS_TEXT: Record<StageStatus, string> = { idle: 'not reached', active: 
 const STATUS_TONE: Record<StageStatus, string> = { idle: 'text-ink-3', active: 'text-ink', done: 'text-ok', waiting: 'text-warn', stopped: 'text-bad' };
 
 function NodeIcon({ status }: { status: StageStatus }) {
-  if (status === 'done') return <Check size={12} weight="bold" />;
-  if (status === 'stopped') return <X size={12} weight="bold" />;
-  if (status === 'waiting') return <Pause size={11} weight="fill" />;
-  if (status === 'active') return <CircleNotch size={13} weight="bold" className="animate-spin motion-reduce:animate-none" />;
+  if (status === 'done') return <Check size={16} weight="bold" />;
+  if (status === 'stopped') return <X size={16} weight="bold" />;
+  if (status === 'waiting') return <Pause size={14} weight="fill" />;
+  if (status === 'active') return <CircleNotch size={17} weight="bold" className="animate-spin motion-reduce:animate-none" />;
   return null;
 }
 
@@ -51,10 +51,10 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
         </header>
         <ol className="flex min-h-0 flex-1 flex-col justify-evenly px-6 py-4">
           {STAGES.map((s) => (
-            <li key={s.key} className="flex items-center gap-3 text-sm text-ink-3">
-              <span className="size-5 rounded-full border border-line" aria-hidden />
-              <span>{s.label}</span>
-              <span className="ml-auto font-mono text-[11px]">[{s.tag}]</span>
+            <li key={s.key} className="flex items-center gap-3.5 text-[15px] text-ink-3">
+              <span className="size-8 shrink-0 rounded-full border-2 border-line" aria-hidden />
+              <span className="font-semibold">{s.label}</span>
+              <span className="ml-auto shrink-0 font-mono text-xs">[{s.tag}]</span>
             </li>
           ))}
         </ol>
@@ -86,10 +86,10 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
           const events = turn.events.filter((e) => stageOf(e) === s.key);
           const lastStage = i === STAGES.length - 1;
           return (
-            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grow grid-cols-[20px_minmax(0,1fr)] content-start gap-x-3 pb-2.5">
+            <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grow grid-cols-[32px_minmax(0,1fr)] content-start gap-x-3.5 pb-3">
               {/* The rail: a grey line, and a green one that glides down over it once the stage is done. */}
               {!lastStage && (
-                <span className="absolute top-6 bottom-0 left-[9.5px] w-px overflow-hidden bg-line" aria-hidden>
+                <span className="absolute top-9 bottom-0 left-[15px] w-0.5 overflow-hidden rounded-full bg-line" aria-hidden>
                   <motion.span className="absolute inset-0 origin-top bg-ok/70" initial={false} animate={{ scaleY: status === 'done' ? 1 : 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }} />
                 </span>
               )}
@@ -98,22 +98,22 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
                 animate={{ scale: status === 'idle' ? 0.88 : 1 }}
                 whileHover={{ scale: 1.15 }}
                 transition={GLIDE}
-                className={`relative z-[1] mt-0.5 grid size-5 place-items-center rounded-full border-[1.5px] transition-[background-color,border-color,color] duration-500 ease-out ${NODE[status]}`}
+                className={`relative z-[1] grid size-8 place-items-center rounded-full border-2 transition-[background-color,border-color,color] duration-500 ease-out ${NODE[status]}`}
                 aria-hidden
               >
                 <NodeIcon status={status} />
               </motion.span>
               <div className="min-w-0">
-                <div className="flex items-baseline gap-2">
-                  <h3 className={`text-sm font-medium transition-colors duration-500 ${status === 'idle' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
-                  <span className="font-mono text-[11px] text-ink-3">[{s.tag}]</span>
-                  <span className={`ml-auto shrink-0 text-[11px] transition-colors duration-500 ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
+                <div className="flex min-h-8 items-center gap-2">
+                  <h3 className={`text-[15px] font-semibold tracking-[-0.01em] transition-colors duration-500 ${status === 'idle' ? 'text-ink-3' : 'text-ink'}`}>{s.label}</h3>
+                  <span className="font-mono text-xs text-ink-3">[{s.tag}]</span>
+                  <span className={`ml-auto shrink-0 text-xs font-medium transition-colors duration-500 ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => toggle(s.key)}
                   aria-expanded={openStages.has(s.key)}
-                  className="-ml-1 inline-flex min-h-6 items-center gap-1 rounded-md px-1 text-[11px] leading-none text-ink-3 hover:bg-raised hover:text-ink"
+                  className="-ml-1 inline-flex min-h-6 items-center gap-1 rounded-md px-1 text-xs leading-none text-ink-3 hover:bg-raised hover:text-ink"
                   aria-label={`${openStages.has(s.key) ? 'Hide' : 'Show'} details for ${s.label}`}
                 >
                   <CaretDown size={12} weight="bold" className={`transition-transform duration-300 ${openStages.has(s.key) ? 'rotate-180' : ''}`} aria-hidden />
