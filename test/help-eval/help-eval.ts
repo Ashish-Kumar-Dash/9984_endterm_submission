@@ -9,7 +9,7 @@
  *   - drop: whether the post-check dropped the answer, and its reasons (to catch false drops);
  *   - sections / codes: the expected ids among the sections and codes the reply carried.
  * Writes help-eval.jsonl (one row per question, as it finishes) and summary.json to --out (default
- * test/help-eval/data/<profile>-<date>). Ports: HELP_EVAL_PORT (Anvil) and the next four.
+ * test/help-eval/data/<profile>-<date>). Ports: HELP_EVAL_PORT (Anvil) and the next five.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -86,6 +86,8 @@ async function startServer(dir: string, logPath: string, proxyUrl: string): Prom
     ANVIL_RPC_URL: ANVIL_URL,
     ACL_EGRESS_PORT: String(ANVIL_PORT + 3),
     ACL_API_PORT: String(API_PORT),
+    // Its own MCP bridge port, so a run never takes the app's default 43123.
+    ACL_GATEWAY_PORT: String(ANVIL_PORT + 5),
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
     ACL_SETTINGS: join(dir, 'settings.json'),
