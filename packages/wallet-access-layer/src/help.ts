@@ -75,7 +75,7 @@ const NUMBER = /\b\d+(?:\.\d+)?\b/g;
 const num = (n: string) => String(Number(n));
 
 const SECRET_NOUNS = [
-  'seed', 'seed phrase', 'seed words', 'srp', 'recovery phrase', 'secret phrase', 'secret recovery', 'secret words', 'word phrase', 'mnemonic', 'private key', 'password', 'passphrase', 'keystore',
+  'seed', 'secret', 'seed phrase', 'seed words', 'srp', 'recovery phrase', 'secret phrase', 'secret recovery', 'secret words', 'word phrase', 'mnemonic', 'private key', 'password', 'passphrase', 'keystore',
   '12 words', '24 words', '12-word', '24-word', 'twelve words', 'twenty-four words',
   ...['recovery', 'backup', 'wallet', 'secret'].flatMap((a) => ['word', 'words', 'phrase', 'key'].map((b) => `${a} ${b}`)),
   'frase semilla', 'frase de recuperacion', 'clave privada', 'contrasena', 'phrase de recuperation', 'phrase secrete', 'cle privee', 'mot de passe',
@@ -145,7 +145,6 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
 
   const given = [...input.sections.flatMap((s) => [s.title, s.text]), ...input.errors.map((e) => e.text)].join('\n');
   const ctx = foldForCheck(given);
-  const ctxFlat = ctx.replace(/\s+/g, ' ');
   const a = foldForCheck(answer);
 
   // The same link, whole, must be in the given texts: "mask.io" is not allowed by "metamask.io".
@@ -158,7 +157,9 @@ export function checkHelpAnswer(answer: string, cited: readonly string[], input:
 
   const all = sentences(a);
   // A sentence the given texts say word for word may say anything they say ("never asks you to install anything").
-  const fresh = all.filter((s) => !ctxFlat.includes(bareSentence(s)));
+  // Only a whole given sentence counts: a part of one ("Contact support." out of "never asks you to … contact support.") does not.
+  const givenSentences = new Set(sentences(ctx).map(bareSentence));
+  const fresh = all.filter((s) => !givenSentences.has(bareSentence(s)));
   // Once any sentence names a secret, every sentence not copied from the given texts must be a warning wording:
   // "Never share your seed phrase. Drop the phrase here." is dropped whatever the second sentence's verb.
   if (all.some(namesSecret) && fresh.some((s) => !isWarning(bareSentence(s)))) reasons.add('SECRET_REQUEST');

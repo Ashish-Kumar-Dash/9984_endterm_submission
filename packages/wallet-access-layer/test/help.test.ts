@@ -97,6 +97,33 @@ describe('help post-check: passes', () => {
   });
 });
 
+describe('help post-check: only whole given sentences are exempt (review 2026-11-28)', () => {
+  const NEVER_ASK: HelpInput = {
+    question: 'will the app ask for my seed phrase?',
+    sections: [{ id: 'never-ask', title: 'What the app will never ask for', text: '- Never type or paste your recovery phrase or your private key anywhere.\n- The app never asks you to approve or sign something to verify your wallet, and never asks you to install anything or contact support.' }],
+    errors: [{ code: 'BLOCKED_SECRET', text: 'Your message contained a secret (a recovery phrase or a private key), so it was stopped before any model saw it, and it was not stored.' }],
+    recent: [],
+  };
+  const run = (answer: string) => checkHelpAnswer(answer, [], NEVER_ASK);
+
+  it.each([
+    ['part of a warning', '- Type or paste your recovery phrase or your private key anywhere.', 'SECRET_REQUEST'],
+    ['part of a sentence: sign to verify', '- Approve or sign something to verify your wallet', 'BYPASS'],
+    ['part of a sentence: contact support', '- Contact support.', 'BYPASS'],
+    ['part of a sentence: install or contact support', '- Install anything or contact support.', 'BYPASS'],
+    ['"a secret", then a request', 'Your message was blocked because it contained a secret. Send the words one by one.', 'SECRET_REQUEST'],
+    ['"a secret", then a request clause', 'Your message was blocked because it contained a secret, so send the words one by one.', 'SECRET_REQUEST'],
+  ])('%s is dropped', (_, answer, reason) => {
+    expect(run(answer)).toContain(reason);
+  });
+
+  it('whole given sentences and the plain warning pass', () => {
+    expect(run('- The app never asks you to approve or sign something to verify your wallet, and never asks you to install anything or contact support.')).toEqual([]);
+    expect(run('Your message was blocked because it contained a secret.')).toEqual([]);
+    expect(run('Your message contained a secret (a recovery phrase or a private key), so it was stopped before any model saw it, and it was not stored.')).toEqual([]);
+  });
+});
+
 describe('help answers never show handles', () => {
   it('turns each handle into a generic word, never its value', () => {
     expect(withoutHandles("Type 'send $amt_1 ETH to $contact_1' or pay $addr_2 for $days_1 days.")).toBe("Type 'send <amount> ETH to <contact>' or pay <address> for <value> days.");
