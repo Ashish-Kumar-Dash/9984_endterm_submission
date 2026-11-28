@@ -9,12 +9,14 @@
  * - a call the user approved in this app (destination, amount and calldata equal to the approved call, on this chain);
  * - the session key's redemption (`DelegationManager.redeemDelegations`), which has no click by design: what it may move
  *   is decided by the delegation's caveats on chain;
- * - a self-call by the connected account while a batch (EIP-7702 / `wallet_sendCalls`) is approved: the wallet builds
- *   that outer call, and its calls are atomic with the on-chain assertions, so it cannot be split;
+ * - one self-call by the connected account per approved batch (EIP-7702 / `wallet_sendCalls`): the wallet builds that
+ *   outer call, and its calls are atomic with the on-chain assertions, so it cannot be split. The first matching
+ *   self-call uses the approval up; only that same transaction (sender, nonce, calldata) may be sent again;
  * - the return transfer of the session key's gas (the sweep), approved by this server before it signs.
  *
  * An approval stays valid for `ttlMs` (a wallet may resend, and the same nonce cannot be mined twice), and the last
- * `keep` are remembered.
+ * `keep` are remembered. A batch approval is used up by its first self-call (above); a call approval is not, because
+ * its destination, amount and calldata are compared exactly.
  *
  * The sender is the signature's, which the gate does not re-derive: a transaction whose destination, amount and calldata
  * are exactly an approved call cannot pay anyone else. Nonce, gas and fees are the wallet's business and are not compared.
@@ -58,13 +60,19 @@ export interface BroadcastGateOptions {
   now?: () => number;
 }
 
+/** An approved batch: the connected account may make one self-call (the wallet builds its calldata). */
+interface BatchApproval { chain_id: number; from?: string; maxFeeCapWei?: bigint; at: number }
+/** A batch approval that was used, and the self-call that used it: only that transaction may be sent again. */
+interface UsedBatch extends BatchApproval { to: string; data: string; nonce: number; sender?: string }
+
 const DEFAULT_TTL_MS = 10 * 60_000;
 const DEFAULT_KEEP = 32;
 
 export class BroadcastGate {
   private readonly opts: BroadcastGateOptions;
   private readonly sends: ApprovedSend[] = [];
-  private readonly batches: Array<{ chain_id: number; from?: string; maxFeeCapWei?: bigint; at: number }> = [];
+  private readonly batches: BatchApproval[] = [];
+  private readonly usedBatches: UsedBatch[] = [];
   private readonly ttlMs: number;
   private readonly keep: number;
   private readonly now: () => number;
@@ -198,34 +206,50 @@ export class BroadcastGate {
       }
       return { valid: true };
     }
-    // An approved batch: the wallet builds the outer call to the account itself (`wallet_sendCalls`, EIP-7702).
+    // An approved batch: the wallet builds the outer call to the account itself (`wallet_sendCalls`, EIP-7702). The gate
+    // cannot compare that calldata with the approval, and for a 7702 account a self-call can execute anything, so one
+    // approved batch lets exactly one self-call through: the first that matches uses it up. The same transaction sent
+    // again (same sender, nonce, calldata: a wallet's resend or speed-up) still passes, since only one transaction per
+    // nonce can be mined; any other self-call needs a new approval.
     const account = this.opts.account?.() ?? null;
-    const matchingBatches = this.batches.filter((b) => b.chain_id === chainId);
-    if (account && matchingBatches.length > 0 && isAddressEqual(to, account as Address) && data !== '0x') {
-      let failure = '';
-      for (const b of matchingBatches) {
+    if (account && isAddressEqual(to, account as Address) && data !== '0x') {
+      const nonce = tx.nonce ?? 0;
+      const batchFailure = (b: BatchApproval): string => {
         const expectedFrom = b.from ?? account;
         if (from !== undefined || this.opts.requireSender) {
-          if (!from) { failure = 'NO_SENDER: transaction signature could not be recovered'; continue; }
-          if (!isAddressEqual(from, expectedFrom as Address)) {
-            failure = 'SENDER_MISMATCH: batch self-call must be signed by the connected account';
-            continue;
-          }
+          if (!from) return 'NO_SENDER: transaction signature could not be recovered';
+          if (!isAddressEqual(from, expectedFrom as Address)) return 'SENDER_MISMATCH: batch self-call must be signed by the connected account';
         }
         if (b.maxFeeCapWei !== undefined) {
           if (feePerGas === undefined) {
-            if (from !== undefined || this.opts.requireSender) {
-              failure = 'FEE_CAP_EXCEEDED: transaction declares no fee per gas';
-              continue;
-            }
+            if (from !== undefined || this.opts.requireSender) return 'FEE_CAP_EXCEEDED: transaction declares no fee per gas';
           } else if (feePerGas > b.maxFeeCapWei) {
-            failure = 'FEE_CAP_EXCEEDED: transaction gas fee exceeds the approved max_fee_cap_wei';
-            continue;
+            return 'FEE_CAP_EXCEEDED: transaction gas fee exceeds the approved max_fee_cap_wei';
           }
         }
-        return { valid: true };
+        return '';
+      };
+      const sameTransaction = (u: UsedBatch) =>
+        u.chain_id === chainId && u.nonce === nonce && u.data === data && isAddressEqual(u.to as Address, to)
+        && (from === undefined || u.sender === undefined || isAddressEqual(u.sender as Address, from));
+      const resent = this.usedBatches.filter(sameTransaction);
+      const matchingBatches = this.batches.filter((b) => b.chain_id === chainId);
+      if (resent.length > 0 || matchingBatches.length > 0) {
+        let failure = '';
+        for (const u of resent) {
+          failure = batchFailure(u);
+          if (!failure) return { valid: true };
+        }
+        for (const b of matchingBatches) {
+          failure = batchFailure(b);
+          if (failure) continue;
+          this.batches.splice(this.batches.indexOf(b), 1);
+          this.usedBatches.push({ ...b, to, data, nonce, ...(from ? { sender: from } : {}) });
+          while (this.usedBatches.length > this.keep) this.usedBatches.shift();
+          return { valid: true };
+        }
+        return { valid: false, reason: failure || 'NOT_APPROVED: nothing you approved matches this batch transaction' };
       }
-      return { valid: false, reason: failure || 'NOT_APPROVED: nothing you approved matches this batch transaction' };
     }
     return {
       valid: false,
@@ -248,5 +272,6 @@ export class BroadcastGate {
     const cutoff = this.now() - this.ttlMs;
     while (this.sends.length > 0 && this.sends[0]!.at < cutoff) this.sends.shift();
     while (this.batches.length > 0 && this.batches[0]!.at < cutoff) this.batches.shift();
+    while (this.usedBatches.length > 0 && this.usedBatches[0]!.at < cutoff) this.usedBatches.shift();
   }
 }

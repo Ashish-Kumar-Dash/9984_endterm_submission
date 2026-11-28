@@ -135,9 +135,17 @@ the listener, and `RpcBackendManager.dispatch`) for every `eth_sendRawTransactio
 transaction is let through only when:
 - its chain, destination, value, calldata, recovered sender (`from`), and fee-per-gas ceiling (`max_fee_cap_wei`) match a call the user approved in this app,
 - it is the session key's `redeemDelegations` with `value === 0`, recovered sender equal to the session address, and fee within cap (whose limits the on-chain caveats enforce),
-- it is an approved batch's self-call to and from the connected account within `max_fee_cap_wei`, or
+- it is an approved batch's self-call to and from the connected account within `max_fee_cap_wei`: one per approved
+  batch, since the wallet builds that calldata and a self-call of an EIP-7702 account can execute anything. The first
+  matching self-call uses the approval up; only that same transaction (sender, nonce, calldata: a resend or speed-up) may
+  be sent again, or
 - it is the session key's recorded gas sweep within cap.
-Anything else is refused with `TOCTOU_GATE_REJECTED` (`NOT_APPROVED`, `SENDER_MISMATCH`, `FEE_CAP_EXCEEDED`, `REDEEM_VALUE_NONZERO`, etc.) before a node sees it. Approvals live for ten minutes and the last 32 are kept;
+Anything else is refused before a node sees it: HTTP 403 with the JSON-RPC error `{ code: -32003, message:
+"TOCTOU_GATE_REJECTED: <reason>" }` (`NOT_APPROVED`, `SENDER_MISMATCH`, `FEE_CAP_EXCEEDED`, `REDEEM_VALUE_NONZERO`,
+etc.; `gate-errors.ts`), and bytes that do not decode get HTTP 400 with `-32602` `RAW_TX_DECODE_FAILED`. That includes
+transactions the app did not build at all: on the gateway network, MetaMask's own "Cancel" (a zero-value transfer to
+yourself at the stuck nonce) and any other site's transactions are refused; cancel a stuck transaction on a network
+that does not use the gateway. Approvals live for ten minutes and the last 32 are kept;
 nonce and gas limit are the wallet's and are not compared. This closes the gap between the digest you approve and the
 bytes MetaMask signs, but only for traffic that goes through the gateway: a wallet pointed at its own provider still
 bypasses it, and K6 remains the check for that path.
