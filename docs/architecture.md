@@ -114,10 +114,11 @@ answered from the local tier.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
 
 **Choosing a layer at run time**: `POST /api/egress/layer` with `{ "layer": "tier1" | "tier2" | "tier2-proofs" }` calls
-`RpcBackendManager.selectLayer()`. `tier2-proofs` means Tier 2 with account proofs on; `tier2` means Tier 2 with them
-off. `tier1` is refused when Helios is missing or Tor is on. Tier 3 is not offered (a local Anvil is another chain), and
-with `SEPOLIA_RPC_URL` or on a local chain there is no other layer to choose. The choice is not saved: a restart goes
-back to the configured layer.
+`RpcBackendManager.selectLayer()`. `tier2-proofs` means Tier 2 with account proofs on, and automatically keeps Tor
+enabled in Settings (auto-starting Tor if needed) while active; switching back to `tier2` or `tier1` restores the saved
+Setting (default `DIRECT`). `tier1` is refused when Helios is missing or Tor was explicitly turned on in Settings. Tier 3
+is not offered (a local Anvil is another chain), and with `SEPOLIA_RPC_URL` or on a local chain there is no other layer
+to choose. The choice is not saved: a restart goes back to the configured layer.
 
 | Trust label | Meaning |
 |---|---|

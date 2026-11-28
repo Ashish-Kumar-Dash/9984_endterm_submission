@@ -29,6 +29,7 @@ import {
 export type Reply = { status: number; body: unknown };
 
 const NO_DELEGATION = 'Automatic signing needs a live session permission. Grant one in the chat, for example "let the session spend up to 20 USDC a day for 30 days".';
+const TOR_FOR_ACCOUNT_PROOFS = 'Tor stays enabled in Settings while Tier 2 + account proofs is active. Switch the header layer to Tier 2 or Tier 1 to send directly.';
 
 /** Options shown in the panel but not offered, with the reason. The API refuses a change to any of them. */
 export const NOT_AVAILABLE = {
@@ -69,6 +70,8 @@ export interface SettingsApiOptions {
    * key open). Absent: never, so the automatic presets stay unavailable.
    */
   delegation?: () => { live: boolean; reason: string | null };
+  /** Active when the chosen layer (such as Tier 2 + account proofs) requires Tor without overwriting the saved choice for other layers. */
+  torRequired?: () => { required: boolean; reason: string | null };
 }
 
 /** The safe defaults: confirm everything, the suggested limits per token, local model, direct broadcast, no transcripts. */
@@ -142,11 +145,13 @@ export class SettingsApi {
     // An automatic preset with no live delegation runs as CONFIRM_ALL: nothing goes to the session path.
     const effective = s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? { ...s, permission: 'CONFIRM_ALL' as const } : s;
     const p = policySettings(effective, (token) => spent.get(token.toLowerCase()) ?? 0n);
+    const tor = this.torEnforcement();
+    const broadcast = tor.required ? 'TOR' : s.privacy.broadcast;
     this.snap = Object.freeze({
       path: p.path,
       act_mode: p.act_mode,
       limits: Object.freeze(p.limits.map((l) => Object.freeze({ ...l }))),
-      privacy: Object.freeze({ transcripts: s.privacy.transcripts, broadcast: s.privacy.broadcast }),
+      privacy: Object.freeze({ transcripts: s.privacy.transcripts, broadcast }),
     });
   }
 
@@ -163,6 +168,21 @@ export class SettingsApi {
     }
   }
 
+  private torEnforcement(): { required: boolean; reason: string | null } {
+    if (!this.started) return { required: false, reason: null };
+    try {
+      const res = this.opts.torRequired?.();
+      return res?.required ? { required: true, reason: res.reason } : { required: false, reason: null };
+    } catch {
+      return { required: false, reason: null };
+    }
+  }
+
+  /** Recomputes the read-only request snapshot after an external layer change toggles runtime Tor enforcement. */
+  syncEffective(): void {
+    this.refresh();
+  }
+
   /** NOT_AVAILABLE, with the automatic presets offered while a delegation is live. */
   private notAvailable() {
     let d: { live: boolean; reason: string | null } = { live: false, reason: null };
@@ -174,7 +194,12 @@ export class SettingsApi {
       }
     }
     const reason = d.reason ?? NO_DELEGATION;
-    return { ...NOT_AVAILABLE, permission: d.live ? {} : { CONFIRM_ABOVE_LIMIT: reason, SESSION_AUTO: reason } } as typeof NOT_AVAILABLE;
+    const tor = this.torEnforcement();
+    return {
+      ...NOT_AVAILABLE,
+      permission: d.live ? {} : { CONFIRM_ABOVE_LIMIT: reason, SESSION_AUTO: reason },
+      broadcast: tor.required ? { DIRECT: tor.reason ?? TOR_FOR_ACCOUNT_PROOFS } : {},
+    } as typeof NOT_AVAILABLE;
   }
 
   /** The saved settings, or null while the file is invalid. */
@@ -187,9 +212,10 @@ export class SettingsApi {
     return this.state.kind === 'ok' ? this.state.settings.walletRoute ?? 'WALLET_DEFAULT' : 'WALLET_DEFAULT';
   }
 
-  /** The privacy level to open the audit log with. The default (nothing kept) while the file is invalid. */
+  /** The privacy level to open the audit log and runtime Tor checks with. The default (nothing kept) while the file is invalid. */
   privacy(): Privacy {
-    return this.state.kind === 'ok' ? this.state.settings.privacy : DEFAULT_PRIVACY;
+    const base = this.state.kind === 'ok' ? this.state.settings.privacy : DEFAULT_PRIVACY;
+    return this.torEnforcement().required ? { ...base, broadcast: 'TOR' } : base;
   }
 
   /** One line for the server log at start. */
@@ -247,6 +273,7 @@ export class SettingsApi {
     if (this.state.kind === 'invalid') return { status: 'invalid' as const, error: this.state.error, ...common };
     const s = this.state.settings;
     const spent = this.spent();
+    const tor = this.torEnforcement();
     return {
       status: 'ok' as const,
       saved: this.state.saved,
@@ -254,7 +281,10 @@ export class SettingsApi {
       // What requests run with now, and why it differs from the saved preset.
       effective_permission: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? 'CONFIRM_ALL' : s.permission,
       permission_note: s.permission !== 'CONFIRM_ALL' && !this.delegationLive() ? (notAvailable.permission as Partial<Record<string, string>>)[s.permission] ?? null : null,
-      privacy: s.privacy,
+      privacy: tor.required ? { ...s.privacy, broadcast: 'TOR' as const } : s.privacy,
+      broadcast_note: tor.required
+        ? `Enabled automatically while Tier 2 + account proofs is active (saved choice for other layers: ${s.privacy.broadcast === 'TOR' ? 'Through Tor' : 'Directly to the network node'}).`
+        : null,
       preSignSimulation: s.preSignSimulation ?? 'AUTO',
       trafficJitter: s.trafficJitter ?? 'OFF',
       walletRoute: s.walletRoute ?? 'WALLET_DEFAULT',
@@ -292,11 +322,13 @@ export class SettingsApi {
     if (this.opts.isBusy()) return { status: 409, body: { error: 'busy' } };
     if (this.state.kind !== 'ok') return { status: 409, body: { error: 'settings_invalid' } };
     const prev = this.state.settings;
+    const tor = this.torEnforcement();
+    const effectiveBroadcastBefore = tor.required ? 'TOR' : prev.privacy.broadcast;
 
     for (const [field, value, before] of [
       ['permission', input.permission, prev.permission],
       ['model', input.privacy.model, prev.privacy.model],
-      ['broadcast', input.privacy.broadcast, prev.privacy.broadcast],
+      ['broadcast', input.privacy.broadcast, effectiveBroadcastBefore],
     ] as const) {
       const reason = (this.notAvailable()[field] as Partial<Record<string, string>>)[value];
       if (reason && value !== before) return { status: 400, body: { error: 'not_available', field, value, reason } };
@@ -323,17 +355,19 @@ export class SettingsApi {
       else limits.push(entry);
     }
 
+    // While a layer keeps Tor active automatically, saving unrelated fields preserves the user's saved broadcast choice for other layers.
+    const persistBroadcast = tor.required ? prev.privacy.broadcast : input.privacy.broadcast;
     const parsed = UserSettings.safeParse({
       version: 'US.v1',
       permission: input.permission,
       limits,
-      privacy: input.privacy,
+      privacy: { ...input.privacy, broadcast: persistBroadcast },
       preSignSimulation: input.preSignSimulation ?? prev.preSignSimulation ?? 'AUTO',
       trafficJitter: input.trafficJitter ?? prev.trafficJitter ?? 'OFF',
       // Written only when strict: the default is the field's absence, so a default user's file is what older versions
       // of the app (strict schema) also read.
       ...((input.walletRoute ?? prev.walletRoute) === 'GATEWAY_ONLY' ? { walletRoute: 'GATEWAY_ONLY' as const } : {}),
-      ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : {}),
+      ...(persistBroadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
     const next = parsed.data;
