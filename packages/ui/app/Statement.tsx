@@ -1,15 +1,15 @@
-import { DownloadSimple, Printer, X } from '@phosphor-icons/react';
+import { DownloadSimple, FileCsv, Printer, X } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { HistoryEntry, HistoryStatus } from './api.ts';
+import { statementCsv, statementPdf } from './statement-files.ts';
 
 /**
  * An account statement from the History list, like a bank's: a period (one month or all), a summary, then every
- * transaction grouped by month and day. Previewed here, then saved as a self-contained HTML file (opens in any browser,
- * prints to PDF). Built only from what History already holds on this computer; nothing is looked up.
+ * transaction grouped by month and day. Previewed here, then saved as a PDF or a CSV (statement-files.ts), or printed. Built only from what History already holds on this computer; nothing is looked up.
  */
 
-const STATUS_LABEL: Record<HistoryStatus, string> = { CONFIRMED: 'Confirmed', UNVERIFIED: 'Mined, not checked', PENDING: 'Pending', FAILED: 'Failed' };
+export const STATUS_LABEL: Record<HistoryStatus, string> = { CONFIRMED: 'Confirmed', UNVERIFIED: 'Mined, not checked', PENDING: 'Pending', FAILED: 'Failed' };
 const VERB: Record<string, string> = { TRANSFER_NATIVE: 'Sent', TRANSFER_ERC20: 'Sent', APPROVE: 'Approved', REVOKE_APPROVAL: 'Revoked' };
 
 export interface StatementInput {
@@ -30,7 +30,7 @@ const monthLabel = (key: string) => {
   return new Date(y!, m! - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 };
 const dayLabel = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const short = (a: string) => `${a.slice(0, 8)}…${a.slice(-6)}`;
 
 /** Months that have entries, newest first. */
@@ -170,15 +170,17 @@ export function StatementPreview({ entries, account, network, onClose }: { entri
     return () => removeEventListener('keydown', onKey);
   }, []);
 
-  const fileName = `statement-${period === 'all' ? 'all' : period}${account ? `-${account.slice(0, 8)}` : ''}.html`;
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([statementHtml(data)], { type: 'text/html' }));
+  const fileName = `statement-${period === 'all' ? 'all' : period}${account ? `-${account.slice(0, 8)}` : ''}`;
+  const save = (blob: Blob, name: string) => {
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = fileName;
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1_000);
   };
+  const downloadPdf = () => save(new Blob([statementPdf(data) as BlobPart], { type: 'application/pdf' }), `${fileName}.pdf`);
+  const downloadCsv = () => save(new Blob([statementCsv(data)], { type: 'text/csv;charset=utf-8' }), `${fileName}.csv`);
   // Prints the same document from a hidden frame, so "Save as PDF" in the print dialog gives a PDF statement.
   const print = () => {
     const frame = document.createElement('iframe');
@@ -264,12 +266,15 @@ export function StatementPreview({ entries, account, network, onClose }: { entri
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line bg-panel px-4 py-3 sm:px-6">
-          <p className="mr-auto hidden text-xs text-ink-3 sm:block">{fileName}</p>
-          <button onClick={print} disabled={data.count === 0} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">
-            <Printer size={16} aria-hidden /> Print or save as PDF
+          <p className="mr-auto hidden text-xs text-ink-3 sm:block">{fileName}.pdf</p>
+          <button onClick={print} disabled={data.count === 0} className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40" title="Print the statement">
+            <Printer size={16} aria-hidden /> Print
           </button>
-          <button onClick={download} disabled={data.count === 0} className="lift-flat inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent shadow-card hover:opacity-90 disabled:opacity-40">
-            <DownloadSimple size={16} weight="bold" aria-hidden /> Download
+          <button onClick={downloadCsv} disabled={data.count === 0} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40" title="For Excel, Sheets or Numbers">
+            <FileCsv size={16} aria-hidden /> CSV
+          </button>
+          <button onClick={downloadPdf} disabled={data.count === 0} className="lift-flat inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-5 text-sm font-medium text-on-accent shadow-card hover:opacity-90 disabled:opacity-40">
+            <DownloadSimple size={16} weight="bold" aria-hidden /> Download PDF
           </button>
         </div>
       </motion.div>
