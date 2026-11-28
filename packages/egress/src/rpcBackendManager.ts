@@ -185,7 +185,9 @@ export function providerRefused(status: number, body: string): boolean {
   try {
     parsed = JSON.parse(body);
   } catch {
-    return status >= 400 && PROVIDER_REFUSAL.test(body);
+    // Any non-JSON response (e.g. HTML 403 Forbidden / Cloudflare WAF challenge on a Tor exit) is never a valid
+    // JSON-RPC answer from the node: treat it as a provider refusal so we fail over instead of leaking HTML.
+    return true;
   }
   const items = Array.isArray(parsed) ? parsed : [parsed];
   return items.some((it) => {
@@ -1452,6 +1454,9 @@ export class RpcBackendManager {
 
         if (providerRefused(res.status, res.body)) {
           lastRefusal = { status: res.status, body: res.body };
+          if (this.centralEgress.getProxyConfig().enabled) {
+            this.centralEgress.rotateRoleCircuit(useRoleSplit ? role : undefined);
+          }
           let fallback: { url: string; res: typeof res } | null = null;
           if (useRoleSplit) {
             this.roleSplitManager!.failover(role, targetUrl, describeProviderRefusal(res.status, res.body));
@@ -1522,7 +1527,14 @@ export class RpcBackendManager {
       }
     }
 
-    if (lastRefusal) return { ...lastRefusal, headers: { 'Content-Type': 'application/json' } };
+    if (lastRefusal) {
+      try {
+        JSON.parse(lastRefusal.body);
+        return { ...lastRefusal, headers: { 'Content-Type': 'application/json' } };
+      } catch {
+        // Non-JSON body (e.g. HTML WAF block from all providers): never forward raw HTML to viem.
+      }
+    }
     return {
       status: 503,
       body: JSON.stringify({
