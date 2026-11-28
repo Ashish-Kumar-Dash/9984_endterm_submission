@@ -1,5 +1,5 @@
 /** The parts of App's Turn this file reads (App.tsx is JSX, which the root typecheck does not compile). */
-type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
+type Savable = { id: string; segments: unknown[]; events: unknown[]; view: { blocked: unknown; state?: string; hash_question?: boolean; redacted?: boolean; cross_turn_secret?: boolean } | null; running: boolean; error: string | null; local?: unknown; hashAnswer?: string; staleWallet?: boolean };
 
 /** States a request ends in. Anything else needs its server job, which a restart loses, so it comes back as interrupted. */
 const FINAL = new Set(['POST_VERIFIED', 'DENIED', 'FAILED', 'BLOCKED_SECRET', 'EXPLAINED']);
@@ -14,14 +14,23 @@ const key = (chainId: number, from: string) => `acl.turns.${chainId}.${from.toLo
 
 /**
  * What is safe to keep. Never the text of a message the sanitiser blocked (the chat promises it was not stored), of one
- * it has not checked yet, or of one holding a 32-byte value the user has not said is a transaction hash (it may be a
- * private key; the server keeps that message in memory only). A request that had not ended comes back as interrupted,
+ * it redacted part of (the model saw a placeholder, but this browser still holds what was typed: a partial phrase, or
+ * one piece of a key sent in parts), of one it has not checked yet, or of one holding a 32-byte value the user has not
+ * said is a transaction hash (it may be a private key; the server keeps that message in memory only). When a message
+ * completes a secret begun in earlier turns, the text of every turn before it goes too: the earlier pieces passed on
+ * their own, and together they are the secret. A request that had not ended comes back as interrupted,
  * with nothing to act on: its server job is gone after a restart, so Sign or an answer would only fail.
  */
 export function toSaved<T extends Savable>(turns: readonly T[]): T[] {
-  return turns.slice(-MAX_TURNS).map((t) => {
+  const kept = turns.slice(-MAX_TURNS);
+  let lastCrossTurn = -1;
+  kept.forEach((t, i) => {
+    if (!t.local && t.view?.cross_turn_secret) lastCrossTurn = i;
+  });
+  return kept.map((t, i) => {
     if (t.local) return t;
-    const keepText = t.view && !t.view.blocked && !(t.view.hash_question && t.hashAnswer !== 'yes');
+    const keepText =
+      t.view && !t.view.blocked && !t.view.redacted && i > lastCrossTurn && !(t.view.hash_question && t.hashAnswer !== 'yes');
     // A "Stop waiting" offer is only true while this server still has the job: saved, it is interrupted again, and the
     // next load asks the server afresh (App, after loadTurns).
     const ended = !t.staleWallet && !t.running && (t.error !== null || FINAL.has(t.view?.state ?? ''));
