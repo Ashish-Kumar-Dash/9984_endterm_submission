@@ -26,6 +26,14 @@ export class ProxyUnreachableError extends Error {
   }
 }
 
+/** Error reaching a specific remote host/circuit through an otherwise reachable SOCKS5 proxy (allows RPC failover). */
+export class SocksTargetError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SocksTargetError';
+  }
+}
+
 export interface SocksProxyConfig {
   enabled: boolean;
   proxyUrl: string; // e.g. "socks5h://127.0.0.1:9050"
@@ -50,18 +58,23 @@ export async function connectViaSocks5(
     socket.setTimeout(timeoutMs);
 
     let cleanedUp = false;
-    const cleanup = (err?: Error) => {
+    let proxyReady = false;
+    const cleanup = (err?: Error, targetFailure = false) => {
       if (cleanedUp) return;
       cleanedUp = true;
       socket.removeAllListeners();
       if (err) {
         socket.destroy();
-        reject(new ProxyUnreachableError(err.message, `socks5h://${proxyHost}:${proxyPort}`));
+        reject(
+          targetFailure
+            ? (err instanceof SocksTargetError ? err : new SocksTargetError(err.message))
+            : new ProxyUnreachableError(err.message, `socks5h://${proxyHost}:${proxyPort}`)
+        );
       }
     };
 
-    socket.on('error', (err) => cleanup(err));
-    socket.on('timeout', () => cleanup(new Error(`Connection to SOCKS5 proxy timed out after ${timeoutMs}ms`)));
+    socket.on('error', (err) => cleanup(err, proxyReady));
+    socket.on('timeout', () => cleanup(new Error(proxyReady ? `SOCKS5 circuit to ${targetHost} timed out after ${timeoutMs}ms` : `Connection to SOCKS5 proxy timed out after ${timeoutMs}ms`), proxyReady));
 
     socket.connect(proxyPort, proxyHost, () => {
       // Step 1: Handshake
@@ -81,6 +94,8 @@ export async function connectViaSocks5(
         const selectedMethod = handshakeRes[1];
 
         const sendConnectRequest = () => {
+          // Proxy handshake + auth succeeded, so the proxy itself is reachable; CONNECT errors below (except 0x02 ruleset) are per-target/circuit failures.
+          proxyReady = true;
           // Step 3: Send CONNECT request with domain name (ATYP = 0x03)
           const hostBuf = Buffer.from(targetHost, 'utf-8');
           const portBuf = Buffer.alloc(2);
@@ -97,7 +112,8 @@ export async function connectViaSocks5(
           socket.once('data', (connectRes) => {
             if (connectRes.length < 2 || connectRes[0] !== 0x05 || connectRes[1] !== 0x00) {
               const status = connectRes[1];
-              cleanup(new Error(`SOCKS5 CONNECT request rejected with status code 0x${status?.toString(16)}`));
+              const targetFailure = status !== undefined && status !== 0x02;
+              cleanup(new Error(`SOCKS5 CONNECT to ${targetHost} rejected with status code 0x${status?.toString(16)}`), targetFailure);
               return;
             }
 
