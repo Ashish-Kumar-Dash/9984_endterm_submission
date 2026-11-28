@@ -18,7 +18,7 @@ at handles (`$addr_1`, `$amt_1`). After that, code does everything:
 |---|---|
 | [`docs/components.md`](components.md) | Every component: existing ones vs what we built, and what each can **see** and **sign** |
 | [`docs/failure_analysis.md`](failure_analysis.md) | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses |
-| [`diagram/0000_architecture.svg`](../diagram/0000_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
+| [`diagram/9984_architecture.svg`](../diagram/9984_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
 | [`tests/`](../tests/README.md) | Test runners and results (failures included), mapped to the five required categories |
 | [`demo/`](../demo/) | The demo video |
 | [`source/`](../source/) | The complete system: a pnpm workspace of TypeScript packages, run directly with no build step |
