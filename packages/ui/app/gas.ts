@@ -1,5 +1,5 @@
 /**
- * Gas speed the user picks in the header. The speed is not part of the approval, so it never changes what was approved,
+ * Gas speed the user picks in Settings. The speed is not part of the approval, so it never changes what was approved,
  * only how fast it is mined. The approval binds only a ceiling, the RenderModel's `max_fee_cap_wei` (default 500 gwei
  * per gas, in the digest): a speed whose fee per gas is above it refuses with FEE_CAP_EXCEEDED before anything is sent,
  * and K6 checks the mined transaction's fee against it. Used by the page (MetaMask) and by the server (Anvil test
