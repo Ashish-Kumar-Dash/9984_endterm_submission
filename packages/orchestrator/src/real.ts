@@ -20,7 +20,7 @@
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
 import type { NetworkConfig } from '@acl/config';
-import { retrieve } from '@acl/help';
+import { loadManual, retrieve } from '@acl/help';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
 import type { Simulation } from './simulate.ts';
@@ -464,7 +464,8 @@ export function createReal(opts: RealOptions): Components {
   /** A help question: the manual and catalogue texts code picked, and the model's answer only if it passes the post-check. */
   const answerHelp = async (input: ExplainInput): Promise<ExplanationOutput> => {
     const { sections, errors, recent } = retrieve(input.question, input.recent);
-    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent });
+    const safety = loadManual().find((s) => s.id === 'never-ask')?.text ?? '';
+    const res = await help.answer({ request_id: input.request_id, question: input.question, sections, errors, recent, safety });
     return {
       status: 'HELP',
       answer: res.answer,
