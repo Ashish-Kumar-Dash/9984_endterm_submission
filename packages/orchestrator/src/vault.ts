@@ -13,6 +13,7 @@ import Database, { type Db } from 'better-sqlite3-multiple-ciphers';
 import { DocumentStore } from './document-store.ts';
 import { HistoryStore } from './history-store.ts';
 import { PermissionStore } from './permission-store.ts';
+import { ReminderStore } from './reminder-store.ts';
 
 export interface VaultOptions {
   path: string;
@@ -29,6 +30,8 @@ export class Vault {
   readonly history: HistoryStore;
   /** Session permissions the user granted (permission-store.ts). */
   readonly permissions: PermissionStore;
+  /** Local payment reminders saved for future dates/times (reminder-store.ts). */
+  readonly reminders: ReminderStore;
 
   constructor(opts: VaultOptions) {
     if (!/^[0-9a-fA-F]{64}$/.test(opts.keyHex)) throw new Error('keyHex must be 64 hex characters');
@@ -47,6 +50,7 @@ export class Vault {
       this.documents = new DocumentStore(this.db, now);
       this.history = new HistoryStore(this.db, now);
       this.permissions = new PermissionStore(this.db, now);
+      this.reminders = new ReminderStore(this.db, now);
     } catch (e) {
       this.db.close(); // a wrong key must not leave the file open
       throw e;
