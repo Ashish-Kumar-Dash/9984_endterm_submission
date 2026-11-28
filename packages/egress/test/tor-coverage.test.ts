@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CentralEgress, RpcBackendManager } from '../src/index.ts';
+import { CentralEgress, RpcBackendManager, SocksTargetError } from '../src/index.ts';
 
 async function closedPort(): Promise<number> {
   return new Promise((r) => {
@@ -329,5 +329,75 @@ describe('Tor coverage in the egress gateway', () => {
     await egress.dispatch('https://rpc-a.example.test/', { method: 'POST', body: '{}', timeoutMs: 1000 }).catch(() => null);
     expect(socks.usernames).toHaveLength(0);
     expect(socks.connects()).toBe(1);
+  });
+
+  it('classifies post-handshake SOCKS CONNECT target refusals as SocksTargetError (not ProxyUnreachableError) and fails over witnesses + rotates circuits', async () => {
+    const socks = await recordingSocks(true);
+    cleanups.push(() => socks.server.close());
+
+    // 1. Even if fallbackOnUnreachable were true, a target-specific SOCKS CONNECT refusal rejects with SocksTargetError (never falls back to direct).
+    const egressOnly = new CentralEgress({
+      allowedHosts: ['rpc-a.example.test'],
+      proxyConfig: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${socks.port}`, fallbackOnUnreachable: true },
+    });
+    await expect(egressOnly.dispatch('https://rpc-a.example.test', { method: 'POST', body: '{"method":"eth_blockNumber"}', timeoutMs: 1000 })).rejects.toBeInstanceOf(SocksTargetError);
+
+    // Dead SOCKS5 proxy port still rejects with ProxyUnreachableError.
+    const { ProxyUnreachableError } = await import('../src/index.ts');
+    const deadEgress = new CentralEgress({
+      allowedHosts: ['rpc-a.example.test'],
+      proxyConfig: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${await closedPort()}`, fallbackOnUnreachable: false },
+    });
+    await expect(deadEgress.dispatch('https://rpc-a.example.test', { method: 'POST', body: '{"method":"eth_blockNumber"}', timeoutMs: 1000 })).rejects.toBeInstanceOf(ProxyUnreachableError);
+
+    // 2. Under RpcBackendManager + Tor, a witness failing with SocksTargetError (e.g. 0x04 Host unreachable / circuit timeout)
+    // rotates the role's Tor circuit and fails over to the next broadcast witness instead of stalling or flagging torStatus unreachable.
+    const READ = ['https://read-1.example', 'https://read-2.example'];
+    const VERIFY = 'https://verify-1.example';
+    const BROADCAST = ['https://b-1.example', 'https://b-2.example', 'https://b-3.example'];
+    const m = new RpcBackendManager({
+      tierOrder: [2],
+      tier2PublicRpc: { endpoints: [...READ, VERIFY, ...BROADCAST], timeoutMs: 1000, crossCheck: true },
+      roleSplit: { read: READ, verify: [VERIFY], broadcast: BROADCAST },
+      tor: { enabled: true, proxyUrl: `socks5h://127.0.0.1:${socks.port}`, strictFailClosed: true },
+      jitter: { enabled: false },
+      decoy: { enabled: false },
+    });
+    const egress = m.getCentralEgress() as unknown as {
+      dispatch: (url: string, o: { body?: string; role?: string }) => Promise<{ status: number; body: string; headers: Record<string, string> }>;
+      rotateRoleCircuit: (role: string) => void;
+    };
+    const origRotate = egress.rotateRoleCircuit.bind(egress);
+    let broadcastRotations = 0;
+    egress.rotateRoleCircuit = (role: string) => {
+      if (role === 'broadcast') broadcastRotations++;
+      origRotate(role);
+    };
+    const seenWitnesses: string[] = [];
+    egress.dispatch = async (url: string, o: { body?: string }) => {
+      const req = JSON.parse(o.body ?? '{}');
+      const host = new URL(url).host;
+      if (req.method === 'eth_chainId') return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id, result: '0xaa36a7' }), headers: {} };
+      if (req.method === 'eth_blockNumber') return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id, result: '0x64' }), headers: {} };
+      if (req.method === 'eth_getTransactionByHash') {
+        if (host !== 'b-1.example') seenWitnesses.push(host);
+        if (host === 'b-2.example') throw new SocksTargetError('SOCKS5 CONNECT to b-2.example rejected with status code 0x4');
+        return {
+          status: 200,
+          body: JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { hash: '0xabc', blockNumber: '0x64', from: '0x1', to: '0x2', value: '0x1', input: '0x' } }),
+          headers: {},
+        };
+      }
+      return { status: 200, body: JSON.stringify({ jsonrpc: '2.0', id: req.id, result: '0x1' }), headers: {} };
+    };
+
+    await m.start();
+    cleanups.push(() => m.stop());
+    const txRes = await m.dispatch(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionByHash', params: ['0xabc'] }));
+    expect(txRes.status).toBe(200);
+    expect(seenWitnesses).toContain('b-2.example');
+    expect(seenWitnesses).toContain('b-3.example');
+    expect(broadcastRotations).toBeGreaterThanOrEqual(1);
+    expect(m.getStatus().torStatus).toBe('connected');
   });
 });

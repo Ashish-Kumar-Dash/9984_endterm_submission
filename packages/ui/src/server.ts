@@ -469,6 +469,7 @@ const client = createPublicClient({
   chain: network.chainId === 11155111 ? sepolia : network.chainId === 1 ? mainnet : undefined,
   transport: viemHttp(network.rpcUrl, {
     timeout: 30_000,
+    retryCount: 1,
     ...(backendManager
       ? {
           fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } },
@@ -493,19 +494,20 @@ const reported = new Map<string, bigint>();
  */
 const transactionFor = (from: string) => async (hash: Hex) => {
   let t;
+  const deadline = Date.now() + 45_000;
   for (let attempt = 0; ; attempt++) {
     try {
       t = await client.getTransaction({ hash });
       // The cross-check reports a transaction pending until both providers have its block (crossCheck.ts asPending).
       const minBlock = wallet === 'metamask' ? reported.get(hash.toLowerCase()) : undefined;
       const notYetMined = t.blockNumber === null || (minBlock !== undefined && t.blockNumber < minBlock);
-      if (notYetMined && attempt < 12) {
+      if (notYetMined && attempt < 12 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1_000));
         continue;
       }
       break;
     } catch (e) {
-      if (attempt >= 12) throw e;
+      if (attempt >= 12 || Date.now() >= deadline) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
