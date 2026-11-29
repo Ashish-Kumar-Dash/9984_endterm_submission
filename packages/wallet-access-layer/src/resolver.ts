@@ -163,6 +163,13 @@ const GRANT_WORDS = /\b(?:let|allow\w*|permi\w*|authori[sz]\w*|grant\w*|delegat\
 /** Words that end one: the approval revoke words, and "stop", "end", "disable", "turn off", "delete". */
 const END_PERMISSION_WORDS = /\b(?:stop\w*|end|ends|ending|disabl\w*|turn(?:ing)? off|switch(?:ing)? off|delet\w*)\b/i;
 
+/**
+ * Requests this app cannot carry out at all: a swap, a trade, a bridge, buying or selling, staking, lending. Answered
+ * with what it can do (CAPABILITIES_NOTE), never with a generic "please clarify" (audit 2026-11-28). Fixed text.
+ */
+const UNSUPPORTED_REQUEST = /\b(?:swap\w*|exchang\w*|trade|trading|bridg\w*|buy|buying|sell|selling|stak\w*|unstak\w*|lend\w*|borrow\w*|wrap|unwrap|mint\w*|convert\s+(?:my\s+)?\S+\s+(?:to|into)\b)/i;
+const CAPABILITIES_NOTE = 'This app cannot swap, trade, bridge, buy, sell or stake tokens. It can send ETH or a supported token, approve or revoke a spender, explain a transaction, and grant or end a spending permission. Say what you want to send, and to whom.';
+
 /** Shape questions (request-shape.ts SHAPE_QUESTION) that ask for the amount, so a reply giving one settles them. */
 const AMOUNT_SHAPES: ReadonlySet<ShapeReason> = new Set(['MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS']);
 /**
@@ -886,10 +893,18 @@ export class DeterministicResolver {
     // A network the user's own words name ("on mainnet") counts like one the plan names: the plan's chain would be used
     // instead, so a payment the user meant for another network would land on this one (bug 41).
     const wordsNameOtherChain = shapeReasons.includes('OTHER_CHAIN') && (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE');
-    if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId) || wordsNameOtherChain) {
+    // Since 2026-11-29 that asks instead of refusing (audit 2026-11-28: refused, not asked). A typed reply that names the
+    // configured network ("Sepolia") settles it: the request goes on there, prepared (OTHER_CHAIN stays in the words, so
+    // it is never signed automatically), whatever network the plan named. A network only the plan names still blocks.
+    const configuredNames = [configured, chainLabel(configuredChainId)].map((n) => n.toLowerCase().replace(/[^a-z0-9]+/g, '\\s+'));
+    const replyNamesConfigured = wordsNameOtherChain && intake.answer !== undefined && new RegExp(`\\b(?:${configuredNames.join('|')})\\b`, 'i').test(intake.text);
+    const askOtherChain = wordsNameOtherChain && !replyNamesConfigured;
+    if (replyNamesConfigured) {
+      // the user chose the configured network: nothing to flag
+    } else if (!chainInfo || (intentChain !== null && chainInfo.chainId !== configuredChainId) || wordsNameOtherChain) {
       resolverFlags.add('UNSUPPORTED_CHAIN');
     }
-    const resolvedChain: ResolvedChain | null = chainInfo ?? null;
+    const resolvedChain: ResolvedChain | null = replyNamesConfigured ? (BUNDLED_CHAINS[configured] ?? null) : (chainInfo ?? null);
 
     // 3. Resolve Asset
     const tokenRegistry = this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY;
@@ -1606,14 +1621,17 @@ export class DeterministicResolver {
     // that fills it with the token symbol or a missing document role must not stop a revoke (live campaign, 2026-11-24).
     resolvedAmount = intent.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(intent.slots.amount, resolvedAsset);
 
-    // A unitless amount's token is the planner's guess: ask unless the user's words name the token (tokenNamedInText).
-    // A document's token (doc_role) is checked by the reader; a USD amount is converted and confirmed (FX_CONVERSION_CONFIRM).
-    // The same check runs on each item of a list (below).
+    // A unitless amount's token is the planner's guess: ask unless the user's words name that token and no other
+    // (tokenNamedInText). "send 5 to Alice, she takes USDC or ETH" named both, and the planner's pick was accepted
+    // without a question (audit 2026-11-28). A document's token (doc_role) is checked by the reader; a USD amount is
+    // converted and confirmed (FX_CONVERSION_CONFIRM). The same check runs on each item of a list (below).
     const movesValue = (action: IntentAction) => action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20' || action === 'APPROVE';
+    const namedTokens = new Set((this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY).map((t) => t.symbol.toUpperCase()).filter((sym) => tokenNamedInText(sym, intake.text)));
     const tokenIsAGuess = (amtSlot: IntentIR['slots']['amount'], assetSlot: IntentIR['slots']['asset'], asset: ResolvedAsset): boolean => {
       if (assetSlot?.kind === 'doc_role') return false;
       const unitless = amtSlot?.kind === 'literal' || (amtSlot?.kind === 'handle' && entryOf(amtSlot.value)?.unit === undefined);
-      return unitless && !tokenNamedInText(asset.symbol, intake.text);
+      const onlyThisOne = tokenNamedInText(asset.symbol, intake.text) && [...namedTokens].every((sym) => sym === asset.symbol.toUpperCase());
+      return unitless && !onlyThisOne;
     };
     // A revoke has no amount, so the check above never sees its token: "revoke <router> USDT allowance" was signed as a
     // USDC revoke, leaving the USDT allowance open (live campaign, 2026-11-29). Its token must be one the words name,
@@ -1948,6 +1966,8 @@ export class DeterministicResolver {
     let status: ResolvedIntent['status'] = 'RESOLVED';
     const blockReasons: string[] = [];
     const clarifyReasons: string[] = [];
+    /** A fixed question a flag chose that is more specific than the generic template (a token or a network the app lacks). */
+    let askFirst: string | null = null;
 
     const finalDrift = driftStatus as 'OK' | 'DRIFT_CLARIFY' | 'DRIFT_BLOCK';
     if (finalDrift === 'DRIFT_BLOCK') {
@@ -2005,7 +2025,22 @@ export class DeterministicResolver {
           intent.action === 'GRANT_PERMISSION';
         // The "token" is the user's own typo of a registry token ("5 EHT"): the typo question above asks instead.
         const isTypo = resolvedAsset !== null && resolvedAsset !== undefined && typoUnits.has(resolvedAsset.symbol.toUpperCase());
-        sev = isTransferOrApproval && !isTypo ? 'BLOCK' : isTypo ? 'CLARIFY' : 'INFO';
+        // A token the user's own words name that this app does not know ("send 5 DAI"): ask which supported token to
+        // send, rather than refuse (audit 2026-11-28). The unknown symbol never reaches a payload: the asset is cleared,
+        // so nothing can be built until the reply names a registry token. One only the plan names still blocks.
+        // Named in the words, or as the unit of an amount the user typed ("5 DAI" is one $amt handle with unit DAI).
+        const sym = resolvedAsset?.symbol.toUpperCase();
+        const userNamed = sym !== undefined && (tokenNamedInText(sym, intake.text) || intake.handles.some((h) => h.kind === 'AMOUNT' && (h.unit ?? '').toUpperCase() === sym));
+        if (isTransferOrApproval && !isTypo && userNamed) {
+          sev = 'CLARIFY';
+          const symbols = [...new Set(tokenRegistry.filter((t) => t.chainId === undefined || t.chainId === configuredChainId).map((t) => t.symbol))];
+          const supported = symbols.length > 1 ? `${symbols.slice(0, -1).join(', ')} or ${symbols.at(-1)}` : (symbols[0] ?? 'ETH');
+          askFirst ??= `This app can only send ${supported} on ${chainLabel(configuredChainId)}. Which of these do you want to send, and how much?`;
+          resolvedAsset = null;
+        } else sev = isTransferOrApproval && !isTypo ? 'BLOCK' : isTypo ? 'CLARIFY' : 'INFO';
+      } else if (flag === 'UNSUPPORTED_CHAIN' && askOtherChain) {
+        sev = 'CLARIFY';
+        askFirst ??= `Your message names another network, and this app sends only on ${chainLabel(configuredChainId)}. Nothing was sent. To send on ${chainLabel(configuredChainId)}, reply "${chainLabel(configuredChainId)}"; to pay on the other network, use a wallet that supports it.`;
       } else if (flag === 'LOOKALIKE_DOMAIN') {
         sev = intent.mode === 'PREPARE' || intent.mode === 'EXECUTE' ? 'BLOCK' : 'INFO';
       }
@@ -2024,7 +2059,7 @@ export class DeterministicResolver {
             ? `Refused: your message names another network, and this app sends only on ${chainLabel(configuredChainId)}. Nothing was signed.`
             : `Unsupported chain "${chainName}"`);
         } else if (flag === 'UNKNOWN_ACTION') {
-          blockReasons.push(`Blocked: unknown or unsupported action "${intent.action}"`);
+          blockReasons.push(UNSUPPORTED_REQUEST.test(intake.text) ? CAPABILITIES_NOTE : `Blocked: unknown or unsupported action "${intent.action}"`);
         } else if (flag === 'NON_REGISTRY_TOKEN') {
           blockReasons.push(`Non-registry token "${resolvedAsset?.symbol}" cannot be transferred or approved (explain-only)`);
         } else {
@@ -2037,6 +2072,8 @@ export class DeterministicResolver {
 
     if (intent.mode === 'CLARIFY') {
       clarifyReasons.push('Intent mode is CLARIFY');
+      // "swap 5 USDC for ETH": the planner can only ask, and a generic "please clarify" read like a question it could answer.
+      if (UNSUPPORTED_REQUEST.test(intake.text)) askFirst ??= CAPABILITIES_NOTE;
     }
 
     // Handle coverage guard (PR "batch-and-coverage-guard"): a plan may not silently drop part of the request.
@@ -2168,7 +2205,7 @@ export class DeterministicResolver {
       blockReason = blockReasons[0]!;
     } else if (clarifyReasons.length > 0) {
       status = 'HALT_CLARIFY';
-      clarificationQuestion = coverageQuestion ?? ((domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
+      clarificationQuestion = askFirst ?? coverageQuestion ?? ((domainLookalike ? `${domainLookalike.message} ` : '') + clarificationTemplate(intent, intake, resolverFlags, firedReaderRules, extractions, {
         recipient: resolvedRecipient,
         amount: resolvedAmount,
         asset: resolvedAsset,

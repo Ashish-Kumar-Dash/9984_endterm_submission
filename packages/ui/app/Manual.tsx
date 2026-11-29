@@ -71,7 +71,7 @@ const CHAPTERS: Chapter[] = [
     deck: <>Chips are coloured by meaning: <Ok>green is good</Ok>, <Warn>amber wants a look</Warn>, <Bad>red is a problem</Bad>.</>,
     tips: [
       ['Network', 'The chain you are on. A menu when switching is allowed; switching restarts the server.'],
-      ['Read layer', 'Tier 1 Helios verifies reads; Tier 2 cross-checks two providers; proofs add Merkle proofs.'],
+      ['Network checks', 'Balance, nonce and contract reads are checked across providers with Merkle proofs.'],
       ['MetaMask chip', 'Green when MetaMask reads through this computer’s gateway. Click to check or set up.'],
       ['Model', 'Green: the model runs here. Amber: a remote model.'],
       ['Stubbed', 'Test stubs are running. Hover for the list.'],
@@ -180,7 +180,7 @@ const CHAPTERS: Chapter[] = [
   },
   {
     id: 'after', kicker: 'Signed, sealed', title: 'After you press Sign', icon: CheckCircle,
-    deck: <>Confirm in MetaMask, checking it sends the same amount to the same address. Once mined you get <Ok>Sent and checked</Ok>: the mined transaction matched what you approved.</>,
+    deck: <>Confirm in MetaMask, checking its recipient and amount against what you asked for: MetaMask’s screen comes from your wallet, not from this app. Once mined you get <Ok>Sent and checked</Ok>: the mined transaction matched what you approved.</>,
     tips: [
       ['Hash', 'Copy it, or open it in the explorer.'],
       ['New address?', 'One click saves it as a contact.'],
@@ -212,7 +212,7 @@ const CHAPTERS: Chapter[] = [
       ['Contacts', <>Save, rename, delete, or click to write a name in. <Warn>Pasted</Warn> addresses ask for a check on every payment.</>],
       ['History', <><Ok>Confirmed</Ok>, <Warn>Mined, not checked</Warn>, Pending or <Bad>Failed</Bad>. Searchable.</>],
       ['Documents', 'Use to attach again; the bin to delete.'],
-      ['Audit', <>Proposed, <Ok>authorised</Ok>, <Ok>signed</Ok>, <Warn>left this computer</Warn>. Chain checked every time; Save as JSON.</>],
+      ['Audit', <>Proposed, <Ok>authorised</Ok>, <Ok>signed</Ok>, <Warn>left this computer</Warn>. Chain checked every time; Save as JSON. It is the app’s own record: what was actually sent is on chain.</>],
     ],
   },
   {

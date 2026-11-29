@@ -246,6 +246,15 @@ describe('saving', () => {
     expect(api.current()!.privacy.broadcast).toBe('TOR');
     expect(api.current()!.tor_proxy).toBe('socks5h://127.0.0.1:9050');
   });
+
+  it('keeps the saved Tor proxy when the user switches to broadcasting directly', () => {
+    const path = join(tmp(), 'settings.json');
+    writeFileSync(path, JSON.stringify({ ...defaultSettings(TOKENS), privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' }, tor_proxy: 'socks5h://127.0.0.1:9150' }));
+    const api = apiAt(path);
+    expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'DIRECT' } })).status).toBe(200);
+    expect(api.current()!.privacy.broadcast).toBe('DIRECT');
+    expect(api.current()!.tor_proxy).toBe('socks5h://127.0.0.1:9150');
+  });
 });
 
 describe('the orchestrator view', () => {

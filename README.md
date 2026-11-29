@@ -227,9 +227,11 @@ tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia (no result
 about 0.4–0.7 s per checked read, against 0.25 s unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
 
-*Account proofs on Tier 2 (#159, opt-in).* With `tier2PublicRpc.accountProofs` on (default `false`,
-`packages/egress/src/types.ts`), or **Tier 2 + account proofs** chosen in the header's layer selector, or `ACL_ACCOUNT_PROOFS=1`
-at start, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
+*Account proofs on Tier 2 (#159, on by default on Sepolia since PR #212).* The app starts the Sepolia gateway on
+Tier 2 with account proofs on (the `tier2-proofs` layer; `accountProofsOnBoot` in `packages/ui/src/server.ts`), unless
+`SEPOLIA_RPC_URL` (your own node) replaces the public pool, `STRICT_HELIOS=1` keeps Tier 1, or `ACL_ACCOUNT_PROOFS=0`
+turns them off. (The egress package's own default, `tier2PublicRpc.accountProofs` in `packages/egress/src/types.ts`,
+is still `false`; the app turns it on.) With proofs on, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
 provider (a witness of the same role) are each asked for the block header; they must report the same block number,
 `stateRoot` and block hash, and if they disagree the read fails closed (`agreedRoot` in `rpcBackendManager.ts`). The
 proof is then asked of the read provider only, at that block, padded with the usual decoys, and checked in-process
@@ -239,13 +241,15 @@ that proof, so a node cannot claim an address is, or is not, a contract. A proof
 the account. The trust label stays `CROSS_CHECKED`. What it does and does not add: a single lying node is caught, even
 one that builds a proof for a made-up root, but two providers that agree on a false header are not, and `pending` reads
 (a wallet's next nonce), storage proofs and every other method take the ordinary cross-checked path. Proofs are off on
-your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. Starting with
-`ACL_ACCOUNT_PROOFS=1` makes proofs the configured layer, so a restart keeps them on. The selector
-(`POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`, `selectLayer()`) still does not save a choice made at
-run time: a restart goes back to the configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
+your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. The header no longer
+has a layer selector (PR #212 removed it); `POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`
+(`selectLayer()`) still switches for the current run and does not save the choice: a restart goes back to the
+configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
 own traffic while MetaMask uses its own provider instead of the gateway.
 
-*Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
+*Verified chain state (Tier 1).* Helios verifies state against consensus proofs. Since PR #212 it is not in the
+default tier order (Sepolia starts on Tier 2 with account proofs, above): set `STRICT_HELIOS=1` to run on Tier 1 only,
+or switch to `tier1` for one run through `POST /api/egress/layer`. The server starts Helios when
 the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
 `heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
 Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
@@ -339,7 +343,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
-| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `~/.acl/ui-audit.db` and `~/.acl/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
 | `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
@@ -432,7 +436,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, and loads the repository's `.env` itself, so setting it there covers both terminals |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
 | `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
-| `ACL_ACCOUNT_PROOFS` | unset | `1` starts the Sepolia gateway on Tier 2 with account proofs on (the `tier2-proofs` layer) instead of off. Refused with a log line when there is only one provider, cross-checking is off, `SEPOLIA_RPC_URL` replaces the pool, or the gateway is on Tier 1 (Helios is already `VERIFIED`, so proofs there would only trade it for `CROSS_CHECKED`) |
+| `ACL_ACCOUNT_PROOFS` | unset (on) | Account proofs are on by default on Sepolia (the `tier2-proofs` layer); `0` starts on plain Tier 2 (cross-checked) instead. Refused with a log line when there is only one provider, cross-checking is off, `SEPOLIA_RPC_URL` replaces the pool, or the gateway is on Tier 1 (Helios is already `VERIFIED`, so proofs there would only trade it for `CROSS_CHECKED`) |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
@@ -443,7 +447,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 
 | Variable | Default |
 |---|---|
-| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (the repo root for `pnpm app:*`); its key is `<db>.key` beside it |
+| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `~/.acl/ui-audit.db`; its key is `<db>.key` beside it |
 | `ACL_AUDIT_RETENTION_DAYS` | `30` (`0` keeps everything) |
 | `ACL_VAULT` | `~/.acl/vault.db` |
 | `ACL_SETTINGS` | `~/.acl/settings.json` |
@@ -588,9 +592,9 @@ The signers this repo built, and what they may sign:
 ## Leaving this app: what you keep
 
 The app never holds your account's key, so stopping it, or deleting the repository, takes no funds and no account
-from you. One record does live inside the repository folder by default: the audit log (`.demo/ui-audit.db` and its
-key, under the directory the server is started from; `auditDbPath` in `packages/ui/src/audit-key.ts`). Export it, or
-move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, contacts and session key are in `~/.acl`.
+from you. Your records are outside the repository folder: the audit log (`~/.acl/ui-audit.db` and its key, or
+`ACL_AUDIT_DB`; `auditDbPath` in `packages/ui/src/audit-key.ts`), the vault, settings, contacts and session key are
+all in `~/.acl`.
 
 - **Your funds and account** stay in your wallet. Nothing to export.
 - **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
@@ -605,8 +609,10 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
   Tor). [S] signs that transfer only to the account its key file is named for, so neither can pay anyone else. The
   session key itself is never exported; once your permissions are revoked or expired it can do nothing.
 - **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
-  Markdown and JSON. It is yours to keep; the app never sends it anywhere. By default the log file is in `.demo/`
-  inside the repository, so deleting the repository deletes it.
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere. It is the app's own account of what it did:
+  its hash chain shows a row changed or removed by anyone without the log's key, but the app holds that key, so a
+  tampered build could write a false log that still verifies. **What was actually sent is on chain**: your account's
+  transactions, read from any node or explorer, are the only record nobody here can rewrite.
 - **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
   (documents, history) is a local SQLCipher file you can delete.
 
@@ -648,7 +654,7 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
    `packages/ui/src/settings-api.ts`), and a file from an older first-run step that says otherwise changes nothing.
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (since 2026-11-29; before, it counted as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
 5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
