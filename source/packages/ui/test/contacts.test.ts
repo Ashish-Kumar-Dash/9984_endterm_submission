@@ -292,11 +292,11 @@ describe('migrating names made before the name rule', () => {
 
   it('falls back to contact_N when the cleaned name would fail a name check', () => {
     const path = tmp();
-    write(path, { '1': [old('a', 'Me.'), old('b', 'e.t.h'), old('c', 'a1-b2-c3'), old('d', 'Alice.'), old('e', 'Alicee'), old('f', 'Me too')] });
+    write(path, { '1': [old('a', 'Me.'), old('b', 'e.t.h'), old('c', 'a1-b2-c3'), old('d', 'Alice.'), old('e', 'Alicee'), old('f', 'Me too'), old('g', 'Eth_to'), old('h', 'Me_2')] });
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const labels = new ContactBook({ path, chainId: 1 }).list().map((c) => c.label);
     log.mockRestore();
-    expect(labels).toEqual(['contact_2', 'contact_3', 'contact_4', 'contact_5', 'Alicee', 'contact_6']);
+    expect(labels).toEqual(['contact_2', 'contact_3', 'contact_4', 'contact_5', 'Alicee', 'contact_6', 'contact_7', 'contact_8']);
     for (const l of labels.filter((x) => x !== 'Alicee')) expect(() => checkName(l)).not.toThrow();
   });
 

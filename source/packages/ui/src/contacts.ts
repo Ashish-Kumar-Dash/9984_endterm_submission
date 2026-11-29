@@ -163,23 +163,23 @@ export interface Renamed {
 }
 
 /**
- * Renames the names of one list that break the character rule (made before it existed): spaces become _, other
+ * Renames the names of one list that fail a name check (made before the rules existed): spaces become _, other
  * characters go, a name that does not start with a letter gets c_, and a clash with another name gets _2, _3, ...
  * A result that still fails a name check (a reserved word, hex, a look-alike: "e.t.h" is "eth") becomes contact_2, ...,
  * never eth_2: an _ matches a space, and "eth 2" is request text.
  */
 function migrateNames(list: Contact[]): Renamed[] {
-  const bad = list.filter((c) => nameProblem(c.label));
-  const kept = list.filter((c) => !bad.includes(c)).map((c) => c.label);
-  const taken = (n: string) => kept.some((k) => k.toLowerCase() === n.toLowerCase());
-  const fits = (n: string) => {
+  const ok = (n: string) => {
     try {
-      checkName(n);
+      return checkName(n) === n;
     } catch {
       return false;
     }
-    return !kept.some((k) => k.toLowerCase() === n.toLowerCase() || namesLookAlike(n, k));
   };
+  const bad = list.filter((c) => !ok(c.label));
+  const kept = list.filter((c) => !bad.includes(c)).map((c) => c.label);
+  const taken = (n: string) => kept.some((k) => k.toLowerCase() === n.toLowerCase());
+  const fits = (n: string) => ok(n) && !kept.some((k) => k.toLowerCase() === n.toLowerCase() || namesLookAlike(n, k));
   return bad.map((c) => {
     let base = c.label.normalize('NFC').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_]/g, '');
     base = (!base ? 'contact' : /^[A-Za-z]/.test(base) ? base : `c_${base}`).slice(0, NAME_MAX);
