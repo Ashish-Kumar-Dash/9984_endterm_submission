@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  describe as describeEvent,
-  stageOf,
-  stageStatuses,
-  stepStageStatuses,
-} from '../app/pipeline.ts';
+import { describe as describeEvent, stageOf, stageStatuses, stepStageStatuses } from '../app/pipeline.ts';
 
 const ev = (event: string, data: Record<string, unknown> = {}) => ({ event, data });
 
@@ -74,21 +69,40 @@ describe('event lines', () => {
 });
 
 describe('ordered pipeline progression', () => {
+  it('immediately marks sanitise done and understand active while LLM/RPC runs', () => {
+    expect(stageStatuses(T1.slice(0, 2), null, true)).toMatchObject({
+      sanitise: 'done',
+      understand: 'active',
+      policy: 'idle',
+    });
+  });
+
   it('advances active stage immediately after each completion milestone and never regresses at AWAITING_CONFIRM', () => {
-    // After policy.verdict (POLICY_CHECKED) while running -> Build is active
+    expect(stageStatuses(T1.slice(0, 5), null, true)).toMatchObject({
+      understand: 'done',
+      policy: 'active',
+      build: 'idle',
+    });
+
     expect(stageStatuses(T1.slice(0, 6), null, true)).toMatchObject({
       policy: 'done',
       build: 'active',
       verify: 'idle',
     });
 
-    // After PREPARED while running -> Verify is active
     expect(stageStatuses(T1.slice(0, 8), null, true)).toMatchObject({
       build: 'done',
       verify: 'active',
       confirm: 'idle',
     });
 
+    // Resume from VERIFIED -> PREPARED resets active stage back to Verify while re-verifying
+    const resumed = [...T1.slice(0, 9), ev('built', { kind: 'TX' }), ev('state.transition', { from: 'VERIFIED', to: 'PREPARED' })];
+    expect(stageStatuses(resumed, null, true)).toMatchObject({
+      build: 'done',
+      verify: 'active',
+      confirm: 'idle',
+    });
     // EXPLAIN mode stays in Policy while running, never enters Build
     const explainEvents = [
       ...T1.slice(0, 5),

@@ -33,6 +33,7 @@ function NodeIcon({ status }: { status: StageStatus }) {
 export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => void }) {
   // Only the stage headings show; each one's down arrow opens its details (what it does, and the events it recorded).
   const [openStages, setOpenStages] = useState<ReadonlySet<string>>(new Set());
+  const { statuses } = useStageProgression(turn);
   const toggle = (key: string) => setOpenStages((cur) => {
     const next = new Set(cur);
     if (next.has(key)) next.delete(key);

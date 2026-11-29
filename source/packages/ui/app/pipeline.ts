@@ -138,8 +138,8 @@ function analyzePipeline(events: readonly EventLike[]): PipelineAnalysis {
     } else if (e.event === 'intent.help_routed') {
       cursor = Math.max(cursor, 1);
     } else if (to === 'PREPARED') {
-      doneThrough = Math.max(doneThrough, 3);
-      cursor = Math.max(cursor, 4);
+      doneThrough = 3;
+      cursor = 4;
     } else if (to === 'VERIFIED' || e.event === 'verified') {
       doneThrough = Math.max(doneThrough, 4);
       cursor = Math.max(cursor, 4);
@@ -219,7 +219,7 @@ export function statusesEqual(a: Record<StageKey, StageStatus>, b: Record<StageK
   return STAGE_ORDER.every((k) => a[k] === b[k]);
 }
 
-function frontierOf(m: Record<StageKey, StageStatus>): number {
+export function frontierOf(m: Record<StageKey, StageStatus>): number {
   for (let i = STAGE_ORDER.length - 1; i >= 0; i--) {
     const st = m[STAGE_ORDER[i]!];
     if (st !== 'idle' && st !== 'skipped') return i;
