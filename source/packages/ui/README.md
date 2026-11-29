@@ -195,7 +195,7 @@ browser only).
   the tab opens. On Anvil, which forgets its chain when it restarts, entries from an earlier chain are cleared at start.
 - **The vault** (`vault.ts` in `@acl/orchestrator`) is a SQLCipher database at `$ACL_VAULT`, else `~/.acl/vault.db`,
   holding stored documents and the history. It is kept across restarts, as is the audit log (`$ACL_AUDIT_DB`, else
-  `.demo/ui-audit.db`; rows older than `ACL_AUDIT_RETENTION_DAYS`, 30 by default, are pruned at start; `src/audit-key.ts`).
+  `~/.acl/ui-audit.db`; rows older than `ACL_AUDIT_RETENTION_DAYS`, 30 by default, are pruned at start; `src/audit-key.ts`).
   Its key is in `vault.db.key` next to it, created on first start (`src/vault-key.ts`): on Windows it is protected with
   DPAPI for the current user, so the file is useless on another machine or Windows account; elsewhere it is an
   owner-only file. A key that cannot be read stops the server with a message; it is never replaced, because a new key
