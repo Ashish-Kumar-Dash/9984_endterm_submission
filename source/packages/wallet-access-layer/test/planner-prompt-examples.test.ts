@@ -11,7 +11,7 @@ const dir = join(import.meta.dirname, '..', 'prompts', 'planner');
 describe('planner prompts', () => {
   it.each(readdirSync(dir).filter((f) => f.endsWith('.md')))('%s has an example for every action it lists', (file) => {
     const text = readFileSync(join(dir, file), 'utf8');
-    const listed = /^Actions: (.+)\.$/m.exec(text)?.[1].split(',').map((a) => a.trim().split(' ')[0]!) ?? [];
+    const listed = /^Actions: (.+)\.$/m.exec(text)?.[1]?.split(',').map((a) => a.trim().split(' ')[0]!) ?? [];
     expect(listed.length).toBeGreaterThan(5);
     expect(listed.filter((a) => !text.includes(`"action":"${a}"`))).toEqual([]);
   });
