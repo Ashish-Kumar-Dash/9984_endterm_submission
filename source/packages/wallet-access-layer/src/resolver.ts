@@ -2231,8 +2231,9 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (isMultiAmountSingleRecipient) coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
-        else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        // Amounts side by side ("$amt_1 and $amt_2") are alternatives or a total; one aside ("…, not 90 USDC") is named.
+        if (isMultiAmountSingleRecipient && /\$amt_\d+\s*(?:,|&|\+|\band\b|\bor\b|\bplus\b)\s*\$amt_\d+/i.test(intake.text)) coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
+        else if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (isMultiAmountSingleRecipient) {
         coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
       } else if (numbers.length > 0) {
