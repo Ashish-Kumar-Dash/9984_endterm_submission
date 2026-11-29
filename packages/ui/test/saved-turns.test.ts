@@ -18,6 +18,21 @@ describe('toSaved', () => {
     const [open] = toSaved([turn({ view: { state: 'CLARIFYING', blocked: null, hash_question: true } as Turn['view'] })]);
     expect(open!.segments).toEqual([]);
   });
+  it('never keeps the text of a message the sanitiser redacted part of', () => {
+    const half = turn({ segments: [{ text: 'first half 4c0883a69102937d6231471b5dbb6204', pasted: false }], view: { state: 'DONE', blocked: null, redacted: true } as Turn['view'] });
+    const [saved] = toSaved([half]);
+    expect(saved!.segments).toEqual([]);
+    expect(JSON.stringify(saved)).not.toContain('4c0883a6');
+  });
+  it('drops every earlier message when a later one completes a secret begun in them', () => {
+    const piece = turn({ id: 'a', segments: [{ text: 'legal winner thank year wave sausage', pasted: false }], view: view(null) });
+    const other = turn({ id: 'b', view: view(null) });
+    const done = turn({ id: 'c', segments: [{ text: 'worth useful legal winner thank yellow', pasted: false }], view: { state: 'BLOCKED_SECRET', blocked: { kind: 'SEED_PHRASE', count: 1 }, cross_turn_secret: true } as Turn['view'] });
+    const after = turn({ id: 'd', view: view(null) });
+    const saved = toSaved([piece, other, done, after]);
+    expect(saved.map((t) => t.segments.length)).toEqual([0, 0, 0, 1]);
+    expect(JSON.stringify(saved)).not.toContain('sausage');
+  });
   it('restores an unfinished approval as interrupted, with nothing to sign', () => {
     const [t] = toSaved([turn({ view: { state: 'AWAITING_CONFIRM', blocked: null, pending: { digest: '0x1' } } as unknown as Turn['view'] })]);
     expect(t!.error).toMatch(/Interrupted/);

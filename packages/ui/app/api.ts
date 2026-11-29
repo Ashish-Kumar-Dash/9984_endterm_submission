@@ -127,6 +127,10 @@ export interface View {
   permission_action?: 'GRANT_PERMISSION' | 'REVOKE_PERMISSION' | null;
   /** The sanitiser asked whether a 32-byte value is a transaction hash: answer with answerHash, not a new message. */
   hash_question: boolean;
+  /** The sanitiser redacted part of this message; the browser does not save its text (saved-turns.ts). */
+  redacted?: boolean;
+  /** This message completed a secret begun in earlier turns; their text is not saved either. */
+  cross_turn_secret?: boolean;
   /** Pending FX conversion confirmation, answered only via the trusted UI button (answerFx). */
   fx_question: string | null;
   pending_clarification: {
@@ -306,6 +310,8 @@ export interface AgentProposalItem {
   token: string;
   chain_id: number;
   created_at: number;
+  /** Your own checks stopped it (a limit, a look-alike address, a question): shown to you, never signable. The agent is not told. */
+  stopped?: boolean;
 }
 
 export interface Contact {

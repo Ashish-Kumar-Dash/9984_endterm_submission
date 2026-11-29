@@ -494,6 +494,9 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
       expect(row?.disclosed.length).toBeGreaterThanOrEqual(2);
       expect(log.verify().ok).toBe(true);
       expect(events().map((e) => e.event)).toEqual(expect.arrayContaining(['request.received', 'intent.proposed', 'resolved', 'policy.verdict', 'built', 'verified', 'approved', 'sent_to_wallet', 'signed', 'on_chain', 'post_verified']));
+      // What became public is the list the confirmation screen showed, not a generic one.
+      const onChain = events().find((e) => e.event === 'on_chain');
+      expect(onChain?.data.public_fields).toEqual(waiting.pending?.render_model.public_disclosure);
     });
   }, 120_000);
 
