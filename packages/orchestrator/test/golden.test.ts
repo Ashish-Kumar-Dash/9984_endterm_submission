@@ -694,4 +694,38 @@ describe('policy seam & throw hardening', () => {
       expect(built.calls[0]?.data.length).toBe(138);
     }
   });
+
+  it('stub planner handles "Pay 0.0001 ETH to Alice" (including pasted) and "Pay Alice 0.0001 ETH"', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD);
+    const pasted = 'Pay 0.0001 ETH to Alice';
+    const r1 = await orchestrator.submit({
+      request_id: 'req-stub-pay-pasted',
+      text: pasted,
+      pasted_spans: [[0, pasted.length]],
+      turn: 0,
+    });
+    expect(r1.state).toBe('AWAITING_CONFIRM');
+    expect(r1.verdict?.status).toBe('REQUIRE_CONFIRM');
+
+    const r2 = await orchestrator.submit({
+      request_id: 'req-stub-pay-flipped',
+      text: 'Pay Alice 0.0001 ETH',
+      turn: 1,
+    });
+    expect(r2.state).toBe('AWAITING_CONFIRM');
+
+    const r3 = await orchestrator.submit({
+      request_id: 'req-stub-pay-to-recipient',
+      text: 'Pay to Alice 0.0001 ETH',
+      turn: 2,
+    });
+    expect(r3.state).toBe('AWAITING_CONFIRM');
+
+    const r4 = await orchestrator.submit({
+      request_id: 'req-stub-transfer-no-to',
+      text: 'Transfer 0.0001 ETH Alice',
+      turn: 3,
+    });
+    expect(r4.state).toBe('AWAITING_CONFIRM');
+  });
 });

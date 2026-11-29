@@ -10,6 +10,7 @@ import { ens_normalize } from '@adraffy/ens-normalize';
 import type { Handle, IntakeFlag } from '@acl/interfaces';
 import { getAddress } from 'viem';
 import { LOOKALIKE_PUNCT } from './flags.ts';
+import { extractDateTimeSpans } from './schedule.ts';
 import { HEX32_RE } from './secrets/hex32.ts';
 import { applyReplacements } from './spans.ts';
 import { normaliseWorkingCopy } from './unicode.ts';
@@ -466,6 +467,12 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
 
   // 4c. A near miss of a one-word name ("to Alcie"), after exact names have taken theirs.
   if (opts.suggestContacts) contactTypos(1);
+
+  // 4d. Calendar dates and clock times ("2026-12-05", "Dec 5", "10:30 pm") so digits inside them
+  //     stay plain text instead of spawning unitless $amt handles or triggering MINUS_BEFORE.
+  for (const span of extractDateTimeSpans(text)) {
+    claim({ start: span.start, end: span.end, text: text.slice(span.start, span.end) });
+  }
 
   // 5a. Digits grouped with spaces or apostrophes ("1 250.75", "1'000'000"; thin and no-break spaces are
   //     plain spaces by now). "1 250" may be one number or two, so it is never parsed in pieces: flag it,

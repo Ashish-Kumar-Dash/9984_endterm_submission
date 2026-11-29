@@ -103,7 +103,8 @@ answered from the local tier.
    lookups to a pool of five (tatum, nodies, zan, 0xrpc, 1rpc). Fee reads are not cross-checked. Each role uses two of
    its providers at a time, the sender and the cross-check witness; one that refuses (rate or usage limit) or fails is
    swapped for the next in its pool, in cyclic order, and passed over while its cooldown runs (60 s, doubled per
-   refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log).
+   refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log) and rotates the Tor
+   circuit on failover.
    - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`; `ACL_ACCOUNT_PROOFS=1`
      makes it the configured layer): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
      verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
@@ -113,10 +114,11 @@ answered from the local tier.
 3. **Local** (`LOCAL_MODE`, chain 31337): Anvil.
 
 **Choosing a layer at run time**: `POST /api/egress/layer` with `{ "layer": "tier1" | "tier2" | "tier2-proofs" }` calls
-`RpcBackendManager.selectLayer()`. `tier2-proofs` means Tier 2 with account proofs on; `tier2` means Tier 2 with them
-off. `tier1` is refused when Helios is missing or Tor is on. Tier 3 is not offered (a local Anvil is another chain), and
-with `SEPOLIA_RPC_URL` or on a local chain there is no other layer to choose. The choice is not saved: a restart goes
-back to the configured layer.
+`RpcBackendManager.selectLayer()`. `tier2-proofs` means Tier 2 with account proofs on, and automatically keeps Tor
+enabled in Settings (auto-starting Tor if needed) while active; switching back to `tier2` or `tier1` restores the saved
+Setting (default `DIRECT`). `tier1` is refused when Helios is missing or Tor was explicitly turned on in Settings. Tier 3
+is not offered (a local Anvil is another chain), and with `SEPOLIA_RPC_URL` or on a local chain there is no other layer
+to choose. The choice is not saved: a restart goes back to the configured layer.
 
 | Trust label | Meaning |
 |---|---|

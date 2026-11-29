@@ -31,7 +31,7 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; broadcast_note?: string | null; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
 type WalletRoute = 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
 interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute: WalletRoute; limits: Record<string, { per_tx: string; daily: string }> }
@@ -254,8 +254,9 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       {draft.privacy.model === 'REMOTE_WITH_PREVIEW' && <p className="text-xs text-warn">Your settings file allows a remote model, but the app only runs one on this computer.</p>}
                     </Group>
                     <Group label="How transactions are sent">
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor. Helios is not used while Tor is on (it connects to its nodes outside Tor), so reads are unverified." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} disabled={Boolean(loaded.not_available.broadcast?.DIRECT)} unavailable={loaded.not_available.broadcast?.DIRECT} unavailableTag="Required for account proofs" label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
+                      {loaded.broadcast_note && <p className="text-xs text-ok">{loaded.broadcast_note}</p>}
                       <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
                     </Group>
                     <Group label="MetaMask's traffic">
@@ -263,9 +264,9 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       <Choice name="walletRoute" checked={draft.walletRoute === 'GATEWAY_ONLY'} label="Only through this computer's gateway (strict)" text="Before each signature the app checks that MetaMask reads through this computer's gateway; if it does not, nothing is handed to MetaMask to sign. Set it up once in MetaMask: open the network menu, choose Edit on Sepolia, add the RPC URL http://127.0.0.1:8545 and select it (MetaMask does not let a web page change its built-in Sepolia). With your own node set (SEPOLIA_RPC_URL), no outside RPC provider is involved at all." onSelect={() => setDraft({ ...draft, walletRoute: 'GATEWAY_ONLY' })} />
                       <p className="text-xs text-ink-3">MetaMetrics, Smart Transactions and Token Auto-Detection talk to MetaMask's own services whatever the RPC; turn them off in MetaMask.</p>
                     </Group>
-                    <Group label="Timing jitter on non-local RPCs">
+                    <Group label="Timing jitter on public networks">
                       <Choice name="trafficJitter" checked={(draft.trafficJitter ?? 'OFF') === 'OFF'} label="Off for direct connections (default)" text="No added delay on direct connections. Automatically enabled when Tor is selected." onSelect={() => setDraft({ ...draft, trafficJitter: 'OFF' })} />
-                      <Choice name="trafficJitter" checked={draft.trafficJitter === 'ON'} label="Always add bounded timing jitter" text="Adds bounded pre-read (20–150 ms) and pre-broadcast (100–600 ms) delays on non-local tiers." onSelect={() => setDraft({ ...draft, trafficJitter: 'ON' })} />
+                      <Choice name="trafficJitter" checked={draft.trafficJitter === 'ON'} label="Always add bounded timing jitter" text="Adds bounded pre-read (20–150 ms) and pre-broadcast (100–600 ms) delays on public networks." onSelect={() => setDraft({ ...draft, trafficJitter: 'ON' })} />
                     </Group>
                     <Group label="Request text in the audit log">
                       <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
@@ -273,7 +274,7 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
                     </Group>
                     <Group label="Pre-sign transaction simulation">
-                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (your own node or a local chain)" text="Simulates on a local chain (Anvil) or on your own node (SEPOLIA_RPC_URL). Skipped on public or light-client networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
+                      <Choice name="preSignSimulation" checked={(draft.preSignSimulation ?? 'AUTO') === 'AUTO'} label="Automatic (your own node or a local chain)" text="Simulates on a local chain (Anvil) or on your own node (SEPOLIA_RPC_URL). Skipped on public networks to protect privacy." onSelect={() => setDraft({ ...draft, preSignSimulation: 'AUTO' })} />
                       <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'ON'} label="Always simulate" text="Simulate on all networks before asking for confirmation." onSelect={() => setDraft({ ...draft, preSignSimulation: 'ON' })} />
                       {draft.preSignSimulation === 'ON' && <p className="text-xs text-warn">Sends the full transaction (to, value, data) to the RPC node before you approve, including payments you later reject.</p>}
                       <Choice name="preSignSimulation" checked={draft.preSignSimulation === 'OFF'} label="Never simulate" text="Never send transaction details for simulation before approval." onSelect={() => setDraft({ ...draft, preSignSimulation: 'OFF' })} />
@@ -788,8 +789,8 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function Choice({ name, checked, disabled = false, label, text, unavailable, onSelect }: {
-  name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; onSelect: () => void;
+function Choice({ name, checked, disabled = false, label, text, unavailable, unavailableTag = 'Not available yet', onSelect }: {
+  name: string; checked: boolean; disabled?: boolean; label: string; text: string; unavailable?: string | undefined; unavailableTag?: string; onSelect: () => void;
 }) {
   return (
     <label className={`flex gap-3 rounded-xl border p-3.5 ${checked ? 'border-ok/60 bg-ok/5 ring-1 ring-ok/30' : 'border-line bg-panel'} ${disabled ? 'cursor-not-allowed opacity-70' : 'lift-flat cursor-pointer hover:border-ink-3'}`}>
@@ -797,7 +798,7 @@ function Choice({ name, checked, disabled = false, label, text, unavailable, onS
       <span className="min-w-0">
         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink">
           {label}
-          {unavailable && <span className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-normal text-ink-3">Not available yet</span>}
+          {unavailable && <span className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-normal text-ink-3">{unavailableTag}</span>}
         </span>
         <span className="mt-0.5 block text-sm text-ink-2">{text}</span>
         {unavailable && <span className="mt-1 block text-xs text-ink-3">{unavailable}</span>}

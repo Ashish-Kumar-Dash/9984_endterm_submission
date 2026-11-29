@@ -246,6 +246,76 @@ describe('saving', () => {
     expect(api.current()!.privacy.broadcast).toBe('TOR');
     expect(api.current()!.tor_proxy).toBe('socks5h://127.0.0.1:9050');
   });
+
+  describe('torRequired keeps Tor enabled in Settings while Tier 2 + account proofs is active', () => {
+    const REASON = 'Tor stays enabled in Settings while Tier 2 + account proofs is active.';
+
+    it('shows TOR in get, privacy(), and liveSettings while preserving saved DIRECT on disk for other layers', () => {
+      const path = join(tmp(), 'settings.json');
+      let required = false;
+      const api = apiAt(path, { torRequired: () => ({ required, reason: REASON }) });
+      const view = live(api);
+
+      // Otherwise keeps DIRECT (like it was earlier).
+      expect(call(api, 'get').body).toMatchObject({ privacy: { broadcast: 'DIRECT' }, broadcast_note: null, not_available: { broadcast: {} } });
+      expect(api.privacy().broadcast).toBe('DIRECT');
+      expect(view.privacy!.broadcast).toBe('DIRECT');
+
+      // Enabling Tier 2 + account proofs flips Settings, privacy(), and snapshot to TOR and locks DIRECT.
+      required = true;
+      api.syncEffective();
+      expect(call(api, 'get').body).toMatchObject({
+        privacy: { broadcast: 'TOR' },
+        broadcast_note: expect.stringContaining('saved setting: Directly to the network node'),
+        not_available: { broadcast: { DIRECT: REASON } },
+      });
+      expect(api.privacy().broadcast).toBe('TOR');
+      expect(view.privacy!.broadcast).toBe('TOR');
+
+      // Refuses switching directly to DIRECT while Tier 2 + account proofs is active.
+      const refused = call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'DIRECT' } }));
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({ error: 'not_available', field: 'broadcast', value: 'DIRECT', reason: REASON });
+
+      // Saving unrelated limits keeps TOR active now while preserving saved DIRECT for other layers.
+      expect(call(api, 'save', saveBody({ per_tx: '25', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } })).status).toBe(200);
+      expect(api.current()!.privacy.broadcast).toBe('DIRECT');
+      expect(api.privacy().broadcast).toBe('TOR');
+      expect(view.privacy!.broadcast).toBe('TOR');
+
+      // Leaving Tier 2 + account proofs restores saved DIRECT immediately.
+      required = false;
+      api.syncEffective();
+      expect(call(api, 'get').body).toMatchObject({ privacy: { broadcast: 'DIRECT' }, broadcast_note: null, not_available: { broadcast: {} } });
+      expect(api.privacy().broadcast).toBe('DIRECT');
+      expect(view.privacy!.broadcast).toBe('DIRECT');
+    });
+
+    it('keeps TOR after leaving Tier 2 + account proofs if the user explicitly saved TOR earlier', () => {
+      const path = join(tmp(), 'settings.json');
+      let required = false;
+      const api = apiAt(path, { torRequired: () => ({ required, reason: REASON }) });
+      expect(call(api, 'save', saveBody({ per_tx: '10', daily: '50' }, { privacy: { ...DEFAULT_PRIVACY, broadcast: 'TOR' } })).status).toBe(200);
+
+      required = true;
+      api.syncEffective();
+      expect(api.privacy().broadcast).toBe('TOR');
+
+      required = false;
+      api.syncEffective();
+      expect(api.privacy().broadcast).toBe('TOR');
+      expect(api.current()!.privacy.broadcast).toBe('TOR');
+    });
+
+    it('fails closed during constructor startup if torRequired throws before initialization completes', () => {
+      const api = apiAt(join(tmp(), 'settings.json'), {
+        torRequired: () => {
+          throw new ReferenceError('backendManager not initialised yet');
+        },
+      });
+      expect(live(api).privacy!.broadcast).toBe('DIRECT');
+    });
+  });
 });
 
 describe('the orchestrator view', () => {
