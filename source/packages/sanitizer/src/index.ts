@@ -1,6 +1,8 @@
 export { Sanitizer, MAX_INPUT_CHARS } from './sanitize.ts';
 export type { SanitizerContext, SanitizeInput, InputSegment, SanitizeResult, SanitizeAudit, QuarantinedDoc } from './sanitize.ts';
 export { SecretRegistry } from './secrets/other.ts';
+export { CROSS_TURN_REDACTION } from './scrub.ts';
+export type { HistoryScrub } from './scrub.ts';
 export { hex32Ref } from './secrets/hex32.ts';
 export { BIP39_THRESHOLDS } from './secrets/bip39.ts';
 export { PASTE_THRESHOLDS, isCleanSingleLinePaste, jsonEnd } from './paste.ts';
