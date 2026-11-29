@@ -1,4 +1,8 @@
 import type { Submission } from '@acl/orchestrator';
+import { CLARIFY_TEXT } from '@acl/wallet-access-layer';
+
+// Only fixed sentences: other resolver block reasons can carry planner-written slot text (a chain name).
+const FIXED_REASONS = new Set<string>([CLARIFY_TEXT.AMOUNT_ZERO, CLARIFY_TEXT.AMOUNT_NEGATIVE]);
 
 /**
  * The look-alike sentences for the chat, for the rules that blocked: R15 (an address that resembles a saved contact or
@@ -23,5 +27,6 @@ export function lookalikeNotes(s: Pick<Submission, 'resolved' | 'verdict'> | nul
  */
 export function refusalReason(s: Pick<Submission, 'resolved' | 'verdict'> | null | undefined): string | undefined {
   const r1 = s?.verdict?.outcomes.some((o) => o.rule_id === 'R1' && o.status === 'BLOCK_VIOLATION');
-  return (r1 && s?.resolved?.status === 'BLOCK_VIOLATION' && s.resolved.block_reason) || undefined;
+  const reason = s?.resolved?.status === 'BLOCK_VIOLATION' ? s.resolved.block_reason : undefined;
+  return r1 && reason && FIXED_REASONS.has(reason) ? reason : undefined;
 }
