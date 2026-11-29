@@ -1633,7 +1633,18 @@ export class DeterministicResolver {
       const onlyThisOne = tokenNamedInText(asset.symbol, intake.text) && [...namedTokens].every((sym) => sym === asset.symbol.toUpperCase());
       return unitless && !onlyThisOne;
     };
+    // A revoke has no amount, so the check above never sees its token: "revoke <router> USDT allowance" was signed as a
+    // USDC revoke, leaving the USDT allowance open (live campaign, 2026-11-29). Its token must be one the words name,
+    // as a word or as the unit of an amount the user typed ("revoke my 50 USDC approval": the unit sits behind $amt_1).
+    const revokeTokenIsAGuess = (action: IntentAction, assetSlot: IntentIR['slots']['asset'], asset: ResolvedAsset | null): boolean =>
+      action === 'REVOKE_APPROVAL' && asset !== null && assetSlot?.kind !== 'doc_role'
+      && !tokenNamedInText(asset.symbol, intake.text)
+      && !intake.handles.some((h) => h.kind === 'AMOUNT' && h.unit?.toUpperCase() === asset.symbol.toUpperCase());
     if (movesValue(intent.action) && resolvedAsset && resolvedAmount && tokenIsAGuess(intent.slots.amount, intent.slots.asset, resolvedAsset)) {
+      resolverFlags.add('MISSING_REQUIRED_SLOT');
+      resolvedAsset = null;
+    }
+    if (revokeTokenIsAGuess(intent.action, intent.slots.asset, resolvedAsset)) {
       resolverFlags.add('MISSING_REQUIRED_SLOT');
       resolvedAsset = null;
     }
@@ -1664,7 +1675,8 @@ export class DeterministicResolver {
         );
         const itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
         // "send 5 to Alice and 3 to Bob": each unitless amount's token is the planner's guess, as for a single action.
-        const guessed = movesValue(item.action) && itemAsset !== null && itemAmount !== null && tokenIsAGuess(item.amount, item.asset, itemAsset);
+        const guessed = (movesValue(item.action) && itemAsset !== null && itemAmount !== null && tokenIsAGuess(item.amount, item.asset, itemAsset))
+          || revokeTokenIsAGuess(item.action, item.asset, itemAsset);
         if (guessed) resolverFlags.add('MISSING_REQUIRED_SLOT');
 
         resolvedBatch.push({
