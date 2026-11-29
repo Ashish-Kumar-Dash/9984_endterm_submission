@@ -243,6 +243,9 @@ export function createReal(opts: RealOptions): Components {
       ...(input.confirmed_tx_hash_refs?.length ? { confirmedTxHashRefs: new Set(input.confirmed_tx_hash_refs) } : {}),
       ...(input.answer_from !== undefined ? { answerFrom: input.answer_from } : {}),
     });
+    // Earlier turns held pieces of the secret this turn completed: take them out of the planner's history now, before
+    // the planner runs again (and whether or not this turn is blocked).
+    if (res.scrub) handleTable.scrubUserText(res.scrub.turns, res.scrub.apply);
     const intake: SanitizedIntake = withAttachmentHandles(res.intake, input.attachments ?? [], () => opts.sanitizer.docHandle());
     return { intake, quarantine: res.quarantine.map(({ handle_id, doc_id, sha256, text }) => ({ handle_id, doc_id, sha256, text })) };
   };

@@ -307,6 +307,21 @@ export class HandleTable {
     return [...this.plannerHistory];
   }
 
+  /**
+   * Rewrites the user's words of earlier turns (BUGS #58): the sanitiser found that pieces typed there were part of a
+   * secret completed later, so the history the planner reads from now on must not hold them. `apply` returns the text
+   * with those pieces redacted; only USER_TEXT and a clarification's typed reply hold the user's words.
+   */
+  scrubUserText(turns: readonly number[], apply: (turn: number, text: string) => string): void {
+    const set = new Set(turns);
+    this.plannerHistory = this.plannerHistory.map((h) => {
+      if (!set.has(h.turn)) return h;
+      if (h.kind === 'USER_TEXT') return { ...h, text: apply(h.turn, h.text) };
+      if (h.kind === 'CLARIFICATION_EVENT' && h.user_reply !== undefined) return { ...h, user_reply: apply(h.turn, h.user_reply) };
+      return h;
+    });
+  }
+
   recordPlannerIntent(intent: IntentIR): void {
     const clean = structuredClone(intent);
     delete clean._slot_verification;
