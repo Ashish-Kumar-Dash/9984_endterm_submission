@@ -7,7 +7,8 @@ import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
 import { LocalNote, type LocalAction, type LocalMessage } from './Contacts.tsx';
-import { activityOf, describe, digestGroups, STAGES, stageStatuses, type StageStatus } from './pipeline.ts';
+import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './pipeline.ts';
+import { useStageProgression } from './useStageProgression.ts';
 import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
 
@@ -245,7 +246,7 @@ const SEGMENT: Record<StageStatus, string> = { idle: 'bg-line', active: 'bg-ink-
 
 /** Eight segments, one per stage: the reply's place in the pipeline at a glance. Opens the full trace. */
 function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onClick: () => void }) {
-  const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
+  const { statuses, catchingUp } = useStageProgression(turn);
   const current = [...STAGES].reverse().find((s) => statuses[s.key] !== 'idle' && statuses[s.key] !== 'skipped');
   return (
     <button onClick={onClick} aria-pressed={active} className="group flex min-h-11 w-full max-w-sm items-center gap-3 rounded-lg text-left" aria-label="Show this request in the trace">
@@ -265,7 +266,7 @@ function Progress({ turn, active, onClick }: { turn: Turn; active: boolean; onCl
         })}
       </span>
       <span className={`shrink-0 text-xs ${active ? 'text-ink' : 'text-ink-3'} group-hover:text-ink`}>
-        {turn.running ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
+        {turn.running || catchingUp ? `${current?.label ?? 'Starting'}…` : statuses.confirm === 'waiting' ? 'Needs your approval' : `${turn.events.length} steps`}
       </span>
     </button>
   );
@@ -469,7 +470,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
       return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
-      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
+      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask’s screen comes from your wallet, not from this app, so check the recipient and amount there against what you asked for, not against this page. If you cannot tell from MetaMask where the money goes, reject it there.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
       if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
@@ -1076,7 +1077,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
             {unverifiedWallet} is not MetaMask, and signing with it has not been tested in this build. It is asked only for standard wallet calls; a session permission is asked for as an EIP-712 delegation, not ERC-7715. The checks above, and the check of the mined transaction against what you approved (K6), are the same whichever wallet you use.
           </p>
         )}
-        {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
+        {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. Its own screen is the one check this app cannot draw: compare the recipient and amount there with what you asked for. After the transaction is mined, K6 checks it matches what you approved.</p>}
       </footer>
     </section>
   );

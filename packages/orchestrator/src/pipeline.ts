@@ -1020,7 +1020,11 @@ export class Orchestrator {
       s.flow.fail(receipt ? 'REVERTED' : lastError ? 'RECEIPT_UNAVAILABLE' : 'RECEIPT_TIMEOUT');
       return { ...s, state: s.flow.state, tx_hash };
     }
-    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields: ['from', 'to', 'value', 'gas', 'time'] } });
+    // What became public: the same per-action list the confirmation screen showed (for an ERC-20 transfer it names the
+    // token, the recipient and the amount, which sit in calldata, not in `to`/`value`). The generic list is the fallback.
+    const disclosed = s.pending?.render_model.public_disclosure ?? s.auto?.render_model.public_disclosure;
+    const public_fields = disclosed && disclosed.length > 0 ? [...disclosed] : ['from', 'to', 'value', 'gas', 'time'];
+    this.log.append({ request_id: s.request_id, event: 'on_chain', data: { tx_hash, block: receipt.blockNumber, public_fields } });
 
     const rawFeeCap = s.pending?.render_model.max_fee_cap_wei ?? s.auto?.render_model.max_fee_cap_wei;
     const maxFeeCapWei = rawFeeCap !== undefined ? BigInt(rawFeeCap) : undefined;
