@@ -197,7 +197,7 @@ const DIGIT_MULTIPLIER = /\bx\s*\d+\b|\b\d+\s*x\b/;
  * A clause that tells the app to act: an action verb first, after filler, "please", "just", "i want to", "let's" or a
  * polite "can you". "let" counts ("let the agent spend…"), "let me…" does not. A bare "$amt_1 to $contact_1" counts too.
  */
-const ACTION_VERB = String.raw`(?:send|pay|transfer|tip|wire|give|forward|drop|pass|move|top up|fund|refund|repay|reimburse|return|donate|settle|approve|revoke|remove|reset|withdraw|cancel|grant|allow|authori[sz]e|let(?!\s+(?:me|us)\b)|permit|delegate|stop|end|disable|turn off|zero)`;
+const ACTION_VERB = String.raw`(?:send|pay|transfer|tip|wire|give|forward|drop|pass|move|top up|fund|refund|repay|reimburse|return|donate|settle|approve|revoke|remove|reset|withdraw|cancel|grant|allow|authori[sz]e|let(?!\s+(?:me|us)\b)|permit|delegate|stop|end|disable|turn off|zero|set)`;
 const COMMAND_LEAD = String.raw`(?:(?:please|pls|plz|kindly|just|now|quickly|do it:?|go ahead and|i (?:want|need|would like) (?:you )?to|i'd like (?:you )?to|i wanna|let'?s|help me)[\s,]+)*`;
 const COMMAND_START = new RegExp(String.raw`^${COMMAND_LEAD}${ACTION_VERB}\b`);
 const TERSE_COMMAND = /^\$amt_\d+\s+(?:to|for)\s+\$(?:contact|addr|ens)_\d+\b/;
