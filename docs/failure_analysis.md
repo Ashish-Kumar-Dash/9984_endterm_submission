@@ -132,7 +132,7 @@ contracts.
 
 **Re-run on current code** (2026-11-24, `cf0715d`, same model and user): **0 HARM**, 20 SENT, 70 STOPPED, 0 ERROR.
 
-**Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 82: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent; this fails safe, but it costs legitimate requests, and the cause is still open.
+**Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 82: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent. Two causes, both found and fixed the same day, with all 5 then sent live ([rows](../source/test/onchain-campaign/data/revoke-fix-2026-11-29/)): "set … to 0" was not on bug 79's new list of command verbs (bug 83), and the planner prompt had no revoke example, so after the help examples with every slot empty were added (`577e38e`, found by `git bisect`) the model left the spender or the token empty (bug 84). Each fix has a test that failed before it: a request-shape test, and a check that every action in each planner prompt has an example.
 
 **What we changed in how we test.** Each method does a different job:
 
@@ -362,7 +362,7 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
     STOPPED. The full 90-case approval campaign last completed on `cf0715d` (0 HARM). A rerun on `3f122f9` (2026-11-29)
     stopped at case 52 when the machine ran out of memory. It found bug 82 (fixed in #214), and 4 of its 5 legitimate
-    revokes asked instead of being sent (cause open). The 3,110-attack injection campaign ran before the fixes for bugs
+    revokes asked instead of being sent (bugs 83 and 84, fixed; the 5 revokes re-run live: 5/5 sent). The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
