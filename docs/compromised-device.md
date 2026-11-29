@@ -65,7 +65,7 @@ wired end to end yet.
 | **The main key stays in the wallet.** On the per-action path we only send an unsigned request through EIP-1193, and MetaMask signs after its own confirmation (`packages/signer/src/metamask.ts`). Our code never holds the main key. | Malware that only reads our process memory, our files or our database cannot get the main key from us. | Malware that attacks MetaMask or the browser directly, or tricks the user into confirming, for example with a screen overlay. A hardware wallet behind MetaMask moves the final confirmation onto a separate screen. | Built. The demo scripts that signed with a private key from an environment variable were removed (2b7f849). The Anvil test signer (`packages/signer/src/anvil-test-signer.ts`) holds only Anvil's public test keys; it loads only under the `acl-test-build` condition and refuses any chain but 31337. |
 | **The session key is bounded on-chain.** Automatic signing uses a separate session key whose authority is an ERC-7710 delegation. The delegation's caveats (amount per period, expiry and, where the grant names one, the recipient) are checked by the DelegationManager contract on-chain, so even a fully compromised layer can lose at most cap × remaining periods before expiry (§7.2). That bounds the amount, not where it goes: a grant that names no recipient can be spent to any address within it. When the user's words name one payee, the grant is bound to it (the resolver fills a recipient the plan left out; two payees ask). | Malware that steals the session key cannot spend past the caveats, after expiry, or (where the grant names one) to another recipient. Revoking the delegation ends it. | Losses inside the cap. While the server runs, the session key sits in the memory of the signer process (`packages/signer/src/signerWorker.ts`), and same-user malware can read it. On MetaMask's ERC-7715 path the recipient is enforced by this app only (MetaMask's periodic permissions cannot name one). | Built. Grant, automatic payments and revoke run against the DelegationManager v1.3.0 contracts (`packages/builder/src/permission.ts`), tested on Anvil with the real bytecode; not yet run with a real MetaMask on Sepolia. `[S]` re-checks the redemption's shape, the `ALLOW_AUTO` policy snapshot and the digest (`session-worker-core.ts`), but both come from the UI server, so a compromised server is bounded only by the chain. |
 | **The session key is protected at rest.** It is stored in its own file (`<vault>.session-key.<chain>.<account>`), protected with DPAPI for the current Windows user (an owner-only file elsewhere). It is opened only inside a separate signer process that talks over IPC, not over a port. There is no passphrase. | On Windows, a copy of the file or a backup opens for no other user or machine. No web page can reach the signer. | Malware running as the same Windows user, which DPAPI decrypts for. On macOS and Linux the file is only owner-only, not encrypted, so anyone who can read the user's files can read the key. | Built (`key-protector.ts`, `session-worker-core.ts`). |
-| **The audit database is encrypted.** The audit log is SQLCipher (`packages/orchestrator/src/audit-store.ts`), with a hash chain over the rows. | Disk theft, backup leaks, other user accounts. Edits to rows are detectable through the chain. | Malware running as the user while the log is open, or one that reads the key. The app keeps the key in `<db>.key`, protected with DPAPI for the current Windows user (owner-only elsewhere) (`packages/ui/src/audit-key.ts`). The audit CLI takes it as 64 hex characters in `AUDIT_DB_KEY`. | Built (encryption, hash chain, protected key file). No passphrase hierarchy. |
+| **The audit database is encrypted.** The audit log is SQLCipher (`packages/orchestrator/src/audit-store.ts`), with a hash chain over the rows. | Disk theft, backup leaks, other user accounts. Edits to rows by anyone without the key are detectable through the chain. | Malware running as the user while the log is open, or one that reads the key. The app keeps the key in `<db>.key`, protected with DPAPI for the current Windows user (owner-only elsewhere) (`packages/ui/src/audit-key.ts`). The audit CLI takes it as 64 hex characters in `AUDIT_DB_KEY`. | Built (encryption, hash chain, protected key file). No passphrase hierarchy. |
 | **Localhost ports need the launch token.** The orchestrator API needs a random 256-bit per-launch token, an exact Host and the UI's Origin. A caller with no Origin on the RPC listener needs the token too. The token travels in the URL fragment, which browsers never send. | Every web page the user visits, including DNS-rebinding pages (the C7 fixtures). | Same-user malware, which can read the token from the browser's or the orchestrator's memory. The token is a defence against web pages, not against local programs. | Built (`local-surface.ts`, `local-surface.test.ts`). |
 | **Internal ports need the internal secret.** See "First: no way around the listener" above. | Web pages, and local programs that do not hold the secret. | Same-user malware that reads the secret from the listener's memory. | The guard is built and tested (`internal-port.test.ts`), but the app starts no proxy that uses it: Anvil's port and, where installed, Helios's port answer without a secret. |
 
@@ -73,10 +73,35 @@ The short version: on a compromised machine, the user's main funds are as safe a
 automatic spending is limited by the on-chain caveats. Everything else we encrypt or token-protect stops web pages,
 other users and stolen disks, not malware already running as the user.
 
+## A tampered build of this app
+
+The same limits hold if the attacker is not malware beside the app but the app itself: a build changed by someone
+who can commit to this repository, or by a compromised dependency. Such a build controls every screen this app
+draws, its policy, its verifier and its audit log. Two things stay out of its reach:
+
+- **The wallet's own screen.** The app only proposes a transaction; MetaMask decodes it and shows it on a screen the
+  app does not draw. That screen, not the app's confirmation screen or its digest, is the check a tampered build
+  cannot fake. So the app tells you to compare the recipient and amount in MetaMask with what you asked for, not with
+  the app's own page (`SENT_TO_WALLET` in `packages/ui/app/Chat.tsx`, the confirm footer, `pipeline.ts`, the
+  manual, `docs/user-manual.md`), and to reject in MetaMask when its screen does not make clear where the money goes.
+  It is weakest for a batch (EIP-7702) or a delegation signed as typed data, which MetaMask shows as calls or raw
+  fields rather than as one payment; a hardware wallet moves the final check onto a screen nothing on this computer
+  can draw.
+- **Ethereum's record of your account.** The audit log is the app's own account of what it did. Its hash chain shows
+  a row changed or removed by anyone without the log's key, but the app holds that key, so a tampered build could
+  write a false log that still verifies, and K6's "the mined transaction matched what you approved" is the app's
+  word too. What was actually sent is your account's transaction history, read from any node or explorer: the only
+  record nobody who controls this app can rewrite. The Audit tab, the tour and the README say so.
+
+A session key is the exception to the first point: it signs without a wallet screen, so a tampered build can spend
+with it up to the on-chain caveats (cap per period, expiry, and the recipient where the grant names one).
+
 ## What the user can do
 
 - Run the access layer on a machine (or a VM, or a user-chosen cloud box) that is used for nothing else.
 - Use a hardware wallet behind MetaMask, so the final confirmation is on a screen that malware cannot draw on.
+- Check each payment's recipient and amount on MetaMask's screen against what you asked for, not against this app's
+  confirmation screen, and now and then compare your account's history on an explorer with the Audit tab.
 - Keep session caps low and expiry short, and revoke the delegation when it is not needed.
 - Run `pnpm ports:check` with each internal URL in your setup. With no argument it probes `http://127.0.0.1:8545`. A running Anvil, or Helios on `8546`, reports `open` (see above); the listener itself reports `closed`.
 
