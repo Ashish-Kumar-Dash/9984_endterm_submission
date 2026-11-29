@@ -1028,10 +1028,11 @@ per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`
   closed.
 - The UI server will not answer balances, fees or simulations while the backend does not serve the configured chain
   (`onConfiguredChain`, which retries the configured tier at most every 30 s).
-- The header's layer menu (`/api/egress/layer`, `selectLayer`) switches between Tier 1, Tier 2 and Tier 2 with account
-  proofs for the running session; a choice made there is not saved. Starting with `ACL_ACCOUNT_PROOFS=1` makes Tier 2
-  with proofs the configured layer, so a restart keeps them on (it never leaves Tier 1/Helios: there proofs would only
-  trade `VERIFIED` for `CROSS_CHECKED`).
+- Since PR #212 Sepolia starts on Tier 2 with account proofs (`accountProofsOnBoot` in `ui/src/server.ts`; the default
+  tier order is `[2]`, Helios only with `STRICT_HELIOS=1`), and the header has no layer menu. `/api/egress/layer`
+  (`selectLayer`) still switches between Tier 1, Tier 2 and Tier 2 with account proofs for the running session; a
+  choice made there is not saved. `ACL_ACCOUNT_PROOFS=0` starts on plain Tier 2. Proofs are never turned on next to
+  Tier 1/Helios: there they would only trade `VERIFIED` for `CROSS_CHECKED`.
 
 **Egress protections** (all inside `RpcBackendManager`; they apply to the app's own traffic through the gateway):
 
@@ -1047,8 +1048,8 @@ per network (`ui/src/ports.ts`): `[1, 2]` on Sepolia (`[1]` with `STRICT_HELIOS`
   addresses taken from recent Sepolia senders, and only the real answer is returned. Each account keeps its decoy
   cohort across runs (`ACL_DECOY_COHORTS`, default `~/.acl/decoy-cohorts-sepolia.json`). Not used with the user's own
   node or on a local chain.
-- **Account proofs, off by default** (`tier2PublicRpc.accountProofs`; `merkleVerifier.ts`, `verifyAccountProofData`):
-  when switched on from the layer menu, or at start with `ACL_ACCOUNT_PROOFS=1`, a balance, nonce or code read is
+- **Account proofs, on by default on Sepolia** (since PR #212; `tier2PublicRpc.accountProofs` is `false` in the package and
+  the app turns it on; `merkleVerifier.ts`, `verifyAccountProofData`): unless `ACL_ACCOUNT_PROOFS=0`, a balance, nonce or code read is
   answered from an `eth_getProof` checked against the state root of a block two providers agree on; a code read is
   accepted only if `keccak256(code)` equals the `codeHash` in that proof. Same trust as the cross-check, not a consensus
   proof.

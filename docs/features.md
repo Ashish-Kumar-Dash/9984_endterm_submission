@@ -105,6 +105,17 @@ The 3,110-attack injection campaign is committed and summarised in
   failure or new message stops the rest (`ui/src/transfer-queue.ts`, `/api/queue-next`). Only one typed segment with
   no document is split, and only when every part is exactly "<amount> [<token>] to <recipient>"; a part with no token
   takes the message's one token, never a default. Tests: `ui/test/transfer-queue.test.ts`.
+- [x] **Payment reminders (PR #212).** "Remind me to pay Alice 5 USDC on Friday", the Reminders tab's form, or the
+  "Save reminder for …" button on a request that gives a later time ("send 5 USDC to Alice tomorrow", which this app
+  will not send now: DEFERRED) saves a reminder in the vault (`orchestrator/src/reminder-store.ts`; dates and times are
+  parsed by code, `sanitizer/src/schedule.ts`, and an ambiguous date such as 05/06 asks which one). It never pays by
+  itself: when it is due, the sidebar opens the Reminders tab, and **Pay now** runs the whole pipeline with
+  `skip_auto_redeem`, so even under a session permission it stops at the confirmation screen
+  (`orchestrator/src/pipeline.ts`), including when it first asks for a missing amount or recipient. The saved text keeps
+  which parts were pasted, so a pasted recipient is still labelled at R3, and the card warns when the saved contact
+  changed, was removed or was saved from pasted text. A reminder is marked paid only when the payment is
+  `POST_VERIFIED`; one that fails with a tx hash stays due. Retention: [PRIVACY.md](PRIVACY.md) (vault row). Tests:
+  `sanitizer/test/schedule.test.ts`, `orchestrator/test/reminder-store.test.ts`, `ui/test/reminders.test.ts`.
 - [x] **External AI agent proposals (MCP gateway).** Tested in `packages/mcp-gateway` unit/integration tests; proposals are
   tagged `AGENT_PROPOSED` and always require explicit UI confirmation.
 

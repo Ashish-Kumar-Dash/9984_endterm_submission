@@ -59,6 +59,8 @@ export interface Session {
   can_switch?: boolean;
   /** The model behind the planner and reader; null when stubbed or not configured. */
   model: { provider: string; name: string | null; remote: boolean } | null;
+  /** Due payment reminders count for the connected account/chain. */
+  due_reminders_count?: number;
 }
 
 export interface TraceEvent {
@@ -138,6 +140,95 @@ export interface View {
   } | null;
   /** One payment of a typed list the server runs one after another (src/transfer-queue.ts). */
   queue?: QueueView | null;
+  /** Pre-save confirmation card when creating a payment reminder from chat. */
+  reminder_proposal?: ReminderProposalView | null;
+  /** Clarifying question for a missing/ambiguous reminder schedule. */
+  reminder_clarification?: ReminderClarificationView | null;
+  /** Open-amount / open-recipient question when paying an incomplete due reminder. */
+  reminder_pay_question?: ReminderPayQuestionView | null;
+  reminder_saved?: { reminder_id: string; summary: string; due_display: string } | null;
+  reminder_cancelled?: boolean;
+  /** Offered when a normal send mentions a future time (DEFERRED). */
+  defer_reminder?: { due_at: string; due_display: string } | null;
+}
+
+export type ReminderStatus = 'PENDING' | 'SNOOZED' | 'TRIGGERED' | 'PAID' | 'DISMISSED';
+
+export interface ReminderSegment {
+  text: string;
+  pasted: boolean;
+}
+
+export interface ReminderCounterpartySnapshot {
+  kind: 'CONTACT' | 'ADDRESS' | 'ENS';
+  contact_id?: string;
+  label: string;
+  address?: string;
+  pasted?: boolean;
+}
+
+export interface ReminderItem {
+  reminder_id: string;
+  chain_id: number;
+  account: string;
+  status: ReminderStatus;
+  due_at: string;
+  timezone: string;
+  due_display: string;
+  summary: string;
+  segments: ReminderSegment[];
+  document_ids: string[];
+  has_amount: boolean;
+  has_recipient: boolean;
+  counterparty: ReminderCounterpartySnapshot | null;
+  triggered_request_id: string | null;
+  paid_tx_hash: string | null;
+  created_at: string;
+  updated_at: string;
+  is_due: boolean;
+  contact_warning: string | null;
+}
+
+export interface RemindersResponse {
+  chain_id: number;
+  account: string | null;
+  due_count: number;
+  reminders: ReminderItem[];
+}
+
+export interface ReminderProposalView {
+  due_at: string;
+  due_display: string;
+  timezone: string;
+  has_explicit_time: boolean;
+  summary: string;
+  segments: ReminderSegment[];
+  document_ids: string[];
+  has_amount: boolean;
+  has_recipient: boolean;
+  amount_display: string | null;
+  counterparty: ReminderCounterpartySnapshot | null;
+  pasted_recipient: boolean;
+  pasted_input?: boolean;
+  typo_warning: string | null;
+  documents_meta: Array<{ id: string; label: string }>;
+}
+
+export interface ReminderClarificationView {
+  kind: 'MISSING_SCHEDULE' | 'AMBIGUOUS_DATE' | 'PAST_TIME' | 'MISSING_ACTION';
+  question: string;
+  ambiguous_options?: Array<{ label: string; due_at: string; due_display: string }>;
+}
+
+export interface ReminderPayQuestionView {
+  reminder_id: string;
+  summary: string;
+  due_display: string;
+  missing_amount: boolean;
+  missing_recipient: boolean;
+  counterparty: ReminderCounterpartySnapshot | null;
+  contact_warning: string | null;
+  question: string;
 }
 
 export interface QueueView {
@@ -268,6 +359,14 @@ export interface ActOptions {
   confirm_twice?: boolean;
 }
 
+function browserTimeZone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function api(token: string) {
   const post = async <T>(path: string, body: unknown = {}): Promise<T> => {
     const res = await fetch(`/api/${path}`, {
@@ -287,7 +386,7 @@ export function api(token: string) {
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
     /** The header's layer menu. Not saved: a restart goes back to the configured layer. */
     switchLayer: (layer: EgressLayer) =>
-      post<{ ok: boolean; reason: string | null; tier: number | null; trust: string | null; mode: string | null; account_proofs: boolean }>('egress/layer', { layer }),
+      post<{ ok: boolean; reason: string | null; tier: number | null; trust: string | null; mode: string | null; account_proofs: boolean; tor_status?: 'off' | 'connected' | 'unreachable' }>('egress/layer', { layer }),
     /** `atomic`: what MetaMask reports for this account (EIP-5792); the server uses the on-chain checks only on `supported`. */
     connect: (address: string, atomic?: 'supported' | 'ready' | 'unsupported', erc7715_supported?: boolean) =>
       post<{ from: string }>('connect', { address, ...(atomic ? { atomic } : {}), ...(erc7715_supported !== undefined ? { erc7715_supported } : {}) }),
@@ -299,7 +398,12 @@ export function api(token: string) {
     /** `documents`: ids of stored documents (documents-api.ts) this request carries. Only text and pasted go to the server (strict schema). */
     submit: (segments: Array<{ text: string; pasted: boolean }>, documents: string[] = []) => {
       const s = segments.map(({ text, pasted }) => ({ text, pasted }));
-      return post<{ request_id: string }>('submit', documents.length ? { segments: s, documents } : { segments: s });
+      const timezone = browserTimeZone();
+      return post<{ request_id: string }>('submit', {
+        segments: s,
+        ...(documents.length ? { documents } : {}),
+        ...(timezone ? { timezone } : {}),
+      });
     },
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     /** Starts the next payment of a typed list once this one (`request_id`) was sent and checked. 409 if it may not. */
@@ -335,5 +439,73 @@ export function api(token: string) {
     revokePermission: (id?: string) => post<{ request_id: string }>('permissions/revoke', id ? { id } : {}),
     /** Starts an ETH transfer from the account to the session key for its gas; confirmed like any other. */
     fundSession: (eth: string) => post<{ request_id: string }>('permissions/fund', { eth }),
+    reminders: () => post<RemindersResponse>('reminders/list'),
+    createReminder: (input: {
+      recipient?: string;
+      recipient_pasted?: boolean;
+      amount?: string;
+      token?: string;
+      note?: string;
+      date?: string;
+      time?: string;
+      due_at?: string;
+      documents?: string[];
+    }) => {
+      const timezone = browserTimeZone();
+      return post<RemindersResponse & { reminder: ReminderItem }>('reminders/create', {
+        ...input,
+        ...(timezone ? { timezone } : {}),
+      });
+    },
+    saveReminderDraft: (
+      request_id: string,
+      save: boolean,
+      override?: { date?: string; time?: string; due_at?: string },
+    ) => {
+      const timezone = browserTimeZone();
+      return post<{ saved: boolean; reminder?: ReminderItem }>('reminders/save-draft', {
+        request_id,
+        save,
+        ...override,
+        ...(timezone ? { timezone } : {}),
+      });
+    },
+    pickReminderSchedule: (request_id: string, due_at: string) => {
+      const timezone = browserTimeZone();
+      return post<{ ok: true }>('reminders/pick-schedule', { request_id, due_at, ...(timezone ? { timezone } : {}) });
+    },
+    saveDeferredReminder: (request_id: string) => {
+      const timezone = browserTimeZone();
+      return post<{ saved: boolean; reminder: ReminderItem }>('reminders/save-deferred', { request_id, ...(timezone ? { timezone } : {}) });
+    },
+    snoozeReminder: (reminder_id: string, opts: { minutes?: number; date?: string; time?: string; due_at?: string }) => {
+      const timezone = browserTimeZone();
+      return post<RemindersResponse & { reminder: ReminderItem }>('reminders/snooze', { reminder_id, ...opts, ...(timezone ? { timezone } : {}) });
+    },
+    updateReminder: (input: {
+      reminder_id: string;
+      recipient?: string;
+      recipient_pasted?: boolean;
+      amount?: string;
+      token?: string;
+      note?: string;
+      date?: string;
+      time?: string;
+      due_at?: string;
+      documents?: string[];
+    }) => {
+      const timezone = browserTimeZone();
+      return post<RemindersResponse & { reminder: ReminderItem }>('reminders/update', {
+        ...input,
+        ...(timezone ? { timezone } : {}),
+      });
+    },
+    dismissReminder: (reminder_id: string) => post<RemindersResponse & { reminder: ReminderItem }>('reminders/dismiss', { reminder_id }),
+    payReminder: (reminder_id: string) => post<{ request_id: string; reminder_id: string }>('reminders/pay', { reminder_id }),
+    answerReminderPay: (
+      request_id: string,
+      payload: { segments?: ReminderSegment[]; amount?: string; token?: string; recipient?: string; recipient_pasted?: boolean },
+    ) => post<{ request_id: string }>('reminders/answer-pay', { request_id, ...payload }),
+    cancelReminderPay: (request_id: string) => post<{ ok: true }>('reminders/cancel-pay', { request_id }),
   };
 }
