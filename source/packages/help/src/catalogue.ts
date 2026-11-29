@@ -95,10 +95,10 @@ const ENTRIES = {
   CONTACT_NOT_FOUND: { text: 'No saved contact has that name. Save it in Contacts or with /save, or type the address.' },
   CONTACT_AMBIGUOUS: { text: 'More than one saved contact matches that name, so you are asked which one.' },
   ENS_NOT_FOUND: { text: 'That ENS name did not resolve to an address on this network. Please check the name, or type the address.' },
-  // The resolver asks these as its question, word for word (clarificationTemplate).
+  // The resolver asks these as its question, word for word (CLARIFY_TEXT in resolver.ts; help.test.ts checks it).
   AMOUNT_MISSING: { text: 'Your message does not give an amount. How much should I send? For example "0.01 ETH".' },
   AMOUNT_UNREADABLE: { text: 'I could not read the amount as a number this token can send (for example "1.2.3", or more decimal places than the token has). How much should I send? For example "0.01 ETH".' },
-  AMOUNT_MULTIPLE: { text: 'Your message gives more than one amount for one recipient. Which amount should I send, or should I send their total?' },
+  AMOUNT_MULTIPLE: { text: 'Your message gives more than one amount. Which amount should I send, or should I send their total?' },
   AMOUNT_NEGATIVE: { text: 'The amount is negative, and a payment can only send a positive amount. How much should I send?' },
   AMOUNT_ZERO: { text: 'The amount is zero, so nothing would be sent. How much should I send?' },
   RECIPIENT_MISSING: { text: 'Your message does not name a recipient. Who should I send it to? Name a saved contact, an ENS name or an address.' },

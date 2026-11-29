@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CATALOGUE } from '@acl/help/catalogue';
-import { DeterministicResolver, HandleTable, SHAPE_QUESTION, type IntentIR, type SanitizedIntake } from '../src/index.ts';
+import { CLARIFY_TEXT, DeterministicResolver, HandleTable, SHAPE_QUESTION, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 // Gaps the 2026-11-20 intent review found and probed (each RESOLVED with no flag before this):
 //  1. "should I send…?" / "don't send…" proposed as EXECUTE went on as EXECUTE (imperative was the constant true).
@@ -233,7 +232,7 @@ describe('a zero transfer asks for the amount', () => {
     const r = resolve({ text: 'send $amt_1 to $contact_1', handles: [ethAmt('0'), alice], slots: pay('$contact_1') });
     expect(r.status).toBe('HALT_CLARIFY');
     expect(r.slots.amount).toBeNull();
-    expect(r.clarification_question).toBe(CATALOGUE.AMOUNT_ZERO.text);
+    expect(r.clarification_question).toBe(CLARIFY_TEXT.AMOUNT_ZERO);
   });
 });
 
@@ -257,7 +256,13 @@ describe('a question about the amount or the payee says what is wrong with it', 
     const r = resolve(opts);
     expect(r.status).toBe('HALT_CLARIFY');
     expect(r.resolver_flags).toContain(flag);
-    expect(r.clarification_question).toBe(CATALOGUE[flag].text);
+    expect(r.clarification_question).toBe(CLARIFY_TEXT[flag]);
+  });
+
+  it.each(['I need to pay $amt_1', 'want to send $amt_1', 'send $amt_1 to me', 'send $amt_1 to the address on the invoice'])('"%s" names no payee', (text) => {
+    const r = resolve({ text, handles: [ethAmt()], slots: { amount: amt1, asset: eth } });
+    expect(r.resolver_flags).toContain('RECIPIENT_MISSING');
+    expect(r.clarification_question).toBe(CLARIFY_TEXT.RECIPIENT_MISSING);
   });
 });
 

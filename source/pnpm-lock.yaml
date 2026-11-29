@@ -553,9 +553,6 @@ importers:
       '@acl/candidates':
         specifier: workspace:*
         version: link:../candidates
-      '@acl/help':
-        specifier: workspace:*
-        version: link:../help
       '@acl/interfaces':
         specifier: workspace:*
         version: link:../interfaces

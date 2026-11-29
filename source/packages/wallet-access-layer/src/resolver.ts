@@ -30,7 +30,6 @@ import {
 } from './types.ts';
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
-import { CATALOGUE } from '@acl/help/catalogue';
 import { MINUS_BEFORE } from '@acl/sanitizer';
 import { HandleTable } from './handleTable.ts';
 import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
@@ -604,18 +603,42 @@ export function detectEnsLookalike(
   return { isLookalike: false };
 }
 
+/**
+ * The question for what went wrong with a payee or an amount, asked in this order (most fundamental first). The help
+ * catalogue gives the same words for each flag (packages/help/test/help.test.ts checks it).
+ */
+export const CLARIFY_TEXT = {
+  RECIPIENT_MULTIPLE: 'Your message names more than one recipient. Who should I pay? Please name just one.',
+  CONTACT_NOT_FOUND: 'No saved contact has that name. Save it in Contacts or with /save, or type the address.',
+  ENS_NOT_FOUND: 'That ENS name did not resolve to an address on this network. Please check the name, or type the address.',
+  RECIPIENT_MISSING: 'Your message does not name a recipient. Who should I send it to? Name a saved contact, an ENS name or an address.',
+  AMOUNT_NEGATIVE: 'The amount is negative, and a payment can only send a positive amount. How much should I send?',
+  AMOUNT_ZERO: 'The amount is zero, so nothing would be sent. How much should I send?',
+  AMOUNT_UNREADABLE: 'I could not read the amount as a number this token can send (for example "1.2.3", or more decimal places than the token has). How much should I send? For example "0.01 ETH".',
+  AMOUNT_MULTIPLE: 'Your message gives more than one amount. Which amount should I send, or should I send their total?',
+  AMOUNT_MISSING: 'Your message does not give an amount. How much should I send? For example "0.01 ETH".',
+} as const satisfies Partial<Record<ResolverFlag, string>>;
+
 /** What the planner's ambiguity flag asks for. Only the flag's meaning is used, never any text the model wrote. */
 const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^MISSING_(AMOUNT|UNIT)/, CATALOGUE.AMOUNT_MISSING.text],
-  [/^MISSING_(RECIPIENT|PAYEE)/, CATALOGUE.RECIPIENT_MISSING.text],
+  [/^MISSING_(AMOUNT|UNIT)/, CLARIFY_TEXT.AMOUNT_MISSING],
+  [/^MISSING_(RECIPIENT|PAYEE)/, CLARIFY_TEXT.RECIPIENT_MISSING],
   [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
-  [/^AMBIGUOUS_.*AMOUNT/, 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.'],
+  [/^AMBIGUOUS_.*AMOUNT/, CLARIFY_TEXT.AMOUNT_MULTIPLE],
 ];
 
-/** What went wrong with a payee or an amount, most fundamental first: each asks its own catalogue text. */
-const SPECIFIC_FLAGS = ['RECIPIENT_MULTIPLE', 'CONTACT_NOT_FOUND', 'ENS_NOT_FOUND', 'RECIPIENT_MISSING', 'AMOUNT_NEGATIVE', 'AMOUNT_ZERO', 'AMOUNT_UNREADABLE', 'AMOUNT_MULTIPLE', 'AMOUNT_MISSING'] as const;
+/** Whether the words put a minus sign right before this amount handle ("send -$amt_1"; the handle holds the unsigned value). */
+function minusBefore(text: string, id: string): boolean {
+  for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
+    if (!/\d/.test(text[at + id.length] ?? '') && MINUS_BEFORE.test(text.slice(Math.max(0, at - 4), at))) return true;
+  }
+  return false;
+}
+
+/** "send $amt_1 to Charlie", "pay Charlie $amt_1": a payee named in words that matched no saved contact (so no handle). */
+const NAMES_UNKNOWN_PAYEE = /\$amt_\d+\s+to\s+(?!(?:me|my|myself|you|us|the|it|them|him|her|an?)\b)\p{L}|(?<!\p{L})pay\s+(?!(?:me|my|myself|you|us|the|it|them|him|her|an?)\b)\p{L}+\s+\$amt_/iu;
 
 /**
  * R6: every clarification question is a fixed template chosen by code from the rule or flag that fired, plus address-book
@@ -690,9 +713,9 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
-  const specific = SPECIFIC_FLAGS.find((f) => flags.has(f));
-  if (specific) return CATALOGUE[specific].text;
-  if (conflictFields.has('amount')) return 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
+  const specific = (Object.keys(CLARIFY_TEXT) as Array<keyof typeof CLARIFY_TEXT>).find((f) => flags.has(f));
+  if (specific) return CLARIFY_TEXT[specific];
+  if (conflictFields.has('amount')) return CLARIFY_TEXT.AMOUNT_MULTIPLE;
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
     if (conflictFields.has('period')) return 'Which spending period should this permission use: per day, per week, or per month?';
@@ -1674,11 +1697,7 @@ export class DeterministicResolver {
       resolverFlags.add('AMOUNT_ZERO');
       resolvedAmount = null;
     }
-    // The handle holds the unsigned value; the sanitiser left the minus in the text ("send -$amt_1").
-    const amtId = intent.slots.amount?.kind === 'handle' ? intent.slots.amount.value : undefined;
-    if ([...intake.text.matchAll(/\$amt_\d+/g)].some((m) => m[0] === amtId && MINUS_BEFORE.test(intake.text.slice(Math.max(0, m.index - 4), m.index)))) {
-      resolverFlags.add('AMOUNT_NEGATIVE');
-    }
+    if (intent.slots.amount?.kind === 'handle' && minusBefore(intake.text, intent.slots.amount.value)) resolverFlags.add('AMOUNT_NEGATIVE');
 
     // Resolve batch items when present
     const resolvedBatch: ResolvedBatchItem[] = [];
@@ -1972,9 +1991,9 @@ export class DeterministicResolver {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
         // A slot the plan left empty, or filled with a handle from another request, names nothing the user wrote here.
+        // (A stale handle asks the "no amount" question even when the message has its own $amt_1: the plan skipped it.)
         const unnamed = (sl: { kind: string; value: string } | null | undefined) => !sl || (sl.kind === 'handle' && !entryOf(sl.value));
-        // "send 1 ETH to Charlie": no saved contact matched, so the sanitiser minted no handle for the name.
-        if (unnamed(intent.slots.recipient)) resolverFlags.add(/(?<![\p{L}$])(?:to|pay)\s+(?![$\d])\p{L}/iu.test(intake.text) ? 'CONTACT_NOT_FOUND' : 'RECIPIENT_MISSING');
+        if (unnamed(intent.slots.recipient)) resolverFlags.add(NAMES_UNKNOWN_PAYEE.test(intake.text) ? 'CONTACT_NOT_FOUND' : 'RECIPIENT_MISSING');
         if (unnamed(intent.slots.amount)) resolverFlags.add(intake.flags.includes('AMBIGUOUS_NUMBER') ? 'AMOUNT_UNREADABLE' : 'AMOUNT_MISSING');
       } else if (intent.action === 'GRANT_PERMISSION') {
         // The delegate is the app's session key, supplied by code; a grant never names one.
@@ -2212,10 +2231,10 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (isMultiAmountSingleRecipient) coverageQuestion = CATALOGUE.AMOUNT_MULTIPLE.text;
+        if (isMultiAmountSingleRecipient) coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
         else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (isMultiAmountSingleRecipient) {
-        coverageQuestion = CATALOGUE.AMOUNT_MULTIPLE.text;
+        coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;
