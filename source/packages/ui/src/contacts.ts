@@ -28,7 +28,7 @@ import { editDistance, findLookalike, normaliseHost, skeleton, type KnownAddress
 import type { ContactEntry } from '@acl/sanitizer';
 import { getAddress, isAddress, zeroAddress } from 'viem';
 import { z } from 'zod';
-import { NAME_MAX, nameProblem } from '../app/commands.ts';
+import { NAME_MAX, nameProblem, type NameProblemCode } from './contact-name.ts';
 
 export { NAME_MAX };
 
@@ -58,15 +58,11 @@ export type ContactsFile = z.infer<typeof ContactsFile>;
 export const contactsPath = (env: Readonly<Record<string, string | undefined>> = process.env) => env.ACL_CONTACTS || join(homedir(), '.acl', 'contacts.json');
 
 /**
- * The stable codes and their general messages. A refusal of a name may say more (the character that is not allowed,
- * the contact it clashes with); it never repeats more of what the user typed than that one character.
+ * The stable codes and their general messages; the name-rule codes (NAME_EMPTY, NAME_SPACES, ...) carry nameProblem's
+ * message. A refusal of a name may say more (the character that is not allowed, the contact it clashes with); it never
+ * repeats more of what the user typed than that one character.
  */
 export const CONTACT_ERRORS = {
-  NAME_EMPTY: 'Give the contact a name.',
-  NAME_TOO_LONG: `A name can be at most ${NAME_MAX} characters.`,
-  NAME_SPACES: 'A name cannot contain spaces; use _ instead (John_Doe).',
-  NAME_CHARS: 'A name can use only A-Z, a-z, 0-9 and _.',
-  NAME_START: 'A name must start with a letter.',
   NAME_ADDRESS_LIKE: 'A name cannot look like an address or a hex string.',
   NAME_RESERVED: 'That word is used in requests (a token or unit name), so it cannot be a contact name.',
   NAME_TAKEN: 'Another contact already has that name.',
@@ -78,12 +74,14 @@ export const CONTACT_ERRORS = {
   DOMAIN_FORMAT: 'A domain is a site name such as acme.com, without https://, a path or an email name.',
   NOT_FOUND: 'No such contact.',
 } as const;
-export type ContactError = keyof typeof CONTACT_ERRORS;
+export type ContactError = keyof typeof CONTACT_ERRORS | NameProblemCode;
 
 export class ContactRefused extends Error {
   readonly code: ContactError;
-  constructor(code: ContactError, message: string = CONTACT_ERRORS[code]) {
-    super(message);
+  constructor(code: keyof typeof CONTACT_ERRORS);
+  constructor(code: ContactError, message: string);
+  constructor(code: ContactError, message?: string) {
+    super(message ?? CONTACT_ERRORS[code as keyof typeof CONTACT_ERRORS]);
     this.code = code;
   }
 }
@@ -163,16 +161,28 @@ export interface Renamed {
 /**
  * Renames the names of one list that break the character rule (made before it existed): spaces become _, other
  * characters go, a name that does not start with a letter gets c_, and a clash with another name gets _2, _3, ...
+ * A result that still fails a name check (a reserved word, hex, a look-alike: "e.t.h" is "eth") becomes contact_2, ...,
+ * never eth_2: an _ matches a space, and "eth 2" is request text.
  */
 function migrateNames(list: Contact[]): Renamed[] {
   const bad = list.filter((c) => nameProblem(c.label));
-  const taken = new Set(list.filter((c) => !bad.includes(c)).map((c) => c.label.toLowerCase()));
+  const kept = list.filter((c) => !bad.includes(c)).map((c) => c.label);
+  const taken = (n: string) => kept.some((k) => k.toLowerCase() === n.toLowerCase());
+  const fits = (n: string) => {
+    try {
+      checkName(n);
+    } catch {
+      return false;
+    }
+    return !kept.some((k) => k.toLowerCase() === n.toLowerCase() || namesLookAlike(n, k));
+  };
   return bad.map((c) => {
     let base = c.label.normalize('NFC').trim().replace(/\s+/g, '_').replace(/[^A-Za-z0-9_]/g, '');
     base = (!base ? 'contact' : /^[A-Za-z]/.test(base) ? base : `c_${base}`).slice(0, NAME_MAX);
     let to = base;
-    for (let n = 2; taken.has(to.toLowerCase()); n++) to = `${base.slice(0, NAME_MAX - String(n).length - 1)}_${n}`;
-    taken.add(to.toLowerCase());
+    for (let n = 2; taken(to); n++) to = `${base.slice(0, NAME_MAX - String(n).length - 1)}_${n}`;
+    for (let n = 2; !fits(to); n++) to = `contact_${n}`;
+    kept.push(to);
     const from = c.label;
     c.label = to;
     return { from, to };
@@ -352,7 +362,8 @@ type Reply = { status: number; body: unknown };
  * groups, warnings) and changes nothing; confirm:true saves. Changes are refused with 409 while a request runs, so a
  * running request never sees its book change under it. Returns null for any other path.
  *
- * Nothing here logs a body. `list` also returns, once, the contacts renamed when the book was loaded.
+ * Nothing here logs a body. `list` also returns, once, the contacts renamed when the book was loaded (those renames,
+ * old and new name, are also logged to the server console at load).
  */
 export function contactRoutes(book: ContactBook, isBusy: () => boolean) {
   const parse = <T>(schema: z.ZodType<T>, body: string): T | null => {

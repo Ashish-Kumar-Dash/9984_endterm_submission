@@ -2,7 +2,8 @@ import { AddressBook, Check, ClipboardText, Keyboard, PencilSimple, Trash, UserP
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import type { PaidAddress } from './Chat.tsx';
 import { MiniChain } from './Loader.tsx';
-import { HELP, nameProblem, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
+import { NAME_MAX, nameProblem } from '../src/contact-name.ts';
+import { HELP, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
 import { ContactError, type Contact, type ContactsState, type Provenance, type SavePreview } from './contacts-api.ts';
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -148,7 +149,8 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
     e.preventDefault();
     if (!state.ops || working) return;
     reset();
-    if (nameError(label)) return setError(nameError(label));
+    const bad = nameError(label);
+    if (bad) return setError(bad);
     setWorking(true);
     try {
       const p = await state.ops.preview(label, address, pasted);
@@ -185,7 +187,7 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
               ref={nameInput}
               value={label}
               onChange={(e) => { setLabel(e.target.value); reset(); }}
-              maxLength={32}
+              maxLength={NAME_MAX}
               autoComplete="off"
               spellCheck={false}
               placeholder="Alice"
@@ -275,9 +277,9 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
         ) : (
         <div className="min-w-0 flex-1">
           {mode === 'rename' ? (
-            <form onSubmit={(e) => { e.preventDefault(); if (nameError(draft)) setError(nameError(draft)); else void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
+            <form onSubmit={(e) => { e.preventDefault(); const bad = nameError(draft); if (bad) setError(bad); else void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`rename-${contact.contact_id}`}>New name</label>
-              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
+              <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={NAME_MAX} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
               <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
               {working && <MiniChain />}
               <button type="button" onClick={() => { setMode('view'); setDraft(contact.label); setError(null); }} className={button.quiet}>Cancel</button>

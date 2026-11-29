@@ -241,7 +241,7 @@ describe('/api/contacts routes', () => {
     const secret = 'abandon ability able about above absent';
     const r = post(route, 'save', { label: secret, address: CAROL, pasted: false, confirm: false });
     expect(r?.status).toBe(422);
-    expect(r?.body).toEqual({ error: 'NAME_SPACES', message: CONTACT_ERRORS.NAME_SPACES });
+    expect(r?.body).toEqual({ error: 'NAME_SPACES', message: 'A name cannot contain spaces; use _ instead (John_Doe).' });
     expect(JSON.stringify(r?.body)).not.toContain('abandon');
     expect(post(route, 'save', { label: '2pac', address: CAROL, pasted: false, confirm: false })?.body).toEqual({ error: 'NAME_START', message: 'A name must start with a letter, not a digit.' });
   });
@@ -263,14 +263,14 @@ describe('migrating names made before the name rule', () => {
 
   it('renames bad names once, keeps everything else, persists, and reports the renames once', () => {
     const path = tmp();
-    const long = 'A'.repeat(31);
+    const long = 'Z'.repeat(31);
     write(path, {
       '1': [old('a', 'John  Doe'), old('b', 'john_doe'), old('c', 'Zoë.K'), old('d', '2pac'), old('e', '!!!'), old('f', 'John Doe!'), old('g', long), old('h', `${long}.`)],
       '5': [old('i', 'Mary Jane')],
     });
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const book = new ContactBook({ path, chainId: 1 });
-    expect(book.list().map((c) => c.label)).toEqual(['John_Doe_2', 'john_doe', 'ZoK', 'c_2pac', 'contact', 'John_Doe_3', long, `${'A'.repeat(30)}_2`]);
+    expect(book.list().map((c) => c.label)).toEqual(['John_Doe_2', 'john_doe', 'ZoK', 'c_2pac', 'contact', 'John_Doe_3', long, `${'Z'.repeat(30)}_2`]);
     expect(book.list()[0]).toEqual(old('a', 'John_Doe_2'));
     expect(log).toHaveBeenCalledWith("[contacts] renamed contact 'John  Doe' → 'John_Doe_2'");
     expect(readContacts(path).chains['5']![0]!.label).toBe('Mary_Jane');
@@ -287,6 +287,16 @@ describe('migrating names made before the name rule', () => {
     expect(log).not.toHaveBeenCalled();
     expect(readFileSync(path, 'utf8')).toBe(before);
     log.mockRestore();
+  });
+
+  it('falls back to contact_N when the cleaned name would fail a name check', () => {
+    const path = tmp();
+    write(path, { '1': [old('a', 'Me.'), old('b', 'e.t.h'), old('c', 'a1-b2-c3'), old('d', 'Alice.'), old('e', 'Alicee')] });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const labels = new ContactBook({ path, chainId: 1 }).list().map((c) => c.label);
+    log.mockRestore();
+    expect(labels).toEqual(['contact_2', 'contact_3', 'contact_4', 'contact_5', 'Alicee']);
+    for (const l of labels.slice(0, 4)) expect(() => checkName(l)).not.toThrow();
   });
 
   it('leaves a file with only valid names untouched', () => {

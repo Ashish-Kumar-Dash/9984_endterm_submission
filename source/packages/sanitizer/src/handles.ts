@@ -452,12 +452,12 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   if (opts.suggestContacts) contactTypos(2);
 
   // 4. Address-book contacts, longest label first ("Alice_Smith" before "Alice"). Case-insensitive, and an _ in a name
-  //    also matches spaces, so a contact renamed from "John Doe" to John_Doe is still found by its old name.
+  //    also matches one space (not a line break), so a contact renamed from "John Doe" to John_Doe is still found by its old name.
   const contacts = [...opts.addressBook].sort((a, b) => b.label.length - a.label.length);
   for (const c of contacts) {
     const label = c.label.normalize('NFC').trim();
     if (!label) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label).replace(/_/g, '(?:_|\\s+)')}(?![\\p{L}\\p{N}_])`, 'giu');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label).replace(/_/g, '(?:_| )')}(?![\\p{L}\\p{N}_])`, 'giu');
     for (const m of text.matchAll(re)) {
       const start = m.index;
       const end = start + m[0].length;
