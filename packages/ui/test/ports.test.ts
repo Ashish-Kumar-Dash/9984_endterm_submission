@@ -378,4 +378,35 @@ describe('Phase 1b/1d: ACL_EGRESS_PORT & Egress Gateway Lifecycle', () => {
     expect(okRes.status).toBe(200);
     expect(anvilStandIn.seenMethods).toContain('eth_sendRawTransaction');
   });
+
+  it('Sepolia defaults exclusively to Tier 2 with account proofs enabled when two public endpoints are configured', async () => {
+    const rpcA = await startRpcStandIn('0xaa36a7');
+    cleanups.push(() => closeHttpServer(rpcA.server));
+    const rpcB = await startRpcStandIn('0xaa36a7');
+    cleanups.push(() => closeHttpServer(rpcB.server));
+    const gatewayPort = await allocPort();
+
+    const gw = await startEgressGateway({
+      isAnvil: false,
+      egressPort: gatewayPort,
+      uiOrigin: UI_ORIGIN,
+      launchToken: TOKEN,
+      internalSecret: SECRET,
+      onEgressRecord: () => {},
+      backendConfig: {
+        tier2PublicRpc: { endpoints: [`http://127.0.0.1:${rpcA.port}`, `http://127.0.0.1:${rpcB.port}`], timeoutMs: 1000, crossCheck: true },
+        decoy: { enabled: false },
+        jitter: { enabled: false },
+      },
+    });
+    cleanups.push(gw.stop);
+
+    expect(gw.backendManager.config.tierOrder).toEqual([2]);
+    expect(gw.backendManager.getStatus()).toMatchObject({
+      tier: 2,
+      mode: 'PUBLIC_RPC',
+      trust: 'CROSS_CHECKED',
+      accountProofs: true,
+    });
+  });
 });

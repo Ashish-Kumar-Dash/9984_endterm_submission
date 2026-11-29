@@ -214,11 +214,7 @@ export class CentralEgress {
             allowed: true,
             error: err.message,
           });
-          if (useProxy && this.proxyConfig?.enabled) {
-            reject(new ProxyUnreachableError(err.message, this.proxyConfig.proxyUrl));
-          } else {
-            reject(err);
-          }
+          reject(err);
         });
 
         req.on('timeout', () => {
@@ -243,7 +239,7 @@ export class CentralEgress {
       try {
         return await executeRequest(true);
       } catch (err: any) {
-        if (this.proxyConfig.fallbackOnUnreachable) {
+        if (err instanceof ProxyUnreachableError && this.proxyConfig.fallbackOnUnreachable) {
           console.warn(
             `[CentralEgress Warning] SOCKS5 proxy at ${redactUrl(this.proxyConfig.proxyUrl)} unreachable (${err.message}). ` +
             `Falling back to direct connection.`
