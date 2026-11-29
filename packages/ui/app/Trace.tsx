@@ -39,6 +39,8 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     else next.add(key);
     return next;
   });
+  // Before the early return: React needs the same hooks on every render, turn or no turn.
+  const { statuses } = useStageProgression(turn);
   if (!turn) {
     return (
       <div className="panel-in flex h-full flex-col">
@@ -65,7 +67,6 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     );
   }
 
-  const { statuses } = useStageProgression(turn);
   const t0 = turn.events[0] ? Date.parse(turn.events[0].ts) : 0;
   const elapsed = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) - t0 : 0;
 
