@@ -339,7 +339,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
-| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `~/.acl/ui-audit.db` and `~/.acl/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
 | `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
@@ -443,7 +443,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 
 | Variable | Default |
 |---|---|
-| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (the repo root for `pnpm app:*`); its key is `<db>.key` beside it |
+| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `~/.acl/ui-audit.db`; its key is `<db>.key` beside it |
 | `ACL_AUDIT_RETENTION_DAYS` | `30` (`0` keeps everything) |
 | `ACL_VAULT` | `~/.acl/vault.db` |
 | `ACL_SETTINGS` | `~/.acl/settings.json` |
@@ -588,9 +588,9 @@ The signers this repo built, and what they may sign:
 ## Leaving this app: what you keep
 
 The app never holds your account's key, so stopping it, or deleting the repository, takes no funds and no account
-from you. One record does live inside the repository folder by default: the audit log (`.demo/ui-audit.db` and its
-key, under the directory the server is started from; `auditDbPath` in `packages/ui/src/audit-key.ts`). Export it, or
-move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, contacts and session key are in `~/.acl`.
+from you. Your records are outside the repository folder: the audit log (`~/.acl/ui-audit.db` and its key, or
+`ACL_AUDIT_DB`; `auditDbPath` in `packages/ui/src/audit-key.ts`), the vault, settings, contacts and session key are
+all in `~/.acl`.
 
 - **Your funds and account** stay in your wallet. Nothing to export.
 - **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
@@ -605,8 +605,10 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
   Tor). [S] signs that transfer only to the account its key file is named for, so neither can pay anyone else. The
   session key itself is never exported; once your permissions are revoked or expired it can do nothing.
 - **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
-  Markdown and JSON. It is yours to keep; the app never sends it anywhere. By default the log file is in `.demo/`
-  inside the repository, so deleting the repository deletes it.
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere. It is the app's own account of what it did:
+  its hash chain shows a row changed or removed by anyone without the log's key, but the app holds that key, so a
+  tampered build could write a false log that still verifies. **What was actually sent is on chain**: your account's
+  transactions, read from any node or explorer, are the only record nobody here can rewrite.
 - **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
   (documents, history) is a local SQLCipher file you can delete.
 
