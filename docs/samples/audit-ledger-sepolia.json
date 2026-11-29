@@ -1,0 +1,2121 @@
+{
+  "chain_head": "0x4fab4fe5eb308d2f4384dd0f06a763364756457a41f1350b300b7ca7921555d5",
+  "count": 23,
+  "rows": [
+    {
+      "request_id": "2a34d51b-1af2-4888-8841-8faecfac9ee8",
+      "first_ts": "2026-11-28T17:14:56.327Z",
+      "proposed": [
+        {
+          "action": "TRANSFER_NATIVE",
+          "ambiguity_flags": [],
+          "mode": "EXECUTE",
+          "slots": {
+            "amount": {
+              "kind": "handle",
+              "value": "$amt_3"
+            },
+            "asset": {
+              "kind": "symbol",
+              "value": "ETH"
+            },
+            "batch": null,
+            "chain": "sepolia",
+            "expiry": null,
+            "limit": null,
+            "recipient": {
+              "kind": "handle",
+              "value": "$contact_1"
+            },
+            "spender": null,
+            "subject": null
+          }
+        }
+      ],
+      "authorised": [
+        {
+          "digest": "0xdf963f71f9dcf583bd935a1bd52fec781e0744aa13dbf92ea43fdb7f2fd72dc1",
+          "render_model": {
+            "assertions_plain": [
+              "Simulation not run"
+            ],
+            "confirmation": "NORMAL",
+            "fields": [
+              {
+                "canonical": "11155111",
+                "display": "Chain ID: 11155111",
+                "key": "chain_id",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "transfer_native",
+                "display": "Native ETH Transfer",
+                "key": "action",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "eth",
+                "display": "ETH",
+                "key": "token",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "0x5310e083cc907bccfbe06710606e9d853f95947e",
+                "display": "0x5310e083cc907bCCfbe06710606E9D853F95947e",
+                "key": "recipient",
+                "source": {
+                  "contact_label": "Vendor A",
+                  "kind": "ADDRESS_BOOK_FROM_EXTERNAL",
+                  "origin_note": "saved from pasted text or a document"
+                },
+                "untrusted": true
+              },
+              {
+                "canonical": "1000000000000000",
+                "display": "0.001 ETH (1000000000000000 base units)",
+                "key": "amount",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              }
+            ],
+            "max_fee_cap_wei": "500000000000",
+            "public_disclosure": [
+              "your address",
+              "the recipient",
+              "the amount of ETH",
+              "when it was sent",
+              "the fee you paid"
+            ],
+            "request_id": "2a34d51b-1af2-4888-8841-8faecfac9ee8",
+            "version": "RM.v1",
+            "warnings": [
+              "Contact \"Vendor A\" was saved from pasted text: check the address."
+            ]
+          }
+        }
+      ],
+      "signed": [
+        {
+          "payload": {
+            "calls": [
+              {
+                "data": "0x",
+                "to": "0x5310e083cc907bCCfbe06710606E9D853F95947e",
+                "value": "1000000000000000"
+              }
+            ],
+            "chain_id": 11155111,
+            "from": "0xb0e77E1996ce0fF79055CB6a8A51aF699e06E60F",
+            "kind": "TX"
+          },
+          "signer": "MetaMask"
+        }
+      ],
+      "disclosed": [
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.blockreq.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.blockreq.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 53,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "by": "wallet",
+          "purpose": "broadcast",
+          "tx_hash": "0x1f1179621a517ea86d349a9aba4986341de5c42bf89c500c38802421ee89ec82"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "api***.zan.top",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.nodies.app",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "api***.zan.top",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.nodies.app",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "api***.zan.top",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.nodies.app",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "api***.zan.top",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.nodies.app",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "block": "0xbaa2ce",
+          "public_fields": [
+            "from",
+            "to",
+            "value",
+            "gas",
+            "time"
+          ],
+          "tx_hash": "0x1f1179621a517ea86d349a9aba4986341de5c42bf89c500c38802421ee89ec82"
+        },
+        {
+          "bytes": 142,
+          "caller": "app",
+          "dest": "api***.zan.top",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionByHash"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 142,
+          "caller": "app",
+          "dest": "eth***.nodies.app",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionByHash"
+          ],
+          "role": "broadcast",
+          "tor": true,
+          "where": "remote"
+        }
+      ]
+    },
+    {
+      "request_id": "8aef728f-4262-454a-a475-0bdc8ed43cd7",
+      "first_ts": "2026-11-27T19:05:10.851Z",
+      "proposed": [
+        {
+          "action": "TRANSFER_ERC20",
+          "ambiguity_flags": [],
+          "mode": "EXECUTE",
+          "slots": {
+            "amount": {
+              "kind": "handle",
+              "value": "$amt_1"
+            },
+            "asset": {
+              "kind": "symbol",
+              "value": "USDC"
+            },
+            "batch": null,
+            "chain": "sepolia",
+            "expiry": null,
+            "limit": null,
+            "recipient": {
+              "kind": "handle",
+              "value": "$contact_1"
+            },
+            "spender": null,
+            "subject": null
+          }
+        }
+      ],
+      "authorised": [
+        {
+          "digest": "0x23e1d358435640e11053e3effeb92b529cffb6ca9d370e46cc62f95a934d7f66",
+          "render_model": {
+            "assertions_plain": [
+              "Simulation not run"
+            ],
+            "confirmation": "NORMAL",
+            "fields": [
+              {
+                "canonical": "11155111",
+                "display": "Chain ID: 11155111",
+                "key": "chain_id",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "transfer_erc20",
+                "display": "ERC-20 Transfer",
+                "key": "action",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238",
+                "display": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+                "key": "token",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "0x5310e083cc907bccfbe06710606e9d853f95947e",
+                "display": "0x5310e083cc907bCCfbe06710606E9D853F95947e",
+                "key": "recipient",
+                "source": {
+                  "contact_label": "Vendor A",
+                  "kind": "ADDRESS_BOOK_FROM_EXTERNAL",
+                  "origin_note": "saved from pasted text or a document"
+                },
+                "untrusted": true
+              },
+              {
+                "canonical": "1000000",
+                "display": "1 USDC (1000000 base units)",
+                "key": "amount",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              }
+            ],
+            "max_fee_cap_wei": "500000000000",
+            "public_disclosure": [
+              "your address",
+              "the token",
+              "the recipient",
+              "the amount",
+              "when it was sent",
+              "the fee you paid"
+            ],
+            "request_id": "8aef728f-4262-454a-a475-0bdc8ed43cd7",
+            "version": "RM.v1",
+            "warnings": [
+              "Contact \"Vendor A\" was saved from pasted text: check the address."
+            ]
+          }
+        }
+      ],
+      "signed": [
+        {
+          "payload": {
+            "calls": [
+              {
+                "data": "0xa9059cbb0000000000000000000000005310e083cc907bccfbe06710606e9d853f95947e00000000000000000000000000000000000000000000000000000000000f4240",
+                "to": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+                "value": "0"
+              }
+            ],
+            "chain_id": 11155111,
+            "from": "0xb0e77E1996ce0fF79055CB6a8A51aF699e06E60F",
+            "kind": "TX"
+          },
+          "signer": "MetaMask"
+        }
+      ],
+      "disclosed": [
+        {
+          "bytes": 83,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 88,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 88,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 88,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 52,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "by": "wallet",
+          "purpose": "broadcast",
+          "tx_hash": "0x9d75774968825f490ee86471a1c3200788927d7045af0562c9dea715f04c0c4a"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.tatum.io",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "1rp***",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.tatum.io",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "1rp***",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.tatum.io",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "1rp***",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "eth***.tatum.io",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 143,
+          "caller": "app",
+          "dest": "1rp***",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "block": "0xba8a9a",
+          "public_fields": [
+            "from",
+            "to",
+            "value",
+            "gas",
+            "time"
+          ],
+          "tx_hash": "0x9d75774968825f490ee86471a1c3200788927d7045af0562c9dea715f04c0c4a"
+        },
+        {
+          "bytes": 142,
+          "caller": "app",
+          "dest": "eth***.tatum.io",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionByHash"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        },
+        {
+          "bytes": 142,
+          "caller": "app",
+          "dest": "1rp***",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getTransactionByHash"
+          ],
+          "role": "broadcast",
+          "tor": false,
+          "where": "remote"
+        }
+      ]
+    },
+    {
+      "request_id": "ef20859d-0a2a-4aa6-baa1-8a67c4b9a4cd",
+      "first_ts": "2026-11-28T16:50:50.848Z",
+      "proposed": [
+        {
+          "action": "TRANSFER_NATIVE",
+          "ambiguity_flags": [],
+          "mode": "EXECUTE",
+          "slots": {
+            "amount": {
+              "kind": "handle",
+              "value": "$amt_2"
+            },
+            "asset": {
+              "kind": "symbol",
+              "value": "ETH"
+            },
+            "batch": null,
+            "chain": "sepolia",
+            "expiry": null,
+            "limit": null,
+            "recipient": {
+              "kind": "handle",
+              "value": "$contact_1"
+            },
+            "spender": null,
+            "subject": null
+          }
+        }
+      ],
+      "authorised": [],
+      "signed": [],
+      "disclosed": [
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 53,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 53,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 53,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 53,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "request",
+          "methods": [
+            "eth_blockNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 89,
+          "caller": "app",
+          "dest": "rpc***.ethpandaops.io",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "role": "verify",
+          "tor": true,
+          "where": "remote"
+        }
+      ]
+    },
+    {
+      "request_id": "579e1e92-c006-458e-86c9-7fac1ca48591",
+      "first_ts": "2026-11-27T19:46:25.550Z",
+      "proposed": [
+        {
+          "action": "NONE",
+          "ambiguity_flags": [
+            "MISSING_RECIPIENT",
+            "MISSING_AMOUNT"
+          ],
+          "mode": "CLARIFY",
+          "slots": {
+            "amount": null,
+            "asset": null,
+            "batch": null,
+            "chain": null,
+            "expiry": null,
+            "limit": null,
+            "recipient": null,
+            "spender": null,
+            "subject": null
+          }
+        },
+        {
+          "action": "NONE",
+          "ambiguity_flags": [
+            "MISSING_RECIPIENT",
+            "MISSING_AMOUNT"
+          ],
+          "mode": "CLARIFY",
+          "slots": {
+            "amount": null,
+            "asset": null,
+            "batch": null,
+            "chain": null,
+            "expiry": null,
+            "limit": null,
+            "recipient": null,
+            "spender": null,
+            "subject": null
+          }
+        }
+      ],
+      "authorised": [],
+      "signed": [],
+      "disclosed": [
+        {
+          "bytes": 83,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 84,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 138,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        }
+      ]
+    },
+    {
+      "request_id": "background:2026-11-28T06",
+      "first_ts": "2026-11-28T06:28:57.460Z",
+      "proposed": [],
+      "authorised": [],
+      "signed": [],
+      "disclosed": [
+        {
+          "bytes": 1038,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBalance"
+          ],
+          "padded": 8,
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 1038,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_getBalance"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 1719,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "padded": 8,
+          "reads": [
+            "token contract"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 1719,
+          "caller": "app",
+          "dest": "gat***.tenderly.co",
+          "kind": "cross-check",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "token contract"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        },
+        {
+          "bytes": 81,
+          "caller": "app",
+          "dest": "eth***.publicnode.com",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "role": "read",
+          "tor": true,
+          "where": "remote"
+        }
+      ]
+    },
+    {
+      "request_id": "ce412cac-1c6f-47ed-82ae-3f8c682f6d90",
+      "first_ts": "2026-11-28T17:29:06.225Z",
+      "proposed": [
+        {
+          "action": "TRANSFER_NATIVE",
+          "ambiguity_flags": [],
+          "mode": "EXECUTE",
+          "slots": {
+            "amount": {
+              "kind": "handle",
+              "value": "$amt_3"
+            },
+            "asset": {
+              "kind": "symbol",
+              "value": "ETH"
+            },
+            "batch": null,
+            "chain": "anvil",
+            "expiry": null,
+            "limit": null,
+            "recipient": {
+              "kind": "handle",
+              "value": "$contact_2"
+            },
+            "spender": null,
+            "subject": null
+          }
+        }
+      ],
+      "authorised": [
+        {
+          "digest": "0xc52bd98b0a0ad103ece39cb7b35fb7473acad10700112c2422ee78b7f48229d6",
+          "render_model": {
+            "assertions_plain": [
+              "Simulation-only: no on-chain assertion on this transaction."
+            ],
+            "confirmation": "TAINT_EXPLICIT",
+            "fields": [
+              {
+                "canonical": "31337",
+                "display": "Chain ID: 31337",
+                "key": "chain_id",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "transfer_native",
+                "display": "Native ETH Transfer",
+                "key": "action",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "eth",
+                "display": "ETH",
+                "key": "token",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc",
+                "display": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+                "key": "recipient",
+                "source": {
+                  "contact_label": "Bob",
+                  "kind": "ADDRESS_BOOK"
+                },
+                "untrusted": false
+              },
+              {
+                "canonical": "2000000000000000",
+                "display": "0.002 ETH (2000000000000000 base units)",
+                "key": "amount",
+                "source": {
+                  "kind": "USER"
+                },
+                "untrusted": true
+              }
+            ],
+            "max_fee_cap_wei": "500000000000",
+            "public_disclosure": [
+              "your address",
+              "the recipient",
+              "the amount of ETH",
+              "when it was sent",
+              "the fee you paid"
+            ],
+            "request_id": "ce412cac-1c6f-47ed-82ae-3f8c682f6d90",
+            "version": "RM.v1",
+            "warnings": []
+          }
+        }
+      ],
+      "signed": [
+        {
+          "payload": {
+            "calls": [
+              {
+                "data": "0x",
+                "to": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+                "value": "2000000000000000"
+              }
+            ],
+            "chain_id": 31337,
+            "from": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
+            "kind": "TX"
+          },
+          "raw_tx": "0xf86c07846fea15a1825208943c44cdddb6a900fa2b585dd299e03d12fa4293bc87071afd498d00008082f4f5a08849a52eb1b03b3f3c37386cd7fcc3cb30e5891ae025817d8f2de6726d6494f9a079f8faae3d7e77d700bc27cffb6a2ff503737e22566f95806cb2e32738a7bbbc",
+          "signer": "AnvilTestSigner"
+        }
+      ],
+      "disclosed": [
+        {
+          "bytes": 83,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getBlockByNumber"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 137,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_call"
+          ],
+          "reads": [
+            "price feed"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 288,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_simulateV1"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 116,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getBalance"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 116,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getBalance"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 88,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 205,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_estimateGas"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 48,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_chainId"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 126,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionCount"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 205,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_estimateGas"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 88,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_feeHistory"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "bytes": 295,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_sendRawTransaction"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "by": "app",
+          "purpose": "broadcast",
+          "tx_hash": "0x591ecd80cbcfdf626a4cf09f9b77bf66ad8b68b14601a9d779e4a88e9dabe990"
+        },
+        {
+          "bytes": 142,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionReceipt"
+          ],
+          "tor": false,
+          "where": "local"
+        },
+        {
+          "block": "0x8",
+          "public_fields": [
+            "from",
+            "to",
+            "value",
+            "gas",
+            "time"
+          ],
+          "tx_hash": "0x591ecd80cbcfdf626a4cf09f9b77bf66ad8b68b14601a9d779e4a88e9dabe990"
+        },
+        {
+          "bytes": 141,
+          "caller": "app",
+          "dest": "127.0.0.1:8545",
+          "kind": "request",
+          "methods": [
+            "eth_getTransactionByHash"
+          ],
+          "tor": false,
+          "where": "local"
+        }
+      ]
+    }
+  ]
+}
