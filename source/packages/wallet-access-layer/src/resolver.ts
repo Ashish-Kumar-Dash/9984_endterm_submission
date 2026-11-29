@@ -410,8 +410,8 @@ export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 
 
 type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
 
-/** Amounts joined by + - plus minus and or commas, as the sanitiser leaves them ("$amt_1 + $amt_2"). */
-const AMOUNT_CHAIN = /\$amt_\d+(?:\s*(?:\+|-|−|–|\bplus\b|\bminus\b|,\s*and\b|,|\band\b)\s*\$amt_\d+)+/giu;
+/** Amounts joined by + - & plus minus and or commas, as the sanitiser leaves them ("$amt_1 + $amt_2"). */
+const AMOUNT_CHAIN = /\$amt_\d+(?:\s*(?:\+|-|−|–|&|\bplus\b|\bminus\b|,\s*and\b|,|\band\b)\s*\$amt_\d+)+/giu;
 
 /** Several amounts written together for one payee: "0.1 + 0.2 ETH", "0.5 - 0.2 ETH", "0.1 ETH and 5 USDC to Alice". */
 export interface AmountSum {
@@ -427,10 +427,10 @@ export interface AmountSum {
 
 /**
  * One chain of amounts before a single payee, or null. An amount with no unit takes the unit the others share ("0.1 +
- * 0.2 ETH"). Not for a reply (its original words stay in the message), a pasted or taken-back amount, or a duration.
+ * 0.2 ETH"). Not for a pasted or taken-back amount, a duration, or a reply that gives an amount itself (it picks one).
  */
 export function amountSum(intake: SanitizedIntake, takenBack: ReadonlySet<string> = new Set()): AmountSum | null {
-  if (intake.answer) return null;
+  if (intake.answer?.handles.some((id) => id.startsWith('$amt_'))) return null;
   const chains = [...intake.text.matchAll(AMOUNT_CHAIN)];
   const payees = intake.handles.filter((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS') && !takenBack.has(h.id));
   if (chains.length !== 1 || payees.length !== 1) return null;
@@ -2223,7 +2223,6 @@ export class DeterministicResolver {
     // "0.1 + 0.2 ETH to Alice": code asks one total or one transfer each, whatever the plan made of it (a batch, a single
     // transfer, a question). A total of zero or less is refused; an amount finer than its token can hold is unreadable.
     const sum = ['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'BATCH', 'NONE'].includes(intent.action) ? amountSum(intake, takenBack) : null;
-    const isMultiAmountSingleRecipient = sum !== null;
     let multiQuestion: string = CLARIFY_TEXT.AMOUNT_MULTIPLE;
     if (sum) {
       conflictFields.add('amount');
@@ -2273,6 +2272,7 @@ export class DeterministicResolver {
           ? [amountKey(a.decimal, a.unit), ...(a.source_amount ? [amountKey(a.source_amount.decimal, a.source_amount.currency)] : [])]
           : [])),
       ]);
+      const typedUsed = new Set(intake.handles.flatMap((x) => (x.kind === 'AMOUNT' && consumed.has(x.id) ? [amountKey(x.decimal, x.unit)] : [])));
       const reply = intake.answer;
       const replyAmountUsed = reply !== undefined && intake.handles.some((h) => h.kind === 'AMOUNT' && consumed.has(h.id) && reply.handles.includes(h.id));
 
@@ -2282,7 +2282,10 @@ export class DeterministicResolver {
       for (const h of intake.handles) {
         if (h.kind !== 'AMOUNT' || consumed.has(h.id)) continue;
         const duration = h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined;
-        if (!isMultiAmountSingleRecipient && consumedAmounts.has(amountKey(h.decimal, h.unit))) continue;
+        // Another amount of the same value the user typed in this message is not that one ("0.1 ETH, then 0.1 ETH"),
+        // unless the reply restated that value ("0.01 ETH" picks it).
+        const key = amountKey(h.decimal, h.unit);
+        if (sum === null && consumedAmounts.has(key) && (!typedUsed.has(key) || reply?.handles.includes(h.id))) continue;
         if (intent.action === 'GRANT_PERMISSION' && duration && (clarifiedGrantSlots?.expiry || consumedAmounts.size > 0)) continue;
         if (reply && !reply.handles.includes(h.id) && replyAmountUsed) continue;
         if (h.unit === undefined) numbers.push(h.raw);
@@ -2293,9 +2296,9 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (isMultiAmountSingleRecipient) coverageQuestion = multiQuestion;
+        if (sum) coverageQuestion = multiQuestion;
         else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
-      } else if (isMultiAmountSingleRecipient) {
+      } else if (sum) {
         coverageQuestion = multiQuestion;
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');

@@ -213,6 +213,7 @@ describe('Arithmetic on amounts for one payee: code asks one total or one transf
     ['+', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
     ['plus', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
     ['and', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
+    ['&', amt(1, '0.1', 'ETH'), amt(2, '0.2', 'ETH')],
     ['+', amt(1, '0.1', 'ETH'), amt(2, '0.2', 'ETH')],
   ])('"0.1 %s 0.2 ETH" asks, and each answer is done exactly', async (op, a, b) => {
     const t1 = new HandleTable(`sum-${op}`);
@@ -259,6 +260,20 @@ describe('Arithmetic on amounts for one payee: code asks one total or one transf
     const r2 = await answer(i, t, batchPlan(['ETH', 'USDC']), 'amount:split');
     expect(r2.status).toBe('RESOLVED');
     expect(r2.slots.batch?.map((x) => [x.action, x.amount?.value])).toEqual([['TRANSFER_NATIVE', 100000000000000000n], ['TRANSFER_ERC20', 5000000n]]);
+  });
+
+  it('a reply that names only the payee still gets the question and its checks', async () => {
+    const reply = (i: SanitizedIntake) => SanitizedIntake.parse({ ...i, answer: { handles: ['$contact_1'], flags: [] } });
+    const r1 = await ask(reply(intake('reply-sum', '+', amt(1, '0.1'), amt(2, '0.2', 'ETH'))), new HandleTable('reply-sum'), singlePlan);
+    expect(r1.pending_clarification?.options.map((o) => o.candidate_id)).toEqual(['amount:sum', 'amount:split']);
+    const r2 = await ask(reply(intake('reply-zero', '-', amt(1, '0.5'), amt(2, '0.5', 'ETH'))), new HandleTable('reply-zero'), singlePlan);
+    expect(r2.status).toBe('BLOCK_VIOLATION');
+    expect(r2.resolver_flags).toContain('AMOUNT_ZERO');
+  });
+
+  it('a second amount of the same value is never dropped, joined or not ("0.1 ETH, then 0.1 ETH")', async () => {
+    const r = await ask(intake('same', ', then', amt(1, '0.1', 'ETH'), amt(2, '0.1', 'ETH')), new HandleTable('same'), singlePlan);
+    expect(r.status).toBe('HALT_CLARIFY');
   });
 
   it('an amount finer than its token can hold is unreadable, with nothing to pick', async () => {
