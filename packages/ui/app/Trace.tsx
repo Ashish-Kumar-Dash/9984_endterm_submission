@@ -39,7 +39,8 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     else next.add(key);
     return next;
   });
-  // Before the early return: React needs the same hooks on every render, turn or no turn.
+  // Every hook runs before the early return below: a hook after it would change the hook count when the first request
+  // arrives, and React would unmount the whole app (blank page).
   const { statuses } = useStageProgression(turn);
   if (!turn) {
     return (

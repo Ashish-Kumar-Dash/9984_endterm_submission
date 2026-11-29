@@ -32,5 +32,5 @@
     "test/adversarial",
     "vitest.config.ts"
   ],
-  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts"]
+  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts", "packages/ui/test/trace-hooks.test.ts", "packages/ui/test/ui-crash-guards.test.ts"]
 }
