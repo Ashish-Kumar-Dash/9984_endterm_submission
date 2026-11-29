@@ -31,7 +31,7 @@ interface Common {
   not_available: { permission: Partial<Record<Preset, string>>; model: Partial<Record<Privacy['model'], string>>; broadcast: Partial<Record<Privacy['broadcast'], string>> };
   spent_today_note: string;
 }
-type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; broadcast_note?: string | null; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
+type Loaded = (Common & { status: 'ok'; saved: boolean; permission: Preset; effective_permission?: Preset; permission_note?: string | null; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute?: WalletRoute; tokens: TokenRow[] }) | (Common & { status: 'invalid'; error: string });
 interface Raise { symbol: string; field: 'per_tx' | 'daily' | 'hard_cap' | 'approve_max'; old: string | null; new: string }
 type WalletRoute = 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
 interface Draft { permission: Preset; privacy: Privacy; preSignSimulation: 'AUTO' | 'ON' | 'OFF'; trafficJitter: 'OFF' | 'ON'; walletRoute: WalletRoute; limits: Record<string, { per_tx: string; daily: string }> }
@@ -254,9 +254,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       {draft.privacy.model === 'REMOTE_WITH_PREVIEW' && <p className="text-xs text-warn">Your settings file allows a remote model, but the app only runs one on this computer.</p>}
                     </Group>
                     <Group label="How transactions are sent">
-                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} disabled={Boolean(loaded.not_available.broadcast?.DIRECT)} unavailable={loaded.not_available.broadcast?.DIRECT} unavailableTag="Required for account proofs" label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
+                      <Choice name="broadcast" checked={draft.privacy.broadcast === 'DIRECT'} label="Directly to the network node" text="The node you connect to sees your IP address when a transaction is sent." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'DIRECT' } })} />
                       <Choice name="broadcast" checked={draft.privacy.broadcast === 'TOR'} label="Through Tor (strict fail-closed)" text="Sends this app's own RPC traffic (reads, and automatic payments' broadcasts) through local Tor SOCKS5 (socks5h://127.0.0.1:9050) with timing jitter, on new circuits for each account you connect. If Tor is unreachable, requests fail closed and never fall back to direct. Transactions you sign in MetaMask go through Tor only if MetaMask uses the 'Sepolia (ACL Hardened Gateway)' network; MetaMask's built-in Sepolia, and MetaMask's own background traffic, use MetaMask's provider, outside Tor." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, broadcast: 'TOR' } })} />
-                      {loaded.broadcast_note && <p className="text-xs text-ok">{loaded.broadcast_note}</p>}
                       <p className="text-xs text-ink-3">Unless role split is configured with separate provider hostnames, a single RPC provider sees both reads and the broadcast sender; even with role split, the broadcast provider always sees the sender.</p>
                     </Group>
                     <Group label="MetaMask's traffic">
