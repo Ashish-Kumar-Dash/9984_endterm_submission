@@ -576,6 +576,9 @@ export function App() {
         patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, retryable: false, retried: true } }));
         startedByApp(request_id, 'Retry of the earlier request');
       } catch (e) {
+        // Refused for this request (already retried, or its job is gone): the button goes; busy or offline, it stays.
+        const transient = e instanceof ApiError && (e.status === 503 || (e.status === 409 && e.code === 'busy_or_wrong_state'));
+        if (!transient) patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, retryable: false } }));
         setNotice(e instanceof ApiError && e.status === 503
           ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.'
           : e instanceof ApiError && e.status === 409 && e.code === 'busy_or_wrong_state' ? 'The previous request is still running. Try again when it finishes.' : 'This request cannot be retried. Ask again in a new message.');
