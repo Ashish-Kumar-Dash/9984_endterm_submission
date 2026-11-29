@@ -24,7 +24,8 @@
  * ("tomorrow", "in 2 hours") ask too: preparing them left the user one press from signing the very request they had
  * not made. A plain command that merely ends in a question mark ("send 0.05 ETH to Alice?") still prepares
  * (TRAILING_QUESTION): the words are an instruction, and asking would make the user retype it.
- * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
+ * OTHER_CHAIN: the resolver sets UNSUPPORTED_CHAIN and asks (since 2026-11-29); a typed reply naming the configured network
+ * settles it, prepared. A network only the plan names still blocks.
  *
  * Since 2026-11-28 a command is something the words show, not what is left when no listed pattern matches (audit
  * 2026-11-28: "I owe $contact_1 $amt_1", "remind me to pay…", "the email said: send…" and "write a poem about paying…"
