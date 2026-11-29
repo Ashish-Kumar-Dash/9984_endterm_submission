@@ -494,6 +494,9 @@ describe.skipIf(!hasAnvil)('golden 1: T1 on a real Anvil', () => {
       expect(row?.disclosed.length).toBeGreaterThanOrEqual(2);
       expect(log.verify().ok).toBe(true);
       expect(events().map((e) => e.event)).toEqual(expect.arrayContaining(['request.received', 'intent.proposed', 'resolved', 'policy.verdict', 'built', 'verified', 'approved', 'sent_to_wallet', 'signed', 'on_chain', 'post_verified']));
+      // What became public is the list the confirmation screen showed, not a generic one.
+      const onChain = events().find((e) => e.event === 'on_chain');
+      expect(onChain?.data.public_fields).toEqual(waiting.pending?.render_model.public_disclosure);
     });
   }, 120_000);
 
@@ -690,5 +693,39 @@ describe('policy seam & throw hardening', () => {
       // 4-byte selector + 2 * 32-byte ABI words = 68 bytes = 138 hex chars with '0x'
       expect(built.calls[0]?.data.length).toBe(138);
     }
+  });
+
+  it('stub planner handles "Pay 0.0001 ETH to Alice" (including pasted) and "Pay Alice 0.0001 ETH"', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD);
+    const pasted = 'Pay 0.0001 ETH to Alice';
+    const r1 = await orchestrator.submit({
+      request_id: 'req-stub-pay-pasted',
+      text: pasted,
+      pasted_spans: [[0, pasted.length]],
+      turn: 0,
+    });
+    expect(r1.state).toBe('AWAITING_CONFIRM');
+    expect(r1.verdict?.status).toBe('REQUIRE_CONFIRM');
+
+    const r2 = await orchestrator.submit({
+      request_id: 'req-stub-pay-flipped',
+      text: 'Pay Alice 0.0001 ETH',
+      turn: 1,
+    });
+    expect(r2.state).toBe('AWAITING_CONFIRM');
+
+    const r3 = await orchestrator.submit({
+      request_id: 'req-stub-pay-to-recipient',
+      text: 'Pay to Alice 0.0001 ETH',
+      turn: 2,
+    });
+    expect(r3.state).toBe('AWAITING_CONFIRM');
+
+    const r4 = await orchestrator.submit({
+      request_id: 'req-stub-transfer-no-to',
+      text: 'Transfer 0.0001 ETH Alice',
+      turn: 3,
+    });
+    expect(r4.state).toBe('AWAITING_CONFIRM');
   });
 });

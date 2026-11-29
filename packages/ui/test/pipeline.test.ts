@@ -103,7 +103,6 @@ describe('ordered pipeline progression', () => {
       verify: 'active',
       confirm: 'idle',
     });
-
     // EXPLAIN mode stays in Policy while running, never enters Build
     const explainEvents = [
       ...T1.slice(0, 5),
@@ -155,6 +154,7 @@ describe('ordered pipeline progression', () => {
     expect(seen).toEqual(['sanitise', 'understand', 'policy', 'build', 'verify', 'confirm']);
     expect(cur).toEqual(target);
 
+    // EXPLAINED / HELP turn skips build..chain without animating them active
     const helpTarget = stageStatuses(
       [...T1.slice(0, 6), ev('state.transition', { from: 'POLICY_CHECKED', to: 'EXPLAINED' })],
       'EXPLAINED',

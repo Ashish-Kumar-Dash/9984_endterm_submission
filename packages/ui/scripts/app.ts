@@ -20,19 +20,17 @@ import { ensureTor } from './tor.ts';
 
 
 /**
- * Tor only when the user chose it (Settings → How transactions are sent → Through Tor), checked before each start so a
- * choice saved before a network switch is honoured. Never fatal: with Tor chosen and not running, the gateway refuses
- * non-local requests (strict fail-closed), and the app shows why; without Tor chosen, nothing here touches Tor.
+ * Tor is started when enabled in Settings.
  */
 async function startTorIfChosen(): Promise<void> {
-  let chosen = false;
+  let settings = null;
   try {
-    chosen = loadSettings(settingsPath())?.privacy.broadcast === 'TOR';
+    settings = loadSettings(settingsPath());
   } catch {
     return; // an invalid settings file: the server reports it and refuses requests
   }
-  if (!chosen) return;
-  await ensureTor().catch((e: Error) => console.warn(`[app] Tor is chosen in Settings but could not be started: ${e.message} Requests will fail closed until Tor listens on 127.0.0.1:9050.`));
+  if (settings?.privacy.broadcast !== 'TOR') return;
+  await ensureTor(settings?.tor_proxy).catch((e: Error) => console.warn(`[app] Tor could not be started: ${e.message} Requests will fail closed until Tor listens on 127.0.0.1:9050.`));
 }
 
 const RPC = 'http://127.0.0.1:8545';
