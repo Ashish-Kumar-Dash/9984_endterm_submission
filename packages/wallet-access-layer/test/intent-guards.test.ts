@@ -132,12 +132,13 @@ describe('the model may lower a request, never raise one', () => {
     expect(r.clarification_question).toBe(SHAPE_QUESTION[reason]);
   });
 
-  it('a network the words name other than the configured one blocks, like one the plan names (bug 41)', () => {
-    // This resolver is configured for ethereum, so "on sepolia" is the other network here.
+  it('a network the words name other than the configured one is never paid on this one: it asks (bug 41)', () => {
+    // This resolver is configured for ethereum, so "on sepolia" is the other network here. Since 2026-11-29 it asks
+    // (audit 2026-11-28: refused, not asked); nothing is built until a typed reply names the configured network.
     const r = resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1') });
-    expect(r.status).toBe('BLOCK_VIOLATION');
+    expect(r.status).toBe('HALT_CLARIFY');
     expect(r.resolver_flags).toContain('UNSUPPORTED_CHAIN');
-    expect(r.block_reason).toMatch(/names another network/);
+    expect(r.clarification_question).toMatch(/names another network/);
     // Its own network is fine, and an explanation is never blocked for naming one.
     expect(resolve({ text: 'send $amt_1 to $contact_1 on mainnet', handles: [ethAmt(), alice], slots: pay('$contact_1') }).status).toBe('RESOLVED');
     expect(resolve({ text: 'send $amt_1 to $contact_1 on sepolia', handles: [ethAmt(), alice], slots: pay('$contact_1'), mode: 'EXPLAIN' }).resolver_flags).not.toContain('UNSUPPORTED_CHAIN');

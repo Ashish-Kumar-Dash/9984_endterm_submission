@@ -84,7 +84,7 @@ export function Audit({ client, active }: { client: ReturnType<typeof api> | nul
     <div className="flex flex-col gap-3">
       <div className="flex items-start gap-2">
         <p className="flex-1 text-xs text-ink-3">
-          What this app did, from its audit log: encrypted on this computer and hash-chained, so a changed or removed entry shows. For each request, what was proposed, what you authorised, what was signed, and what left this computer. Request text is not kept (only its keyed hash) unless you turned transcripts on.
+          What this app did, from its audit log: encrypted on this computer and hash-chained, so a changed or removed entry shows. It is this app’s own account: the app holds the log’s key, so a tampered build could rewrite it consistently. What was actually sent is on chain, in your account’s history. For each request, what was proposed, what you authorised, what was signed, and what left this computer. Request text is not kept (only its keyed hash) unless you turned transcripts on.
         </p>
         <button onClick={() => void refresh()} className="grid size-9 shrink-0 place-items-center rounded-md text-ink-2 hover:bg-raised hover:text-ink" aria-label="Refresh the audit log" title="Refresh">
           <ArrowClockwise size={16} />

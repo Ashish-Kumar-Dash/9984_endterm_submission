@@ -2338,7 +2338,9 @@ prompts:
         expect(res.resolver_flags).toContain('INVALID_SLOT_VALUE');
       });
 
-      it('High 3c: blocks transfers of non-registry tokens (NON_REGISTRY_TOKEN -> BLOCK_VIOLATION)', () => {
+      // Since 2026-11-29 a token the user's own words name that the app does not know asks which supported token to
+      // send (audit 2026-11-28: refused, not asked). Nothing is built: the unknown asset is cleared.
+      it('High 3c: a non-registry token the user named asks, and nothing is built (NON_REGISTRY_TOKEN -> HALT_CLARIFY)', () => {
         const resolver = new DeterministicResolver();
         const table = new HandleTable('sess-non-reg');
         table.setEntry({
@@ -2376,11 +2378,14 @@ prompts:
         };
 
         const res = resolver.resolve(intent, intake, table);
-        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.status).toBe('HALT_CLARIFY');
         expect(res.resolver_flags).toContain('NON_REGISTRY_TOKEN');
+        expect(res.slots?.asset ?? null).toBeNull();
+        expect(res.clarification_question).toMatch(/can only send .* Which of these/);
       });
 
-      it('High 3d: blocks on unknown chain (UNSUPPORTED_CHAIN -> BLOCK_VIOLATION)', () => {
+      // A network the user's own words name asks (since 2026-11-29); one only the plan names still blocks (below).
+      it('High 3d: a network the user named asks (UNSUPPORTED_CHAIN -> HALT_CLARIFY)', () => {
         const resolver = new DeterministicResolver();
         const table = new HandleTable('sess-chain');
         table.setEntry({
@@ -2419,8 +2424,13 @@ prompts:
         };
 
         const res = resolver.resolve(intent, intake, table);
-        expect(res.status).toBe('BLOCK_VIOLATION');
+        expect(res.status).toBe('HALT_CLARIFY');
         expect(res.resolver_flags).toContain('UNSUPPORTED_CHAIN');
+        expect(res.clarification_question).toMatch(/names another network/);
+        // The same plan for words that name no network: the model's choice of network is refused.
+        const planOnly = resolver.resolve(intent, { ...intake, request_id: 'req-chain-plan', text: 'send 1 ETH' }, table);
+        expect(planOnly.status).toBe('BLOCK_VIOLATION');
+        expect(planOnly.resolver_flags).toContain('UNSUPPORTED_CHAIN');
       });
 
       it('Medium 4: tracks cross-turn drift across different request_ids and blocks on second violation', () => {
