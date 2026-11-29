@@ -569,6 +569,15 @@ export function App() {
       patch(turn.id, (t) => ({ ...t, running: false, staleWallet: false, error: 'Stopped waiting for MetaMask. If you confirmed in MetaMask before the reload, check its Activity: that transaction may have been sent, and this app did not check or record it.' }));
       return;
     }
+    if (action === 'retry') {
+      try {
+        const { request_id } = await client.retry(turn.id);
+        startedByApp(request_id, 'Retry of the earlier request');
+      } catch (e) {
+        setNotice(e instanceof ApiError && e.status === 409 && e.code === 'busy_or_wrong_state' ? 'The previous request is still running. Try again when it finishes.' : 'This request cannot be retried. Ask again in a new message.');
+      }
+      return;
+    }
     // The server approves only the digest this screen showed (a rebuilt request has a new one), and checks the box itself.
     const digest = turn.view?.pending?.digest ?? '';
     const taint_ack = opts?.taint_ack ?? false;
@@ -594,7 +603,7 @@ export function App() {
       return;
     }
     void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
-  }, [client, follow, patch, gas, checkWalletRoute]);
+  }, [client, follow, patch, gas, checkWalletRoute, startedByApp]);
 
   /** Connects MetaMask (or a newly selected account) and starts a fresh conversation for that account. */
   const switchAccount = useCallback(async (address: string) => {

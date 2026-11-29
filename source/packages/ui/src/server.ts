@@ -994,6 +994,9 @@ function view(job: Job) {
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
     /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
+    /** The Retry button: the same rule /api/retry applies. */
+    retryable: retryBlock(job) === null,
+    retry_of: s?.retry_of ?? null,
     queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
     ...(deferSchedule ? { defer_reminder: { due_at: deferSchedule.due_at, due_display: deferSchedule.due_display } } : {}),
   };
@@ -1133,6 +1136,33 @@ function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permis
   runInBackground(job, request_id, 'submit', async () => {
     void refreshChainTime();
     return o.submitAppRequest({ request_id, ...r });
+  });
+  return request_id;
+}
+
+/**
+ * Why /api/retry refuses this job, or null. The orchestrator's rule (retryBlocked), plus what only the server knows: a
+ * reminder or a list payment is started again from its own button, and a MetaMask request that failed after it was
+ * handed over may still be sent by MetaMask (a timeout is a WALLET_ERROR too), unless MetaMask said it was rejected.
+ */
+function retryBlock(job: Job): string | null {
+  const s = job.submission;
+  if (!s || job.running) return 'NOT_FINISHED';
+  if (job.reminderId || job.queue) return 'NOT_RETRYABLE';
+  if (job.walletApproved && s.flow.state === 'FAILED' && s.flow.reason !== 'REJECTED') return 'MAY_BE_SENT';
+  return job.o.retryBlocked(s);
+}
+
+/** Retry: a new request and turn. Never signed automatically: Orchestrator.retry turns that off, and [S] is not run here. */
+function startRetry(job: Job): string {
+  const original = job.submission!;
+  const request_id = randomUUID();
+  const next: Job = { o: job.o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
+  addJob(request_id, next);
+  turn += 1;
+  runInBackground(next, request_id, 'retry', async () => {
+    await refreshChainTime();
+    return job.o.retry(original, request_id);
   });
   return request_id;
 }
@@ -2286,6 +2316,17 @@ async function handler(path: string, body: string): Promise<Reply> {
       runInBackground(job, input.request_id, 'resume', () => o.resume(s!));
       return { status: 200, body: { ok: true } };
     }, { stateOk: () => Boolean(s && s.flow.state === 'VERIFIED') });
+  }
+
+  // A request that failed or was blocked by a check runs again as a new request, through every check (Orchestrator.retry).
+  if (path === '/api/retry') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const why = retryBlock(job);
+    if (why) return { status: 409, body: { error: why } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startRetry(job) } }), { stateOk: () => retryBlock(job) === null });
   }
 
   // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says

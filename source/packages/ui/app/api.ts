@@ -140,6 +140,10 @@ export interface View {
   } | null;
   /** One payment of a typed list the server runs one after another (src/transfer-queue.ts). */
   queue?: QueueView | null;
+  /** It failed or was blocked by a check and may run again (/api/retry applies the same rule). */
+  retryable?: boolean;
+  /** The request this one retries. */
+  retry_of?: string | null;
   /** Pre-save confirmation card when creating a payment reminder from chat. */
   reminder_proposal?: ReminderProposalView | null;
   /** Clarifying question for a missing/ambiguous reminder schedule. */
@@ -350,7 +354,7 @@ export function takeToken(): string | null {
 }
 
 /** What a user can do to a request from the chat. */
-export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting';
+export type Action = 'confirm' | 'reject' | 'resume' | 'stopWaiting' | 'retry';
 /** Options for 'confirm'. */
 export interface ActOptions {
   /** Whether the user ticked the "I checked the recipient" box on the confirmation screen. */
@@ -431,6 +435,8 @@ export function api(token: string) {
     cancelClarification: (request_id: string) => post<{ ok: true }>('cancel-clarification', { request_id }),
     history: () => post<{ entries: HistoryEntry[] }>('history/list'),
     resume: (request_id: string) => post<{ ok: true }>('resume', { request_id }),
+    /** Runs a failed or blocked request again as a new one (its id is returned), through every check. */
+    retry: (request_id: string) => post<{ request_id: string }>('retry', { request_id }),
     permissions: () => post<PermissionsView>('permissions'),
     auditVerify: () => post<AuditVerify>('audit/verify'),
     /** The most recent requests, newest first (the whole log: `pnpm audit:log report`). */

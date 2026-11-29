@@ -1,5 +1,6 @@
 // The admission gate in front of every route that starts work (src/admission.ts, used by server.ts `withAdmission`).
 import { describe, expect, it, vi } from 'vitest';
+import { retryRefusal, type Submission } from '@acl/orchestrator';
 import { admissionGate, type Reply } from '../src/admission.ts';
 
 const conflict: Reply = { status: 409, body: { error: 'busy_or_wrong_state' } };
@@ -108,6 +109,31 @@ describe('admissionGate', () => {
     expect(replies.filter((r) => r === ok)).toHaveLength(1);
     expect(replies.filter((r) => r === conflict)).toHaveLength(1);
     expect(queue).toEqual({ current: 1, started: 1 });
+  });
+
+  // The /api/retry shape: the orchestrator marks the original retried inside the admitted step (Orchestrator.retry).
+  it('starts one retry for two clicks, and none after it, even once the first has finished', async () => {
+    const chain = slowChain();
+    const { withAdmission, state } = rig({ chain: chain.onConfiguredChain });
+    const failed = { flow: { state: 'FAILED', reason: 'WALLET_ERROR' }, resolved: { mode: 'EXECUTE' } } as unknown as Submission;
+    let started = 0;
+    const retry = () =>
+      withAdmission(
+        () => {
+          failed.retried = true;
+          started += 1;
+          state.busy = true;
+          return ok;
+        },
+        { stateOk: () => retryRefusal(failed) === null },
+      );
+    const a = retry();
+    const b = retry();
+    chain.release();
+    expect((await Promise.all([a, b])).filter((r) => r === ok)).toHaveLength(1);
+    state.busy = false;
+    expect(await retry()).toBe(conflict);
+    expect(started).toBe(1);
   });
 
   it('leaves state untouched when a request is refused', async () => {

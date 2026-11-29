@@ -96,6 +96,27 @@ export interface Submission {
   auto?: { payload: UnsignedPayload; render_model: RenderModel; digest: Hex };
   /** The live permission this request revokes or redeems against. */
   permission_record?: PermissionRecord;
+  /** What [4] read for this request, kept so a retry checks the same hidden-only values (R16). */
+  docs?: unknown[];
+  candidates?: unknown[];
+  /** Set once `retry` ran for this request: a second retry could make a second live payment. */
+  retried?: true;
+  /** The request this one retries. */
+  retry_of?: string;
+}
+
+/**
+ * Why `retry` refuses this request, or null when it may run again. Only a request that ended FAILED or DENIED by a
+ * check, with a resolved action: never the user's own Reject, and never one that may have reached the chain (a
+ * transaction hash without a mined revert: a receipt that timed out may still be mined).
+ */
+export function retryRefusal(s: Submission): string | null {
+  if (s.retried) return 'ALREADY_RETRIED';
+  if (s.flow.state !== 'FAILED' && s.flow.state !== 'DENIED') return 'NOT_FAILED';
+  if (s.flow.reason === 'USER_REJECTED') return 'USER_REJECTED';
+  if (s.tx_hash && s.flow.reason !== 'REVERTED') return 'MAY_BE_MINED';
+  if (!s.resolved || (s.resolved.mode !== 'EXECUTE' && s.resolved.mode !== 'PREPARE')) return 'NO_INTENT';
+  return null;
 }
 
 const OUTCOME: Partial<Record<State, RecentOutcome['outcome']>> = { POST_VERIFIED: 'succeeded', DENIED: 'blocked', BLOCKED_SECRET: 'blocked', CLARIFYING: 'asked', FAILED: 'failed' };
@@ -530,7 +551,7 @@ export class Orchestrator {
       if (prepared.blocked) intake = SanitizedIntake.parse({ ...intake, text: '', handles: [], pending_questions: [], blocked: { kind: prepared.blocked.kind, count: 1 } });
     }
     flow.sanitised(intake.blocked);
-    const out: Submission = { request_id, flow, state: flow.state, intake };
+    const out: Submission = { request_id, flow, state: flow.state, intake, docs, candidates };
     if (intake.blocked) return { ...out, state: flow.state };
 
     // A message that is exactly one catalogue code ("R5") is a help question before any planner runs: it has no handles,
@@ -657,6 +678,49 @@ export class Orchestrator {
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'APP_BUTTON', action: resolved.action } });
     flow.interpreted('EXECUTE');
     return this.prepareAndVerify(out, flow, resolved, [], []);
+  }
+
+  /**
+   * Runs a FAILED or DENIED request again as a new request (`request_id`), from the same resolved intent: policy, build,
+   * verify and policy again with the chain as it is now, then the confirmation screen. Nothing of the old payload,
+   * digest or signature is reused, the slots keep their provenance, and it never signs automatically. Refused when a
+   * contact it pays was deleted or now has another address: the user asks again.
+   */
+  async retry(original: Submission, request_id: string): Promise<Submission> {
+    const refused = this.retryBlocked(original);
+    if (refused) throw new Error(`cannot retry this request: ${refused}`);
+    original.retried = true;
+    const retry_of = original.request_id;
+    const flow = this.makeFlow(request_id);
+    this.log.append({ request_id, event: 'request.received', data: { source: 'RETRY', retry_of } });
+    flow.sanitised();
+    const resolved: Resolved = { ...structuredClone(original.resolved!), request_id };
+    const out: Submission = {
+      request_id, flow, state: flow.state, intake: { ...original.intake, request_id }, retry_of, docs: original.docs ?? [], candidates: original.candidates ?? [],
+      ...(original.intent ? { intent: original.intent } : {}),
+      // A revoke targets the permission it was built for, not whichever is newest now.
+      ...(resolved.action === 'REVOKE_PERMISSION' && original.permission_record ? { permission_record: original.permission_record } : {}),
+    };
+    this.imperative.set(request_id, false);
+    if (original.intake.pasted_inline) this.pastedText.add(request_id);
+    this.log.append({ request_id, event: 'intent.proposed', data: { source: 'RETRY', retry_of, action: resolved.action } });
+    // The user pressed Retry: a request the planner only prepared goes on to the confirmation screen this time.
+    flow.interpreted('EXECUTE');
+    return this.prepareAndVerify(out, flow, resolved, original.docs ?? [], original.candidates ?? []);
+  }
+
+  /** retryRefusal, or CONTACT_CHANGED when a counterparty taken from the address book is no longer saved as it was. */
+  retryBlocked(s: Submission): string | null {
+    return retryRefusal(s) ?? (this.contactsUnchanged(s) ? null : 'CONTACT_CHANGED');
+  }
+
+  private contactsUnchanged(s: Submission): boolean {
+    const slots = s.resolved?.slots;
+    const parties = [slots?.recipient, slots?.spender, ...(slots?.batch ?? []).flatMap((i) => [i.recipient, i.spender])];
+    const ids = s.intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.contact_id] : []));
+    const book = this.addressBook?.() ?? [];
+    return parties.every((p) => !p || (p.provenance !== 'ADDRESS_BOOK' && p.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL')
+      || book.some((k) => k.address.toLowerCase() === String(p.value).toLowerCase() && (!ids.length || (k.contact_id !== undefined && ids.includes(k.contact_id)))));
   }
 
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */
