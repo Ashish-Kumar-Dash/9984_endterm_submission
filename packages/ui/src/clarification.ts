@@ -1,7 +1,7 @@
 import { isAboutPending as aboutPending, isCodeQuestion } from '@acl/help';
 import { foldForCheck } from '@acl/wallet-access-layer';
 
-const NEW_COMMAND_RE = /^(?:send|pay|transfer|approve|revoke|swap|grant|explain|let\s+the\s+session|cancel|never\s*mind|\/\w+)\b/i;
+const NEW_COMMAND_RE = /^(?:send|pay|transfer|approve|revoke|swap|grant|remind|explain|let\s+the\s+session|cancel|never\s*mind|\/\w+)\b/i;
 
 /**
  * A reply that asks about the open question instead of answering it ("why?"), or is one catalogue code ("R5"): it goes

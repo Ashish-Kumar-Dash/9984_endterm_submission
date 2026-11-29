@@ -31,7 +31,7 @@ import { ANVIL_CONFIG, SEPOLIA_CONFIG, type NetworkConfig } from '@acl/config';
 import { LAUNCH_TOKEN_HEADER, type RpcBackendManager, upstreamIsUsersOwn, newInternalSecret, runInEgressScope, walletOriginsFromEnv, type EgressRecord } from '@acl/egress';
 import { ADDR, PREFERENCE_DETAIL, UnsignedPayload } from '@acl/interfaces';
 import { castBinary, computeRiskFlags, decodeActionFields } from '@acl/verifier';
-import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
+import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerifier, createReal, tokenRegistryFromNetwork, createRegistry, createStubs, newLaunchToken, periodAvailable, startApiServer, type Attachment, type ComponentConfig, type PermissionRecord, type ReminderRecord, type SessionPermissions, type Settings, type Submission } from '@acl/orchestrator';
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
@@ -39,8 +39,8 @@ import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
 import { OrchestratorProposalSink } from '@acl/mcp-gateway/orchestrator-sink';
-import { Sanitizer, holdsKeyMaterial, redactSecrets } from '@acl/sanitizer';
-import { auditLogOptions, loadSettings, settingsPath, tokenChoices } from '@acl/settings';
+import { Sanitizer, holdsKeyMaterial, isCleanSingleLinePaste, parseDeferredScheduleOnly, parseReminderSegments, redactSecrets } from '@acl/sanitizer';
+import { auditLogOptions, loadSettings, settingsPath, tokenChoices, type UserSettings } from '@acl/settings';
 import { CHAINLINK_FEEDS, HardenedLLMClient, MAINNET_UNIVERSAL_RESOLVER, SEPOLIA_UNIVERSAL_RESOLVER, SHAPE_NOTE, createModelClients, llmConfigFromEnv } from '@acl/wallet-access-layer';
 import { confirmGate, withBroadcastApproval } from './confirm-gate.ts';
 import { queueView, splitTransfers, type TransferQueue } from './transfer-queue.ts';
@@ -57,6 +57,7 @@ import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
 import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
+import { analyzeReminderSegments, mergeReminderPayReply, reminderRoutes, ReminderSchemas, replaySegmentsForExecution, resolveExplicitDateTime, contactWarningFor, type ReminderClarificationState, type ReminderPayQuestionState, type ReminderProposal } from './reminders.ts';
 import { lookalikeNotes } from './lookalike-notes.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
@@ -67,7 +68,8 @@ import { NETWORKS, SWITCH_EXIT } from './network-switch.ts';
 import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
-import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
+import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
 import { backgroundFiler, contractLabels, egressAuditData, requestFor, scopedFetch } from './egress-ledger.ts';
@@ -170,8 +172,30 @@ const initialSettings = (() => {
     return null;
   }
 })();
+/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
+const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
+/**
+ * Sepolia starts on Tier 2 with account proofs on (the `tier2-proofs` layer) unless the user's own node replaces the
+ * public pool, or `ACL_ACCOUNT_PROOFS=0` turns them off. `STRICT_HELIOS=1` keeps Tier 1, and proofs stay off there
+ * (`startEgressGateway` refuses them next to Helios).
+ */
+const accountProofsOnBoot = (() => {
+  if (isAnvil) return false;
+  if (/^(0|off|false|no)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '')) return false;
+  if (!ownNodeUrl) return true;
+  try {
+    return 'ignored' in resolveOwnNode(ownNodeUrl, Number(process.env.ACL_EGRESS_PORT ?? 8545));
+  } catch {
+    return false;
+  }
+})();
 const initialTorEnabled = initialSettings?.privacy.broadcast === 'TOR';
 const initialJitterEnabled = initialSettings?.trafficJitter === 'ON';
+if (initialTorEnabled) {
+  await ensureTor(initialSettings?.tor_proxy).catch((e: Error) =>
+    console.warn(`[ui-server] Tor is enabled in Settings but could not be started: ${e.message}`)
+  );
+}
 
 /**
  * Accounts whose private keys must never leave or be logged: the connected account and its session key. A raw 32-byte
@@ -182,8 +206,6 @@ const ownAccounts = { list: (): string[] => [] };
 
 /** Whether MetaMask's own traffic reaches the gateway. Signing waits on it only under `walletRoute: GATEWAY_ONLY`. */
 const walletRoute = new WalletRouteProbe();
-/** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
-const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
 /** Wallets besides MetaMask's Chrome Web Store build (Firefox installs, other wallets). Web Origins are dropped. */
 const walletOrigins = walletOriginsFromEnv(process.env);
 if (walletOrigins.rejected.length > 0) {
@@ -203,8 +225,6 @@ const broadcastGate = new BroadcastGate({
   requireSender: true,
   redeemMaxFeeCapWei: () => 500n * 10n ** 9n,
 });
-/** `ACL_ACCOUNT_PROOFS=1` starts the Sepolia gateway on Tier 2 with account proofs on instead of off. */
-const accountProofsOnBoot = /^(1|on|true|yes)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '');
 
 let gateway: StartedEgressGateway | null = await bootEgressGateway({
   isAnvil,
@@ -225,6 +245,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
   accountProofs: accountProofsOnBoot,
   backendConfig: {
+    // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
+    // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
     tor: {
       enabled: initialTorEnabled,
       proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
@@ -244,6 +266,14 @@ const network: NetworkConfig = isAnvil
 let backendManager: RpcBackendManager | null = gateway.backendManager;
 const st = backendManager.getStatus();
 console.log(`[ui-server] [13] Egress Gateway auto-started on http://127.0.0.1:${EGRESS_PORT} (Tier ${st.tier ?? 'none'}: ${st.mode}, trust: ${st.trust})`);
+
+function syncPrivacyTransport(next: UserSettings | null): void {
+  backendManager?.updatePrivacyTransport({
+    torEnabled: next?.privacy.broadcast === 'TOR',
+    torProxyUrl: next?.tor_proxy,
+    jitterEnabled: next?.trafficJitter === 'ON',
+  });
+}
 
 const wallet: 'metamask' | 'anvil-test' = network.chainId !== 31337 || argv.includes('--metamask') ? 'metamask' : 'anvil-test';
 
@@ -375,11 +405,7 @@ const userSettings = new SettingsApi({
   // new conversation on it, as switching accounts does: earlier requests wrote to the closed log, so they are dropped
   // rather than confirmed later. Saving is refused while a request runs.
   onSaved: (next) => {
-    backendManager?.updatePrivacyTransport({
-      torEnabled: next.privacy.broadcast === 'TOR',
-      torProxyUrl: next.tor_proxy,
-      jitterEnabled: next.trafficJitter === 'ON',
-    });
+    syncPrivacyTransport(next);
     if (auditLogOptions(next.privacy).keepRawText === logKeepsText) return;
     log.close();
     logKeepsText = auditLogOptions(next.privacy).keepRawText;
@@ -440,6 +466,7 @@ const client = createPublicClient({
   chain: network.chainId === 11155111 ? sepolia : network.chainId === 1 ? mainnet : undefined,
   transport: viemHttp(network.rpcUrl, {
     timeout: 30_000,
+    retryCount: 1,
     ...(backendManager
       ? {
           fetchOptions: { headers: { [LAUNCH_TOKEN_HEADER]: GATEWAY_TOKEN } },
@@ -464,19 +491,20 @@ const reported = new Map<string, bigint>();
  */
 const transactionFor = (from: string) => async (hash: Hex) => {
   let t;
+  const deadline = Date.now() + 45_000;
   for (let attempt = 0; ; attempt++) {
     try {
       t = await client.getTransaction({ hash });
       // The cross-check reports a transaction pending until both providers have its block (crossCheck.ts asPending).
       const minBlock = wallet === 'metamask' ? reported.get(hash.toLowerCase()) : undefined;
       const notYetMined = t.blockNumber === null || (minBlock !== undefined && t.blockNumber < minBlock);
-      if (notYetMined && attempt < 12) {
+      if (notYetMined && attempt < 12 && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 1_000));
         continue;
       }
       break;
     } catch (e) {
-      if (attempt >= 12) throw e;
+      if (attempt >= 12 || Date.now() >= deadline) throw e;
       await new Promise((r) => setTimeout(r, 1_000));
     }
   }
@@ -749,6 +777,19 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** Browser IANA timezone passed from the page when creating/clarifying a reminder. */
+  timezone?: string;
+  /** Due payment reminder id when this job was launched from "Pay now" on a saved reminder. */
+  reminderId?: string;
+  /** Pre-save confirmation card produced when the user asks to be reminded about a payment. */
+  reminderProposal?: ReminderProposal & { documents_meta: Array<{ id: string; label: string }> };
+  /** Missing/ambiguous schedule clarification when creating a payment reminder. */
+  reminderClarify?: ReminderClarificationState;
+  /** Interactive prompt asking for missing amount/recipient when paying an incomplete due reminder. */
+  reminderAsk?: ReminderPayQuestionState;
+  reminderSaved?: { reminder_id: string; summary: string; due_display: string };
+  reminderBlocked?: { kind: string; count: number };
+  reminderCancelled?: boolean;
   /** One payment of a typed list run one after another (transfer-queue.ts), and which one (0-based). */
   queue?: { q: TransferQueue; index: number };
 }
@@ -809,8 +850,15 @@ function runInBackground(job: Job, request_id: string, kind: string, step: () =>
   busy = true;
   job.running = true;
   void inRequest(request_id, kind, step)
-    .then((s) => { job.submission = s; })
+    .then((s) => {
+      job.submission = s;
+      const st = s.flow.state;
+      if (job.reminderId && (st === 'FAILED' || st === 'DENIED' || st === 'BLOCKED_SECRET')) {
+        vault.reminders.revertTriggered(job.reminderId);
+      }
+    })
     .catch((e: unknown) => {
+      if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
       const known = { knownAddresses: ownAccounts.list() };
       console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
@@ -836,6 +884,68 @@ const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
 
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
+  if (job.reminderBlocked) {
+    return {
+      state: 'BLOCKED_SECRET',
+      blocked: job.reminderBlocked,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+    };
+  }
+  if (job.reminderSaved || job.reminderCancelled) {
+    return {
+      state: 'EXPLAINED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      reminder_saved: job.reminderSaved ?? null,
+      reminder_cancelled: job.reminderCancelled ?? false,
+    };
+  }
+  if (job.reminderProposal || job.reminderClarify || job.reminderAsk) {
+    return {
+      state: 'CLARIFYING',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      reminder_proposal: job.reminderProposal ?? null,
+      reminder_clarification: job.reminderClarify ?? null,
+      reminder_pay_question: job.reminderAsk ?? null,
+    };
+  }
   const s = job.submission;
   const sign = job.wallet?.pending?.request;
   if (!s && !sign) return null;
@@ -844,6 +954,10 @@ function view(job: Job) {
   const clarifiedQuestion = s?.resolved?.clarification_question ?? null;
   const shape = s?.resolved?.request_shape;
   const because = shape?.lowered_from ? shape.reasons.find((r): r is keyof typeof SHAPE_NOTE => r in SHAPE_NOTE) : undefined;
+  const deferSchedule =
+    state === 'CLARIFYING' && shape?.reasons.includes('DEFERRED') && job.segments.length > 0
+      ? parseDeferredScheduleOnly(job.segments, { timezone: job.timezone, hasAttachments: job.documents.length > 0 })
+      : null;
   return {
     state,
     blocked: s?.intake.blocked ?? null,
@@ -876,6 +990,7 @@ function view(job: Job) {
     pending_clarification: s?.resolved?.pending_clarification ?? null,
     /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
     queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
+    ...(deferSchedule ? { defer_reminder: { due_at: deferSchedule.due_at, due_display: deferSchedule.due_display } } : {}),
   };
 }
 
@@ -906,6 +1021,9 @@ function startRequest(
     continueJob?: Job;
     /** The queued payment this request runs. A turn that continues a step (an answer to its question) stays that step. */
     queue?: { q: TransferQueue; index: number };
+    timezone?: string;
+    skipAutoRedeem?: boolean;
+    reminderId?: string;
     /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
     keepPending?: boolean;
   },
@@ -923,7 +1041,21 @@ function startRequest(
   // first reply's start, so the resolver sees every answer the user typed (clarification loop, scan item 1).
   const answerFrom = continueJob?.segments.length ? (continueJob.answerFrom ?? continueJob.segments.length + 1) : undefined;
   const queue = opts?.queue ?? continueJob?.queue;
-  const job: Job = { o, logicalRequestId, eventOffset, segments, documents, running: false, ...(answerFrom !== undefined ? { answerFrom } : {}), ...(queue ? { queue } : {}) };
+  const reminderId = opts?.reminderId ?? continueJob?.reminderId;
+  const timezone = opts?.timezone ?? continueJob?.timezone;
+  const skipAutoRedeem = opts?.skipAutoRedeem ?? Boolean(reminderId);
+  const job: Job = {
+    o,
+    logicalRequestId,
+    eventOffset,
+    segments,
+    documents,
+    running: false,
+    ...(answerFrom !== undefined ? { answerFrom } : {}),
+    ...(queue ? { queue } : {}),
+    ...(timezone ? { timezone } : {}),
+    ...(reminderId ? { reminderId } : {}),
+  };
   // The user's last requests as catalogue codes, for a help question ("why did that fail?"), before this one is added.
   const recent = recentOutcomes([...jobs.values()].flatMap((j) => (j.submission ? [j.submission] : [])));
   addJob(jobId, job);
@@ -938,6 +1070,7 @@ function startRequest(
       ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
+      ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
     // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
@@ -969,7 +1102,21 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
     const entries = await entriesFor(shown, done, { chain_id: network.chainId, account, receipt }).catch(() => []);
     for (const entry of entries) vault.history.record(entry);
   }
+  const rem = [...jobs.values()].find((j) => j.logicalRequestId === s.request_id)?.reminderId;
+  settleReminder(rem, done);
   return done;
+}
+
+/**
+ * A reminder is PAID only when its payment was mined and post-verified (K6). Before, any tx hash marked it paid, so a
+ * reverted payment showed as paid. Refused or failed before a hash: back to PENDING. Failed with a hash (reverted,
+ * mismatched, receipt timed out): it stays TRIGGERED and still shows as due, since the transaction may yet land and
+ * paying again could pay twice.
+ */
+function settleReminder(reminderId: string | undefined, done: Submission): void {
+  if (!reminderId) return;
+  if (done.flow.state === 'POST_VERIFIED' && done.tx_hash) vault.reminders.markPaid(reminderId, done.tx_hash);
+  else if (!done.tx_hash && (done.flow.state === 'FAILED' || done.flow.state === 'DENIED')) vault.reminders.revertTriggered(reminderId);
 }
 
 /** A request from one of the app's own buttons (Revoke, Fund): no text, no model, then the same confirmation. */
@@ -1019,6 +1166,8 @@ const Submit = z.strictObject({
   segments: z.array(z.strictObject({ text: z.string().max(MAX_TEXT), pasted: z.boolean() })).min(1).max(40),
   /** Ids of stored documents attached to this request. */
   documents: z.array(z.uuid()).max(MAX_ATTACHMENTS).optional(),
+  /** Browser IANA timezone used by the deterministic reminder schedule parser. */
+  timezone: z.string().max(80).optional(),
 });
 const Poll = z.strictObject({ request_id: z.uuid(), after: z.number().int().min(0) });
 const ById = z.strictObject({ request_id: z.uuid() });
@@ -1102,6 +1251,86 @@ const receipt: ReceiptCheck = async (hash) => {
 };
 const historyRoute = historyRoutes(() => vault.history, { chain_id: network.chainId, account: () => account, receipt });
 
+function startReminderPayQuestion(o: Orchestrator, r: ReminderRecord): string {
+  const jobId = randomUUID();
+  const counterpartyLabel = r.counterparty?.label ?? null;
+  const contactWarn = contactWarningFor(r, BOOK);
+  const missing_amount = !r.has_amount;
+  const missing_recipient = !r.has_recipient;
+  const question =
+    missing_amount && !missing_recipient && counterpartyLabel
+      ? `Reminder due (${r.due_display}): Pay ${counterpartyLabel}. How much would you like to send, and which token? (e.g. 0.05 ETH)`
+      : !missing_amount && missing_recipient
+        ? `Reminder due (${r.due_display}): Who would you like to pay? (saved contact name, 0x address, or ENS)`
+        : `Reminder due (${r.due_display}): What payment details should I use? (e.g. 0.05 ETH to Alice)`;
+
+  const job: Job = {
+    o,
+    logicalRequestId: jobId,
+    eventOffset: 0,
+    segments: r.segments,
+    documents: r.document_ids,
+    running: false,
+    timezone: r.timezone,
+    reminderId: r.reminder_id,
+    reminderAsk: {
+      reminder_id: r.reminder_id,
+      summary: r.summary,
+      due_display: r.due_display,
+      missing_amount,
+      missing_recipient,
+      segments: r.segments,
+      documents: r.document_ids,
+      counterparty: r.counterparty,
+      contact_warning: contactWarn,
+      question,
+    },
+  };
+  addJob(jobId, job);
+  lastJobId = jobId;
+  log.append({
+    request_id: jobId,
+    event: 'reminder.pay_started',
+    data: { reminder_id: r.reminder_id, missing_amount, missing_recipient },
+  });
+  return jobId;
+}
+
+const reminderRoute = reminderRoutes({
+  store: () => vault.reminders,
+  chainId: network.chainId,
+  account: () => account,
+  addressBook: () => BOOK,
+  knownAddresses: () => ownAccounts.list(),
+  hasDocument: (id) => vault.documents.get(id) !== null,
+  onAudit: (event, data) => {
+    log.append({ request_id: `reminder:${String(data.reminder_id ?? randomUUID())}`, event, data });
+  },
+  onPay: (r) => {
+    const o = orchestrator;
+    if (!o) return conflict;
+    if (!r.has_amount || !r.has_recipient) {
+      if (busy) return conflict;
+      const reqId = startReminderPayQuestion(o, r);
+      vault.reminders.markTriggered(r.reminder_id, reqId);
+      return { status: 200, body: { request_id: reqId, reminder_id: r.reminder_id } };
+    }
+    const attachments = attachmentsFor(vault.documents, r.document_ids);
+    if (!attachments) return notFound;
+    return withAdmission(() => {
+      stopQueues();
+      const segs = replaySegmentsForExecution(r.segments, { stubMode: useStubs });
+      const reqId = startRequest(o, segs, r.document_ids, attachments, [], false, {
+        timezone: r.timezone,
+        skipAutoRedeem: true,
+        reminderId: r.reminder_id,
+      });
+      vault.reminders.markTriggered(r.reminder_id, reqId);
+      return { status: 200, body: { request_id: reqId, reminder_id: r.reminder_id } };
+    });
+  },
+});
+
 /**
  * True when the node behind [13] serves this server's chain. The Sepolia tier order has no local tier ([1, 2], or [2]
  * with the user's own node: ports.ts), so this guards against an upstream that reports another chain, or none after
@@ -1130,7 +1359,14 @@ const withAdmission = admissionGate({ busy: () => busy, onConfiguredChain, begin
 
 async function handler(path: string, body: string): Promise<Reply> {
   const settingsReply = userSettings.handle(path, body);
-  if (settingsReply) return settingsReply;
+  if (settingsReply) {
+    if (settingsReply.status === 200 && userSettings.privacy().broadcast === 'TOR') {
+      await ensureTor(userSettings.current()?.tor_proxy).catch((e: Error) =>
+        console.warn(`[ui-server] Tor is enabled in Settings but could not be started: ${e.message}`)
+      );
+    }
+    return settingsReply;
+  }
   const preferencesReply = await preferences.handle(path, body);
   if (preferencesReply) return preferencesReply;
   const computeReply = computeRoute(path, body);
@@ -1141,6 +1377,16 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (docReply) return docReply;
   const historyReply = await historyRoute(path);
   if (historyReply) return historyReply;
+  if (path === '/api/reminders/list' && account) {
+    // Any TRIGGERED reminder whose active job vanished (e.g. after server restart/disconnect) becomes PENDING again.
+    for (const r of vault.reminders.list(network.chainId, account)) {
+      if (r.status === 'TRIGGERED' && (!r.triggered_request_id || !jobs.has(r.triggered_request_id))) {
+        vault.reminders.revertTriggered(r.reminder_id);
+      }
+    }
+  }
+  const reminderReply = await reminderRoute(path, body);
+  if (reminderReply) return reminderReply;
   const devReply = devRoutes(path, body, (id) => {
     const job = jobs.get(id);
     return job ? { view: view(job), running: job.running, error: job.error ?? null, error_detail: job.errorDetail ?? null, events: eventsFor(id, 0) } : null;
@@ -1172,6 +1418,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         components: config,
         can_switch: SUPERVISED,
         model: await modelInfo(),
+        due_reminders_count: account ? vault.reminders.due(network.chainId, account).length : 0,
       },
     };
   }
@@ -1224,17 +1471,34 @@ async function handler(path: string, body: string): Promise<Reply> {
     };
   }
 
-  // Not saved: a restart goes back to the configured layer (Tier 2 without account proofs unless set otherwise).
   if (path === '/api/egress/layer') {
     const input = parse(LayerSwitch, body);
     if (!input) return bad;
     if (!backendManager) return { status: 409, body: { error: 'no_gateway' } };
     if (busy) return conflict;
+    const stNow = backendManager.getStatus();
+    if (!isAnvil && stNow.trust !== 'USER_NODE' && input.layer !== 'tier2-proofs') {
+      const torStatus = await backendManager.probeTorStatus();
+      return {
+        status: 200,
+        body: {
+          ok: false,
+          reason: 'Account proofs with cross-checking remain enabled on Sepolia.',
+          tier: stNow.tier,
+          trust: stNow.trust,
+          mode: stNow.mode,
+          account_proofs: stNow.accountProofs ?? false,
+          tor_status: torStatus,
+        },
+      };
+    }
     const res = await backendManager.selectLayer(input.layer);
+    syncPrivacyTransport(userSettings.current());
+    const torStatus = await backendManager.probeTorStatus();
     const st = backendManager.getStatus();
     return {
       status: 200,
-      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false },
+      body: { ok: res.ok, reason: res.reason ?? null, tier: st.tier, trust: st.trust, mode: st.mode, account_proofs: st.accountProofs ?? false, tor_status: torStatus },
     };
   }
 
@@ -1478,11 +1742,359 @@ async function handler(path: string, body: string): Promise<Reply> {
     return { status: 200, body: { proposals } };
   }
 
+  if (path === '/api/reminders/save-draft') {
+    const input = parse(ReminderSchemas.SaveDraftBody, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const proposal = job.reminderProposal;
+    if (!proposal || !account) return conflict;
+    if (!input.save) {
+      delete job.reminderProposal;
+      job.reminderCancelled = true;
+      if (lastJobId === input.request_id) lastJobId = null;
+      return { status: 200, body: { saved: false } };
+    }
+    if (proposal.document_ids.some((id) => vault.documents.get(id) === null)) return notFound;
+    let dueAt = proposal.due_at;
+    let dueDisplay = proposal.due_display;
+    let tz = proposal.timezone;
+    if (input.date || input.time || input.due_at) {
+      const resolvedTime = resolveExplicitDateTime({
+        date: input.date,
+        time: input.time,
+        due_at: input.due_at,
+        timezone: input.timezone ?? proposal.timezone,
+      });
+      if (!resolvedTime.ok) return { status: 400, body: { error: resolvedTime.error } };
+      dueAt = resolvedTime.due_at;
+      dueDisplay = resolvedTime.due_display;
+      tz = resolvedTime.timezone;
+    }
+    const created = vault.reminders.create({
+      chain_id: network.chainId,
+      account,
+      due_at: dueAt,
+      timezone: tz,
+      due_display: dueDisplay,
+      summary: proposal.summary,
+      segments: proposal.segments,
+      document_ids: proposal.document_ids,
+      has_amount: proposal.has_amount,
+      has_recipient: proposal.has_recipient,
+      counterparty: proposal.counterparty,
+    });
+    delete job.reminderProposal;
+    job.reminderSaved = { reminder_id: created.reminder_id, summary: created.summary, due_display: created.due_display };
+    if (lastJobId === input.request_id) lastJobId = null;
+    log.append({
+      request_id: job.logicalRequestId,
+      event: 'reminder.saved',
+      data: { reminder_id: created.reminder_id, due_at: created.due_at, has_amount: created.has_amount, has_recipient: created.has_recipient },
+    });
+    return { status: 200, body: { saved: true, reminder: created } };
+  }
+
+  if (path === '/api/reminders/pick-schedule') {
+    const PickBody = z.strictObject({ request_id: z.uuid(), due_at: z.string().max(64), timezone: z.string().max(80).optional() });
+    const input = parse(PickBody, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job || !job.reminderClarify || !account) return notFound;
+    const cl = job.reminderClarify;
+    const parsedTime = resolveExplicitDateTime({ due_at: input.due_at, timezone: input.timezone ?? job.timezone });
+    if (!parsedTime.ok) return { status: 400, body: { error: parsedTime.error } };
+    const synth = parseReminderSegments(cl.segments, { timezone: parsedTime.timezone, hasAttachments: cl.documents.length > 0 });
+    const strippedSegs = synth.status === 'PARSED' ? synth.stripped_segments : cl.segments.map((s) => ({
+      text: !s.pasted || isCleanSingleLinePaste(s.text)
+        ? s.text
+            .replace(/^(?:please\s+)?(?:remind\s+me(?:\s+about)?|(?:set|create|add|schedule)\s+(?:a\s+)?(?:payment\s+)?reminder(?:\s+for)?)\s*/i, '')
+            .replace(/^(?:(?:on|for|by)\s+)?\d{1,2}\/\d{1,2}(?:\/\d{4})?\s*(?:at\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|\d{1,2}:\d{2}|noon|midnight)\s*)?(?:to\s+)?/i, '')
+            .trim()
+        : s.text,
+      pasted: s.pasted,
+    })).filter((s) => s.text.length > 0);
+    const analysis = analyzeReminderSegments(strippedSegs, {
+      addressBook: BOOK,
+      knownAddresses: ownAccounts.list(),
+      documentIds: cl.documents,
+    });
+    if (analysis.blocked || analysis.pending_hash_question) return { status: 400, body: { error: 'blocked_secret' } };
+    const docsMeta = cl.documents
+      .map((id) => vault.documents.get(id))
+      .filter((d): d is NonNullable<typeof d> => d !== null)
+      .map((d) => ({ id: d.doc.id, label: d.doc.name }));
+    const pastedInput = cl.segments.some((s) => s.pasted);
+    delete job.reminderClarify;
+    job.reminderProposal = {
+      due_at: parsedTime.due_at,
+      due_display: parsedTime.due_display,
+      timezone: parsedTime.timezone,
+      has_explicit_time: true,
+      summary: analysis.summary,
+      segments: analysis.segments,
+      document_ids: analysis.document_ids,
+      has_amount: analysis.has_amount,
+      has_recipient: analysis.has_recipient,
+      amount_display: analysis.amount_display,
+      counterparty: analysis.counterparty,
+      pasted_recipient: analysis.pasted_recipient,
+      ...(pastedInput ? { pasted_input: true } : {}),
+      typo_warning: analysis.typo_warning,
+      documents_meta: docsMeta,
+    };
+    return { status: 200, body: { ok: true } };
+  }
+
+  if (path === '/api/reminders/save-deferred') {
+    const input = parse(ReminderSchemas.SaveDeferredBody, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job || !account) return notFound;
+    const s = job.submission;
+    if (!s || s.flow.state !== 'CLARIFYING' || !s.resolved?.request_shape?.reasons.includes('DEFERRED')) return conflict;
+    if (job.documents.some((id) => vault.documents.get(id) === null)) return notFound;
+    const parsed = parseDeferredScheduleOnly(job.segments, {
+      timezone: input.timezone ?? job.timezone,
+      hasAttachments: job.documents.length > 0,
+    });
+    if (!parsed) return { status: 400, body: { error: 'missing_schedule' } };
+    const synth = parseReminderSegments([{ text: 'remind me ', pasted: false }, ...job.segments], {
+      timezone: parsed.timezone,
+      hasAttachments: job.documents.length > 0,
+    });
+    if (synth.status !== 'PARSED') return { status: 400, body: { error: 'missing_schedule' } };
+    const analysis = analyzeReminderSegments(synth.stripped_segments, {
+      addressBook: BOOK,
+      knownAddresses: ownAccounts.list(),
+      documentIds: job.documents,
+      summaryHint: synth.summary_hint,
+    });
+    if (analysis.blocked || analysis.pending_hash_question) return { status: 400, body: { error: 'blocked_secret' } };
+    const created = vault.reminders.create({
+      chain_id: network.chainId,
+      account,
+      due_at: parsed.due_at,
+      timezone: parsed.timezone,
+      due_display: parsed.due_display,
+      summary: analysis.summary,
+      segments: analysis.segments,
+      document_ids: analysis.document_ids,
+      has_amount: analysis.has_amount,
+      has_recipient: analysis.has_recipient,
+      counterparty: analysis.counterparty,
+    });
+    if (lastJobId === input.request_id) lastJobId = null;
+    log.append({
+      request_id: job.logicalRequestId,
+      event: 'reminder.saved',
+      data: { reminder_id: created.reminder_id, due_at: created.due_at, from_deferred: true },
+    });
+    return { status: 200, body: { saved: true, reminder: created } };
+  }
+
+  if (path === '/api/reminders/answer-pay') {
+    const input = parse(ReminderSchemas.PayAnswerBody, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    const o = orchestrator;
+    if (!job || !o || !job.reminderAsk) return notFound;
+    const ask = job.reminderAsk;
+    const replySegs: Segment[] = input.segments?.length
+      ? input.segments.map((s) => ({ text: s.text, pasted: s.pasted }))
+      : (() => {
+          const out: Segment[] = [];
+          const amt = input.amount?.trim();
+          const tok = input.token?.trim();
+          const rec = input.recipient?.trim();
+          if (amt) out.push({ text: `${amt}${tok ? ` ${tok}` : ''}`, pasted: false });
+          if (amt && rec) out.push({ text: ' to ', pasted: false });
+          if (rec) out.push({ text: rec, pasted: Boolean(input.recipient_pasted) });
+          return out;
+        })();
+    if (replySegs.length === 0) return bad;
+    const merged = mergeReminderPayReply(ask, replySegs, {
+      addressBook: BOOK,
+      knownAddresses: ownAccounts.list(),
+      stubMode: useStubs,
+    });
+    if (!merged.ok) return { status: 400, body: { error: merged.error } };
+    const attachments = attachmentsFor(vault.documents, merged.documents);
+    if (!attachments) return notFound;
+    return withAdmission(() => {
+      stopQueues();
+      delete job.reminderAsk;
+      const reqId = startRequest(o, merged.segments, merged.documents, attachments, [], false, {
+        timezone: job.timezone,
+        skipAutoRedeem: true,
+        reminderId: ask.reminder_id,
+      });
+      vault.reminders.markTriggered(ask.reminder_id, reqId);
+      return { status: 200, body: { request_id: reqId } };
+    }, { stateOk: () => Boolean(job.reminderAsk) });
+  }
+
+  if (path === '/api/reminders/cancel-pay') {
+    const input = parse(ReminderSchemas.CancelPayBody, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (job.reminderAsk) {
+      vault.reminders.revertTriggered(job.reminderAsk.reminder_id);
+      delete job.reminderAsk;
+      job.reminderCancelled = true;
+    }
+    if (lastJobId === input.request_id) lastJobId = null;
+    return { status: 200, body: { ok: true } };
+  }
+
   if (path === '/api/submit') {
     const input = parse(Submit, body);
     const text = input?.segments.map((s) => s.text).join('') ?? '';
     if (!input || !text.trim() || text.length > MAX_TEXT) return bad;
     const prevJob = lastJobId ? jobs.get(lastJobId) : undefined;
+    const o = orchestrator;
+    if (!o) return conflict;
+
+    // Helper: builds a reminder proposal or clarification turn after running full Sanitizer secret checks.
+    const tryHandleReminder = (segs: Segment[], docIds: string[]): Reply | null => {
+      const parsed = parseReminderSegments(segs, { timezone: input.timezone, hasAttachments: docIds.length > 0 });
+      if (parsed.status === 'NONE') return null;
+      const scanInput = parsed.status === 'PARSED' ? parsed.stripped_segments : segs;
+      const analysis = analyzeReminderSegments(scanInput, {
+        addressBook: BOOK,
+        knownAddresses: ownAccounts.list(),
+        documentIds: docIds,
+        summaryHint: parsed.status === 'PARSED' ? parsed.summary_hint : undefined,
+      });
+      const jobId = randomUUID();
+      if (analysis.blocked) {
+        log.append({ request_id: jobId, event: 'request.received', data: {} });
+        const blockedJob: Job = { o, logicalRequestId: jobId, eventOffset: 0, segments: [], documents: [], running: false, timezone: input.timezone, reminderBlocked: analysis.blocked };
+        addJob(jobId, blockedJob);
+        return { status: 200, body: { request_id: jobId } };
+      }
+      if (analysis.pending_hash_question) {
+        return null; // Fall through to standard sanitizer [1a] hash-vs-key prompt for unrecognized 32-byte hex
+      }
+      if (parsed.status === 'CLARIFY') {
+        const clarifyJob: Job = {
+          o,
+          logicalRequestId: jobId,
+          eventOffset: 0,
+          segments: segs,
+          documents: docIds,
+          running: false,
+          timezone: input.timezone,
+          reminderClarify: {
+            kind: parsed.reason,
+            question: parsed.question,
+            segments: segs,
+            documents: docIds,
+            ...(parsed.ambiguous_options ? { ambiguous_options: parsed.ambiguous_options } : {}),
+          },
+        };
+        addJob(jobId, clarifyJob);
+        lastJobId = jobId;
+        return { status: 200, body: { request_id: jobId } };
+      }
+      const docsMeta = docIds
+        .map((id) => vault.documents.get(id))
+        .filter((d): d is NonNullable<typeof d> => d !== null)
+        .map((d) => ({ id: d.doc.id, label: d.doc.name }));
+      const propJob: Job = {
+        o,
+        logicalRequestId: jobId,
+        eventOffset: 0,
+        segments: segs,
+        documents: docIds,
+        running: false,
+        timezone: parsed.timezone,
+        reminderProposal: {
+          due_at: parsed.due_at,
+          due_display: parsed.due_display,
+          timezone: parsed.timezone,
+          has_explicit_time: parsed.has_explicit_time,
+          summary: analysis.summary,
+          segments: analysis.segments,
+          document_ids: analysis.document_ids,
+          has_amount: analysis.has_amount,
+          has_recipient: analysis.has_recipient,
+          amount_display: analysis.amount_display,
+          counterparty: analysis.counterparty,
+          pasted_recipient: analysis.pasted_recipient,
+          ...(parsed.pasted_input ? { pasted_input: true } : {}),
+          typo_warning: analysis.typo_warning,
+          documents_meta: docsMeta,
+        },
+      };
+      addJob(jobId, propJob);
+      lastJobId = jobId;
+      log.append({
+        request_id: jobId,
+        event: 'reminder.proposed',
+        data: { due_at: parsed.due_at, has_amount: analysis.has_amount, has_recipient: analysis.has_recipient, doc_count: docIds.length },
+      });
+      return { status: 200, body: { request_id: jobId } };
+    };
+
+    // 1. Continuation of an open due-reminder details question ("remind me to pay to Alice tomorrow" -> now paying -> user enters "0.05 ETH").
+    if (prevJob?.reminderAsk) {
+      const ask = prevJob.reminderAsk;
+      if (/^\s*(?:cancel|never\s*mind|nvm|stop)\s*$/i.test(text) && input.segments.every((s) => !s.pasted)) {
+        vault.reminders.revertTriggered(ask.reminder_id);
+        delete prevJob.reminderAsk;
+        prevJob.reminderCancelled = true;
+        if (lastJobId === prevJob.logicalRequestId) lastJobId = null;
+        return { status: 200, body: { request_id: prevJob.logicalRequestId } };
+      }
+      if (!shouldContinueClarification(text)) {
+        // User started a brand new command (e.g. "send 0.05 ETH to Bob" or "remind me..."): revert Alice's triggered reminder cleanly and fall through.
+        vault.reminders.revertTriggered(ask.reminder_id);
+        delete prevJob.reminderAsk;
+      } else {
+        const merged = mergeReminderPayReply(ask, input.segments, {
+          addressBook: BOOK,
+          knownAddresses: ownAccounts.list(),
+          stubMode: useStubs,
+        });
+        if (merged.ok) {
+          const attachments = attachmentsFor(vault.documents, merged.documents);
+          if (!attachments) return notFound;
+          return withAdmission(() => {
+            stopQueues();
+            delete prevJob.reminderAsk;
+            const reqId = startRequest(o, merged.segments, merged.documents, attachments, [], false, {
+              timezone: input.timezone ?? prevJob.timezone,
+              skipAutoRedeem: true,
+              reminderId: ask.reminder_id,
+            });
+            vault.reminders.markTriggered(ask.reminder_id, reqId);
+            return { status: 200, body: { request_id: reqId } };
+          }, { stateOk: () => Boolean(prevJob.reminderAsk) });
+        }
+      }
+    }
+
+    // 2. Continuation of a reminder missing its schedule ("remind me to pay Alice" -> "tomorrow at 9am").
+    if (prevJob?.reminderClarify && shouldContinueClarification(text)) {
+      const docIds = input.documents?.length ? input.documents : prevJob.reminderClarify.documents;
+      const attachments = attachmentsFor(vault.documents, docIds);
+      if (!attachments) return notFound;
+      const combinedSegs: Segment[] = [...prevJob.reminderClarify.segments, { text: ' ', pasted: false }, ...input.segments];
+      const remReply = tryHandleReminder(combinedSegs, docIds);
+      if (remReply) {
+        delete prevJob.reminderClarify;
+        return remReply;
+      }
+    }
+
+    // 3. Explicit new reminder request ("remind me tomorrow at 5pm to pay 0.05 ETH to Alice").
+    const freshDocIds = input.documents ?? [];
+    if (freshDocIds.length && !attachmentsFor(vault.documents, freshDocIds)) return notFound;
+    const directReminder = tryHandleReminder(input.segments, freshDocIds);
+    if (directReminder) return directReminder;
+
     const openQuestion = prevJob?.submission?.flow.state === 'CLARIFYING' && !prevJob.hashQuestion && !prevJob.fxQuestion;
     const continueJob = openQuestion && shouldContinueClarification(text) ? prevJob : undefined;
     // "why?" while a question is open: answered by help, and the question stays open for the next reply.
@@ -1490,8 +2102,6 @@ async function handler(path: string, body: string): Promise<Reply> {
     const docIds = input.documents?.length ? input.documents : (continueJob?.documents ?? []);
     const attachments = attachmentsFor(vault.documents, docIds);
     if (!attachments) return notFound;
-    const o = orchestrator;
-    if (!o) return conflict;
     // Queues are stopped and created inside the admitted step only: a refused message (busy, wrong chain, unreadable
     // settings) did not start anything, so the list the user is running keeps going.
     if (!continueJob) {
@@ -1510,7 +2120,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           queues.set(q.id, q);
           return {
             status: 200,
-            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 } }) },
+            body: { request_id: startRequest(o, [{ text: steps[0]!.text, pasted: anyPasted }], [], attachments, [], false, { queue: { q, index: 0 }, timezone: input.timezone }) },
           };
         });
       }
@@ -1520,7 +2130,15 @@ async function handler(path: string, body: string): Promise<Reply> {
     return withAdmission(
       () => {
         if (!continueJob && !keepPending) stopQueues();
-        return { status: 200, body: { request_id: startRequest(o, segments, docIds, attachments, [], false, continueJob ? { continueJob } : keepPending ? { keepPending } : undefined) } };
+        return {
+          status: 200,
+          body: {
+            request_id: startRequest(o, segments, docIds, attachments, [], false, {
+              ...(continueJob ? { continueJob } : keepPending ? { keepPending } : {}),
+              ...(input.timezone ? { timezone: input.timezone } : {}),
+            }),
+          },
+        };
       },
       // A reply still answers the same open question once admitted (not overtaken, not answered meanwhile).
       continueJob ? { stateOk: () => continueJob === (lastJobId ? jobs.get(lastJobId) : undefined) && continueJob.submission?.flow.state === 'CLARIFYING' && !continueJob.hashQuestion && !continueJob.fxQuestion } : {},
@@ -1632,6 +2250,11 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!input) return bad;
     const job = jobs.get(input.request_id);
     if (!job) return notFound;
+    if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
+    if (job.reminderClarify) {
+      delete job.reminderClarify;
+      job.reminderCancelled = true;
+    }
     if (lastJobId === input.request_id) lastJobId = null;
     return { status: 200, body: { ok: true } };
   }
@@ -1695,6 +2318,7 @@ async function handler(path: string, body: string): Promise<Reply> {
       proposalSink?.reject(input.request_id);
       s.flow.deny('USER_REJECTED');
       job.submission = { ...s, state: s.flow.state };
+      if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // Rejecting one payment of a list stops the rest: none of them starts without the user asking again.
       if (job.queue) {
         job.queue.q.stopped = true;
@@ -1729,6 +2353,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
           for (const entry of entries) vault.history.record(entry);
         }
+        settleReminder(job.reminderId, done);
         return done;
       });
       return { status: 200, body: { ok: true } };
@@ -1755,6 +2380,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         const entries = await entriesFor(approved.submission, { ...approved.submission, tx_hash }, { chain_id: network.chainId, account, receipt }).catch(() => []);
         for (const entry of entries) vault.history.record(entry);
       }
+      if (job.reminderId) vault.reminders.markPaid(job.reminderId, tx_hash);
       return { status: 200, body: { ok: true, late: true } };
     }
     if (!job || !pending || job.minBlock === undefined) return conflict;
@@ -1786,8 +2412,10 @@ async function handler(path: string, body: string): Promise<Reply> {
   if (path === '/api/stop-waiting') {
     const input = parse(ById, body);
     if (!input) return bad;
-    const pending = jobs.get(input.request_id)?.wallet?.pending;
+    const job = jobs.get(input.request_id);
+    const pending = job?.wallet?.pending;
     if (!pending) return conflict;
+    if (job?.reminderId) vault.reminders.revertTriggered(job.reminderId);
     pending.settle(new SignerError('WALLET_ERROR'));
     return { status: 200, body: { ok: true } };
   }
@@ -1817,6 +2445,8 @@ if (network.chainId === 31337 && account) {
   const newest = vault.history.list(network.chainId, account, 1)[0];
   if (newest && !(await client.getTransaction({ hash: newest.tx_hash as Hex }).catch(() => null))) {
     console.log(`[ui-server] Anvil was restarted: cleared ${vault.history.clearChain(network.chainId)} old Anvil history entries`);
+    // A reminder's paid tx hash and saved recipient belonged to that chain too.
+    vault.reminders.clearChain(network.chainId);
   }
 }
 console.log(`[ui-server] vault: ${VAULT}`);
