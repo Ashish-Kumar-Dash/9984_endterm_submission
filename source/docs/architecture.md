@@ -204,7 +204,7 @@ re-read against `packages/policy/src/policy.ts` on 2026-11-24.
 
 | What | Default path (env override) | Protection |
 |---|---|---|
-| Audit log | `.demo/ui-audit.db` (`ACL_AUDIT_DB`), key in `<db>.key` | SQLCipher; key via DPAPI on Windows, owner-only file elsewhere; retention `ACL_AUDIT_RETENTION_DAYS` (default 30, `0` keeps all) |
+| Audit log | `~/.acl/ui-audit.db` (`ACL_AUDIT_DB`), key in `<db>.key` | SQLCipher; key via DPAPI on Windows, owner-only file elsewhere; retention `ACL_AUDIT_RETENTION_DAYS` (default 30, `0` keeps all) |
 | Vault | `~/.acl/vault.db` (`ACL_VAULT`), key in `vault.db.key` | SQLCipher, same key protection |
 | Settings | `~/.acl/settings.json` (`ACL_SETTINGS`) | plain JSON; invalid file → every request refused (HTTP 423) |
 | Preferences (R18) | `preferences.json` next to settings (`ACL_PREFERENCES`) | plain JSON |
