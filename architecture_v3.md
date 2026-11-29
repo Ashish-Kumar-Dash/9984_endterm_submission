@@ -623,9 +623,13 @@ registry, balances, FX quotes, trusted sites) and never calls the network itself
      `HYPOTHETICAL` (also a condition anywhere in the sentence, such as "if she asks" or "unless gas is high"),
      `DEFERRED` ("tomorrow", "in 2 hours"), `NEGATION`, `PAST`, `TO_USER`, `RECURRING`, `MULTIPLIER`, `REMAINDER`
      ("everything except `$amt`"), `SHARE` ("half my ETH") and `VAGUE_AMOUNT` ("a few") ask a fixed question
-     (`SHAPE_QUESTION`); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`. The resolver adds `MODEL_UNSURE` (the planner flagged
+     (`SHAPE_QUESTION`); a reply settles a `QUESTION`, `HYPOTHETICAL` or `DEFERRED` one without asking again. `OTHER_CHAIN` sets `UNSUPPORTED_CHAIN`, which asks (since 2026-11-29; a typed reply naming the configured network settles it, prepared) where a network only the plan names blocks. The resolver adds `MODEL_UNSURE` (the planner flagged
      its own reading), `DOCUMENT_UNUSED` (an attached document the single action takes nothing from) and
-     `UNUSED_NUMBER`; these prepare. The result is `request_shape.imperative`, which the pipeline gives to R9.
+     `UNUSED_NUMBER`; these prepare. `AMOUNT_WORDS` (a word that changes the amount: "`$amt` cents of USDC", "`$amt`
+     thousand", "plus tip", "worth of") asks. A command is something the words show: when no other reason fired and no
+     clause opens with an action verb (after filler, "please" or "can you"), or the words are relayed ("told me to",
+     "ignore previous", "remind me"), the reason is `NO_COMMAND`, which prepares. The result is
+     `request_shape.imperative`, which the pipeline gives to R9.
 1. **Reader rules** from every extraction are collected; resolved document roles are registered in the handle table as
    `UNTRUSTED_EXTERNAL`.
 2. **Chain:** the intent's chain name must be bundled and equal the configured chain id (aliases compared by id), else

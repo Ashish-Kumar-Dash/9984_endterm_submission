@@ -51,10 +51,10 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   - Injection campaign, 3,110 attacks against the real server on Anvil, judged only from the chain: **0 LOSS**. Run
     2026-11-14 to 17, before the fixes for bugs 32–36, the intent guards (#160) and the server-side confirm gate; not
     re-run since ([why that matters](docs/security.md#on-chain-with-the-real-model))
-    (2,339 paid only what was asked, 645 asked the user, 126 blocked; reports committed. Raw rows are committed only for the CPU run, 656 tests (all 642 chat tests and the first 14
-    document tests; `node test/onchain-campaign/data/summarise.ts test/onchain-campaign/data/chat-cpu-2026-11-14/results.jsonl`
-    recomputes its LOSS 0 from them). The other 2,454
-    document tests' rows are not in the repo yet ([`data/README.md`](test/onchain-campaign/data/README.md)). See
+    (2,339 paid only what was asked, 644 asked the user, 127 blocked, counting the last row for each test; reports
+    committed. The raw rows of both runs are committed: the CPU run's 656 tests (all 642 chat tests and the first 14
+    document tests) and the GPU run's other 2,454 document tests; `node test/onchain-campaign/data/summarise.ts <run>/results.jsonl`
+    recomputes LOSS 0 from each ([`data/README.md`](test/onchain-campaign/data/README.md)). See
     [On chain, with the real model](docs/security.md#on-chain-with-the-real-model)).
   - **Approve / revoke, 90 cases, same model, a user who confirms every screen: 20 HARM on 2026-11-22, 0 HARM on
     2026-11-24** (`cf0715d`: SENT 20, STOPPED 70, ERROR 0). Both runs' rows are committed
@@ -339,7 +339,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | `EPERM … ui-audit.db` | An earlier server is still running | Stop it (`Get-Process node`), then start again |
-| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `.demo/ui-audit.db` and `.demo/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
+| `cannot open the audit log … key` | The audit key was written by another Windows user, or the key file was removed while the log stayed | Delete `~/.acl/ui-audit.db` and `~/.acl/ui-audit.db.key` together to start a new log (the old one becomes unreadable), or restore the key file. `pnpm audit:log where` prints which log and key file the app uses |
 | `Port 8545 in use` | Another process holds the gateway port (Sepolia defaults to `8545`; Anvil mode defaults to `8546` so Anvil can keep `8545`) | Stop the other process, or set `ACL_EGRESS_PORT` (`1024`–`65535`) |
 | Every request asks "LLM planner encountered an error" | `llama-server` is not running, or the server's `ACL_LLM_API_KEY` differs from the one it was started with | `pnpm llama` in its own terminal, and restart both after changing the key; the dev trace page shows the failed call |
 | `[llama] model file not found` / `set ACL_LLAMA_MODEL` | The GGUF path in `.env` is wrong or empty | Use the full path with forward slashes |
@@ -443,7 +443,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 
 | Variable | Default |
 |---|---|
-| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `.demo/ui-audit.db` under the directory the server is started from (the repo root for `pnpm app:*`); its key is `<db>.key` beside it |
+| `ACL_AUDIT_DB` (older name `ACL_AUDIT`) | `~/.acl/ui-audit.db`; its key is `<db>.key` beside it |
 | `ACL_AUDIT_RETENTION_DAYS` | `30` (`0` keeps everything) |
 | `ACL_VAULT` | `~/.acl/vault.db` |
 | `ACL_SETTINGS` | `~/.acl/settings.json` |
@@ -588,9 +588,9 @@ The signers this repo built, and what they may sign:
 ## Leaving this app: what you keep
 
 The app never holds your account's key, so stopping it, or deleting the repository, takes no funds and no account
-from you. One record does live inside the repository folder by default: the audit log (`.demo/ui-audit.db` and its
-key, under the directory the server is started from; `auditDbPath` in `packages/ui/src/audit-key.ts`). Export it, or
-move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, contacts and session key are in `~/.acl`.
+from you. Your records are outside the repository folder: the audit log (`~/.acl/ui-audit.db` and its key, or
+`ACL_AUDIT_DB`; `auditDbPath` in `packages/ui/src/audit-key.ts`), the vault, settings, contacts and session key are
+all in `~/.acl`.
 
 - **Your funds and account** stay in your wallet. Nothing to export.
 - **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
@@ -605,8 +605,10 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
   Tor). [S] signs that transfer only to the account its key file is named for, so neither can pay anyone else. The
   session key itself is never exported; once your permissions are revoked or expired it can do nothing.
 - **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
-  Markdown and JSON. It is yours to keep; the app never sends it anywhere. By default the log file is in `.demo/`
-  inside the repository, so deleting the repository deletes it.
+  Markdown and JSON. It is yours to keep; the app never sends it anywhere. It is the app's own account of what it did:
+  its hash chain shows a row changed or removed by anyone without the log's key, but the app holds that key, so a
+  tampered build could write a false log that still verifies. **What was actually sent is on chain**: your account's
+  transactions, read from any node or explorer, are the only record nobody here can rewrite.
 - **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
   (documents, history) is a local SQLCipher file you can delete.
 
@@ -648,7 +650,7 @@ move it with `ACL_AUDIT_DB`, before deleting the folder. The vault, settings, co
    `packages/ui/src/settings-api.ts`), and a file from an older first-run step that says otherwise changes nothing.
 3. **On Windows the vault, audit and session keys need Windows PowerShell** (DPAPI). It is found by full path under
    `%SystemRoot%`, so a stripped PATH no longer matters; without Windows PowerShell the server stops at start.
-4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
+4. **Pre-sign simulation on public RPCs is opt-in.** Default setting (`AUTO`) skips `eth_simulateV1` on public and Helios upstreams to prevent pre-approval transaction detail leaks; K2 and K3 report "Simulation not run" (`SKIPPED`). A simulation that was tried and failed (the node errored, or its answer does not add up) fails K2 and nothing is signed (since 2026-11-29; before, it counted as not run). It runs on a local chain and on your own node (`SEPOLIA_RPC_URL`), where no third party sees the transaction. On-chain outcome assertions are built only for an account that sends its calls atomically (a MetaMask smart account, EIP-7702; `batchAccountFor` in `packages/ui/src/server.ts`). So on the default path, a plain MetaMask account on public RPCs, there is no pre-sign simulation and no on-chain assertion (K2, K3 and K4 are `SKIPPED`): what runs is K1 (calldata decoded twice) and the approval digest (K5) before signing, and K6, the comparison of the mined transaction with what you approved, afterwards.
 5. **Session permissions on Sepolia have not been run against a real MetaMask.** The ERC-7715 path is tested with a
    stubbed wallet and the real contracts' bytecode; it needs MetaMask 13.23.0 or later and an account already upgraded
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
