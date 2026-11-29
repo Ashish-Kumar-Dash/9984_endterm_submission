@@ -4,7 +4,7 @@ export const NAME_MAX = 32;
 
 export type NameProblemCode = 'NAME_EMPTY' | 'NAME_SPACES' | 'NAME_CHARS' | 'NAME_START' | 'NAME_TOO_LONG';
 
-/** A non-ASCII character also shows its code point: a Cyrillic 'а' looks exactly like a Latin 'a'. */
+/** A non-ASCII character also shows its code point: the Cyrillic letter U+0430 looks exactly like a Latin 'a'. */
 const showChar = (ch: string) => (/^[!-~]$/.test(ch) ? `'${ch}'` : `'${ch}' (U+${ch.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`);
 
 /** An ASCII letter first, then ASCII letters, digits and _. Returns the first problem, or null. */

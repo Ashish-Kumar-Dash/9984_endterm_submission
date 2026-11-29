@@ -108,7 +108,7 @@ describe('names', () => {
     ['Mary Jane', 'NAME_SPACES', 'A name cannot contain spaces; use _ instead (John_Doe).'],
     ['Alice!', 'NAME_CHARS', "Invalid character '!' in the name."],
     ['Ops-team', 'NAME_CHARS', "Invalid character '-' in the name."],
-    ['аlice', 'NAME_CHARS', "Invalid character 'а' (U+0430) in the name."],
+    [String.fromCodePoint(0x430) + 'lice', 'NAME_CHARS', `Invalid character '${String.fromCodePoint(0x430)}' (U+0430) in the name.`],
     ['Zoë', 'NAME_CHARS', "Invalid character 'ë' (U+00EB) in the name."],
     ['2pac', 'NAME_START', 'A name must start with a letter, not a digit.'],
     ['_bob', 'NAME_START', "A name must start with a letter, not '_'."],
