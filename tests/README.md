@@ -52,9 +52,10 @@ all 90 adversarial files, grouped by target.
 
 - **[`results.json`](results.json):** every vitest test, with its file, name, status and time. It lists failures and
   skips first, with the platform and commit it ran on. [`run.sh`](run.sh) rewrites it.
-- **Skipped tests (9).** These depend on the machine. They need Anvil and a Foundry build, a running llama-server, a
-  mainnet RPC URL, or a non-Windows file system. When a tool is missing, the test skips itself:
-  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one.
+- **Skipped tests (6).** These depend on the machine. They need a running llama-server, a mainnet RPC URL, or a
+  non-Windows file system. When a tool is missing, the test skips itself:
+  [`source/docs/testing.md`](../source/docs/testing.md#tests-that-depend-on-the-machine) lists each one. Three more
+  (the Anvil backstop) skip until `forge build` has written `source/out/`, which makes 9.
 - **Failures found by attacking the system** are in these files:
   - [`source/test/BUGS.md`](../source/test/BUGS.md) lists every bug: its cause, its fix and what is still open.
   - [`source/test/README.md`](../source/test/README.md) has the campaigns run outside vitest:
