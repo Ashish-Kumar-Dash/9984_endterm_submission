@@ -13,7 +13,7 @@ import { parseBatchItemCanonical, verifyK6TypedDataSignature } from '@acl/verifi
 import { hiddenOnlyValues, toPolicyInputs, type PolicyContext, type TokenLimits } from '@acl/resolver-bridge';
 import { devStep } from '@acl/interfaces/dev-trace';
 import { SignerError, type Eip1193, type SignOutcome, type SignerAdapter } from '@acl/signer';
-import { READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, type ResolverFlag } from '@acl/wallet-access-layer';
+import { READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, wordsCheck, type ResolverFlag } from '@acl/wallet-access-layer';
 import { formatEther, formatUnits, getAddress, isAddress, type Hex } from 'viem';
 import { flowEventToAudit } from './audit.ts';
 import type { AuditLog } from './audit-store.ts';
@@ -380,6 +380,9 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
   };
   const action = bundle.decoded.find((f) => f.key === 'action')?.canonical;
   const permissionLines = action === 'grant_permission' ? grantLines(bundle) : action === 'revoke_permission' ? ['After this, the session key can no longer pay anything from your account.'] : null;
+  // A correction, an explain / simulate / estimate request or a hedge (BUGS #41): the screen asks for a separate "Yes,
+  // send it", and since this is in the render model the digest binds it and RequestFlow.approve requires the yes.
+  const words = resolved.request_shape ? wordsCheck(intake.text, resolved.request_shape.reasons) : null;
   return {
     version: 'RM.v1',
     request_id,
@@ -393,6 +396,7 @@ function renderModelFor(request_id: string, bundle: SimulatedBundle, resolved: R
     public_disclosure: bundle.public_disclosure,
     confirmation: verdict.status === 'REQUIRE_EXPLICIT_TAINT_CONFIRM' ? 'TAINT_EXPLICIT' : 'NORMAL',
     ...(maxFeeCapWei !== undefined ? { max_fee_cap_wei: maxFeeCapWei.toString() } : {}),
+    ...(words ? { words_check: words } : {}),
   };
 }
 
@@ -946,8 +950,12 @@ export class Orchestrator {
     return { ...out, state: flow.state };
   }
 
-  /** The user approved what `pending` showed. Binds the approval, hands the payload to the signer, and checks what was mined. */
-  async confirm(s: Submission, signer: SignerAdapter): Promise<Submission> {
+  /**
+   * The user approved what `pending` showed. Binds the approval, hands the payload to the signer, and checks what was mined.
+   * `words_ack`: the user's separate "Yes, send it" for a request whose words corrected themselves, asked to explain, or
+   * hedged (`render_model.words_check`); without it the flow refuses the approval.
+   */
+  async confirm(s: Submission, signer: SignerAdapter, opts: { words_ack?: boolean } = {}): Promise<Submission> {
     if (!s.pending) throw new Error('nothing is waiting for confirmation');
     const fxQuote = s.resolved?.slots?.amount?.fx_quote;
     if (fxQuote && this.verifyFxQuoteBeforeSign) {
@@ -977,7 +985,7 @@ export class Orchestrator {
         return { ...s, state: s.flow.state, verdict: now };
       }
     }
-    s.flow.approve({ request_id: s.request_id, digest });
+    s.flow.approve({ request_id: s.request_id, digest, words_ack: opts.words_ack === true });
     const toSign = s.flow.sendToWallet(payload, assertion_spec, render_model);
     let outcome: SignOutcome;
     try {
