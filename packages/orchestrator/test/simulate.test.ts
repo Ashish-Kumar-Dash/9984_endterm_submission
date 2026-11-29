@@ -52,9 +52,31 @@ describe('simulatePayload', () => {
     expect(await simulatePayload(node({ status: '0x0' }), send('100'))).toEqual({ reverted: true, state_diff: [], events: [] });
   });
 
-  it('returns null when the node cannot simulate, so verification goes on without it', async () => {
+  it('returns null when the node does not offer eth_simulateV1, so verification goes on without it (K2 SKIPPED)', async () => {
     expect(await simulatePayload(node(new Error('the method eth_simulateV1 does not exist')), send('100'))).toBeNull();
+    expect(await simulatePayload(node(Object.assign(new Error('rpc error'), { code: -32601 })), send('100'))).toBeNull();
     expect(await simulatePayload(node({ status: '0x1' }), { kind: 'TYPED_DATA', chain_id: 31337, from: USER, typed_data: { types: {}, domain: {}, primaryType: 'X', message: {} } } as unknown as UnsignedPayload)).toBeNull();
+  });
+
+  // Audit 2026-11-28: a simulation that was tried and failed returned null, so the request verified as if none had
+  // been asked for. Now it fails K2 and K3 like a revert.
+  it('a simulation that was tried and failed fails closed, with the reason kept', async () => {
+    const timedOut = await simulatePayload(node(new Error('request timed out')), send('100'));
+    expect(timedOut).toMatchObject({ reverted: true, state_diff: [], events: [] });
+    expect(timedOut?.failed).toMatch(/timed out/);
+    const noStatus = await simulatePayload(async ({ method }) => (method === 'eth_simulateV1' ? [{ calls: [{}] }] : word(1000n)), send('100'));
+    expect(noStatus).toMatchObject({ reverted: true, failed: expect.stringMatching(/status/) });
+    // Balances that cannot be right (the user would end below zero): the answer is wrong, not a pass.
+    const negative = await simulatePayload(async ({ method }) => (method === 'eth_simulateV1'
+      ? [{ calls: [{ status: '0x1', logs: [{ address: '0xfffffffffffffffffffffffffffffffffffffffe', topics: [TRANSFER, topic(USER), topic(ALICE)], data: word(5000n) }] }] }]
+      : word(1000n)), send('5000'));
+    expect(negative).toMatchObject({ reverted: true, failed: expect.stringMatching(/do not add up/) });
+    // A balance read that throws after the simulation ran.
+    const readFails = await simulatePayload(async ({ method }) => {
+      if (method === 'eth_simulateV1') return [{ calls: [{ status: '0x1', logs: [{ address: '0xfffffffffffffffffffffffffffffffffffffffe', topics: [TRANSFER, topic(USER), topic(ALICE)], data: word(100n) }] }] }];
+      throw new Error('upstream 502');
+    }, send('100'));
+    expect(readFails).toMatchObject({ reverted: true, failed: expect.stringMatching(/502/) });
   });
 });
 

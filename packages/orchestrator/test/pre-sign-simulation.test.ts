@@ -200,6 +200,62 @@ describe('Step 3: Opt-in pre-sign simulation for non-local upstreams', () => {
     }
   });
 
+  // Audit 2026-11-28: a simulation that errored was treated as "not run" and the request still verified.
+  it('a simulation that was tried and errored fails verification: no confirmation screen, nothing to sign', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pipeline-sim-fail-'));
+    try {
+      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'bb'.repeat(32) });
+      const settings: Settings = {
+        from: USER,
+        chain_id: 31337,
+        limits: [{ token: 'ETH', per_tx: parseEther('1').toString(), daily_remaining: parseEther('2').toString(), hard_cap: parseEther('2').toString(), approve_max: parseEther('1').toString() }],
+        path: 'PER_ACTION',
+        act_mode: false,
+        within_delegation_scope: null,
+      };
+      const simulate = createSimulateHandler(() => 'ON', () => 2, async () => { throw new Error('upstream 502'); });
+      let failed: string | undefined;
+      const stubs = createStubs(WORLD);
+      const components: Components = {
+        ...stubs,
+        verifier: async (payload, spec, resolved) => {
+          const { simulateAndVerify } = await import('@acl/verifier');
+          const sim = await simulate(payload);
+          failed = sim?.failed;
+          return simulateAndVerify({
+            ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
+            requestId: resolved.request_id,
+            payload,
+            action: 'TRANSFER_NATIVE',
+            user: USER,
+            token: zeroAddress,
+            target: ALICE,
+            amount: parseEther('0.05'),
+            assertionSpec: null,
+            configuredChainId: 31337,
+            knownContracts: [],
+            atomicCapability: 'unsupported',
+            renderModelJson: '',
+            publicDisclosure: ['your address', 'recipient', 'amount', 'time', 'gas'],
+          });
+        },
+      };
+      const orchestrator = new Orchestrator({
+        registry: createRegistry(Object.fromEntries(['sanitizer', 'understand', 'assertions', 'builder', 'verifier', 'postVerify'].map((n) => [n, 'stub'])), components),
+        log,
+        settings,
+      });
+      const submission = await orchestrator.submit({ request_id: 'req-sim-fail', turn: 1, text: 'Send 0.05 ETH to Alice' });
+      expect(failed).toMatch(/502/);
+      expect(submission.state).not.toBe('AWAITING_CONFIRM');
+      expect(submission.state).not.toBe('AUTO_REDEEM');
+      expect(submission.pending).toBeUndefined();
+      log.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('a rejected request on public tier sends no eth_simulateV1 under the default setting', async () => {
     const rpcCalls: string[] = [];
     const rpc = async (args: { method: string; params?: unknown[] }) => {

@@ -546,7 +546,9 @@ export function App() {
         for (const p of proposals) {
           if (seenProposals.current.has(p.request_id)) continue;
           seenProposals.current.add(p.request_id);
-          const label = `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
+          const label = p.stopped
+            ? `MCP agent proposal, stopped by your settings (the agent was not told): send ${p.amount} ${p.token} to ${p.to}`
+            : `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
           setTurns((ts) => [...ts, { id: p.request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: false, error: null }]);
           setSelected((cur) => cur ?? p.request_id);
           void follow(p.request_id, 0);
