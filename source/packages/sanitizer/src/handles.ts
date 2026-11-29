@@ -330,6 +330,9 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   const claim = (c: Claim) => {
     if (free(c.start, c.end)) claims.push(c);
   };
+  // A sign, not "0.5 - 0.2 ETH": a minus right after another amount subtracts, and the resolver asks about that.
+  const signed = (start: number) => MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))
+    && !claims.some((c) => c.handle?.kind === 'AMOUNT' && /^\s*[-−–]\s*$/u.test(text.slice(c.end, start)));
 
   /**
    * An amount is pasted when the whole value it was written as occurs in a pasted span: "50 USDC" is not inside
@@ -490,7 +493,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     const start = m.index;
     let end = start + m[0].length;
     if (!free(start, end)) continue;
-    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
+    if (signed(start)) flags.add('AMBIGUOUS_NUMBER');
     const decimal = sciToDecimal(m[1]!, Number(m[2]));
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
@@ -551,7 +554,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
     if (!magnitudeMultiplier && !dollarSuffix && AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
-    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
+    if (signed(start)) flags.add('AMBIGUOUS_NUMBER');
     let decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');

@@ -224,6 +224,13 @@ describe('a unitless amount: the token must be in the user\'s words', () => {
       expect(r.status).toBe('RESOLVED');
       expect(r.slots.batch?.map((b) => b.asset?.symbol)).toEqual(['USDC', 'USDC']);
     });
+
+    it('refuses to send nothing: an item of 0 ETH asks for its amount', () => {
+      const r = list('send $amt_1 to $contact_1 and $amt_2 to $contact_2', [amt('$amt_1', '0', 'ETH'), alice, amt('$amt_2', '0.03', 'ETH'), bob], ['ETH', 'ETH']);
+      expect(r.status).toBe('HALT_CLARIFY');
+      expect(r.resolver_flags).toContain('AMOUNT_ZERO');
+      expect(r.slots.batch?.[0]?.amount).toBeNull();
+    });
   });
 });
 
@@ -246,7 +253,7 @@ describe('a question about the amount or the payee says what is wrong with it', 
     ['no amount', { text: 'send ETH to $contact_1', handles: [alice], slots: { recipient: toAlice, asset: eth } }, 'AMOUNT_MISSING'],
     ['unreadable amount', { text: 'send 1.2.3 ETH to $contact_1', handles: [alice], flags: ['AMBIGUOUS_NUMBER'], slots: { recipient: toAlice, asset: eth } }, 'AMOUNT_UNREADABLE'],
     ['more decimals than the token has', { text: 'send $amt_1 to $contact_1', handles: [ethAmt('0.0000000000000000001'), alice], slots: pay('$contact_1') }, 'AMOUNT_UNREADABLE'],
-    ['more than one amount', { text: 'send $amt_1 and $amt_2 to $contact_1', handles: [ethAmt(), amt2, alice], slots: pay('$contact_1') }, 'AMOUNT_MULTIPLE'],
+    ['more than one amount, in tokens that cannot be subtracted', { text: 'send $amt_1 - $amt_2 to $contact_1', handles: [ethAmt(), { ...amt2, unit: 'USDC' }, alice], slots: pay('$contact_1') }, 'AMOUNT_MULTIPLE'],
     ['negative amount', { text: 'send -$amt_1 to $contact_1', handles: [ethAmt(), alice], flags: ['AMBIGUOUS_NUMBER'], slots: pay('$contact_1') }, 'AMOUNT_NEGATIVE'],
     ['zero amount', { text: 'send $amt_1 to $contact_1', handles: [ethAmt('0'), alice], slots: pay('$contact_1') }, 'AMOUNT_ZERO'],
     ['no recipient', { text: 'send $amt_1', handles: [ethAmt()], slots: { amount: amt1, asset: eth } }, 'RECIPIENT_MISSING'],

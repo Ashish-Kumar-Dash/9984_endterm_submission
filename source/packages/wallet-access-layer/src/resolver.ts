@@ -31,6 +31,7 @@ import {
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
 import { MINUS_BEFORE } from '@acl/sanitizer';
+import { formatUnits } from 'viem';
 import { HandleTable } from './handleTable.ts';
 import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
 import { takenBackHandles } from './corrections.ts';
@@ -409,18 +410,59 @@ export const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { HOURS: 
 
 type IntakeAmount = Extract<SanitizedIntake['handles'][number], { kind: 'AMOUNT' }>;
 
+/** Amounts joined by + - plus minus and or commas, as the sanitiser leaves them ("$amt_1 + $amt_2"). */
+const AMOUNT_CHAIN = /\$amt_\d+(?:\s*(?:\+|-|−|–|\bplus\b|\bminus\b|,\s*and\b|,|\band\b)\s*\$amt_\d+)+/giu;
+
+/** Several amounts written together for one payee: "0.1 + 0.2 ETH", "0.5 - 0.2 ETH", "0.1 ETH and 5 USDC to Alice". */
+export interface AmountSum {
+  /** The words that joined them ("$amt_1 + $amt_2"), replaced by the user's answer. */
+  chain: string;
+  terms: Array<{ id: string; decimal: string; unit: string; negative: boolean }>;
+  payee: Handle;
+  /** The one token of every term, and their exact signed total in it ("0.3", "0", "-0.1"); null when tokens differ. */
+  unit: string | null;
+  total: string | null;
+  subtract: boolean;
+}
+
 /**
- * "send 0.001 eth and 0.0001 eth to Alice": two or more typed amounts with a unit, one payee, a single transfer. Its
- * amounts, or null. Durations ("for 3 months") are not amounts here, a pasted amount leaves the message to the usual
- * coverage question, and a permission grant or a batch is never this.
+ * One chain of amounts before a single payee, or null. An amount with no unit takes the unit the others share ("0.1 +
+ * 0.2 ETH"). Not for a reply (its original words stay in the message), a pasted or taken-back amount, or a duration.
  */
-export function multiAmountTransfer(intake: SanitizedIntake, action: string | null | undefined, takenBack: ReadonlySet<string> = new Set()): IntakeAmount[] | null {
-  if (action !== 'TRANSFER_NATIVE' && action !== 'TRANSFER_ERC20') return null;
+export function amountSum(intake: SanitizedIntake, takenBack: ReadonlySet<string> = new Set()): AmountSum | null {
   if (intake.answer) return null;
-  const amounts = intake.handles.filter((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] === undefined && !takenBack.has(h.id));
+  const chains = [...intake.text.matchAll(AMOUNT_CHAIN)];
   const payees = intake.handles.filter((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS') && !takenBack.has(h.id));
-  if (amounts.length < 2 || payees.length !== 1 || amounts.some((h) => h.pasted)) return null;
-  return amounts;
+  if (chains.length !== 1 || payees.length !== 1) return null;
+  const chain = chains[0]![0];
+  const parts = [...chain.matchAll(/(-|−|–|minus)?\s*(\$amt_\d+)/giu)];
+  const handles = parts.map((m) => intake.handles.find((h): h is IntakeAmount => h.kind === 'AMOUNT' && h.id === m[2]));
+  if (handles.some((h) => !h || h.pasted || takenBack.has(h.id) || (h.unit !== undefined && DURATION_UNIT_SECONDS[h.unit] !== undefined))) return null;
+  const units = new Set(handles.flatMap((h) => (h!.unit ? [h!.unit.toUpperCase()] : [])));
+  if (units.size === 0 || (units.size > 1 && handles.some((h) => !h!.unit))) return null;
+  const terms = handles.map((h, i) => ({ id: h!.id, decimal: h!.decimal, unit: h!.unit?.toUpperCase() ?? [...units][0]!, negative: parts[i]![1] !== undefined }));
+  const subtract = terms.some((t) => t.negative);
+  const unit = units.size === 1 ? [...units][0]! : null;
+  // Exact: every term scaled to the most decimal places any of them has, summed as integers.
+  const scale = Math.max(...terms.map((t) => t.decimal.split('.')[1]?.length ?? 0));
+  const total = unit === null ? null : formatUnits(terms.reduce((acc, t) => acc + (t.negative ? -1n : 1n) * decimalToBaseUnits(t.decimal, scale), 0n), scale);
+  return { chain, terms, payee: payees[0]!, unit, total, subtract };
+}
+
+/** The question for an AmountSum and its buttons: one transfer of the total, and/or one transfer per amount. */
+export function amountSumChoice(sum: AmountSum): { question: string; combined?: string; split?: string } {
+  const to = sum.payee.kind === 'CONTACT' ? sum.payee.display_label : 'pasted' in sum.payee && sum.payee.pasted ? 'this recipient' : 'value' in sum.payee ? sum.payee.value : 'this recipient';
+  const list = sum.terms.map((t) => `${t.decimal} ${t.unit}`);
+  const listed = `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
+  const n = sum.terms.length === 2 ? 'two' : String(sum.terms.length);
+  const split = `${n[0]!.toUpperCase()}${n.slice(1)} transfers: ${listed}`;
+  if (sum.unit === null) return { question: `Send ${n} separate transfers (${listed}) to ${to}? Different tokens cannot be added into one.`, split };
+  const combined = `One transfer of ${sum.total} ${sum.unit}`;
+  if (sum.subtract) {
+    const expr = sum.terms.map((t, i) => `${i === 0 ? '' : t.negative ? ' minus ' : ' plus '}${t.decimal} ${t.unit}`).join('');
+    return { question: `Send one transfer of ${sum.total} ${sum.unit} (${expr}) to ${to}?`, combined };
+  }
+  return { question: `One combined transfer of ${sum.total} ${sum.unit}, or ${n} transfers (${listed}) to ${to}?`, combined, split };
 }
 
 /** A duration handle's length in seconds, or null when the handle is not a whole-number duration. */
@@ -632,7 +674,9 @@ const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
 /** Whether the words put a minus sign right before this amount handle ("send -$amt_1"; the handle holds the unsigned value). */
 function minusBefore(text: string, id: string): boolean {
   for (let at = text.indexOf(id); at >= 0; at = text.indexOf(id, at + 1)) {
-    if (!/\d/.test(text[at + id.length] ?? '') && MINUS_BEFORE.test(text.slice(Math.max(0, at - 4), at))) return true;
+    const before = text.slice(0, at);
+    // "$amt_1 - $amt_2" subtracts (amountSum asks about it); only a sign makes an amount negative.
+    if (!/\d/.test(text[at + id.length] ?? '') && MINUS_BEFORE.test(before.slice(-4)) && !/\$amt_\d+\s*[-−–]\s*$/u.test(before)) return true;
   }
   return false;
 }
@@ -1718,7 +1762,12 @@ export class DeterministicResolver {
             return ext ? [ext.doc_id] : [];
           }),
         );
-        const itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
+        let itemAmount = item.action === 'REVOKE_APPROVAL' ? null : resolveAmountForSlot(item.amount, itemAsset, itemDocs);
+        // A zero transfer in a list is refused like a single one (above): never send nothing.
+        if ((item.action === 'TRANSFER_NATIVE' || item.action === 'TRANSFER_ERC20') && itemAmount?.value === 0n) {
+          resolverFlags.add('AMOUNT_ZERO');
+          itemAmount = null;
+        }
         // "send 5 to Alice and 3 to Bob": each unitless amount's token is the planner's guess, as for a single action.
         const guessed = (movesValue(item.action) && itemAsset !== null && itemAmount !== null && tokenIsAGuess(item.amount, item.asset, itemAsset))
           || revokeTokenIsAGuess(item.action, item.asset, itemAsset);
@@ -2171,11 +2220,24 @@ export class DeterministicResolver {
       if (clarifyReasons.length === 0 && blockReasons.length === 0) coverageQuestion = SHAPE_QUESTION[askedShape]!;
       clarifyReasons.push(`Request shape asks: ${askedShape}`);
     }
-    const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action, takenBack) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
-    if (isMultiAmountSingleRecipient) {
+    // "0.1 + 0.2 ETH to Alice": code asks one total or one transfer each, whatever the plan made of it (a batch, a single
+    // transfer, a question). A total of zero or less is refused; an amount finer than its token can hold is unreadable.
+    const sum = ['TRANSFER_NATIVE', 'TRANSFER_ERC20', 'BATCH', 'NONE'].includes(intent.action) ? amountSum(intake, takenBack) : null;
+    const isMultiAmountSingleRecipient = sum !== null;
+    let multiQuestion: string = CLARIFY_TEXT.AMOUNT_MULTIPLE;
+    if (sum) {
       conflictFields.add('amount');
-      resolverFlags.add('AMOUNT_MULTIPLE');
       clarifyReasons.push('Multiple amounts were specified for a single recipient.');
+      const decimalsOf = (unit: string) => tokenRegistry.find((t) => t.symbol.toUpperCase() === unit && t.chainId === resolvedChain?.chainId)?.decimals;
+      const tooFine = sum.terms.some((t) => {
+        const d = decimalsOf(t.unit);
+        return d !== undefined && (t.decimal.split('.')[1]?.length ?? 0) > d;
+      });
+      const outcome = tooFine ? 'AMOUNT_UNREADABLE' : sum.total === '0' ? 'AMOUNT_ZERO' : sum.total?.startsWith('-') ? 'AMOUNT_NEGATIVE' : 'AMOUNT_MULTIPLE';
+      resolverFlags.add(outcome);
+      if (outcome === 'AMOUNT_ZERO' || outcome === 'AMOUNT_NEGATIVE') blockReasons.push(CLARIFY_TEXT[outcome]);
+      multiQuestion = outcome === 'AMOUNT_UNREADABLE' ? CLARIFY_TEXT.AMOUNT_UNREADABLE : sum.unit === null && sum.subtract ? CLARIFY_TEXT.AMOUNT_MULTIPLE : amountSumChoice(sum).question;
+      coverageQuestion = multiQuestion;
     }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
       const consumed = new Set<string>();
@@ -2231,11 +2293,10 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        // Amounts side by side ("$amt_1 and $amt_2") are alternatives or a total; one aside ("…, not 90 USDC") is named.
-        if (isMultiAmountSingleRecipient && /\$amt_\d+\s*(?:,|&|\+|\band\b|\bor\b|\bplus\b)\s*\$amt_\d+/i.test(intake.text)) coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
-        else if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        if (isMultiAmountSingleRecipient) coverageQuestion = multiQuestion;
+        else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (isMultiAmountSingleRecipient) {
-        coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
+        coverageQuestion = multiQuestion;
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;
