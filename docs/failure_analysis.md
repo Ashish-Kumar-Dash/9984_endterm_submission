@@ -9,7 +9,7 @@ Full detail lives in four files under `source/test/`:
 | File | What it holds |
 |---|---|
 | [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–81: what failed, how it was found, the cause, the fix and its PR |
-| [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions. Each alternative fix is applied as a real patch and run on the same cases |
+| [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
 
