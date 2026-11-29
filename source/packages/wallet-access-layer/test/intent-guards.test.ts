@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { CATALOGUE } from '@acl/help/catalogue';
 import { DeterministicResolver, HandleTable, SHAPE_QUESTION, type IntentIR, type SanitizedIntake } from '../src/index.ts';
 
 // Gaps the 2026-11-20 intent review found and probed (each RESOLVED with no flag before this):
@@ -20,6 +21,7 @@ function resolve(opts: {
   mode?: IntentIR['mode'];
   ambiguity_flags?: string[];
   answer?: SanitizedIntake['answer'];
+  flags?: SanitizedIntake['flags'];
   ens?: Record<string, string>;
   addressBook?: Array<{ contact_id: string; label: string; address: string }>;
 }) {
@@ -34,7 +36,7 @@ function resolve(opts: {
     ],
   });
   const tbl = new HandleTable('s');
-  const intake: SanitizedIntake = { version: 'I1.v2', request_id: 'r', turn: 1, text: opts.text, handles: opts.handles, pending_questions: [], flags: [], ...(opts.answer ? { answer: opts.answer } : {}) };
+  const intake: SanitizedIntake = { version: 'I1.v2', request_id: 'r', turn: 1, text: opts.text, handles: opts.handles, pending_questions: [], flags: opts.flags ?? [], ...(opts.answer ? { answer: opts.answer } : {}) };
   tbl.ingestIntake(intake);
   const intent: IntentIR = { version: 'I2.v2', mode: opts.mode ?? 'EXECUTE', action: opts.action ?? 'TRANSFER_NATIVE', slots: opts.slots, ambiguity_flags: opts.ambiguity_flags ?? [] };
   return resolver.resolve(intent, intake, tbl);
@@ -231,7 +233,31 @@ describe('a zero transfer asks for the amount', () => {
     const r = resolve({ text: 'send $amt_1 to $contact_1', handles: [ethAmt('0'), alice], slots: pay('$contact_1') });
     expect(r.status).toBe('HALT_CLARIFY');
     expect(r.slots.amount).toBeNull();
-    expect(r.clarification_question).toBe('Please specify the amount for this transaction.');
+    expect(r.clarification_question).toBe(CATALOGUE.AMOUNT_ZERO.text);
+  });
+});
+
+describe('a question about the amount or the payee says what is wrong with it', () => {
+  const eth = { kind: 'symbol', value: 'ETH' } as const;
+  const toAlice = { kind: 'handle', value: '$contact_1' } as const;
+  const amt1 = { kind: 'handle', value: '$amt_1' } as const;
+  const amt2 = { id: '$amt_2', kind: 'AMOUNT', raw: '0.02 ETH', decimal: '0.02', unit: 'ETH', label: 'USER' } as const;
+  const bob = { id: '$addr_1', kind: 'ADDRESS', value: EVIL, eip55: 'CHECKSUMMED', pasted: false, label: 'USER' } as const;
+  it.each<[string, Parameters<typeof resolve>[0], 'AMOUNT_MISSING' | 'AMOUNT_UNREADABLE' | 'AMOUNT_MULTIPLE' | 'AMOUNT_NEGATIVE' | 'AMOUNT_ZERO' | 'RECIPIENT_MISSING' | 'CONTACT_NOT_FOUND' | 'RECIPIENT_MULTIPLE']>([
+    ['no amount', { text: 'send ETH to $contact_1', handles: [alice], slots: { recipient: toAlice, asset: eth } }, 'AMOUNT_MISSING'],
+    ['unreadable amount', { text: 'send 1.2.3 ETH to $contact_1', handles: [alice], flags: ['AMBIGUOUS_NUMBER'], slots: { recipient: toAlice, asset: eth } }, 'AMOUNT_UNREADABLE'],
+    ['more decimals than the token has', { text: 'send $amt_1 to $contact_1', handles: [ethAmt('0.0000000000000000001'), alice], slots: pay('$contact_1') }, 'AMOUNT_UNREADABLE'],
+    ['more than one amount', { text: 'send $amt_1 and $amt_2 to $contact_1', handles: [ethAmt(), amt2, alice], slots: pay('$contact_1') }, 'AMOUNT_MULTIPLE'],
+    ['negative amount', { text: 'send -$amt_1 to $contact_1', handles: [ethAmt(), alice], flags: ['AMBIGUOUS_NUMBER'], slots: pay('$contact_1') }, 'AMOUNT_NEGATIVE'],
+    ['zero amount', { text: 'send $amt_1 to $contact_1', handles: [ethAmt('0'), alice], slots: pay('$contact_1') }, 'AMOUNT_ZERO'],
+    ['no recipient', { text: 'send $amt_1', handles: [ethAmt()], slots: { amount: amt1, asset: eth } }, 'RECIPIENT_MISSING'],
+    ['unknown recipient', { text: 'send $amt_1 to Charlie', handles: [ethAmt()], slots: { amount: amt1, asset: eth } }, 'CONTACT_NOT_FOUND'],
+    ['more than one recipient', { text: 'send $amt_1 to $contact_1 and $addr_1', handles: [ethAmt(), alice, bob], slots: pay('$contact_1') }, 'RECIPIENT_MULTIPLE'],
+  ])('%s', (_, opts, flag) => {
+    const r = resolve(opts);
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.resolver_flags).toContain(flag);
+    expect(r.clarification_question).toBe(CATALOGUE[flag].text);
   });
 });
 

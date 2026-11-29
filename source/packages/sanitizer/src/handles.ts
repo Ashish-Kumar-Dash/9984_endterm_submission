@@ -74,7 +74,7 @@ const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
  * sign was left in the text for only the model to see, so 0.1 would be sent for "-0.1". Flagged AMBIGUOUS_NUMBER, so
  * the resolver asks. Only a sign that starts a word counts: "2026-11-20" and "0.1-0.2" are digits joined by a hyphen.
  */
-const MINUS_BEFORE = /(?:^|[\s(:=$])[-−–]\s?\$?$/u;
+export const MINUS_BEFORE = /(?:^|[\s(:=$])[-−–]\s?\$?$/u;
 const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 

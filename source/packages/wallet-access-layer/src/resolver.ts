@@ -30,6 +30,8 @@ import {
 } from './types.ts';
 import { ITEMS_SUM_FLAG, VENDOR_NAMED_FLAG, chainLabel } from '@acl/interfaces';
 import { TracedSet } from '@acl/interfaces/dev-trace';
+import { CATALOGUE } from '@acl/help/catalogue';
+import { MINUS_BEFORE } from '@acl/sanitizer';
 import { HandleTable } from './handleTable.ts';
 import { SHAPE_QUESTION, requestShape, type ShapeReason } from './request-shape.ts';
 import { takenBackHandles } from './corrections.ts';
@@ -119,6 +121,13 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   RECIPIENT_IS_CONTRACT: 'INFO', // policy R15 blocks it
   SPENDER_CONFIRMED: 'INFO', // lifts R5's question about a pasted allowlisted spender
   NOT_A_COMMAND: 'INFO', // lowers EXECUTE to PREPARE (request-shape.ts); never asks, never blocks
+  AMOUNT_MISSING: 'CLARIFY',
+  AMOUNT_UNREADABLE: 'CLARIFY',
+  AMOUNT_MULTIPLE: 'CLARIFY',
+  AMOUNT_NEGATIVE: 'CLARIFY',
+  AMOUNT_ZERO: 'CLARIFY',
+  RECIPIENT_MISSING: 'CLARIFY',
+  RECIPIENT_MULTIPLE: 'CLARIFY',
 };
 
 /**
@@ -597,13 +606,16 @@ export function detectEnsLookalike(
 
 /** What the planner's ambiguity flag asks for. Only the flag's meaning is used, never any text the model wrote. */
 const AMBIGUITY_QUESTIONS: ReadonlyArray<readonly [RegExp, string]> = [
-  [/^MISSING_(AMOUNT|UNIT)/, 'Please specify the amount and unit for this transaction.'],
-  [/^MISSING_(RECIPIENT|PAYEE)/, 'Please specify the recipient address or contact for this transaction.'],
+  [/^MISSING_(AMOUNT|UNIT)/, CATALOGUE.AMOUNT_MISSING.text],
+  [/^MISSING_(RECIPIENT|PAYEE)/, CATALOGUE.RECIPIENT_MISSING.text],
   [/^MISSING_(TOKEN|ASSET)/, 'Please specify the asset or token symbol for this transaction.'],
   [/^MISSING_SPENDER/, 'Please specify the spender address or contact for this permission.'],
   [/^MISSING_CHAIN/, 'Please specify the chain for this transaction.'],
   [/^AMBIGUOUS_.*AMOUNT/, 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.'],
 ];
+
+/** What went wrong with a payee or an amount, most fundamental first: each asks its own catalogue text. */
+const SPECIFIC_FLAGS = ['RECIPIENT_MULTIPLE', 'CONTACT_NOT_FOUND', 'ENS_NOT_FOUND', 'RECIPIENT_MISSING', 'AMOUNT_NEGATIVE', 'AMOUNT_ZERO', 'AMOUNT_UNREADABLE', 'AMOUNT_MULTIPLE', 'AMOUNT_MISSING'] as const;
 
 /**
  * R6: every clarification question is a fixed template chosen by code from the rule or flag that fired, plus address-book
@@ -678,6 +690,8 @@ function clarificationTemplate(
     return `Did you mean ${typo.suggested_units.join(' or ')}? The unit after the amount is not a token this wallet knows.`;
   }
   if (conflictFields.has('action')) return 'Your message asks for one thing but lists several. Please ask for it on its own.';
+  const specific = SPECIFIC_FLAGS.find((f) => flags.has(f));
+  if (specific) return CATALOGUE[specific].text;
   if (conflictFields.has('amount')) return 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
   if (intent.action === 'GRANT_PERMISSION') {
     if (conflictFields.has('expiry')) return 'Multiple durations were found. Which expiry should this permission use?';
@@ -957,7 +971,10 @@ export class DeterministicResolver {
       if (!filled.recipient) {
         const named = [...new Set(intake.handles.flatMap((h) => (h.kind === 'CONTACT' || h.kind === 'ADDRESS' || h.kind === 'ENS' ? [h.id] : [])))];
         if (named.length === 1) filled.recipient = { kind: 'handle', value: named[0]! };
-        else if (named.length > 1) conflict('recipient');
+        else if (named.length > 1) {
+          conflict('recipient');
+          resolverFlags.add('RECIPIENT_MULTIPLE');
+        }
       }
       if (
         filled.recipient !== intent.slots.recipient ||
@@ -1323,6 +1340,7 @@ export class DeterministicResolver {
         const n = named?.toLowerCase();
         if (n && n !== chosen && !notPayees.has(n)) {
           conflict('recipient');
+          resolverFlags.add('RECIPIENT_MULTIPLE');
           break;
         }
       }
@@ -1553,6 +1571,7 @@ export class DeterministicResolver {
           );
         } catch {
           conflict('amount');
+          resolverFlags.add('AMOUNT_UNREADABLE');
           return null;
         }
       } else if (amtSlot.kind === 'doc_role') {
@@ -1587,6 +1606,7 @@ export class DeterministicResolver {
           );
         } catch {
           conflict('amount');
+          resolverFlags.add('AMOUNT_UNREADABLE');
           return null;
         }
       } else if (amtSlot.kind === 'literal') {
@@ -1611,6 +1631,7 @@ export class DeterministicResolver {
         } catch {
           // More decimals than the token has, or a number too large to print plainly: ask, never throw.
           conflict('amount');
+          resolverFlags.add('AMOUNT_UNREADABLE');
           return null;
         }
       }
@@ -1650,8 +1671,13 @@ export class DeterministicResolver {
     }
     // A transfer of zero moves nothing the user could mean (it is how address-poisoning transfers look): ask for the amount.
     if ((intent.action === 'TRANSFER_NATIVE' || intent.action === 'TRANSFER_ERC20') && resolvedAmount?.value === 0n) {
-      resolverFlags.add('MISSING_REQUIRED_SLOT');
+      resolverFlags.add('AMOUNT_ZERO');
       resolvedAmount = null;
+    }
+    // The handle holds the unsigned value; the sanitiser left the minus in the text ("send -$amt_1").
+    const amtId = intent.slots.amount?.kind === 'handle' ? intent.slots.amount.value : undefined;
+    if ([...intake.text.matchAll(/\$amt_\d+/g)].some((m) => m[0] === amtId && MINUS_BEFORE.test(intake.text.slice(Math.max(0, m.index - 4), m.index)))) {
+      resolverFlags.add('AMOUNT_NEGATIVE');
     }
 
     // Resolve batch items when present
@@ -1945,6 +1971,11 @@ export class DeterministicResolver {
         if (!resolvedRecipient || !resolvedAmount || !resolvedAsset) {
           resolverFlags.add('MISSING_REQUIRED_SLOT');
         }
+        // A slot the plan left empty, or filled with a handle from another request, names nothing the user wrote here.
+        const unnamed = (sl: { kind: string; value: string } | null | undefined) => !sl || (sl.kind === 'handle' && !entryOf(sl.value));
+        // "send 1 ETH to Charlie": no saved contact matched, so the sanitiser minted no handle for the name.
+        if (unnamed(intent.slots.recipient)) resolverFlags.add(/(?<![\p{L}$])(?:to|pay)\s+(?![$\d])\p{L}/iu.test(intake.text) ? 'CONTACT_NOT_FOUND' : 'RECIPIENT_MISSING');
+        if (unnamed(intent.slots.amount)) resolverFlags.add(intake.flags.includes('AMBIGUOUS_NUMBER') ? 'AMOUNT_UNREADABLE' : 'AMOUNT_MISSING');
       } else if (intent.action === 'GRANT_PERMISSION') {
         // The delegate is the app's session key, supplied by code; a grant never names one.
         if (intent.slots.spender) resolverFlags.add('PERMISSION_DELEGATE_FIXED');
@@ -2124,6 +2155,7 @@ export class DeterministicResolver {
     const isMultiAmountSingleRecipient = multiAmountTransfer(intake, intent.action, takenBack) !== null && (!intent.slots.batch || intent.slots.batch.length === 0);
     if (isMultiAmountSingleRecipient) {
       conflictFields.add('amount');
+      resolverFlags.add('AMOUNT_MULTIPLE');
       clarifyReasons.push('Multiple amounts were specified for a single recipient.');
     }
     if (intent.mode === 'PREPARE' || intent.mode === 'EXECUTE') {
@@ -2180,9 +2212,10 @@ export class DeterministicResolver {
         const onlyThis = clarifyReasons.length === 0 && blockReasons.length === 0;
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
-        if (onlyThis || isMultiAmountSingleRecipient) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
+        if (isMultiAmountSingleRecipient) coverageQuestion = CATALOGUE.AMOUNT_MULTIPLE.text;
+        else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (isMultiAmountSingleRecipient) {
-        coverageQuestion = 'Multiple amounts were specified. Please select which amount to send, or the sum of all amounts.';
+        coverageQuestion = CATALOGUE.AMOUNT_MULTIPLE.text;
       } else if (numbers.length > 0) {
         shapeReasons.push('UNUSED_NUMBER');
         imperative = false;
