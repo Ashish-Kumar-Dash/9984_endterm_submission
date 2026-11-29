@@ -9,7 +9,8 @@ import { describe, expect, it } from 'vitest';
 import { containsSecret, documentRedactions, holdsKeyMaterial, secretKinds } from '../src/index.ts';
 
 const ALICE = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
-const key = randomBytes(32);
+// A fixed key: a random one made this test fail about 1 run in 75, when its base64 also read as base58 (see below).
+const key = Buffer.from('c3a1f09b5e7d2486ab1fe03c9d5b7a6142e8f0d1b3a59c7e8f6d4c2b1a098e7f', 'hex');
 const FORMS = {
   base64: key.toString('base64'),
   base64url: key.toString('base64url'),
@@ -26,8 +27,26 @@ describe('a base64 32-byte value in a document', () => {
     expect(secretKinds(doc)).toEqual([]);
   });
 
+  it('a base64 value that also reads as base58 is still fully redacted, and the document is not refused', () => {
+    // About 1.3% of random 32-byte values in base64 use only base58 letters before the padding. Both detectors fire on
+    // overlapping spans: two placeholders, no part of the value left, and still no refusal.
+    const v = 'toLJNhVab86WVukKhe1F5Ak9swpVizempat12BQoDHE=';
+    const doc = `Invoice 1042
+Pay 120 USDC to ${ALICE}
+Ref: ${v}
+`;
+    const spans = documentRedactions(doc);
+    expect(spans.map((s) => s.label).sort()).toEqual(['[REDACTED:base58]', '[REDACTED:base64]']);
+    expect(Math.min(...spans.map((s) => s.start))).toBe(doc.indexOf(v));
+    expect(Math.max(...spans.map((s) => s.end))).toBe(doc.indexOf(v) + v.length);
+    expect(secretKinds(doc)).toEqual([]);
+  });
+
   it('leaves shorter or longer base64 and the address alone', () => {
-    const doc = `Pay ${ALICE}\nid ${randomBytes(16).toString('base64')} sig ${randomBytes(48).toString('base64')}`;
+    // Fixed values: random ones read as a base58 key about 1 run in 160.
+    const id = Buffer.from('9f2c41e07ab35d68c1f0e2b4d7a95c3e', 'hex').toString('base64');
+    const sig = Buffer.from('4be09a7c3f15d2e86a0c9b47f1e3d5a29c8b6e0f4d7a1c3e5b9f02e46d8a1c7b3e5f90a2c4e6b8d0f13579bdf2468ace', 'hex').toString('base64');
+    const doc = `Pay ${ALICE}\nid ${id} sig ${sig}`;
     expect(documentRedactions(doc)).toEqual([]);
   });
 });
