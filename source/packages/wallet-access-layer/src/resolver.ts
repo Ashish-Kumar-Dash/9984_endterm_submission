@@ -2012,9 +2012,11 @@ export class DeterministicResolver {
     };
 
     checkDrift('recipient', resolvedRecipient?.value);
+    // A batch's summed amount is code's own figure in base units, never a value the user gave, so it read as drift after
+    // every "two transfers" answer. Its items are checked against the user's words instead (batch-binding.ts).
     checkDrift(
       'amount',
-      resolvedAmount?.source_amount
+      resolvedAmount?.corroboration.includes('BATCH_CUMULATIVE_SUM') ? undefined : resolvedAmount?.source_amount
         ? `${resolvedAmount.source_amount.decimal} ${resolvedAmount.source_amount.currency}`
         : resolvedAmount?.decimal,
     );
@@ -2297,6 +2299,8 @@ export class DeterministicResolver {
         clarifyReasons.push(`Values in the message the plan does not use: ${asked.join(', ')}`);
         // The coverage question only when nothing more specific asks.
         if (sum) coverageQuestion = multiQuestion;
+        // "0.1 ETH or 0.2 ETH": the plan picked one, but the user has not.
+        else if (onlyThis && /\$amt_\d+\s+or\s+\$amt_\d+/i.test(intake.text)) coverageQuestion = CLARIFY_TEXT.AMOUNT_MULTIPLE;
         else if (onlyThis) coverageQuestion = `Your message also mentions ${asked.join(', ')}, which this request does not use. Please say exactly what to send, and to whom.`;
       } else if (sum) {
         coverageQuestion = multiQuestion;

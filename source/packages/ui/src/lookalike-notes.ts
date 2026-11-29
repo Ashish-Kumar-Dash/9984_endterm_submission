@@ -15,3 +15,13 @@ export function lookalikeNotes(s: Pick<Submission, 'resolved' | 'verdict'> | nul
   if (site && blocked.has('R17')) out.push(site);
   return out;
 }
+
+/**
+ * Why the resolver refused, when policy only saw it as R1: a block the policy input has no field for ("0.1 - 0.1 ETH",
+ * a total of zero) reaches policy as an action outside the task set (resolver-bridge), and "R1 Task set only" says
+ * nothing about it. The resolver's reason is a fixed template too.
+ */
+export function refusalReason(s: Pick<Submission, 'resolved' | 'verdict'> | null | undefined): string | undefined {
+  const r1 = s?.verdict?.outcomes.some((o) => o.rule_id === 'R1' && o.status === 'BLOCK_VIOLATION');
+  return (r1 && s?.resolved?.status === 'BLOCK_VIOLATION' && s.resolved.block_reason) || undefined;
+}

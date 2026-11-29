@@ -233,6 +233,16 @@ describe('Arithmetic on amounts for one payee: code asks one total or one transf
     expect(split.slots.batch?.map((x) => [x.recipient?.value, x.amount?.value])).toEqual([[RECIPIENT, 100000000000000000n], [RECIPIENT, 200000000000000000n]]);
   });
 
+  it('"two transfers" after a plan of one is a choice the user made, not a value that drifted (live test, Anvil)', async () => {
+    const t = new HandleTable('split-drift');
+    const i = intake('split-drift', '+', amt(1, '0.1'), amt(2, '0.2', 'ETH'));
+    await ask(i, t, singlePlan);
+    const r = await answer(i, t, batchPlan(), 'amount:split');
+    expect(r.resolver_flags).not.toContain('CROSS_TURN_DRIFT');
+    expect(r.status).toBe('RESOLVED');
+    expect(r.action).toBe('BATCH');
+  });
+
   it('"0.5 - 0.2 ETH" offers only the difference, as one transfer', async () => {
     const t = new HandleTable('diff');
     const i = intake('diff', '-', amt(1, '0.5'), amt(2, '0.2', 'ETH'));
