@@ -948,7 +948,7 @@ One `SignerAdapter` interface; no adapter holds a key.
   gateway is filed under the one request waiting for the wallet, when there is exactly one.
 - **CLI:** `orchestrator/src/audit-cli.ts` (`verify`, `export`, `report`; the key comes from `AUDIT_DB_KEY`), and
   `pnpm audit:log where|verify|report|export` (`ui/scripts/audit-log.ts`), which opens the app's own key file.
-- **In the app:** the UI server opens `.demo/ui-audit.db` (override with `ACL_AUDIT_DB`) and keeps it across restarts.
+- **In the app:** the UI server opens `~/.acl/ui-audit.db` (override with `ACL_AUDIT_DB`) and keeps it across restarts.
   The key lives in `<db>.key`, created once and protected the way the vault key is — DPAPI for the current Windows user,
   an owner-only file elsewhere (`ui/src/audit-key.ts`); an unreadable key stops the server rather than silently starting
   a new log. Retention runs once at start: `ACL_AUDIT_RETENTION_DAYS` (default 30, `0` keeps everything) sets the
