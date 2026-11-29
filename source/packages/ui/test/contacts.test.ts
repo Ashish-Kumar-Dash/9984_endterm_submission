@@ -115,8 +115,9 @@ describe('names', () => {
     ['my0xAlice', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
     ['a1b2c3d4', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
     ['Ops_deadbeefcafe', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
-    ['USDC', 'NAME_RESERVED', CONTACT_ERRORS.NAME_RESERVED],
-    ['eth', 'NAME_RESERVED', CONTACT_ERRORS.NAME_RESERVED],
+    ['USDC', 'NAME_RESERVED', "'usdc' is a word used in requests"],
+    ['Eth_to', 'NAME_RESERVED', "'eth' is a word used in requests (a token, a unit or \"me\"), so it cannot be part of a contact name."],
+    ['Ask_ME', 'NAME_RESERVED', "'me' is a word used in requests"],
   ])('refuses %j (%s)', (name, code, message) => {
     expect(refusal(() => checkName(name))).toBe(code);
     expect(() => checkName(name)).toThrow(message);
@@ -173,7 +174,7 @@ describe('addresses', () => {
 
   it('refuses the user\'s own account', () => {
     const book = new ContactBook({ path: tmp(), chainId: 1, ownAddresses: () => [CAROL] });
-    expect(refusal(() => book.preview({ label: 'Me_too', address: CAROL, pasted: false }))).toBe('ADDRESS_OWN');
+    expect(refusal(() => book.preview({ label: 'Mine', address: CAROL, pasted: false }))).toBe('ADDRESS_OWN');
   });
 
   it('warns when the address is already saved under another name', () => {
@@ -291,12 +292,12 @@ describe('migrating names made before the name rule', () => {
 
   it('falls back to contact_N when the cleaned name would fail a name check', () => {
     const path = tmp();
-    write(path, { '1': [old('a', 'Me.'), old('b', 'e.t.h'), old('c', 'a1-b2-c3'), old('d', 'Alice.'), old('e', 'Alicee')] });
+    write(path, { '1': [old('a', 'Me.'), old('b', 'e.t.h'), old('c', 'a1-b2-c3'), old('d', 'Alice.'), old('e', 'Alicee'), old('f', 'Me too')] });
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const labels = new ContactBook({ path, chainId: 1 }).list().map((c) => c.label);
     log.mockRestore();
-    expect(labels).toEqual(['contact_2', 'contact_3', 'contact_4', 'contact_5', 'Alicee']);
-    for (const l of labels.slice(0, 4)) expect(() => checkName(l)).not.toThrow();
+    expect(labels).toEqual(['contact_2', 'contact_3', 'contact_4', 'contact_5', 'Alicee', 'contact_6']);
+    for (const l of labels.filter((x) => x !== 'Alicee')) expect(() => checkName(l)).not.toThrow();
   });
 
   it('leaves a file with only valid names untouched', () => {

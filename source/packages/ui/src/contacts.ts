@@ -34,7 +34,10 @@ export { NAME_MAX };
 
 export type Provenance = ContactEntry['provenance'];
 
-/** Words of a request that must never become a contact: units and common token symbols. */
+/**
+ * Words of a request that must never be a contact name or a part of one: units and common token symbols. A part
+ * counts because the sanitiser reads _ as a space, so "Eth_to" would take "eth to" out of "send 1 eth to Bob".
+ */
 const RESERVED = ['eth', 'ether', 'wei', 'gwei', 'usdc', 'usdt', 'dai', 'weth', 'me', 'myself', 'self'];
 
 export const Contact = z.strictObject({
@@ -114,7 +117,8 @@ export function checkName(raw: string): string {
   const problem = nameProblem(name);
   if (problem) throw new ContactRefused(problem.code, problem.message);
   if (/0x[0-9a-f]/i.test(name) || name.split('_').some(hexLooking)) throw new ContactRefused('NAME_ADDRESS_LIKE');
-  if (RESERVED.includes(name.toLowerCase())) throw new ContactRefused('NAME_RESERVED');
+  const word = name.toLowerCase().split('_').find((w) => RESERVED.includes(w));
+  if (word) throw new ContactRefused('NAME_RESERVED', `'${word}' is a word used in requests (a token, a unit or "me"), so it cannot be part of a contact name.`);
   return name;
 }
 

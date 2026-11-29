@@ -140,6 +140,21 @@ describe('contacts in the running pipeline', () => {
     }
   });
 
+  it('never lets an old "Eth to" contact take "eth to" out of a request', async () => {
+    const at = '2026-01-01T00:00:00.000Z';
+    const { book, ask, close } = rig({ version: 'CB.v1', chains: { '31337': [
+      { contact_id: 'c-ethto', label: 'Eth to', address: CAROL, provenance: 'ADDRESS_BOOK', added_at: at },
+      { contact_id: 'c-bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK', added_at: at },
+    ] } });
+    try {
+      expect(book.find('contact_2')?.contact_id).toBe('c-ethto');
+      const s = await ask('send 1 eth to Bob');
+      expect(s.intake.handles.filter((h) => h.kind === 'CONTACT').map((h) => h.kind === 'CONTACT' && h.display_label)).toEqual(['Bob']);
+    } finally {
+      close();
+    }
+  });
+
   it('stops resolving a contact once it is deleted', async () => {
     const { book, ask, close } = rig();
     try {
