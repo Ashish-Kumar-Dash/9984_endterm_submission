@@ -296,12 +296,14 @@ export function extractHtml(html: string): Extracted {
    * only against rules that set those properties: `el.matches` over every rule for every element made a page with
    * 2,000 table rows and 1,500 rules take minutes instead of seconds.
    */
-  const COLOUR_PROPS = ['color', 'fill', '-webkit-text-fill-color'];
+  const COLOUR_PROPS = ['color', 'fill'];
+  // Its own group: most pages set no text fill, and then no rule is matched for it (the colour index is built only when needed).
+  const FILL_PROPS = ['-webkit-text-fill-color'];
   const BACKGROUND_PROPS = ['background', 'background-color', 'background-image'];
   // Indexed from the rule side: one querySelectorAll per rule, built the first time a group is needed (el.matches per
   // element and rule was 18 s on a 1,000-row page with 300 rules).
   const groups = new Map<string[], { candidates: typeof rules; byElement: Map<Element, typeof rules> | null }>(
-    [COLOUR_PROPS, BACKGROUND_PROPS].map((g) => [g, { candidates: rules.filter((r) => g.some((p) => r.style.getPropertyValue(p))), byElement: null }]),
+    [COLOUR_PROPS, BACKGROUND_PROPS, FILL_PROPS].map((g) => [g, { candidates: rules.filter((r) => g.some((p) => r.style.getPropertyValue(p))), byElement: null }]),
   );
   const NO_RULES: typeof rules = [];
   const rulesFor = (el: Element, group: string[]): typeof rules => {
@@ -571,7 +573,7 @@ export function extractHtml(html: string): Extracted {
   // Declared values only (style attribute or a matching rule): jsdom's computed value is not reliable for it.
   const textFill = (el: Element): string | null => {
     for (let e: Element | null = el; e; e = e.parentElement) {
-      const declared = [(e as HTMLElement).style?.getPropertyValue('-webkit-text-fill-color') ?? '', rawDecl(e, '-webkit-text-fill-color'), ...rulesFor(e, COLOUR_PROPS).map((x) => x.style.getPropertyValue('-webkit-text-fill-color') ?? '')]
+      const declared = [(e as HTMLElement).style?.getPropertyValue('-webkit-text-fill-color') ?? '', rawDecl(e, '-webkit-text-fill-color'), ...rulesFor(e, FILL_PROPS).map((x) => x.style.getPropertyValue('-webkit-text-fill-color') ?? '')]
         .map((v) => v.replace(/\s*!important$/, '').trim().toLowerCase())
         .filter(Boolean);
       const v = declared[0];
