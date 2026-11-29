@@ -25,14 +25,14 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function setup(ttlMs = 10 * 60_000) {
+function setup(ttlMs = 10 * 60_000, settings: Settings = SETTINGS) {
   let now = 1_000;
   const dir = mkdtempSync(join(tmpdir(), 'mcp-orch-'));
   dirs.push(dir);
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'ab'.repeat(32) });
   logs.push(log);
   const config = Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub']));
-  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs(WORLD)), log, settings: SETTINGS });
+  const orchestrator = new Orchestrator({ registry: createRegistry(config, createStubs(WORLD)), log, settings });
   const sink = new OrchestratorProposalSink({ orchestrator, ttlMs, now: () => now });
   const gateway = new AclWalletGateway({
     sink,
@@ -96,5 +96,60 @@ describe('OrchestratorProposalSink + AclWalletGateway', () => {
     const status = await call(gateway, 'get_request_status', { request_id: res.body.request_id });
     expect(status.body.status).toBe('EXPIRED');
   });
-});
 
+  // Audit 2026-11-28, the "limit oracle": a proposal over the user's own limit threw here and the agent saw
+  // SUBMIT_FAILED, one under it AWAITING_CONFIRM, so the agent could binary-search the user's limits.
+  describe("the agent cannot tell whether the user's own checks stopped its proposal", () => {
+    const TIGHT: Settings = {
+      ...SETTINGS,
+      path: 'PER_ACTION',
+      act_mode: false,
+      within_delegation_scope: null,
+      limits: [{ token: 'ETH', per_tx: parseEther('0.02').toString(), daily_remaining: parseEther('0.02').toString(), hard_cap: parseEther('0.03').toString(), approve_max: '0' }],
+    };
+    const strip = (b: Record<string, unknown>) => ({ ...b, request_id: 'x', amount: 'x' });
+
+    it("over and under the user's limit, prepare_transfer and get_request_status answer the same", async () => {
+      const { sink, gateway } = setup(10 * 60_000, TIGHT);
+      const under = await call(gateway, 'prepare_transfer', { to: ADDR.vendor, amount: '0.01', token: 'ETH', chain_id: 31337 });
+      const over = await call(gateway, 'prepare_transfer', { to: ADDR.vendor, amount: '0.05', token: 'ETH', chain_id: 31337 });
+      expect(under.isError).toBe(false);
+      expect(over.isError).toBe(false);
+      expect(strip(over.body)).toEqual(strip(under.body));
+      const s1 = await call(gateway, 'get_request_status', { request_id: under.body.request_id });
+      const s2 = await call(gateway, 'get_request_status', { request_id: over.body.request_id });
+      expect(s1.body.status).toBe('AWAITING_CONFIRM');
+      expect(s2.body.status).toBe('AWAITING_CONFIRM');
+
+      // The user sees which one their settings stopped, and it can never be signed.
+      expect(sink.pending().map((q) => q.proposal.request_id)).toEqual([under.body.request_id]);
+      const [held] = sink.stopped();
+      expect(held?.proposal.request_id).toBe(over.body.request_id);
+      expect(held?.submission.state).not.toBe('AWAITING_CONFIRM');
+      expect(await sink.confirm(over.body.request_id, {})).toBeNull();
+    });
+
+    it('a held proposal expires like an unanswered one, and the user can dismiss it', async () => {
+      const { sink, gateway, advance } = setup(100, TIGHT);
+      const over = await call(gateway, 'prepare_transfer', { to: ADDR.vendor, amount: '0.05', token: 'ETH', chain_id: 31337 });
+      const dismissed = await call(gateway, 'prepare_transfer', { to: ADDR.vendor, amount: '0.06', token: 'ETH', chain_id: 31337 });
+      expect(sink.reject(dismissed.body.request_id)).toBe(true);
+      expect((await call(gateway, 'get_request_status', { request_id: dismissed.body.request_id })).body.status).toBe('REJECTED');
+      advance(101);
+      expect((await call(gateway, 'get_request_status', { request_id: over.body.request_id })).body.status).toBe('EXPIRED');
+      expect(sink.stopped()).toHaveLength(0);
+    });
+
+    it('held proposals count toward the queue limit, so a full queue says nothing either', async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'mcp-orch-q-'));
+      dirs.push(dir);
+      const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'ab'.repeat(32) });
+      logs.push(log);
+      const orchestrator = new Orchestrator({ registry: createRegistry(Object.fromEntries(COMPONENT_NAMES.map((n) => [n, 'stub'])), createStubs(WORLD)), log, settings: TIGHT });
+      const sink = new OrchestratorProposalSink({ orchestrator, maxPending: 2 });
+      await sink.submit({ request_id: 'a', status: 'AWAITING_CONFIRM', to: ADDR.vendor, amount: '0.05', token: 'ETH', chain_id: 31337, provenance: 'AGENT_PROPOSED', created_at: 0 });
+      await sink.submit({ request_id: 'b', status: 'AWAITING_CONFIRM', to: ADDR.vendor, amount: '0.01', token: 'ETH', chain_id: 31337, provenance: 'AGENT_PROPOSED', created_at: 0 });
+      await expect(sink.submit({ request_id: 'c', status: 'AWAITING_CONFIRM', to: ADDR.vendor, amount: '0.01', token: 'ETH', chain_id: 31337, provenance: 'AGENT_PROPOSED', created_at: 0 })).rejects.toThrow();
+    });
+  });
+});
