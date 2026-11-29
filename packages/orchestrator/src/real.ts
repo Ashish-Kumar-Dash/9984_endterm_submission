@@ -15,7 +15,9 @@
  * One deliberate restriction in this wiring, recorded in the README:
  *   - Simulation is not a fork. With `simulate` (simulate.ts, `eth_simulateV1` on the configured node), K2 and K3 check
  *     the balance changes and events of the exact payload, and a simulated revert fails K2. Without it, or when the
- *     node cannot simulate, K2 sees an empty diff: honest (nothing was simulated), not a fabricated pass.
+ *     node does not offer eth_simulateV1, K2 is SKIPPED: honest (nothing was simulated), not a fabricated pass. A
+ *     simulation that was tried and failed (an RPC error, a malformed answer, the simulator throwing) fails K2 and K3
+ *     like a revert (`failedSimulation`), so nothing is signed on a check that did not run.
  */
 import { compileAssertionSpec, compileBatchAssertionSpec } from '@acl/assertions';
 import { buildDisableCall, buildRedeemCall, compileAndBuildAction, compileAndBuildBatch, delegationTypedData, permissionRequest, transferExecution, unsignedDelegation, type BatchActionItem, type CallObject } from '@acl/builder';
@@ -23,7 +25,7 @@ import type { NetworkConfig } from '@acl/config';
 import { loadManual, retrieve } from '@acl/help';
 import { TypedData, UnsignedPayload, hasCalls, type AssertionSpec, type IntentIR, type SanitizedIntake, type SimulatedBundle } from '@acl/interfaces';
 import { assertNoHex32PendingRpcLookup, type TokenLimits } from '@acl/resolver-bridge';
-import type { Simulation } from './simulate.ts';
+import { failedSimulation, type Simulation } from './simulate.ts';
 import { Sanitizer, type ContactEntry } from '@acl/sanitizer';
 import { computeRiskFlags, decodeActionFields, simulateAndVerify, verifyK1TypedDataDigest, verifyK6MinedTransaction, verifyPermission, type PermissionCheck, type SecondDecoder } from '@acl/verifier';
 import {
@@ -387,7 +389,7 @@ export function createReal(opts: RealOptions): Components {
   const verifier: Components['verifier'] = async (payload, spec, resolved, ctx) => {
     const plan = permissionPlan(resolved, ctx);
     if (plan) {
-      const sim = hasCalls(payload) && opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
+      const sim = hasCalls(payload) && opts.simulate ? await opts.simulate(payload).catch((e: unknown) => failedSimulation(`simulation threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200))) : null;
       return verifyPermission({
         requestId: resolved.request_id, payload, check: plan.check, configuredChainId: ctx.chain_id,
         ...(sim ? { simulation: { reverted: sim.reverted, state_diff: sim.state_diff, events: sim.events } } : {}),
@@ -404,7 +406,7 @@ export function createReal(opts: RealOptions): Components {
         ethGasBudgetWei: ctx.eth_gas_budget_wei,
       }));
       const user = getAddress(ctx.from);
-      const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
+      const sim = opts.simulate ? await opts.simulate(payload).catch((e: unknown) => failedSimulation(`simulation threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200))) : null;
       return simulateAndVerify({
         ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
         requestId: resolved.request_id,
@@ -428,7 +430,7 @@ export function createReal(opts: RealOptions): Components {
     }
     const slots = actionSlots(resolved, ctx);
     if (!slots) throw new Error('verifier called for an action the builder cannot build');
-    const sim = opts.simulate ? await opts.simulate(payload).catch(() => null) : null;
+    const sim = opts.simulate ? await opts.simulate(payload).catch((e: unknown) => failedSimulation(`simulation threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200))) : null;
     return simulateAndVerify({
       ...(sim ? { simulatedStateDiff: sim.state_diff, simulatedEvents: sim.events, simulationReverted: sim.reverted } : { simulationSkipped: true }),
       requestId: resolved.request_id,

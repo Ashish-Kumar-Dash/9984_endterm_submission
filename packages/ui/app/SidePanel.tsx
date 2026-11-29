@@ -1,11 +1,12 @@
-import { AddressBook, ChatsCircle, ClockCounterClockwise, Files, ListChecks, X } from '@phosphor-icons/react';
+import { AddressBook, Bell, ChatsCircle, ClockCounterClockwise, Files, ListChecks, X } from '@phosphor-icons/react';
 import { useEffect, useRef, type ReactNode } from 'react';
 
-export type PanelTab = 'session' | 'contacts' | 'history' | 'documents' | 'audit';
+export type PanelTab = 'session' | 'contacts' | 'reminders' | 'history' | 'documents' | 'audit';
 
 const TABS: Array<{ id: PanelTab; label: string; icon: ReactNode }> = [
   { id: 'session', label: 'Session', icon: <ChatsCircle size={16} aria-hidden /> },
   { id: 'contacts', label: 'Contacts', icon: <AddressBook size={16} aria-hidden /> },
+  { id: 'reminders', label: 'Reminders', icon: <Bell size={16} aria-hidden /> },
   { id: 'history', label: 'History', icon: <ClockCounterClockwise size={16} aria-hidden /> },
   { id: 'documents', label: 'Documents', icon: <Files size={16} aria-hidden /> },
   { id: 'audit', label: 'Audit', icon: <ListChecks size={16} aria-hidden /> },
@@ -17,7 +18,7 @@ const TAB_KEY = 'acl.panelTab';
 export function initialPanelTab(): PanelTab {
   try {
     const t = localStorage.getItem(TAB_KEY);
-    if (t === 'session' || t === 'contacts' || t === 'history' || t === 'documents' || t === 'audit') return t;
+    if (t === 'session' || t === 'contacts' || t === 'reminders' || t === 'history' || t === 'documents' || t === 'audit') return t;
   } catch { /* storage blocked */ }
   return 'contacts';
 }
@@ -30,12 +31,13 @@ export function rememberPanelTab(t: PanelTab): void {
  * The panel on the left: Contacts, History, Documents and the Audit log. Docked (wide screens) it is a column of the page with a drag
  * edge (`edge`); otherwise a dialog over the chat, closed by Escape or the backdrop.
  */
-export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }: {
+export function SidePanel({ open, docked, tab, onTab, onClose, dueReminders = 0, edge, children }: {
   open: boolean;
   docked: boolean;
   tab: PanelTab;
   onTab: (t: PanelTab) => void;
   onClose: () => void;
+  dueReminders?: number;
   edge?: ReactNode;
   children: ReactNode;
 }) {
@@ -65,6 +67,11 @@ export function SidePanel({ open, docked, tab, onTab, onClose, edge, children }:
               >
                 {t.icon}
                 <span className={tab === t.id ? 'sr-only @[20rem]:not-sr-only' : 'sr-only @[30rem]:not-sr-only'}>{t.label}</span>
+                {t.id === 'reminders' && dueReminders > 0 && (
+                  <span className="ml-0.5 inline-flex min-w-4 items-center justify-center rounded-full bg-warn px-1 text-[10px] leading-4 font-semibold text-bg tabular-nums">
+                    {dueReminders}
+                  </span>
+                )}
               </button>
             ))}
           </div>
