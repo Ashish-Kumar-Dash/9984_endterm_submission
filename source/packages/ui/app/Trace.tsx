@@ -39,6 +39,9 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     else next.add(key);
     return next;
   });
+  // Every hook runs before the early return below: a hook after it would change the hook count when the first request
+  // arrives, and React would unmount the whole app (blank page).
+  const { statuses } = useStageProgression(turn);
   if (!turn) {
     return (
       <div className="panel-in flex h-full flex-col">
@@ -65,7 +68,6 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     );
   }
 
-  const { statuses } = useStageProgression(turn);
   const t0 = turn.events[0] ? Date.parse(turn.events[0].ts) : 0;
   const elapsed = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) - t0 : 0;
 
