@@ -21,6 +21,7 @@ import { Contacts, useCommands, type LocalMessage } from './Contacts.tsx';
 import { useContacts } from './contacts-api.ts';
 import { Manual } from './Manual.tsx';
 import { Tour } from './Tour.tsx';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 import { Trace } from './Trace.tsx';
 import { atomicStatus, connect as walletConnect, disconnect as walletDisconnect, provider, sign as walletSign, unverifiedSigningWallet, useLocalGateway as walletUseLocalGateway, defaultWallet, walletName, wallets, type WalletChoice } from './wallet.ts';
 
@@ -508,7 +509,7 @@ export function App() {
   }, [session, switchAccount]);
 
   /** The user accepted the offer: ask MetaMask to use the gateway for this chain. Declining leaves everything as it was. */
-  const useGateway = useCallback(async () => {
+  const acceptGatewayOffer = useCallback(async () => {
     if (!session) return;
     const r = await walletUseLocalGateway(session.chain_id, session.rpc_url);
     if ('error' in r) setNotice(r.error);
@@ -912,7 +913,7 @@ export function App() {
                   <CopySimple size={14} aria-hidden /> Copy RPC URL
                 </button>
                 {session.chain_id !== 11155111 && (
-                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void useGateway()}>
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void acceptGatewayOffer()}>
                     Use the local gateway
                   </button>
                 )}
@@ -944,7 +945,7 @@ export function App() {
                   <CopySimple size={14} aria-hidden /> Copy RPC URL
                 </button>
                 {session.chain_id !== 11155111 && (
-                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void useGateway()}>
+                  <button type="button" className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-xs text-ink hover:bg-raised" onClick={() => void acceptGatewayOffer()}>
                     Use the local gateway
                   </button>
                 )}
@@ -966,7 +967,9 @@ export function App() {
 
       <aside data-tour="pipeline" className={`relative min-h-0 border-line lg:border-l ${pane === 'trace' ? 'block' : 'hidden'} ${rightOpen ? 'lg:block' : 'lg:hidden'}`}>
         <Resizer side="end" value={rightW} onChange={setRightW} {...RIGHT} label="Resize the pipeline panel" />
-        <Trace turn={current} onClose={() => setRightOpen(false)} />
+        <ErrorBoundary label="pipeline panel">
+          <Trace turn={current} onClose={() => setRightOpen(false)} />
+        </ErrorBoundary>
       </aside>
       {confirmDisconnect && session?.from && <DisconnectConfirm address={session.from} onConfirm={() => { setConfirmDisconnect(false); void disconnectWallet(); }} onClose={() => setConfirmDisconnect(false)} />}
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
