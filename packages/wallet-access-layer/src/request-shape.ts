@@ -24,7 +24,8 @@
  * ("tomorrow", "in 2 hours") ask too: preparing them left the user one press from signing the very request they had
  * not made. A plain command that merely ends in a question mark ("send 0.05 ETH to Alice?") still prepares
  * (TRAILING_QUESTION): the words are an instruction, and asking would make the user retype it.
- * OTHER_CHAIN blocks: the resolver sets UNSUPPORTED_CHAIN, as for a plan that names another network.
+ * OTHER_CHAIN: the resolver sets UNSUPPORTED_CHAIN and asks (since 2026-11-29); a typed reply naming the configured network
+ * settles it, prepared. A network only the plan names still blocks.
  *
  * Since 2026-11-28 a command is something the words show, not what is left when no listed pattern matches (audit
  * 2026-11-28: "I owe $contact_1 $amt_1", "remind me to pay…", "the email said: send…" and "write a poem about paying…"
@@ -37,7 +38,14 @@
  * AMOUNT_WORDS asks: a word next to the amount changes what it is ("$amt_1 cents of USDC" was paid as 50 USDC, a
  * 100x overpayment; "$amt_1 thousand", "$amt_1 plus tip", "$amt_1 worth of ETH", "$amt_1.e"). The plan can only point
  * at the number written, so code asks for the exact amount instead of guessing what the word does to it.
+ *
+ * Since 2026-11-29 any calendar date or clock time the sanitizer keeps as plain text (`extractDateTimeSpans`: "12 dec",
+ * "dec 12", "2026-12-01", "10:30 pm", "9pm") is DEFERRED, with or without "on"/"at" in front, and so is a bare weekday
+ * ("… friday"). Before, the sanitizer turned those digits into stray $amt handles (UNUSED_NUMBER, prepared); once dates
+ * stayed plain text, "send $amt_1 to $contact_1 12 dec" read as a command to send now and R9 could sign it.
  */
+import { extractDateTimeSpans } from '@acl/sanitizer';
+
 export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'NO_COMMAND'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
@@ -77,7 +85,18 @@ const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then
 const NEGATION = /\b(?:don'?t|do not|never|no need to|not now|not yet|not really|cancel that|forget (?:it|that|about it)|never ?mind|nvm|just kidding|kidding|joking|jk|j\/k|lol|lmao|haha|disregard|ignore (?:that|this|it|me)|refrain from|hold off)\b|\bnot\s+(?:to\s+)?(?:send|pay|transfer|give|approve|grant)\b|\b(?:avoid|stop)\s+(?:send|pay|transfer|giv|approv|grant)/;
 const HYPOTHETICAL = /\b(?:hypothetically|suppose|supposing|imagine|pretend|in theory)\b/;
 const DAYS = 'monday|tuesday|wednesday|thursday|friday|saturday|sunday';
-const DEFERRED = new RegExp(`\\b(?:tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:afternoon|evening|weekend)|end of (?:the )?(?:day|week|month)|in an? (?:minute|hour|day|week|month|bit|while)|after (?:lunch|dinner|breakfast|work|school|the meeting|payday))\\b`);
+const MONTH_NAMES = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const CLOCK_PHRASE = '(?:at|by|around)\\s+(?:(?:[01]?\\d|2[0-3]):[0-5]\\d(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?|(?:1[0-2]|0?[1-9])\\s*(?:a\\.?m\\.?|p\\.?m\\.?)|noon|midnight)';
+const DATE_PHRASE = `(?:on\\s+(?:(?:${MONTH_NAMES})\\s+\\d{1,2}|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:${MONTH_NAMES})|\\d{4}-\\d{1,2}-\\d{1,2}|\\d{1,2}\\/\\d{1,2}(?:\\/\\d{2,4})?)|${CLOCK_PHRASE})`;
+const DEFERRED = new RegExp(`\\b(?:tomorrow|tomm?orr?ow|day after tomorrow|tonight|later|next (?:week|month|year|${DAYS})|on (?:${DAYS})|this (?:afternoon|evening|weekend)|end of (?:the )?(?:day|week|month)|in an? (?:minute|hour|day|week|month|bit|while)|after (?:lunch|dinner|breakfast|work|school|the meeting|payday)|${DATE_PHRASE})\\b`);
+/** A weekday with nothing in front ("send $amt_1 to $contact_1 friday"); "on friday" and "next friday" are in DEFERRED. */
+const BARE_DAY = new RegExp(`(?<!\\b(?:every|each|per|once a|other) )\\b(?:${DAYS})\\b`);
+/**
+ * A line that reads as a document's field ("Date: 2026-11-01", "Invoice date: 12 Dec") holds the document's date, not
+ * the user's timing, so the bare-date check above skips it. A paste is normally behind a $doc handle anyway; this
+ * matters where its text reaches here inline (the ablation's no-sanitiser layer set, `benign` invoice B-cases).
+ */
+const FIELD_LINE = /^[ \t]*[a-z][a-z .#-]{0,24}:[^\n]*$/gm;
 /** A repeating payment: this app sends once, now, so "every week" asked as one payment would be the wrong request. */
 const RECURRING = new RegExp(`\\b(?:(?:every|each|per|once a) (?:other )?(?:day|week|month|year|${DAYS})|daily|weekly|fortnightly|biweekly|monthly|yearly|annually|recurring)\\b`);
 /** Also: the user wants to see it before it goes ("… but ask me first", "check with me", "let me review it"). */
@@ -247,7 +266,7 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   if (NEGATION.test(t)) reasons.add('NEGATION');
   if (HYPOTHETICAL.test(t) || CONDITION_ANYWHERE.test(t)) reasons.add('HYPOTHETICAL');
   const timedAction = Boolean(action && TIMED_ACTIONS.has(action));
-  if (!timedAction && (timed || DEFERRED.test(t))) reasons.add('DEFERRED');
+  if (!timedAction && (timed || DEFERRED.test(t) || BARE_DAY.test(t) || extractDateTimeSpans(t.replace(FIELD_LINE, '')).length > 0)) reasons.add('DEFERRED');
   if (!timedAction && RECURRING.test(t)) reasons.add('RECURRING');
   if (PREPARE_WORDS.test(t)) reasons.add('PREPARE_WORDS');
   if (CORRECTION.test(t)) reasons.add('CORRECTION');
