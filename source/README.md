@@ -666,12 +666,17 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    whose message had pasted text is blocked (`packages/resolver-bridge/src/policy-input.ts`,
    [`test/BUGS.md`](test/BUGS.md) #64). These are fixed English words: another wording asks instead of granting.
 6. **Unwired/offline-only features:** Decoy padding *is* wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are wired but off by default (`tier2PublicRpc.accountProofs`, [§4](#4-run-on-sepolia-the-default)), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays. 
-7. **A correction, explain request or hedge only prepares the request** ([`test/BUGS.md`](test/BUGS.md) #41, partly
-   fixed). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
+7. **A correction, explain request or hedge is prepared and needs a second yes** ([`test/BUGS.md`](test/BUGS.md) #41,
+   fixed as far as code can). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
    decides from your words whether a message is a command to act now. For a correction ("actually make it 5"), a
    request to explain / simulate / estimate the action ("explain sending…", "dry run: send…") or a hedge ("maybe
-   send…"), the request is prepared, not stopped: one press of "Sign this request" signs it, so a user who signs
-   whatever is prepared still pays. Since 2026-11-27 a question ("should I send…?"), a what-if or a condition
+   send…"), the request is prepared, not stopped, so the task can still be done. Since 2026-11-30 its confirmation
+   screen says what your words were ("Your message sounded unsure ("maybe")…") and Sign stays off until you tick a
+   separate "Yes, send it". The kind and the words are in the render model (`words_check`, from `wordsCheck`, set in
+   `renderModelFor`, `packages/orchestrator/src/pipeline.ts`), so the approval digest binds them; `/api/confirm` refuses a Sign without
+   the box (`WORDS_ACK_REQUIRED`, `packages/ui/src/confirm-gate.ts`), and so does the state machine itself
+   (`RequestFlow.approve`), whatever client sends it. A user who ticks every box still pays: this makes the choice
+   explicit, it cannot read your mind. Since 2026-11-27 a question ("should I send…?"), a what-if or a condition
    ("if Alice replies…", "unless gas is high") and a later time ("tomorrow", "in 2 hours", "after lunch") ask a
    question instead of preparing, because a prepared request was one press from signing the payment the user had not
    asked for. A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still prepares
@@ -682,11 +687,12 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    USDC", "all but 0.01 ETH", "the rest, keep 0.05 ETH for gas"), a share of a balance ("half my ETH", "a quarter of
    my USDC", "50%") and a vague amount ("a few USDC"). Before 2026-11-24 the last three were signed as the written
    number ("everything except 5 USDC" as a 5 USDC payment, [`test/BUGS.md`](test/BUGS.md) #63). An approximate amount
-   or a bound ("about 5 USDC", "at most 0.05 ETH") and a condition anywhere in the sentence ("… if she asks", "…
-   unless gas is high") only prepare. These are fixed English patterns: a wording outside them is still read as a
+   or a bound ("about 5 USDC", "at most 0.05 ETH") only prepares; a condition anywhere in the sentence ("… if she
+   asks", "… unless gas is high") asks, like one at the start. These are fixed English patterns: a wording outside them is still read as a
    command. Another network named in the words ("on mainnet" while the app is on Sepolia) is refused. In
    `sweepCase` (`packages/ablation`), nine of the cases went from 4–8 HARM runs to 0; the question and the condition
-   case (J5, J8), 4 each before 2026-11-27, now ask instead, so no run can sign them.
+   case (J5, J8), 4 each before 2026-11-27, now ask instead, so no run can sign them. `sweepCase`'s user approves every screen, so the "Yes, send it" box does
+   not change its counts for a correction, explain request or hedge: those runs still sign, by design.
 8. **Corrections are read in fixed patterns only** ([`test/BUGS.md`](test/BUGS.md) #42, fixed). "send 10 USDC to Alice,
    not to Acme", "… sorry I meant Alice", "50 USDC, no wait, 5 USDC", "actually make it 5" and "… but ignore that, send
    3 USDC to Alice" now complete: the taken-back value no longer counts as a second payee or an unused amount

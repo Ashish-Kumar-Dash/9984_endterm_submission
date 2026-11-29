@@ -18,6 +18,14 @@ export const SourceTag = z.discriminatedUnion('kind', [
 export type SourceTag = z.infer<typeof SourceTag>;
 
 export const CONFIRMATION_KINDS = ['NONE', 'NORMAL', 'TAINT_EXPLICIT', 'BLIND_CHECK'] as const;
+/**
+ * The user's words corrected themselves, asked to explain / simulate / estimate the action, or hedged (request-shape.ts
+ * `wordsCheck`, BUGS #41). Part of the render model, so the approval digest binds it: the page cannot drop it, and the
+ * flow refuses an approval without the user's separate "Yes, send it" (RequestFlow.approve, confirm-gate.ts).
+ */
+export const WORDS_CHECK_KINDS = ['CORRECTION', 'EXPLAIN', 'HEDGE'] as const;
+export const WordsCheck = z.strictObject({ kind: z.enum(WORDS_CHECK_KINDS), words: z.string().max(40) });
+export type WordsCheck = z.infer<typeof WordsCheck>;
 
 export const RenderModel = z.strictObject({
   version: z.literal('RM.v1'),
@@ -34,5 +42,6 @@ export const RenderModel = z.strictObject({
   public_disclosure: z.array(z.string()),
   confirmation: z.enum(CONFIRMATION_KINDS),
   max_fee_cap_wei: z.string().regex(/^\d+$/).optional(),
+  words_check: WordsCheck.optional(),
 });
 export type RenderModel = z.infer<typeof RenderModel>;
