@@ -470,7 +470,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       // Only the browser-wallet signing mode goes through an extension; the session-key signer is unaffected by which one is connected.
       return v.pending ? <Confirm turn={turn} pending={v.pending} verdict={v.verdict} metamask={session?.wallet === 'metamask'} canSign={Boolean(session?.from)} unverifiedWallet={session?.wallet === 'metamask' ? unverifiedSigningWallet() : null} onAct={onAct} approval={approval ?? null} /> : null;
     case 'SENT_TO_WALLET':
-      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask shows its own screen; check it sends the same amount to the same address as above.</Note>;
+      if (v.sign_request) return <Note tone="warn">Confirm the transaction in MetaMask. MetaMask’s screen comes from your wallet, not from this app, so check the recipient and amount there against what you asked for, not against this page. If you cannot tell from MetaMask where the money goes, reject it there.</Note>;
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Sent. Waiting for it to be mined…' : 'Handed to the wallet. No post-check for this payload kind yet.'}</p>;
     case 'POST_VERIFIED':
       if (v.permission_action === 'GRANT_PERMISSION') return <Note tone="neutral">Session permission granted and checked (K6): the delegation is inside what you approved. Turn on automatic signing in Settings to use it. You can revoke it there at any time.</Note>;
@@ -1077,7 +1077,7 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
             {unverifiedWallet} is not MetaMask, and signing with it has not been tested in this build. It is asked only for standard wallet calls; a session permission is asked for as an EIP-712 delegation, not ERC-7715. The checks above, and the check of the mined transaction against what you approved (K6), are the same whichever wallet you use.
           </p>
         )}
-        {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. After the transaction is mined, K6 checks it matches what you approved.</p>}
+        {metamask && canSign && !unverifiedWallet && <p className="w-full text-xs text-ink-3">MetaMask cannot check this digest itself. Its own screen is the one check this app cannot draw: compare the recipient and amount there with what you asked for. After the transaction is mined, K6 checks it matches what you approved.</p>}
       </footer>
     </section>
   );

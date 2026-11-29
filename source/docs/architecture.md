@@ -105,8 +105,8 @@ answered from the local tier.
    swapped for the next in its pool, in cyclic order, and passed over while its cooldown runs (60 s, doubled per
    refusal in a row, up to 30 min; `RoleSplitManager`, which also keeps a per-provider usage log) and rotates the Tor
    circuit on failover.
-   - **Account proofs on Tier 2** (opt-in; `tier2PublicRpc.accountProofs`, default `false` in `types.ts`; `ACL_ACCOUNT_PROOFS=1`
-     makes it the configured layer): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
+   - **Account proofs on Tier 2** (on by default on Sepolia since PR #212, `accountProofsOnBoot` in
+     `ui/src/server.ts`; `ACL_ACCOUNT_PROOFS=0` turns it off; the package default `tier2PublicRpc.accountProofs` is `false`): balance, nonce and code reads at `latest` or a block number become `eth_getProof`,
      verified in-process (`merkleVerifier.ts`) against the state root of a block header that two providers agree on. A
      code read is answered only with code whose `keccak256` is the `codeHash` in that proof. A proof that does not match
      the agreed root, or two providers reporting different roots, fails closed (503). The trust label stays `CROSS_CHECKED`: two operators would
