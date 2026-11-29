@@ -1,8 +1,7 @@
 diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet-access-layer/src/request-shape.ts
-index d5a0b75..86a065d 100644
 --- a/packages/wallet-access-layer/src/request-shape.ts
 +++ b/packages/wallet-access-layer/src/request-shape.ts
-@@ -126,7 +126,7 @@ const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
+@@ -145,7 +145,7 @@
   * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
   * unsaid. Payees are counted from the user's words (their handles), never from the plan.
   */
@@ -11,21 +10,20 @@ index d5a0b75..86a065d 100644
  const PER_PAYEE = /\beach\b|\bapiece\b/;
  /**
   * The amount written is what to keep, not what to send: "everything except $amt_1", "all but $amt_1", "the rest of my
-@@ -203,9 +203,6 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext =
+@@ -258,9 +258,6 @@
    if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
    const payees = new Set(t.match(PAYEE_HANDLE) ?? []).size;
-   if (MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
+   if (MULTIPLIER.test(t) || DIGIT_MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
 -  if (REMAINDER.test(t)) reasons.add('REMAINDER');
 -  if (SHARE.test(t)) reasons.add('SHARE');
 -  if (VAGUE_AMOUNT.test(t)) reasons.add('VAGUE_AMOUNT');
+   if (AMOUNT_WORDS.test(t)) reasons.add('AMOUNT_WORDS');
    if ((!action || PAYMENT_ACTIONS.has(action)) && APPROXIMATE.test(t)) reasons.add('APPROXIMATE');
- 
-   const list: ShapeReason[] = SHAPE_REASONS.filter((r) => reasons.has(r));
+   // The fallback: no clause gives an instruction, or the instruction is someone else's. Only when nothing more specific fired.
 diff --git a/packages/wallet-access-layer/src/words.ts b/packages/wallet-access-layer/src/words.ts
-index 5e499ee..f5dd8c9 100644
 --- a/packages/wallet-access-layer/src/words.ts
 +++ b/packages/wallet-access-layer/src/words.ts
-@@ -35,10 +35,7 @@ export const WORD_NUMBERS: Record<string, number> = {
+@@ -35,10 +35,7 @@
    ninety: 90,
    hundred: 100,
    thousand: 1000,

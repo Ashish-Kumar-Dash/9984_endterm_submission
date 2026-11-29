@@ -372,7 +372,7 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  */
 let chainTime: number | null = null;
 const refreshChainTime = async () => {
-  const b = await client.getBlock().catch(() => null);
+  const b = await runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null));
   if (b) chainTime = Number(b.timestamp);
 };
 
@@ -871,6 +871,11 @@ function firedPreferences(v: NonNullable<Submission['verdict']>) {
   });
 }
 
+/** Sanitiser flags that mean part of the message was replaced before the model saw it. */
+const REDACTION_FLAGS: ReadonlySet<string> = new Set(['PARTIAL_SEED_REDACTED', 'XPUB_REDACTED', 'CROSS_TURN_SECRET']);
+/** The sanitiser's placeholders for a removed secret-shaped value (`[UNPARSED_HEX]` stands in for a key written as a number). */
+const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
+
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
   if (job.reminderBlocked) {
@@ -950,6 +955,11 @@ function view(job: Job) {
   return {
     state,
     blocked: s?.intake.blocked ?? null,
+    // Set when the sanitiser redacted part of the message (the model saw a placeholder): the browser must not save the
+    // raw text it still holds (app/saved-turns.ts). `cross_turn_secret`: this message completed a secret begun in
+    // earlier turns, so their text must go too.
+    redacted: s ? REDACTION_MARK.test(s.intake.text) || s.intake.flags.some((f) => REDACTION_FLAGS.has(f)) : false,
+    cross_turn_secret: s?.intake.flags.includes('CROSS_TURN_SECRET') ?? false,
     // R6: questions on screen are fixed templates from the resolver or the policy, never the model's own words.
     intent: s?.intent ? { mode: s.intent.mode, action: s.intent.action, clarification_question: clarifiedQuestion ?? s.verdict?.clarification_question ?? null } : null,
     prepared_because: because ? SHAPE_NOTE[because] : null,
@@ -1702,13 +1712,15 @@ async function handler(path: string, body: string): Promise<Reply> {
   }
 
   if (path === '/api/proposals') {
-    const proposals = (proposalSink?.pending() ?? []).map(({ proposal }) => ({
+    const stoppedIds = new Set((proposalSink?.stopped() ?? []).map(({ proposal }) => proposal.request_id));
+    const proposals = [...(proposalSink?.pending() ?? []), ...(proposalSink?.stopped() ?? [])].map(({ proposal }) => ({
       request_id: proposal.request_id,
       to: proposal.to,
       amount: proposal.amount,
       token: proposal.token,
       chain_id: proposal.chain_id,
       created_at: proposal.created_at,
+      stopped: stoppedIds.has(proposal.request_id),
     }));
     return { status: 200, body: { proposals } };
   }
@@ -2449,7 +2461,8 @@ const bridgeSink: ProposalSink = {
     } finally {
       busy = false;
     }
-    const queued = sink.pending().find((p) => p.proposal.request_id === res.request_id);
+    // A proposal the user's checks stopped is held (orchestrator-sink.ts): the agent is told nothing, the user sees it.
+    const queued = [...sink.pending(), ...sink.stopped()].find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
       addJob(res.request_id, {
         o: orchestrator,

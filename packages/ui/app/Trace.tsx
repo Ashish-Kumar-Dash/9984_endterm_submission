@@ -2,7 +2,8 @@ import { CaretDown, Check, CircleNotch, Pause, X } from '@phosphor-icons/react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import type { Turn } from './App.tsx';
-import { describe, STAGES, stageOf, stageStatuses, type StageStatus } from './pipeline.ts';
+import { describe, STAGES, stageOf, type StageStatus } from './pipeline.ts';
+import { useStageProgression } from './useStageProgression.ts';
 
 const NODE: Record<StageStatus, string> = {
   idle: 'border-line bg-panel text-transparent',
@@ -64,7 +65,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
     );
   }
 
-  const statuses = stageStatuses(turn.events, turn.view?.state ?? null, turn.running);
+  const { statuses } = useStageProgression(turn);
   const t0 = turn.events[0] ? Date.parse(turn.events[0].ts) : 0;
   const elapsed = turn.events.length > 1 ? Date.parse(turn.events.at(-1)!.ts) - t0 : 0;
 
@@ -84,7 +85,7 @@ export function Trace({ turn, onClose }: { turn: Turn | null; onClose?: () => vo
       <ol className="flex flex-1 flex-col px-6 py-4" aria-live="polite">
         {STAGES.map((s, i) => {
           const status = statuses[s.key];
-          const events = turn.events.filter((e) => stageOf(e) === s.key);
+          const events = status === 'idle' || status === 'skipped' ? [] : turn.events.filter((e) => stageOf(e) === s.key);
           const lastStage = i === STAGES.length - 1;
           return (
             <motion.li layout="position" transition={GLIDE} key={s.key} className="relative grid grow grid-cols-[32px_minmax(0,1fr)] content-start gap-x-3.5 pb-3">
