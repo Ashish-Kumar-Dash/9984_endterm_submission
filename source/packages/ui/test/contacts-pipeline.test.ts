@@ -7,7 +7,7 @@
  * can only answer through the real IntentIR schema, with the handles the real sanitiser minted. Verifying and
  * signing stay on stubs (the builder is the real one: it is pure). None of them reads the address book.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -50,9 +50,10 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig() {
+function rig(file?: object) {
   const dir = mkdtempSync(join(tmpdir(), 'contacts-pipeline-'));
   dirs.push(dir);
+  if (file) writeFileSync(join(dir, 'contacts.json'), JSON.stringify(file));
   const book = new ContactBook({ path: join(dir, 'contacts.json'), chainId: 31337 });
   const BOOK = book.entries;
   const from = ADDR.user;
@@ -119,6 +120,21 @@ describe('contacts in the running pipeline', () => {
       expect(s.intake.handles.find((h) => h.kind === 'CONTACT')).toMatchObject({ label: 'ADDRESS_BOOK_FROM_EXTERNAL' });
       expect(s.resolved?.slots.recipient).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' });
       expect(s.verdict?.warnings).toContain('ADDRESS_BOOK_FROM_EXTERNAL');
+    } finally {
+      close();
+    }
+  });
+
+  it('resolves a contact renamed from "John Doe" to John_Doe, in any case and by its old name', async () => {
+    const john = { contact_id: 'c-john', label: 'John Doe', address: CAROL, provenance: 'ADDRESS_BOOK', added_at: '2026-01-01T00:00:00.000Z' };
+    const { book, ask, close } = rig({ version: 'CB.v1', chains: { '31337': [john] } });
+    try {
+      expect(book.find('JOHN_DOE')?.label).toBe('John_Doe');
+      for (const text of ['send 1 USDC to john_doe', 'send 1 USDC to John Doe']) {
+        const s = await ask(text);
+        expect(s.intake.handles.find((h) => h.kind === 'CONTACT'), text).toMatchObject({ display_label: 'John_Doe' });
+        expect(s.resolved?.slots.recipient, text).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK' });
+      }
     } finally {
       close();
     }

@@ -2,7 +2,7 @@ import { AddressBook, Check, ClipboardText, Keyboard, PencilSimple, Trash, UserP
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react';
 import type { PaidAddress } from './Chat.tsx';
 import { MiniChain } from './Loader.tsx';
-import { HELP, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
+import { HELP, nameProblem, parseCommand, REFUSALS, type CommandSegment } from './commands.ts';
 import { ContactError, type Contact, type ContactsState, type Provenance, type SavePreview } from './contacts-api.ts';
 
 /* ---------------------------------------------------------------------------------------------------------------- */
@@ -59,6 +59,8 @@ function Warnings({ warnings }: { warnings: SavePreview['warnings'] }) {
   );
 }
 
+/** The name rule checked in the page, so a bad name is explained before anything is sent; the server checks again. */
+const nameError = (name: string) => nameProblem(name.trim())?.message ?? null;
 const errorText = (e: unknown) => (e instanceof ContactError ? e.message : 'That did not work. Nothing was changed.');
 
 const button = {
@@ -145,8 +147,9 @@ function AddContact({ state, busy, prefill }: { state: ContactsState; busy: bool
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!state.ops || working) return;
-    setWorking(true);
     reset();
+    if (nameError(label)) return setError(nameError(label));
+    setWorking(true);
     try {
       const p = await state.ops.preview(label, address, pasted);
       if (p.warnings.some((w) => w.code !== 'FROM_EXTERNAL')) setPreview(p);
@@ -272,7 +275,7 @@ function ContactRow({ contact, state, busy, onUse }: { contact: Contact; state: 
         ) : (
         <div className="min-w-0 flex-1">
           {mode === 'rename' ? (
-            <form onSubmit={(e) => { e.preventDefault(); void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
+            <form onSubmit={(e) => { e.preventDefault(); if (nameError(draft)) setError(nameError(draft)); else void run(() => state.ops!.rename(contact.contact_id, draft)); }} className="flex flex-wrap items-center gap-2">
               <label className="sr-only" htmlFor={`rename-${contact.contact_id}`}>New name</label>
               <input id={`rename-${contact.contact_id}`} value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={32} autoComplete="off" spellCheck={false} autoFocus className="min-h-10 w-full max-w-[16rem] rounded-lg border border-line bg-bg px-3 text-[15px] text-ink focus:border-ink-3" />
               <button type="submit" disabled={busy || working || !draft.trim()} className={button.primary}>{working ? 'Saving…' : 'Save'}</button>
@@ -334,7 +337,7 @@ export function useCommands(state: ContactsState, append: (m: LocalMessage) => s
         return;
       case 'refused':
         if (cmd.reason === 'UNKNOWN') append({ kind: 'help', intro: REFUSALS.UNKNOWN });
-        else append({ kind: 'refused', text: REFUSALS[cmd.reason] });
+        else append({ kind: 'refused', text: cmd.detail ? `Not saved. ${cmd.detail}` : REFUSALS[cmd.reason] });
         return;
       case 'contacts':
         try {

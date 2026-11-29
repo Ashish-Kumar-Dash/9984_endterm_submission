@@ -135,6 +135,7 @@ export function App() {
   const [connecting, setConnecting] = useState(false);
   const [pane, setPane] = useState<'chat' | 'trace'>('chat');
   const contacts = useContacts(token);
+  useEffect(() => { if (contacts.renamed) setNotice(contacts.renamed); }, [contacts.renamed]);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [gas, setGas] = useState<GasMode>(initialGas);

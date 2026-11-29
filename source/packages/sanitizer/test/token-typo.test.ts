@@ -71,6 +71,14 @@ describe('contact name typo after "to" / "pay" (TYPO_CONTACT_NAME)', () => {
     expect(r.intake.flags).toContain('TYPO_CONTACT_NAME');
   });
 
+  it('matches a name with _ in any case, and by its old spaced form', () => {
+    for (const text of ['send 5 USDC to alice_smith', 'send 5 USDC to Alice  Smith']) {
+      const h = run(makeSanitizer(), text).intake.handles.filter((x) => x.kind === 'CONTACT');
+      expect(h, text).toEqual([expect.objectContaining({ contact_id: ALICE_SMITH.contact_id, display_label: 'Alice_Smith' })]);
+      expect(h[0], text).not.toHaveProperty('typo_suggestion');
+    }
+  });
+
   it('an exact name is a contact, not a typo', () => {
     const r = run(makeSanitizer(), 'send 5 USDC to Alice');
     expect(r.intake.handles.find((x) => x.kind === 'CONTACT')).not.toHaveProperty('typo_suggestion');

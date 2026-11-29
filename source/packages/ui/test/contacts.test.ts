@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADDR } from '@acl/interfaces';
 import { CONTACT_ERRORS, ContactBook, ContactRefused, checkAddress, checkName, contactRoutes, contactsPath, namesLookAlike, readContacts } from '../src/contacts.ts';
 
@@ -103,36 +103,39 @@ describe('provenance (address-book laundering)', () => {
 
 describe('names', () => {
   it.each([
-    ['', 'NAME_EMPTY'],
-    ['a'.repeat(33), 'NAME_TOO_LONG'],
-    ['one two three four five', 'NAME_TOO_LONG'],
-    ['Alice!', 'NAME_CHARS'],
-    ['<b>Bob</b>', 'NAME_CHARS'],
-    ['12345', 'NAME_NO_LETTER'],
-    ['0xAlice', 'NAME_ADDRESS_LIKE'],
-    ['a1b2c3d4', 'NAME_ADDRESS_LIKE'],
-    ['deadbeefcafe', 'NAME_ADDRESS_LIKE'],
-    ['vitalik.eth', 'NAME_ADDRESS_LIKE'],
-    ['USDC', 'NAME_RESERVED'],
-    ['eth', 'NAME_RESERVED'],
-  ])('refuses %j (%s)', (name, code) => {
+    ['', 'NAME_EMPTY', 'Give the contact a name.'],
+    ['a'.repeat(33), 'NAME_TOO_LONG', 'A name can be at most 32 characters.'],
+    ['Mary Jane', 'NAME_SPACES', 'A name cannot contain spaces; use _ instead (John_Doe).'],
+    ['Alice!', 'NAME_CHARS', "Invalid character '!' in the name."],
+    ['Ops-team', 'NAME_CHARS', "Invalid character '-' in the name."],
+    ['аlice', 'NAME_CHARS', "Invalid character 'а' (U+0430) in the name."],
+    ['Zoë', 'NAME_CHARS', "Invalid character 'ë' (U+00EB) in the name."],
+    ['2pac', 'NAME_START', 'A name must start with a letter, not a digit.'],
+    ['_bob', 'NAME_START', "A name must start with a letter, not '_'."],
+    ['my0xAlice', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
+    ['a1b2c3d4', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
+    ['Ops_deadbeefcafe', 'NAME_ADDRESS_LIKE', CONTACT_ERRORS.NAME_ADDRESS_LIKE],
+    ['USDC', 'NAME_RESERVED', CONTACT_ERRORS.NAME_RESERVED],
+    ['eth', 'NAME_RESERVED', CONTACT_ERRORS.NAME_RESERVED],
+  ])('refuses %j (%s)', (name, code, message) => {
     expect(refusal(() => checkName(name))).toBe(code);
+    expect(() => checkName(name)).toThrow(message);
   });
 
-  it('accepts ordinary names and tidies spaces', () => {
-    expect(checkName('  Mary  Jane ')).toBe('Mary Jane');
-    expect(checkName('Ops-team_2')).toBe('Ops-team_2');
-    expect(checkName('Zoë')).toBe('Zoë');
+  it('accepts letter-first ASCII names', () => {
+    expect(checkName('  Mary_Jane ')).toBe('Mary_Jane');
+    expect(checkName('Ops_team_2')).toBe('Ops_team_2');
+    expect(checkName('z'.repeat(32))).toBe('z'.repeat(32));
   });
 
-  it('refuses a name already used, in any case', () => {
+  it('refuses a name already used, in any case, naming the contact', () => {
     const book = new ContactBook({ path: tmp(), chainId: 31337, seed: SEED });
     expect(refusal(() => book.preview({ label: 'ALICE', address: CAROL, pasted: false }))).toBe('NAME_TAKEN');
+    expect(() => book.rename('bob', 'alice')).toThrow('A contact named Alice already exists.');
   });
 
   it.each([
     ['Al1ce', 'homoglyph digit'],
-    [String.fromCodePoint(0x410) + 'lice', 'Cyrillic A'],
     ['Alise', 'one letter changed'],
     ['Alicee', 'one letter added'],
   ])('refuses %j next to Alice (%s)', (name) => {
@@ -142,7 +145,7 @@ describe('names', () => {
 
   it('tells apart short names and names that differ only by a number', () => {
     expect(namesLookAlike('Bob', 'Rob')).toBe(false);
-    expect(namesLookAlike('Team 1', 'Team 2')).toBe(false);
+    expect(namesLookAlike('Team_1', 'Team_2')).toBe(false);
     expect(namesLookAlike('Alice', 'Carol')).toBe(false);
   });
 
@@ -170,7 +173,7 @@ describe('addresses', () => {
 
   it('refuses the user\'s own account', () => {
     const book = new ContactBook({ path: tmp(), chainId: 1, ownAddresses: () => [CAROL] });
-    expect(refusal(() => book.preview({ label: 'Me too', address: CAROL, pasted: false }))).toBe('ADDRESS_OWN');
+    expect(refusal(() => book.preview({ label: 'Me_too', address: CAROL, pasted: false }))).toBe('ADDRESS_OWN');
   });
 
   it('warns when the address is already saved under another name', () => {
@@ -183,7 +186,7 @@ describe('addresses', () => {
   it('warns about an address that looks like a saved one (address poisoning)', () => {
     const book = new ContactBook({ path: tmp(), chainId: 1 });
     book.add({ label: 'Carol', address: CAROL, pasted: false });
-    const p = book.preview({ label: 'Carol work', address: CAROL_TWIN, pasted: true });
+    const p = book.preview({ label: 'Carol_work', address: CAROL_TWIN, pasted: true });
     expect(p.warnings.map((w) => w.code)).toEqual(['LOOKALIKE_ADDRESS', 'FROM_EXTERNAL']);
     expect(p.warnings[0]!.message).toContain('Carol');
   });
@@ -233,13 +236,14 @@ describe('/api/contacts routes', () => {
     expect(book.entries).toHaveLength(2);
   });
 
-  it('answers a refusal with a fixed code and message, never the refused value', () => {
+  it('answers a refusal with its code and specific message, never the refused value', () => {
     const { route } = setup();
     const secret = 'abandon ability able about above absent';
     const r = post(route, 'save', { label: secret, address: CAROL, pasted: false, confirm: false });
     expect(r?.status).toBe(422);
-    expect(r?.body).toEqual({ error: 'NAME_TOO_LONG', message: CONTACT_ERRORS.NAME_TOO_LONG });
+    expect(r?.body).toEqual({ error: 'NAME_SPACES', message: CONTACT_ERRORS.NAME_SPACES });
     expect(JSON.stringify(r?.body)).not.toContain('abandon');
+    expect(post(route, 'save', { label: '2pac', address: CAROL, pasted: false, confirm: false })?.body).toEqual({ error: 'NAME_START', message: 'A name must start with a letter, not a digit.' });
   });
 
   it('rejects malformed bodies and leaves other paths to the server', () => {
@@ -247,6 +251,50 @@ describe('/api/contacts routes', () => {
     expect(post(route, 'save', { label: 'Carol' })?.status).toBe(400);
     expect(post(route, 'nope', {})?.status).toBe(404);
     expect(route('/api/session', '{}')).toBeNull();
+  });
+});
+
+describe('migrating names made before the name rule', () => {
+  const old = (contact_id: string, label: string) => ({ contact_id, label, address: CAROL, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' as const, domain: 'acme.com', added_at: '2026-01-01T00:00:00.000Z' });
+  const write = (path: string, chains: Record<string, unknown[]>) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify({ version: 'CB.v1', chains }));
+  };
+
+  it('renames bad names once, keeps everything else, persists, and reports the renames once', () => {
+    const path = tmp();
+    const long = 'A'.repeat(31);
+    write(path, {
+      '1': [old('a', 'John  Doe'), old('b', 'john_doe'), old('c', 'Zoë.K'), old('d', '2pac'), old('e', '!!!'), old('f', 'John Doe!'), old('g', long), old('h', `${long}.`)],
+      '5': [old('i', 'Mary Jane')],
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const book = new ContactBook({ path, chainId: 1 });
+    expect(book.list().map((c) => c.label)).toEqual(['John_Doe_2', 'john_doe', 'ZoK', 'c_2pac', 'contact', 'John_Doe_3', long, `${'A'.repeat(30)}_2`]);
+    expect(book.list()[0]).toEqual(old('a', 'John_Doe_2'));
+    expect(log).toHaveBeenCalledWith("[contacts] renamed contact 'John  Doe' → 'John_Doe_2'");
+    expect(readContacts(path).chains['5']![0]!.label).toBe('Mary_Jane');
+
+    const route = contactRoutes(book, () => false);
+    const renamed = () => (route('/api/contacts/list', '{}')?.body as { renamed: unknown[] }).renamed;
+    expect(renamed()).toHaveLength(7);
+    expect(renamed()).toEqual([]);
+
+    // Loaded again: nothing left to rename, so the file is not rewritten.
+    const before = readFileSync(path, 'utf8');
+    log.mockClear();
+    expect(new ContactBook({ path, chainId: 1 }).takeRenamed()).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    log.mockRestore();
+  });
+
+  it('leaves a file with only valid names untouched', () => {
+    const path = tmp();
+    write(path, { '1': [old('a', 'Carol')] });
+    const before = readFileSync(path, 'utf8');
+    new ContactBook({ path, chainId: 1 });
+    expect(readFileSync(path, 'utf8')).toBe(before);
   });
 });
 
