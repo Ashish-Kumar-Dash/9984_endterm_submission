@@ -227,9 +227,11 @@ tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia (no result
 about 0.4–0.7 s per checked read, against 0.25 s unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
 differ between nodes, and MetaMask shows the fee before you sign.
 
-*Account proofs on Tier 2 (#159, opt-in).* With `tier2PublicRpc.accountProofs` on (default `false`,
-`packages/egress/src/types.ts`), or **Tier 2 + account proofs** chosen in the header's layer selector, or `ACL_ACCOUNT_PROOFS=1`
-at start, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
+*Account proofs on Tier 2 (#159, on by default on Sepolia since PR #212).* The app starts the Sepolia gateway on
+Tier 2 with account proofs on (the `tier2-proofs` layer; `accountProofsOnBoot` in `packages/ui/src/server.ts`), unless
+`SEPOLIA_RPC_URL` (your own node) replaces the public pool, `STRICT_HELIOS=1` keeps Tier 1, or `ACL_ACCOUNT_PROOFS=0`
+turns them off. (The egress package's own default, `tier2PublicRpc.accountProofs` in `packages/egress/src/types.ts`,
+is still `false`; the app turns it on.) With proofs on, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
 provider (a witness of the same role) are each asked for the block header; they must report the same block number,
 `stateRoot` and block hash, and if they disagree the read fails closed (`agreedRoot` in `rpcBackendManager.ts`). The
 proof is then asked of the read provider only, at that block, padded with the usual decoys, and checked in-process
@@ -239,13 +241,15 @@ that proof, so a node cannot claim an address is, or is not, a contract. A proof
 the account. The trust label stays `CROSS_CHECKED`. What it does and does not add: a single lying node is caught, even
 one that builds a proof for a made-up root, but two providers that agree on a false header are not, and `pending` reads
 (a wallet's next nonce), storage proofs and every other method take the ordinary cross-checked path. Proofs are off on
-your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. Starting with
-`ACL_ACCOUNT_PROOFS=1` makes proofs the configured layer, so a restart keeps them on. The selector
-(`POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`, `selectLayer()`) still does not save a choice made at
-run time: a restart goes back to the configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
+your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. The header no longer
+has a layer selector (PR #212 removed it); `POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`
+(`selectLayer()`) still switches for the current run and does not save the choice: a restart goes back to the
+configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
 own traffic while MetaMask uses its own provider instead of the gateway.
 
-*Verified chain state (Tier 1).* Helios verifies state against consensus proofs, and the server starts it when
+*Verified chain state (Tier 1).* Helios verifies state against consensus proofs. Since PR #212 it is not in the
+default tier order (Sepolia starts on Tier 2 with account proofs, above): set `STRICT_HELIOS=1` to run on Tier 1 only,
+or switch to `tier1` for one run through `POST /api/egress/layer`. The server starts Helios when
 the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
 `heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
 Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
@@ -432,7 +436,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ACL_API_PORT` | `8787` | API server port. The Vite proxy (`ui/vite.config.ts`) reads it too, and loads the repository's `.env` itself, so setting it there covers both terminals |
 | `ACL_UI_ORIGIN` | `http://127.0.0.1:5173` | The only browser Origin the API accepts |
 | `ACL_WALLET_ORIGINS` | none | Wallet extension Origins the RPC gateway accepts besides MetaMask's Chrome Web Store id, comma-separated: MetaMask on Firefox (`moz-extension://<uuid>`, different per install), or another wallet. Other extensions are refused |
-| `ACL_ACCOUNT_PROOFS` | unset | `1` starts the Sepolia gateway on Tier 2 with account proofs on (the `tier2-proofs` layer) instead of off. Refused with a log line when there is only one provider, cross-checking is off, `SEPOLIA_RPC_URL` replaces the pool, or the gateway is on Tier 1 (Helios is already `VERIFIED`, so proofs there would only trade it for `CROSS_CHECKED`) |
+| `ACL_ACCOUNT_PROOFS` | unset (on) | Account proofs are on by default on Sepolia (the `tier2-proofs` layer); `0` starts on plain Tier 2 (cross-checked) instead. Refused with a log line when there is only one provider, cross-checking is off, `SEPOLIA_RPC_URL` replaces the pool, or the gateway is on Tier 1 (Helios is already `VERIFIED`, so proofs there would only trade it for `CROSS_CHECKED`) |
 | `ACL_GATEWAY_PORT` | `43123` | MCP proposal bridge port |
 | `ACL_GATEWAY_TOKEN` | random per launch | Fixed bridge token for MCP clients ([`docs/mcp-gateway.md`](docs/mcp-gateway.md)) |
 | `ACL_DEV_UI` | unset | `1` enables the developer trace page ([`docs/dev-trace.md`](docs/dev-trace.md)) |
