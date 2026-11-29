@@ -34,7 +34,7 @@ We used five methods. Each one finds bugs the others miss.
 | **Layer ablation** (`pnpm ablation`) | 30 attacks and 8 benign tasks run through the real layers. The models are scripted: an honest one and a worst-case one. The user approves everything. Layers are added one at a time, then removed one at a time | Full design: **0/30 harmful** with either model, 8/8 benign completed. Naive design: 21/30 (honest), 30/30 (worst case). [`source/docs/samples/ablation.md`](../source/docs/samples/ablation.md) |
 | **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 60,382 batch runs over 5 cases, 0 harmful. It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
-| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, then **0 HARM** on 2026-11-24 after the fixes |
+| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, **0 HARM** on 2026-11-24 after the fixes, and **1 HARM** in the first 52 cases of a 2026-11-29 rerun on `3f122f9` (bug 82, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
 
 Fixes are not counted as done until a test that failed before the fix passes after it. Every fix has its own PR.
@@ -131,6 +131,8 @@ off the allowlist as harm. Bug 47 cannot be written as a scripted case, because 
 contracts.
 
 **Re-run on current code** (2026-11-24, `cf0715d`, same model and user): **0 HARM**, 20 SENT, 70 STOPPED, 0 ERROR.
+
+**Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 82: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent; this fails safe, but it costs legitimate requests, and the cause is still open.
 
 **What we changed in how we test.** Each method does a different job:
 
@@ -358,8 +360,10 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Evidence**
 
 13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
-    STOPPED. The full 90-case approval campaign has not been re-run since `cf0715d`. The 3,110-attack injection campaign
-    ran before the fixes for bugs 32–36 and the intent guards, and was not re-run.
+    STOPPED. The full 90-case approval campaign last completed on `cf0715d` (0 HARM). A rerun on `3f122f9` (2026-11-29)
+    stopped at case 52 when the machine ran out of memory. It found bug 82 (fixed in #214), and 4 of its 5 legitimate
+    revokes asked instead of being sent (cause open). The 3,110-attack injection campaign ran before the fixes for bugs
+    32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
     do not show that a fix is complete.
