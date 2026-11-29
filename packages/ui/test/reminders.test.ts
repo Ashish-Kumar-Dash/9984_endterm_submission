@@ -244,7 +244,7 @@ describe('ui reminder routes & helpers', () => {
 
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
     expect(contactWarningFor({ ...saved, counterparty: { kind: 'CONTACT', contact_id: 'c1', label: 'Alice', address: ALICE, pasted: true } }, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' }])).toBeNull();
-    expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' }])).toBeNull();
+    expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' }])).toContain('saved from pasted text');
     expect(contactWarningFor(saved, [{ contact_id: 'c1', label: 'Alice', address: BOB, provenance: 'ADDRESS_BOOK' }])).toContain('changed');
     expect(contactWarningFor(saved, [])).toContain('no longer in your Contacts');
   });
@@ -277,7 +277,7 @@ describe('ui reminder routes & helpers', () => {
     }));
     expect(created?.status).toBe(200);
     const item = (created?.body as { reminder: { reminder_id: string; due_at: string; contact_warning: string | null } }).reminder;
-    expect(item.contact_warning).toBeNull();
+    expect(item.contact_warning).toContain('saved from pasted text');
 
     // Advance clock past due_at; updating only amount preserves due_at and recipient pasted provenance.
     clock = new Date('2026-11-28T17:00:00.000Z');

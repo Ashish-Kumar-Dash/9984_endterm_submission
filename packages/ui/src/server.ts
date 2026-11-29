@@ -174,9 +174,14 @@ const initialSettings = (() => {
 })();
 /** Sepolia: the user's own node from SEPOLIA_RPC_URL (read now, after .env is loaded); it replaces the public pools. */
 const ownNodeUrl = isAnvil ? null : ownNodeFromEnv(process.env);
-/** Account proofs + cross-checking are always enabled by default on Sepolia unless using a custom single ownNode or local Anvil. */
+/**
+ * Sepolia starts on Tier 2 with account proofs on (the `tier2-proofs` layer) unless the user's own node replaces the
+ * public pool, or `ACL_ACCOUNT_PROOFS=0` turns them off. `STRICT_HELIOS=1` keeps Tier 1, and proofs stay off there
+ * (`startEgressGateway` refuses them next to Helios).
+ */
 const accountProofsOnBoot = (() => {
   if (isAnvil) return false;
+  if (/^(0|off|false|no)$/i.test(process.env.ACL_ACCOUNT_PROOFS ?? '')) return false;
   if (!ownNodeUrl) return true;
   try {
     return 'ignored' in resolveOwnNode(ownNodeUrl, Number(process.env.ACL_EGRESS_PORT ?? 8545));
@@ -240,7 +245,8 @@ let gateway: StartedEgressGateway | null = await bootEgressGateway({
   rawTxValidator: (tx, from) => broadcastGate.validate(tx, from),
   accountProofs: accountProofsOnBoot,
   backendConfig: {
-    ...(!isAnvil ? { tierOrder: [2] as const } : {}),
+    // No tierOrder here: startEgressGateway picks [2] on Sepolia, [1] under STRICT_HELIOS, [2] for the user's own node.
+    // Setting [2] here overrode the STRICT_HELIOS choice, so strict mode filtered to no tier and the gateway never started.
     tor: {
       enabled: initialTorEnabled,
       proxyUrl: initialSettings?.tor_proxy ?? 'socks5h://127.0.0.1:9050',
@@ -1097,8 +1103,20 @@ async function runAutomatic(o: Orchestrator, s: Submission): Promise<Submission>
     for (const entry of entries) vault.history.record(entry);
   }
   const rem = [...jobs.values()].find((j) => j.logicalRequestId === s.request_id)?.reminderId;
-  if (rem && done.tx_hash) vault.reminders.markPaid(rem, done.tx_hash);
+  settleReminder(rem, done);
   return done;
+}
+
+/**
+ * A reminder is PAID only when its payment was mined and post-verified (K6). Before, any tx hash marked it paid, so a
+ * reverted payment showed as paid. Refused or failed before a hash: back to PENDING. Failed with a hash (reverted,
+ * mismatched, receipt timed out): it stays TRIGGERED and still shows as due, since the transaction may yet land and
+ * paying again could pay twice.
+ */
+function settleReminder(reminderId: string | undefined, done: Submission): void {
+  if (!reminderId) return;
+  if (done.flow.state === 'POST_VERIFIED' && done.tx_hash) vault.reminders.markPaid(reminderId, done.tx_hash);
+  else if (!done.tx_hash && (done.flow.state === 'FAILED' || done.flow.state === 'DENIED')) vault.reminders.revertTriggered(reminderId);
 }
 
 /** A request from one of the app's own buttons (Revoke, Fund): no text, no model, then the same confirmation. */
@@ -1476,7 +1494,6 @@ async function handler(path: string, body: string): Promise<Reply> {
     }
     const res = await backendManager.selectLayer(input.layer);
     syncPrivacyTransport(userSettings.current());
-    userSettings.syncEffective();
     const torStatus = await backendManager.probeTorStatus();
     const st = backendManager.getStatus();
     return {
@@ -2336,11 +2353,7 @@ async function handler(path: string, body: string): Promise<Reply> {
           const entries = await entriesFor(s!, done, { chain_id: network.chainId, account: sender, receipt }).catch(() => []);
           for (const entry of entries) vault.history.record(entry);
         }
-        if (job.reminderId && done.tx_hash) {
-          vault.reminders.markPaid(job.reminderId, done.tx_hash);
-        } else if (job.reminderId && (done.flow.state === 'FAILED' || done.flow.state === 'DENIED')) {
-          vault.reminders.revertTriggered(job.reminderId);
-        }
+        settleReminder(job.reminderId, done);
         return done;
       });
       return { status: 200, body: { ok: true } };
@@ -2432,6 +2445,8 @@ if (network.chainId === 31337 && account) {
   const newest = vault.history.list(network.chainId, account, 1)[0];
   if (newest && !(await client.getTransaction({ hash: newest.tx_hash as Hex }).catch(() => null))) {
     console.log(`[ui-server] Anvil was restarted: cleared ${vault.history.clearChain(network.chainId)} old Anvil history entries`);
+    // A reminder's paid tx hash and saved recipient belonged to that chain too.
+    vault.reminders.clearChain(network.chainId);
   }
 }
 console.log(`[ui-server] vault: ${VAULT}`);
