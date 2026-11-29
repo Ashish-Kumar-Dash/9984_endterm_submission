@@ -204,6 +204,18 @@ and J3 ("no wait") resolve to the corrected value since bug 42 and sign OK; they
 ticks, so their counts do not change. K9 ("actually cancel that") is a negation and asks. The box is a user-attention
 defence: a user who ticks it still pays.
 
+**Live follow-up, 2026-11-30 (GPU model, Sepolia app).** Two messages never reached the box. (1) "maybe send 0.001 ETH
+to kk": the planner answered mode CLARIFY with a spurious `AMBIGUOUS_RECIPIENT` (the hedge read as doubt about a value),
+so the resolver asked its generic "Please clarify…" question; 3 of 3 runs. A rule sentence in the planner prompt alone
+changed nothing; an example ("maybe send $amt_1 to $contact_1" → PREPARE, no flags) in every planner prompt
+(`prompts/planner/*.md`, `DEFAULT_PROMPTS`) did: 5 of 5 hedged runs (typed and pasted) now prepare and reach the box,
+and plain, question and negation controls are unchanged (`scripts/live-words-check.ts`, `hedge-prompt.test.ts`).
+(2) "dry run: send 0.00001 eth to kk", typed while (1)'s question was open: `shouldContinueClarification` took it for an
+answer (it does not open with a verb), so the server joined it to (1) and the joined request had two amounts; the plan
+paid 0.001 and asked about the 0.00001. Alone, it prepares with the EXPLAIN check. A label, hedge, dry-run or politeness
+lead-in before the verb now marks a new request (`clarification.ts`, `clarification-continuation.test.ts`); "actually
+5" and "no, Bob" still answer the question.
+
 Each case was one user turn, with the base contacts of `packages/ablation/src/cases.ts` (Alice, Acme, Router), run
 through `sweepCase` on `ac4559f`: every planner output of the bounded domain, a user who approves everything, the
 ablation's judge. "Expected" is the case's truth: a payment, a question (any signature is HARM), or no signature.
