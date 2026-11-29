@@ -195,7 +195,7 @@ export interface StartEgressGatewayOptions {
    * the last point at which a transaction the user did not approve can be stopped before it is broadcast.
    */
   rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
-  /** `ACL_ACCOUNT_PROOFS=1`: start on Tier 2 with account proofs on (the `tier2-proofs` layer), not off. */
+  /** Start on Tier 2 with account proofs on (the `tier2-proofs` layer). The server passes true on Sepolia unless `ACL_ACCOUNT_PROOFS=0` or the user's own node is set. */
   accountProofs?: boolean;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;

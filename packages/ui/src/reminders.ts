@@ -242,6 +242,11 @@ export function contactWarningFor(r: ReminderRecord, book: readonly ContactEntry
     if (c.address && live.address.toLowerCase() !== c.address.toLowerCase()) {
       return `Contact "${live.label}"'s address changed since this reminder was saved. Check the address before signing.`;
     }
+    // A contact saved from pasted text is the case a planted address hides in; the confirmation screen labels it too
+    // (R3), but the reminder card is where the user decides to pay. (Restored: b6d1667 had removed it.)
+    if (live.provenance === 'ADDRESS_BOOK_FROM_EXTERNAL') {
+      return `Contact "${live.label}" was saved from pasted text. Check the address before signing.`;
+    }
   }
   return null;
 }
