@@ -308,7 +308,7 @@ From [`COSTS.md`](../source/test/COSTS.md).
 | **Gas** of on-chain outcome assertions, ERC-20 transfer on the Sepolia config | +252,649 gas before #187 (30 watched pairs), **+49,640** after it (5 pairs, −80%) |
 | **Gas**, ETH transfer on the Sepolia config | +253,765 gas. Still every pair, because the recipient's code runs as the user |
 | **Questions** to honest users, 8 standard benign tasks | 8/8 completed with no question |
-| **Questions**, 10 benign approval and document cases | 7/10 completed; 3 ask (a pasted allowlisted spender, two typed unknown spenders) |
+| **Questions**, 10 benign approval and document cases | 8/10 completed; 2 ask (a pasted allowlisted spender, a typed unknown spender not yet typed back) |
 | **Questions**, 15 legitimate live approvals (2026-11-24) | 11/15 sent; 3 of the 4 that asked were revokes (bug 61, since fixed and re-run 5/5) |
 
 ---
