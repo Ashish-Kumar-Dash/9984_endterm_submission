@@ -695,10 +695,13 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
 9. **Contrived secret encodings reach the model** (#45): of 21 encodings tried, a private key in base36, a recovery
     phrase written as its BIP-39 word numbers and a phrase cut to 3-letter word prefixes are now blocked (#172), also
     when sent in pieces over several messages, and 15 already were. Still passing: NATO-spelled hex, pig latin, words
-    scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A secret sent in pieces over several turns still shows its first piece, because a piece
-    alone is ordinary text (#58): at most 31 hex digits of a key (a key in 16-digit pieces shows 16; in two halves,
-    none; in 8-digit pieces, 24), and the first words of a phrase continued in later turns (3 words a turn shows at
-    most 3; 2 or 4 words a turn, at most 4; `packages/sanitizer/test/multi-turn-partials.test.ts`). Since 2026-11-24
+    scattered through a sentence. WIF and raw Base58 private keys are blocked since 2026-11-24 (#57). A key or recovery phrase sent in pieces over several turns
+    is blocked at the piece that completes it, and since 2026-11-30 the earlier pieces are also taken out of the
+    planner's history then, so no later prompt holds them (#58; `packages/sanitizer/src/scrub.ts`,
+    `packages/sanitizer/test/cross-turn-scrub.test.ts`). What remains: a first piece is ordinary text on its own, so
+    the planner sees it once, on the turn it was typed (up to 31 hex digits of a key: 16 in 16-digit pieces, 24 in
+    8-digit pieces, none in halves; the first 3 or 4 words of a phrase), before a later piece shows what it was.
+    Pieces of a base36 key or of a phrase in 3-letter prefixes are blocked but not yet scrubbed from the history. Since 2026-11-24
     a run of words in which two thirds or more are everyday or wallet words is treated as conversation, not a
     recovery phrase (`isChat` in `packages/sanitizer/src/secrets/bip39.ts`, [`test/BUGS.md`](test/BUGS.md) #62), so a
     phrase made mostly of such words is not recognised.
