@@ -631,6 +631,7 @@ export class Orchestrator {
     this.log.append({ request_id, event: 'request.received', data: { source: 'APP_BUTTON', kind: r.kind } });
     flow.sanitised();
     const out: Submission = { request_id, flow, state: flow.state, intake };
+    if (this.permissions?.refresh) await this.permissions.refresh();
     if (r.kind === 'REVOKE_PERMISSION' && r.permission_id) {
       const target = this.activePermissions().find((p) => p.id.toLowerCase() === r.permission_id!.toLowerCase());
       if (!target) {
@@ -689,6 +690,7 @@ export class Orchestrator {
     // The verifier has not run yet, so this first check asks "would this be allowed once verified?". Otherwise R9 could never
     // pass here, and the state machine needs ALLOW_AUTO from both checks. Only a verified bundle gets past PREPARED.
     // Session permissions: all live delegations, and whether this transfer is inside one (R9 reads it).
+    if (this.permissions?.refresh) await this.permissions.refresh();
     const activeList = this.activePermissions();
     const { within, matched } = await matchingDelegationScope(resolved, activeList, this.permissions);
     this.within.set(request_id, within);
