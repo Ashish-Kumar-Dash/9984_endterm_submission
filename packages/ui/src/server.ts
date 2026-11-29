@@ -1465,13 +1465,15 @@ async function handler(path: string, body: string): Promise<Reply> {
   }
 
   if (path === '/api/proposals') {
-    const proposals = (proposalSink?.pending() ?? []).map(({ proposal }) => ({
+    const stoppedIds = new Set((proposalSink?.stopped() ?? []).map(({ proposal }) => proposal.request_id));
+    const proposals = [...(proposalSink?.pending() ?? []), ...(proposalSink?.stopped() ?? [])].map(({ proposal }) => ({
       request_id: proposal.request_id,
       to: proposal.to,
       amount: proposal.amount,
       token: proposal.token,
       chain_id: proposal.chain_id,
       created_at: proposal.created_at,
+      stopped: stoppedIds.has(proposal.request_id),
     }));
     return { status: 200, body: { proposals } };
   }
@@ -1844,7 +1846,8 @@ const bridgeSink: ProposalSink = {
     } finally {
       busy = false;
     }
-    const queued = sink.pending().find((p) => p.proposal.request_id === res.request_id);
+    // A proposal the user's checks stopped is held (orchestrator-sink.ts): the agent is told nothing, the user sees it.
+    const queued = [...sink.pending(), ...sink.stopped()].find((p) => p.proposal.request_id === res.request_id);
     if (queued && orchestrator) {
       addJob(res.request_id, {
         o: orchestrator,

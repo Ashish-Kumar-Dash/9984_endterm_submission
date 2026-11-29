@@ -219,6 +219,8 @@ export interface AgentProposalItem {
   token: string;
   chain_id: number;
   created_at: number;
+  /** Your own checks stopped it (a limit, a look-alike address, a question): shown to you, never signable. The agent is not told. */
+  stopped?: boolean;
 }
 
 export interface Contact {

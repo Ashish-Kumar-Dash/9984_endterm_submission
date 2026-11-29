@@ -9,8 +9,12 @@
  *   transient storage `assertPre` writes is still there for `assertPost`.
  * - `validation: false` simulates with no gas price, so a balance change is the value moved, never gas.
  *
- * Returns null when the node cannot simulate (no `eth_simulateV1`, an RPC error, an answer that does not add up). The
- * caller then verifies without a simulation, as before. A simulated revert is a result, not a failure to simulate.
+ * Returns null only when the node does not offer `eth_simulateV1` (or the payload has no calls): nothing was simulated,
+ * and the caller verifies without a simulation (K2/K3 SKIPPED), as for simulation turned off. Any other failure of a
+ * simulation that was tried (an RPC error, an answer missing its status, balances that do not add up) is `failed`: it
+ * counts like a revert, so K2 and K3 fail and nothing is signed. Before 2026-11-29 these also returned null, so a node
+ * that errored mid-simulation verified the request as if no simulation had been asked for (audit 2026-11-28: the one
+ * check that failed open). A simulated revert is a result, not a failure to simulate.
  */
 import { hasCalls, type CallPayload, type UnsignedPayload } from '@acl/interfaces';
 import { encodeAbiParameters, encodeFunctionData, getAddress, parseAbi, parseAbiParameters, toEventSelector, toHex, type Address, type Hex } from 'viem';
@@ -19,7 +23,19 @@ export interface Simulation {
   reverted: boolean;
   state_diff: Array<{ account: Address; asset: Address | 'ETH'; before: string; after: string; delta: string }>;
   events: Array<{ address: Address; name: string; args: Record<string, string> }>;
+  /** Set when the simulation was tried and did not complete; `reverted` is then true, so K2 and K3 fail. */
+  failed?: string;
 }
+
+/** A simulation that was tried and did not complete. Fails K2 and K3 like a revert, with the reason kept for the log. */
+export const failedSimulation = (reason: string): Simulation => ({ reverted: true, state_diff: [], events: [], failed: reason });
+
+/** The node has no `eth_simulateV1` (JSON-RPC "method not found", or a node's own wording of it). */
+const NOT_OFFERED = /method not found|does not exist|not (?:supported|available|implemented)|unsupported method|unknown method/i;
+const notOffered = (e: unknown): boolean => {
+  const code = (e as { code?: unknown } | null)?.code ?? (e as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return code === -32601 || NOT_OFFERED.test(e instanceof Error ? e.message : String(e));
+};
 
 type Request = (args: { method: string; params?: unknown[] }) => Promise<unknown>;
 interface Log { address: string; topics: string[]; data: string }
@@ -61,13 +77,19 @@ async function balanceOf(request: Request, account: Address, asset: Address | 'E
 
 export async function simulatePayload(request: Request, payload: UnsignedPayload): Promise<Simulation | null> {
   if (!hasCalls(payload)) return null;
+  let blocks: Array<{ calls?: Array<{ status?: string; logs?: Log[] }> }> | null;
   try {
-    const blocks = (await request({
+    blocks = (await request({
       method: 'eth_simulateV1',
       params: [{ blockStateCalls: [{ calls: [callFor(payload)] }], traceTransfers: true, validation: false }, 'latest'],
-    })) as Array<{ calls?: Array<{ status?: string; logs?: Log[] }> }> | null;
+    })) as typeof blocks;
+  } catch (e) {
+    if (notOffered(e)) return null;
+    return failedSimulation(`eth_simulateV1 failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200));
+  }
+  try {
     const call = blocks?.[0]?.calls?.[0];
-    if (!call || typeof call.status !== 'string') return null;
+    if (!call || typeof call.status !== 'string') return failedSimulation('eth_simulateV1 answered without a call status');
     if (call.status !== '0x1') return { reverted: true, state_diff: [], events: [] };
 
     const deltas = new Map<string, { account: Address; asset: Address | 'ETH'; delta: bigint }>();
@@ -99,11 +121,11 @@ export async function simulatePayload(request: Request, payload: UnsignedPayload
     const state_diff: Simulation['state_diff'] = [];
     for (const [i, d] of moved.entries()) {
       const after = befores[i]! + d.delta;
-      if (after < 0n) return null; // the chain moved since the simulation, or the answer is wrong
+      if (after < 0n) return failedSimulation("simulated balances do not add up (the chain moved, or the answer is wrong)");
       state_diff.push({ account: d.account, asset: d.asset, before: befores[i]!.toString(), after: after.toString(), delta: d.delta.toString() });
     }
     return { reverted: false, state_diff, events };
-  } catch {
-    return null;
+  } catch (e) {
+    return failedSimulation(`reading the simulation failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200));
   }
 }
