@@ -71,7 +71,7 @@ const CHAPTERS: Chapter[] = [
     deck: <>Chips are coloured by meaning: <Ok>green is good</Ok>, <Warn>amber wants a look</Warn>, <Bad>red is a problem</Bad>.</>,
     tips: [
       ['Network', 'The chain you are on. A menu when switching is allowed; switching restarts the server.'],
-      ['Read layer', 'Tier 1 Helios verifies reads; Tier 2 cross-checks two providers; proofs add Merkle proofs.'],
+      ['Network checks', 'Balance, nonce and contract reads are checked across providers with Merkle proofs.'],
       ['MetaMask chip', 'Green when MetaMask reads through this computer’s gateway. Click to check or set up.'],
       ['Model', 'Green: the model runs here. Amber: a remote model.'],
       ['Stubbed', 'Test stubs are running. Hover for the list.'],

@@ -26,7 +26,6 @@ export const TOUR_STEPS: readonly Step[] = [
   { target: '[role="tab"][title="Documents"]', title: 'Documents', text: 'Files you attached, stored encrypted on this computer. Use one again or delete it.' },
   { target: '[role="tab"][title="Audit"]', title: 'Audit log', text: 'What the app did for each request: proposed, authorised, signed, and what left this computer. The hash chain is checked every time. What was actually sent is on chain.' },
   { target: '[data-tour="network"]', title: 'Network', text: 'The chain you are on. When switching is allowed, pick Anvil or Sepolia here; the server restarts on the other chain.' },
-  { target: '[data-tour="layer"]', title: 'How reads are checked', text: 'Tier 1 verifies reads with a light client; Tier 2 asks two providers and refuses if they disagree.' },
   { target: '[data-tour="settings"]', title: 'Settings', text: 'How transactions are signed, limits per token, session permissions, privacy and your own rules.' },
   { target: '[data-tour="manual"]', title: 'User manual', text: 'The full guide, as a book you can page through.' },
   { target: '[data-tour="theme"]', title: 'Light or dark', text: 'Switches the theme. It is remembered in this browser.' },
