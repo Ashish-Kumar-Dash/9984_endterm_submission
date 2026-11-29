@@ -572,9 +572,13 @@ export function App() {
     if (action === 'retry') {
       try {
         const { request_id } = await client.retry(turn.id);
+        // The server answers retryable: false from now on; this turn's view is not polled again, so say it here.
+        patch(turn.id, (t) => ({ ...t, view: t.view && { ...t.view, retryable: false, retried: true } }));
         startedByApp(request_id, 'Retry of the earlier request');
       } catch (e) {
-        setNotice(e instanceof ApiError && e.status === 409 && e.code === 'busy_or_wrong_state' ? 'The previous request is still running. Try again when it finishes.' : 'This request cannot be retried. Ask again in a new message.');
+        setNotice(e instanceof ApiError && e.status === 503
+          ? 'Not connected to the network: its public nodes are not answering. Nothing was sent. Try again in a minute.'
+          : e instanceof ApiError && e.status === 409 && e.code === 'busy_or_wrong_state' ? 'The previous request is still running. Try again when it finishes.' : 'This request cannot be retried. Ask again in a new message.');
       }
       return;
     }

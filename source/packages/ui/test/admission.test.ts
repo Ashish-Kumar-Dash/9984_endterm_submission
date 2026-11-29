@@ -115,7 +115,7 @@ describe('admissionGate', () => {
   it('starts one retry for two clicks, and none after it, even once the first has finished', async () => {
     const chain = slowChain();
     const { withAdmission, state } = rig({ chain: chain.onConfiguredChain });
-    const failed = { flow: { state: 'FAILED', reason: 'WALLET_ERROR' }, resolved: { mode: 'EXECUTE' } } as unknown as Submission;
+    const failed = { flow: { state: 'FAILED', reason: 'REJECTED' }, resolved: { mode: 'EXECUTE' } } as unknown as Submission;
     let started = 0;
     const retry = () =>
       withAdmission(

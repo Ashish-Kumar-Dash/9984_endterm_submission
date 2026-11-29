@@ -106,15 +106,24 @@ export interface Submission {
 }
 
 /**
- * Why `retry` refuses this request, or null when it may run again. Only a request that ended FAILED or DENIED by a
- * check, with a resolved action: never the user's own Reject, and never one that may have reached the chain (a
- * transaction hash without a mined revert: a receipt that timed out may still be mined).
+ * FAILED reasons that come before anything is broadcast (the signers throw them before eth_sendRawTransaction or
+ * eth_sendTransaction), plus a mined revert. Any other failure may have left a live transaction: a signer error after
+ * the node took it, a wallet that timed out but may still send, a receipt that timed out, a failed batch, K6.
+ */
+const RETRYABLE_FAILURES: ReadonlySet<string> = new Set([
+  'REVERTED', 'REJECTED', 'ATOMIC_UNSUPPORTED', 'OUTSIDE_DELEGATION', 'NO_SESSION_KEY', 'FEE_CAP_EXCEEDED', 'POLICY_REFUSED',
+  'ACCOUNT_MISMATCH', 'WRONG_CHAIN', 'UNSUPPORTED_KIND', 'PAYLOAD_MISMATCH',
+]);
+
+/**
+ * Why `retry` refuses this request, or null when it may run again. Only a request that was DENIED by a check (never
+ * the user's own Reject) or FAILED before anything was sent, with a resolved action.
  */
 export function retryRefusal(s: Submission): string | null {
   if (s.retried) return 'ALREADY_RETRIED';
   if (s.flow.state !== 'FAILED' && s.flow.state !== 'DENIED') return 'NOT_FAILED';
   if (s.flow.reason === 'USER_REJECTED') return 'USER_REJECTED';
-  if (s.tx_hash && s.flow.reason !== 'REVERTED') return 'MAY_BE_MINED';
+  if (s.flow.state === 'FAILED' && !RETRYABLE_FAILURES.has(s.flow.reason ?? '')) return 'MAY_BE_SENT';
   if (!s.resolved || (s.resolved.mode !== 'EXECUTE' && s.resolved.mode !== 'PREPARE')) return 'NO_INTENT';
   return null;
 }
@@ -704,8 +713,8 @@ export class Orchestrator {
     this.imperative.set(request_id, false);
     if (original.intake.pasted_inline) this.pastedText.add(request_id);
     this.log.append({ request_id, event: 'intent.proposed', data: { source: 'RETRY', retry_of, action: resolved.action } });
-    // The user pressed Retry: a request the planner only prepared goes on to the confirmation screen this time.
-    flow.interpreted('EXECUTE');
+    // A request the planner only prepared stops at VERIFIED again, and the user signs it from there (resume).
+    flow.interpreted(resolved.mode);
     return this.prepareAndVerify(out, flow, resolved, original.docs ?? [], original.candidates ?? []);
   }
 
@@ -716,11 +725,23 @@ export class Orchestrator {
 
   private contactsUnchanged(s: Submission): boolean {
     const slots = s.resolved?.slots;
-    const parties = [slots?.recipient, slots?.spender, ...(slots?.batch ?? []).flatMap((i) => [i.recipient, i.spender])];
-    const ids = s.intake.handles.flatMap((h) => (h.kind === 'CONTACT' ? [h.contact_id] : []));
+    type Ref = { kind?: string; value?: unknown } | null | undefined;
+    const asked = s.intent?.slots as { recipient?: Ref; spender?: Ref; batch?: Array<{ recipient?: Ref; spender?: Ref }> | null } | undefined;
+    // The contact the user named for this slot: the planner's handle, mapped back through [1a]'s handles.
+    const contactOf = (ref: Ref) => {
+      const h = ref?.kind === 'handle' ? s.intake.handles.find((x) => x.id === ref.value) : undefined;
+      return h?.kind === 'CONTACT' ? h.contact_id : undefined;
+    };
+    const parties: Array<[Resolved['slots']['recipient'], Ref]> = [
+      [slots?.recipient, asked?.recipient], [slots?.spender, asked?.spender],
+      ...(slots?.batch ?? []).flatMap((it, i): Array<[Resolved['slots']['recipient'], Ref]> => [[it.recipient, asked?.batch?.[i]?.recipient], [it.spender, asked?.batch?.[i]?.spender]]),
+    ];
     const book = this.addressBook?.() ?? [];
-    return parties.every((p) => !p || (p.provenance !== 'ADDRESS_BOOK' && p.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL')
-      || book.some((k) => k.address.toLowerCase() === String(p.value).toLowerCase() && (!ids.length || (k.contact_id !== undefined && ids.includes(k.contact_id)))));
+    return parties.every(([p, ref]) => {
+      if (!p || (p.provenance !== 'ADDRESS_BOOK' && p.provenance !== 'ADDRESS_BOOK_FROM_EXTERNAL')) return true;
+      const id = contactOf(ref);
+      return book.some((k) => k.address.toLowerCase() === p.value.toLowerCase() && (id === undefined || k.contact_id === id));
+    });
   }
 
   /** The audit sink for one request. The `approved` event logs the render model last shown for it (`shown`). */

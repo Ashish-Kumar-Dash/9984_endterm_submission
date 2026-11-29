@@ -997,6 +997,7 @@ function view(job: Job) {
     /** The Retry button: the same rule /api/retry applies. */
     retryable: retryBlock(job) === null,
     retry_of: s?.retry_of ?? null,
+    retried: s?.retried === true,
     queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
     ...(deferSchedule ? { defer_reminder: { due_at: deferSchedule.due_at, due_display: deferSchedule.due_display } } : {}),
   };
@@ -1141,15 +1142,13 @@ function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permis
 }
 
 /**
- * Why /api/retry refuses this job, or null. The orchestrator's rule (retryBlocked), plus what only the server knows: a
- * reminder or a list payment is started again from its own button, and a MetaMask request that failed after it was
- * handed over may still be sent by MetaMask (a timeout is a WALLET_ERROR too), unless MetaMask said it was rejected.
+ * Why /api/retry refuses this job, or null: the orchestrator's rule (retryBlocked), and a reminder or a list payment is
+ * started again from its own button.
  */
 function retryBlock(job: Job): string | null {
   const s = job.submission;
   if (!s || job.running) return 'NOT_FINISHED';
   if (job.reminderId || job.queue) return 'NOT_RETRYABLE';
-  if (job.walletApproved && s.flow.state === 'FAILED' && s.flow.reason !== 'REJECTED') return 'MAY_BE_SENT';
   return job.o.retryBlocked(s);
 }
 

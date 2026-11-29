@@ -334,6 +334,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   const more = (
     <>
       <MoreInfo turn={turn} />
+      {v.retried && <p className="mt-3 text-sm text-ink-2">Retried, see below.</p>}
       {v.retryable && <button onClick={() => onAct(turn, 'retry')} disabled={busy} className="mt-3 inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">Retry</button>}
     </>
   );

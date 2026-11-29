@@ -144,6 +144,8 @@ export interface View {
   retryable?: boolean;
   /** The request this one retries. */
   retry_of?: string | null;
+  /** Retry was pressed on this request: the retry is a turn of its own. */
+  retried?: boolean;
   /** Pre-save confirmation card when creating a payment reminder from chat. */
   reminder_proposal?: ReminderProposalView | null;
   /** Clarifying question for a missing/ambiguous reminder schedule. */

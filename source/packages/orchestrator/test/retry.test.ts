@@ -19,7 +19,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function rig(over: { verifier?: Components['verifier']; book?: () => typeof BOOK } = {}) {
+function rig(over: { verifier?: Components['verifier']; understand?: Components['understand']; book?: () => typeof BOOK } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'retry-'));
   dirs.push(dir);
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: KEY });
@@ -30,7 +30,7 @@ function rig(over: { verifier?: Components['verifier']; book?: () => typeof BOOK
   const orch = new Orchestrator({
     registry: createRegistry(
       { sanitizer: 'stub', understand: 'stub', assertions: 'stub', builder: 'stub', verifier: 'stub', postVerify: 'stub' },
-      { ...stubs, builder, ...(over.verifier ? { verifier: over.verifier } : {}) },
+      { ...stubs, builder, ...(over.verifier ? { verifier: over.verifier } : {}), ...(over.understand ? { understand: over.understand } : {}) },
     ),
     log,
     settings,
@@ -89,12 +89,32 @@ describe('retry', () => {
     expect((await orch.retry(s, 'r-verify-2')).state).toBe('AWAITING_CONFIRM');
   });
 
+  it('keeps the mode: a prepared request stops at VERIFIED again, for the user to sign', async () => {
+    const stubs = createStubs(WORLD);
+    const { orch, settings } = rig({
+      understand: async (intake, ctx) => {
+        const r = await stubs.understand(intake, ctx);
+        return { intent: { ...r.intent, mode: 'PREPARE' }, resolved: { ...r.resolved, mode: 'PREPARE' } };
+      },
+    });
+    settings.limits = [{ ...LIMIT, hard_cap: parseEther('0.01').toString() }];
+    const s = await send(orch, 'r-prepare');
+    expect(s.state).toBe('DENIED');
+    settings.limits = [LIMIT];
+    const r = await orch.retry(s, 'r-prepare-2');
+    expect(r.state).toBe('VERIFIED');
+    expect(r.pending).toBeUndefined();
+  });
+
   it('is refused when the contact it pays was deleted', async () => {
     let book = BOOK;
     const { orch, settings } = rig({ book: () => book });
     settings.limits = [{ ...LIMIT, hard_cap: parseEther('0.01').toString() }];
     const s = await send(orch, 'r-contact');
     expect(s.state).toBe('DENIED');
+    // Same address, but saved now as another contact than the one the user named.
+    book = [{ ...BOOK[0]!, contact_id: 'someone-else' }];
+    expect(orch.retryBlocked(s)).toBe('CONTACT_CHANGED');
     book = [];
     await expect(orch.retry(s, 'r-contact-2')).rejects.toThrow(/CONTACT_CHANGED/);
   });
@@ -105,10 +125,16 @@ describe('retry', () => {
     ['BLOCKED_SECRET', { state: 'BLOCKED_SECRET', reason: null }, undefined, 'NOT_FAILED'],
     ['EXPLAINED', { state: 'EXPLAINED', reason: null }, undefined, 'NOT_FAILED'],
     ['the user rejected', { state: 'DENIED', reason: 'USER_REJECTED' }, undefined, 'USER_REJECTED'],
-    ['a receipt that timed out', { state: 'FAILED', reason: 'RECEIPT_TIMEOUT' }, `0x${'11'.repeat(32)}`, 'MAY_BE_MINED'],
-    ['a receipt that could not be read', { state: 'FAILED', reason: 'RECEIPT_UNAVAILABLE' }, `0x${'11'.repeat(32)}`, 'MAY_BE_MINED'],
+    ['a receipt that timed out', { state: 'FAILED', reason: 'RECEIPT_TIMEOUT' }, `0x${'11'.repeat(32)}`, 'MAY_BE_SENT'],
+    ['a receipt that could not be read', { state: 'FAILED', reason: 'RECEIPT_UNAVAILABLE' }, `0x${'11'.repeat(32)}`, 'MAY_BE_SENT'],
+    ['a K6 mismatch', { state: 'FAILED', reason: 'K6_MISMATCH' }, `0x${'11'.repeat(32)}`, 'MAY_BE_SENT'],
+    ['a signer error (it may throw after the node took the transaction)', { state: 'FAILED', reason: 'SIGNER_ERROR' }, undefined, 'MAY_BE_SENT'],
+    ['a wallet error (a MetaMask timeout too)', { state: 'FAILED', reason: 'WALLET_ERROR' }, undefined, 'MAY_BE_SENT'],
+    ['a failed batch', { state: 'FAILED', reason: 'BATCH_FAILED' }, undefined, 'MAY_BE_SENT'],
     ['a mined revert', { state: 'FAILED', reason: 'REVERTED' }, `0x${'11'.repeat(32)}`, null],
-    ['a wallet error', { state: 'FAILED', reason: 'WALLET_ERROR' }, undefined, null],
+    ['a rejection in the wallet', { state: 'FAILED', reason: 'REJECTED' }, undefined, null],
+    ['a fee above the cap', { state: 'FAILED', reason: 'FEE_CAP_EXCEEDED' }, undefined, null],
+    ['a block by a check', { state: 'DENIED', reason: null }, undefined, null],
   ])('after %s: %s', (_why, flow, tx_hash, expected) => {
     const s = { flow, tx_hash, resolved: { mode: 'EXECUTE' } } as unknown as Submission;
     expect(retryRefusal(s)).toBe(expected);
