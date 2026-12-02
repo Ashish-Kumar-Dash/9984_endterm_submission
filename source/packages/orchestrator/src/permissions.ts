@@ -31,6 +31,8 @@ export interface SessionPermissions {
   defaultExpirySeconds?: number;
   /** What the period enforcer says is left this period (`getAvailableAmount`), or null when it cannot be read. */
   available?(record: PermissionRecord): Promise<bigint | null>;
+  /** Optional chain-clock refresh awaited after sanitise/understand before reading active permissions. */
+  refresh?(): Promise<void>;
 }
 
 /** What [7]/[9] get about session permissions in BuildContext. */
