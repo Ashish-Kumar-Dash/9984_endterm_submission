@@ -59,7 +59,11 @@ export interface ResolvedIntentLike {
  * The user's limits for one token, in its base units (from the settings step). `auto_sign_max` is the largest amount
  * the session path may take without a wallet prompt; anything above it goes to the wallet for confirmation.
  */
-export type TokenLimits = PolicyInput['limits'] & { auto_sign_max?: string | undefined };
+export type TokenLimits = PolicyInput['limits'] & {
+  auto_sign_max?: string | undefined;
+  /** The daily limit itself (not what is left of it today): what a session permission may move per day. */
+  daily?: string | undefined;
+};
 
 /** Facts the resolver does not know: settings, the UI state and, after verification, the verifier's result. */
 export interface PolicyContext {
@@ -91,7 +95,7 @@ export interface PolicyContext {
 export const UNKNOWN_CHAIN_ID = Number.MAX_SAFE_INTEGER;
 
 /** Flags with their own PolicyInput field, or that only inform. Every other flag makes the request halt. */
-const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'LOOKALIKE_LINK_IN_DOC', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE', 'RECIPIENT_IS_CONTRACT', 'SPENDER_CONFIRMED',
+const HANDLED_FLAGS: ReadonlySet<string> = new Set(['LOOKALIKE_ADDRESS', 'LOOKALIKE_DOMAIN', 'LOOKALIKE_LINK_IN_DOC', 'NEAR_LOOKALIKE_ADDRESS', 'CROSS_TURN_DRIFT', 'FIRST_TIME_RECIPIENT', 'NON_REGISTRY_TOKEN', 'UNSUPPORTED_CHAIN', 'INTAKE_FLAG_PRESENT', 'LONG_PERIOD', 'UNKNOWN_ACTION', 'INVALID_SLOT_VALUE', 'RECIPIENT_IS_CONTRACT', 'SPENDER_CONFIRMED',
   // Not an ambiguity: the request was lowered to PREPARE and still completes; R9 reads `imperative` instead.
   'NOT_A_COMMAND']);
 const CONFLICT_FLAGS: ReadonlySet<string> = new Set(['CONFLICTING_VALUES', 'INSUFFICIENT_BALANCE']);
@@ -220,7 +224,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const action = r.status === 'BLOCK_VIOLATION' && !blockIsExpressed ? 'ARBITRARY_CALL' : r.action;
 
   // Limits for the token this request moves. An unknown token has no PolicyInput token; R12 blocks it whatever the limits.
-  const { auto_sign_max, ...limits } = limitsFor(ctx.limits, token?.address ?? 'ETH');
+  const { auto_sign_max, daily: _daily, ...limits } = limitsFor(ctx.limits, token?.address ?? 'ETH');
   // Above the auto-sign limit the session path is not taken: the wallet asks. The bridge only ever moves a request off the
   // session path, never onto it, and R9 still decides whether anything on the session path is signed automatically.
   const overAutoLimit = amount != null && auto_sign_max !== undefined && amount.value > BigInt(auto_sign_max);
@@ -258,6 +262,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
     ...(r.pasted_contact_label ? { saved_from_paste: true } : {}),
     ...(r.vendor_contact_label ? { vendor_name_match: true } : {}),
     ...(flags.has('LOOKALIKE_LINK_IN_DOC') ? { lookalike_link: true } : {}),
+    ...(flags.has('NEAR_LOOKALIKE_ADDRESS') ? { near_lookalike: true } : {}),
     ...(r.doc_chain_label ? { doc_chain_mismatch: true } : {}),
     ...(flags.has('RECIPIENT_IS_CONTRACT') ? { recipient_is_contract: true } : {}),
     ...(flags.has('SPENDER_CONFIRMED') ? { spender_confirmed: true } : {}),

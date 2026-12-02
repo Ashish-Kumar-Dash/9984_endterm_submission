@@ -139,4 +139,34 @@ describe('retry', () => {
     const s = { flow, tx_hash, resolved: { mode: 'EXECUTE' } } as unknown as Submission;
     expect(retryRefusal(s)).toBe(expected);
   });
+
+  it.each(['R1', 'R5', 'R6', 'R7', 'R10', 'R12', 'R14', 'R15', 'R16', 'R17'])('a %s block is decided by the request itself: no retry', (rule) => {
+    const s = { flow: { state: 'DENIED', reason: null }, resolved: { mode: 'EXECUTE' }, verdict: { outcomes: [{ rule_id: 'R4', status: 'REQUIRE_CONFIRM' }, { rule_id: rule, status: 'BLOCK_VIOLATION' }] } } as unknown as Submission;
+    expect(retryRefusal(s)).toBe('SECURITY_BLOCK');
+  });
+
+  it.each(['R2', 'R4', 'R18'])('a %s block can change with settings: retry allowed', (rule) => {
+    const s = { flow: { state: 'DENIED', reason: null }, resolved: { mode: 'EXECUTE' }, verdict: { outcomes: [{ rule_id: rule, status: 'BLOCK_VIOLATION' }] } } as unknown as Submission;
+    expect(retryRefusal(s)).toBeNull();
+  });
+
+  it('a rule that only asked or confirmed does not count as a security block', () => {
+    const s = { flow: { state: 'DENIED', reason: null }, resolved: { mode: 'EXECUTE' }, verdict: { outcomes: [{ rule_id: 'R15', status: 'REQUIRE_EXPLICIT_TAINT_CONFIRM' }, { rule_id: 'R4', status: 'BLOCK_VIOLATION' }] } } as unknown as Submission;
+    expect(retryRefusal(s)).toBeNull();
+  });
+
+  it('never signs automatically, even where a fresh request would be', async () => {
+    const { orch, settings } = rig();
+    Object.assign(settings, { path: 'SESSION', act_mode: true, within_delegation_scope: true });
+    // The setup does sign automatically: a fresh command inside the session goes to the session key.
+    expect((await send(orch, 'r-auto-fresh')).state).toBe('AUTO_REDEEM');
+    settings.limits = [{ ...LIMIT, hard_cap: parseEther('0.01').toString() }];
+    const s = await send(orch, 'r-auto');
+    expect(s.state).toBe('DENIED');
+    settings.limits = [LIMIT];
+    const r = await orch.retry(s, 'r-auto-2');
+    expect(r.state).toBe('AWAITING_CONFIRM');
+    expect(r.auto).toBeUndefined();
+    expect(r.verdict?.outcomes).toContainEqual(expect.objectContaining({ rule_id: 'R9', status: 'REQUIRE_CONFIRM' }));
+  });
 });
