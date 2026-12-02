@@ -1,12 +1,11 @@
 # Documentation index
 
+> For the end-term evaluation summary, start at [`docs/`](../../docs/README.md) in the repository root; files here are detailed engineering references and historical logs.
+
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**Which code these docs describe.** `main` as of 2026-11-24. #137 is not included: it documents a `packages/zk-auth`
-that does not exist on `main`. Rechecked on 2026-11-28 with the fix for bug 68 (Windows 11, Node 26, no Foundry): both typechecks pass, `pnpm
-test` 7,533 passed, 21 skipped, 0 failed (236 files), `pnpm adversarial` 6,052 passed, 9 skipped (90 files).
-Also run on macOS and Linux.
+**Which code these docs describe.** Current test counts and setup live in [`../../docs/README.md`](../../docs/README.md) and [`../../tests/results.json`](../../tests/results.json). Earlier audits below were run on `main` (2026-11-24 to 2026-11-28; note that PR #137's `packages/zk-auth` does not exist on `main`). Also run on macOS and Linux.
 
 **How far each doc was checked.** *Verified* means traced to the code or re-run.
 
