@@ -268,8 +268,8 @@ export function Settings({ token, open, onClose, onNewConversation, onAppRequest
                       <Choice name="trafficJitter" checked={draft.trafficJitter === 'ON'} label="Always add bounded timing jitter" text="Adds bounded pre-read (20–150 ms) and pre-broadcast (100–600 ms) delays on public networks." onSelect={() => setDraft({ ...draft, trafficJitter: 'ON' })} />
                     </Group>
                     <Group label="Request text in the audit log">
-                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, not the words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
-                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'ON'} label="Keep it, encrypted" text="What you type is kept in the encrypted audit log; seed phrases and keys are still removed." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'ON' } })} />
+                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'OFF'} label="Don't keep it" text="The encrypted audit log stores only a keyed fingerprint of what you typed, and this browser keeps what each request did but not your words." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'OFF' } })} />
+                      <Choice name="transcripts" checked={draft.privacy.transcripts === 'ON'} label="Keep it, encrypted" text="What you type is kept in the encrypted audit log, and in this browser so a reload keeps the conversation; seed phrases and keys are still removed." onSelect={() => setDraft({ ...draft, privacy: { ...draft.privacy, transcripts: 'ON' } })} />
                       <p className="text-xs text-ink-3">Changing this starts a new conversation.</p>
                     </Group>
                     <Group label="Pre-sign transaction simulation">
