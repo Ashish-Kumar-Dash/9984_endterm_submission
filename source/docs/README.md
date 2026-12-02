@@ -5,32 +5,7 @@
 Start with the [README](../README.md) (setup, run, environment variables). Where a doc and the code disagree, the code
 wins: please fix the doc.
 
-**Which code these docs describe.** Current test counts and setup live in [`../../docs/README.md`](../../docs/README.md) and [`../../tests/results.json`](../../tests/results.json). Earlier audits below were run on `main` (2026-11-24 to 2026-11-28; note that PR #137's `packages/zk-auth` does not exist on `main`). Also run on macOS and Linux.
-
-**How far each doc was checked.** *Verified* means traced to the code or re-run.
-
-- **Verified (2026-11-23 audit):** every relative link, anchor, quoted repo path, `file:line` reference, `pnpm`
-  script name, commit hash and `ACL_*` variable in the 63 current docs (scripted; what is left is intentional: files the
-  user creates from a template, and request ids); in the README, the test results, the Tier 2 account-proofs paragraph
-  (it said on by default; the code default is off), the troubleshooting table, the campaign row counts (recomputed with
-  `summarise.ts`) and the known limits (#41–#45 added); `test/BUGS.md` (bugs 37–40 replayed clean, #41–#45 added);
-  `SUBMISSION_EVIDENCE.md`; `reproducing.md`; `security.md` and `PRIVACY.md` where they state what is still open;
-  `architecture.md` (Tier 2 proofs, data contracts, R4); `user-settings.md`, `session-permissions.md`,
-  `mcp-gateway.md`, `model-providers.md`, `INTERFACE_CHANGES.md`, `demo-script.md`, `dev-trace.md`; the Sepolia docs
-  and runbook (paths, compiler, the deploy script's broken import); and the test-folder docs (commands, flags, ports
-  and paths against the scripts).
-- **Verified (2026-11-22 audit):** in the README, the test results, the Tier 2 Merkle-proof paragraph (corrected: the
-  state root is agreed by two providers), the components and signing-authority table, "Leaving this app", the optional
-  tools table; `pnpm invariants:doc` and `pnpm schemas` regenerate byte for byte; no relative link in `docs/` is broken.
-- **Verified (2026-11-20/21 audit):** `testing.md`; in the README, the environment-variable table, resource usage,
-  directory map and the At-a-glance claims; in `architecture.md`, everything except the policy-rules table; in
-  `features.md`, the session-permissions line (it corrects #148's "not wired").
-- **Carried over, spot-checked:** the README start-up guide (§1–8: commands and ports exist; the rest is as of commit
-  `0c22b1e`), the policy-rules table in `architecture.md` (copied from the README; only R9 re-read against
-  `policy.ts`), `architecture_v3.md`, `features.md`, `security.md`, `PRIVACY.md`, the docs #148 added
-  (`SUBMISSION_EVIDENCE.md`, `analysis/`, `worked-example-send.md`, `demo-script.md`, `architecture-diagram.md`; only
-  their links were fixed) and every other doc listed here. For these, dead paths and links were scanned and the claims
-  listed in PR #149 were corrected, but not every sentence was re-verified.
+**Which code these docs describe.** Current test counts and setup live in [`../../docs/README.md`](../../docs/README.md) and [`../../tests/results.json`](../../tests/results.json).
 
 ## Understand the system
 
