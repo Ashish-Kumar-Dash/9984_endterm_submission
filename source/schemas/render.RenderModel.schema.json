@@ -242,6 +242,28 @@
     "max_fee_cap_wei": {
       "type": "string",
       "pattern": "^\\d+$"
+    },
+    "words_check": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "CORRECTION",
+            "EXPLAIN",
+            "HEDGE"
+          ]
+        },
+        "words": {
+          "type": "string",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "kind",
+        "words"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
