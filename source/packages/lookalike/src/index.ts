@@ -41,6 +41,15 @@ export const LOOKALIKE_RULE = {
    * does. Only addresses that start with 4+ zeros are affected (1 in 65,536 at random).
    */
   maxSharedLeadingZeros: 3,
+  /**
+   * Below `minShared`, a candidate sharing at least this many characters across its ends is a near look-alike: not
+   * blocked (a false block stops an honest payment, and at 4 shared characters about 0.8% of new recipients match one
+   * of 100 saved addresses by chance), but the confirmation screen names the address it resembles, the user has to
+   * tick the explicit "I checked it" confirmation, and it is never signed automatically (R15, R9). A 4+4 poisoned
+   * address that a wallet shows as "0x1234…abcd" is caught by `minShared`; this tier covers cheaper ones such as 2+2,
+   * 3+1, 3+2 and 4+1, which take 16^4 to 16^5 vanity tries.
+   */
+  minSharedNear: 4,
 } as const;
 
 /** The 40 hex digits of an address, lowercase; accepts "0x..." or the bare body. */
@@ -60,8 +69,8 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
   return { prefix, suffix };
 }
 
-function matches(prefix: number, suffix: number): boolean {
-  return prefix + suffix >= LOOKALIKE_RULE.minShared;
+function matches(prefix: number, suffix: number, min: number = LOOKALIKE_RULE.minShared): boolean {
+  return prefix + suffix >= min;
 }
 
 /** True if `candidate` is a different address that looks like `known`. Case and the 0x prefix do not matter. */
@@ -85,6 +94,23 @@ export function findLookalike(candidate: string, known: readonly KnownAddress[])
     if (kb === c) continue;
     const { prefix, suffix } = shared(kb, c);
     if (!matches(prefix, suffix)) continue;
+    if (!best || prefix + suffix > best.prefix + best.suffix) best = { ...k, prefix, suffix };
+  }
+  return best;
+}
+
+/**
+ * The known address `candidate` resembles by `LOOKALIKE_RULE.minSharedNear` to `minShared - 1` characters across its
+ * ends, or null. Null too when it is a full look-alike (`findLookalike`) or itself one of the known addresses.
+ */
+export function findNearLookalike(candidate: string, known: readonly KnownAddress[]): LookalikeMatch | null {
+  const c = body(candidate);
+  if (known.some((k) => body(k.address) === c)) return null;
+  if (findLookalike(candidate, known)) return null;
+  let best: LookalikeMatch | null = null;
+  for (const k of known) {
+    const { prefix, suffix } = shared(body(k.address), c);
+    if (!matches(prefix, suffix, LOOKALIKE_RULE.minSharedNear)) continue;
     if (!best || prefix + suffix > best.prefix + best.suffix) best = { ...k, prefix, suffix };
   }
   return best;
