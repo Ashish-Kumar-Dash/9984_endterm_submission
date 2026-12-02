@@ -173,9 +173,11 @@ export class AclWalletGateway {
     this.maxProposalsPerWindow = cfg.maxProposalsPerWindow ?? 30;
     this.rateLimitWindowMs = cfg.rateLimitWindowMs ?? 60_000;
     this.now = cfg.now ?? Date.now;
-    this.contacts = cfg.contacts ?? [
-      { label: 'Alice', address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8' },
-    ];
+    // No contacts by default. The gateway runs in the agent's process and must not hold the user's address book (an
+    // agent could probe it, like the limits); the orchestrator runs R15 and R11 on every proposal against the user's real
+    // contacts and history (Orchestrator.submitProposal). A built-in test contact here only made the gateway's own R15
+    // and first-time checks compare with an Anvil account that is not the user's.
+    this.contacts = cfg.contacts ?? [];
     this.limits = cfg.limits ?? {
       ETH: {
         per_tx: 1_000_000_000_000_000_000n, // 1 ETH in wei
