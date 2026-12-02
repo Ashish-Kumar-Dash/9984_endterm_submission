@@ -103,6 +103,16 @@ export interface ExplanationView {
   errors?: Array<{ code: string; text: string }>;
 }
 
+/**
+ * The user's words corrected themselves, asked to explain / simulate / estimate, or hedged (BUGS #41). The digest binds
+ * it; the screen shows a notice and a "Yes, send it" box, and the server refuses a Sign without that box.
+ */
+export interface WordsCheckView {
+  kind: 'CORRECTION' | 'EXPLAIN' | 'HEDGE';
+  /** The words that fired ("maybe", "actually", "dry run"), from fixed patterns; may be empty. */
+  words: string;
+}
+
 export interface View {
   state: string;
   blocked: { kind: string; count: number } | null;
@@ -114,7 +124,7 @@ export interface View {
   /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
   verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
-    render_model: { fields: RenderField[]; warnings: string[]; assertions_plain: string[]; public_disclosure: string[]; confirmation: 'NORMAL' | 'TAINT_EXPLICIT' };
+    render_model: { fields: RenderField[]; warnings: string[]; assertions_plain: string[]; public_disclosure: string[]; confirmation: 'NORMAL' | 'TAINT_EXPLICIT'; words_check?: WordsCheckView };
     digest: string;
   } | null;
   explanation: ExplanationView | null;
@@ -363,6 +373,8 @@ export interface ActOptions {
   taint_ack?: boolean;
   /** The second Sign press for a request the user's own "ask me twice" preference matched (the server checks it). */
   confirm_twice?: boolean;
+  /** The "Yes, send it" box for a correction, an explain request or a hedge (`render_model.words_check`). */
+  words_ack?: boolean;
 }
 
 function browserTimeZone(): string | undefined {
@@ -416,7 +428,7 @@ export function api(token: string) {
     queueNext: (request_id: string) => post<{ request_id: string }>('queue-next', { request_id }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
-    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice }),
+    confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false, words_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice, words_ack }),
     /** A random address for the page to ask MetaMask about; then `walletRoute` says whether the gateway saw it. */
     walletProbe: () => post<{ address: string }>('wallet-probe'),
     walletRoute: () => post<{ on_gateway: boolean }>('wallet-route'),

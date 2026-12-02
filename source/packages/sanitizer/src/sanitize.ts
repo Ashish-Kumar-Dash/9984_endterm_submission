@@ -27,7 +27,8 @@ import { findLookalike } from '@acl/lookalike';
 import { getAddress } from 'viem';
 import type { Locale } from './numbers.ts';
 import { pasteSignals, splitPasted, type PasteSignal } from './paste.ts';
-import { detectBip39, detectSplitThreeLetter, NO_THREE_LETTER_CARRY, type ThreeLetterCarry } from './secrets/bip39.ts';
+import { detectBip39, detectSplitThreeLetter, NO_THREE_LETTER_CARRY, tokenize, type ThreeLetterCarry } from './secrets/bip39.ts';
+import { CrossTurnPieces, type HistoryScrub } from './scrub.ts';
 import { detectHex32, detectSplitBase36, detectSplitHex32 } from './secrets/hex32.ts';
 import { detectBip39WithDecoded, detectEncoded } from './secrets/encoded.ts';
 import { detectBase58Keys, detectExtendedKeys, detectKeystore, detectRegistry, type SecretRegistry } from './secrets/other.ts';
@@ -100,6 +101,12 @@ export interface SanitizeResult {
   intake: SanitizedIntake;
   quarantine: QuarantinedDoc[];
   audit: SanitizeAudit;
+  /**
+   * Set when this turn completed a secret sent in pieces over earlier turns (BUGS #58): those turns' pieces were
+   * ordinary text then and are in the planner's history. The caller that keeps that history applies the scrub to it,
+   * blocked turn or not, so later prompts no longer hold them.
+   */
+  scrub?: HistoryScrub;
 }
 
 const LEFTOVER_LONG_HEX = /(?:0[xX])?[0-9a-fA-F]{40,}/g;
@@ -140,6 +147,8 @@ export class Sanitizer {
   #b36Idle = 0;
   /** Three-letter prefixes the last turns ended with (a prefix phrase sent in pieces, bug 45). */
   #threeCarry: ThreeLetterCarry = NO_THREE_LETTER_CARRY;
+  /** The literal pieces earlier turns added to the hex tail and the BIP-39 carry, for the history scrub. */
+  readonly #pieces = new CrossTurnPieces();
 
   constructor(ctx: SanitizerContext = {}) {
     this.#ctx = ctx;
@@ -162,6 +171,7 @@ export class Sanitizer {
     this.#b36Tail = '';
     this.#b36Idle = 0;
     this.#threeCarry = NO_THREE_LETTER_CARRY;
+    this.#pieces.reset();
   }
 
   /**
@@ -211,8 +221,10 @@ export class Sanitizer {
     if (norm.removed.variationSelectors) flags.add('VARIATION_SELECTORS_REMOVED');
 
     // 3. Secrets.
+    const prevCarry = this.#carry;
     const bip = detectBip39WithDecoded(work, this.#carry);
     const hexOpts = { knownAddresses: this.#known, confirmedRefs: input.confirmedTxHashRefs ?? new Set<string>() };
+    const prevHexTail = this.#hexTail;
     const splitHex = detectSplitHex32(work, this.#hexTail, hexOpts, this.#hexIdle);
     this.#hexTail = splitHex.tail;
     this.#hexIdle = splitHex.idle;
@@ -234,6 +246,7 @@ export class Sanitizer {
       ...bip.findings,
     ];
     this.#carry = bip.carry;
+    const scrub = this.#trackPieces(input.turn, work, prevHexTail, splitHex, prevCarry, bip);
     const audit: SanitizeAudit = {
       truncated,
       removed: norm.removed,
@@ -257,7 +270,7 @@ export class Sanitizer {
         pending_questions: [],
         flags: [...flags],
       });
-      return { intake, quarantine: [], audit };
+      return { intake, quarantine: [], audit, ...(scrub ? { scrub } : {}) };
     }
 
     const reps: Replacement[] = [];
@@ -384,7 +397,36 @@ export class Sanitizer {
       ...(answer ? { answer } : {}),
       ...(pastedInline ? { pasted_inline: true as const } : {}),
     });
-    return { intake, quarantine, audit };
+    return { intake, quarantine, audit, ...(scrub ? { scrub } : {}) };
+  }
+
+  /**
+   * The scrub for earlier turns when this turn's cross-turn detectors found a secret in pieces, then the pieces this
+   * turn adds to each carry. A hex finding with a tail from earlier turns (the key completed, or the pieces reached
+   * the partial-hex limit) or a BIP-39 finding that reaches into carried words scrubs that carry's recorded pieces.
+   */
+  #trackPieces(
+    turn: number,
+    work: string,
+    prevHexTail: string,
+    splitHex: ReturnType<typeof detectSplitHex32>,
+    prevCarry: ReadonlyMap<string, readonly string[]>,
+    bip: { findings: readonly Finding[]; carry: ReadonlyMap<string, readonly string[]> },
+  ): HistoryScrub | undefined {
+    const kinds = new Set<'hex' | 'word'>();
+    if (prevHexTail !== '' && splitHex.findings.length > 0) kinds.add('hex');
+    if (bip.findings.some((f) => 'crossTurn' in f && f.crossTurn)) kinds.add('word');
+    const scrub = this.#pieces.take(kinds, turn);
+    // Hex: the pieces of the tail now kept. A tail that completed, started over or ran idle out forgets the older ones.
+    if (splitHex.tail === '' || splitHex.continues === false) this.#pieces.clear('hex');
+    if (splitHex.tail !== '' && splitHex.pieces) this.#pieces.add('hex', turn, splitHex.pieces.map((p) => work.slice(p.start, p.end)));
+    // Words: this turn's tokens that are now carried. A carry with none of the previous carry's words started over.
+    const words = (c: ReadonlyMap<string, readonly string[]>) => new Set([...c].filter(([k]) => !k.startsWith('#')).flatMap(([, w]) => w));
+    const now = words(bip.carry);
+    const before = words(prevCarry);
+    if (now.size === 0 || ![...before].some((w) => now.has(w))) this.#pieces.clear('word');
+    if (now.size > 0) this.#pieces.add('word', turn, tokenize(work).map((t) => t.text).filter((t) => now.has(t)));
+    return scrub;
   }
 
   /**
