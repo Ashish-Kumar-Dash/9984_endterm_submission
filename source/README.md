@@ -592,9 +592,9 @@ The signers this repo built, and what they may sign:
 ## Leaving this app: what you keep
 
 The app never holds your account's key, so stopping it, or deleting the repository, takes no funds and no account
-from you. Your records are outside the repository folder: the audit log (`~/.acl/ui-audit.db` and its key, or
-`ACL_AUDIT_DB`; `auditDbPath` in `packages/ui/src/audit-key.ts`), the vault, settings, contacts and session key are
-all in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remove them.
+from you. Nothing of yours lives inside the repository folder: the audit log (`~/.acl/ui-audit.db` and its key, or
+`ACL_AUDIT_DB`; `auditDbPath` in `packages/ui/src/audit-key.ts`), the vault, settings, contacts and session key are all
+in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remove them.
 
 - **Your funds and account** stay in your wallet. Nothing to export.
 - **A session permission** ends at its expiry, enforced on chain, whatever happens to the app. To end it sooner
@@ -610,10 +610,10 @@ all in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to r
   session key itself is never exported; once your permissions are revoked or expired it can do nothing.
 - **Your record of what happened** is the audit log: the **Audit** tab, or `pnpm audit:log report` for all of it as
   Markdown and JSON. It is yours to keep; the app never sends it anywhere. By default the log file is
-  `~/.acl/ui-audit.db`, outside the repository, so deleting the repository keeps it. It is the app's own account of what it did:
-  its hash chain shows a row changed or removed by anyone without the log's key, but the app holds that key, so a
-  tampered build could write a false log that still verifies. **What was actually sent is on chain**: your account's
-  transactions, read from any node or explorer, are the only record nobody here can rewrite.
+  `~/.acl/ui-audit.db`, outside the repository, so deleting the repository keeps it. It is the app's own account of
+  what it did: its hash chain shows a row changed or removed by anyone without the log's key, but the app holds that
+  key, so a tampered build could write a false log that still verifies. **What was actually sent is on chain**: your
+  account's transactions, read from any node or explorer, are the only record nobody here can rewrite.
 - **Your settings and contacts** are local files ([`docs/user-settings.md`](docs/user-settings.md)); the vault
   (documents, history) is a local SQLCipher file you can delete.
 
