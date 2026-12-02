@@ -993,11 +993,11 @@ function view(job: Job) {
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
-    /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
     /** The Retry button: the same rule /api/retry applies. */
     retryable: retryBlock(job) === null,
     retry_of: s?.retry_of ?? null,
     retried: s?.retried === true,
+    /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
     queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
     ...(deferSchedule ? { defer_reminder: { due_at: deferSchedule.due_at, due_display: deferSchedule.due_display } } : {}),
   };
