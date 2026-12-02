@@ -83,6 +83,7 @@ const ENTRIES = {
   // Resolver flags (wallet-access-layer resolver.ts RESOLVER_FLAG_SEVERITY).
   LOOKALIKE_ADDRESS: { text: 'The address looks like one of your saved contacts or your own account but is a different one (address poisoning). It is stopped.' },
   LOOKALIKE_DOMAIN: { text: 'A site name in the request imitates a known wallet or dApp site.' },
+  NEAR_LOOKALIKE_ADDRESS: { text: 'The address shares a few characters at both ends with one of your saved contacts or your own account, but is a different address. The confirmation screen names it, and you must tick the explicit confirmation after checking every character.' },
   LOOKALIKE_LINK_IN_DOC: { text: 'The document links to a site that imitates a known site; the confirmation screen warns you about it.' },
   INVALID_SLOT_VALUE: { text: 'A value in the request is not valid for that field (for example not an address or not an amount).' },
   UNSUPPORTED_CHAIN: { text: 'The request names a network this app does not support.' },
