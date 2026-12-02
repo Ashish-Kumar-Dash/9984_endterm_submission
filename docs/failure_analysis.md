@@ -368,7 +368,10 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 11. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
     node should get.
 12. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
-    (Tier 1) is the verified option, but Helios 0.12.0's head stops advancing after sync, so it cannot be relied on yet.
+    (Tier 1) is the verified option, but it is not the default (PR #212) and needs a binary that has no Windows build.
+    Its head no longer falls behind: on Lodestar's consensus endpoint Helios was "out of sync" in 48 of 54 samples over
+    18 minutes, because Lodestar refreshes the light-client update Helios follows once per epoch. On Nimbus's (the
+    default since 2026-12-02) it was out of sync in 1 of 54 (`source/test/helios-lag/RESULTS.md`).
 
 **Evidence**
 

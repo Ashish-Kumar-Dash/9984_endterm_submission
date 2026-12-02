@@ -95,8 +95,11 @@ All listeners bind 127.0.0.1.
 `packages/egress/src/rpcBackendManager.ts`. A tier serving the wrong chain is refused, and Sepolia questions are never
 answered from the local tier.
 
-1. **Tier 1, Helios** (`VERIFIED`): starts only when the binary exists. Consensus endpoint `lodestar-sepolia.chainsafe.io`.
-   Known issue: Helios 0.12.0's head stops advancing after sync, so Tier 1 cannot be relied on yet. The README has the detail.
+1. **Tier 1, Helios** (`VERIFIED`): starts only when the binary exists. Consensus endpoint Nimbus's
+   `unstable.sepolia.beacon-api.nimbus.team` (fallback Lodestar's; the checkpoint root comes over https only). Until
+   2026-12-02 it was Lodestar's, whose light-client head moves once per epoch, so Helios was "out of sync" 89 % of the
+   time; on Nimbus, 1 of 54 samples (`test/helios-lag/RESULTS.md`). A Helios that falls behind later fails the read
+   over to Tier 2.
 2. **Tier 2, public Sepolia nodes** (`CROSS_CHECKED`): every state read and receipt is asked of two providers of the same
    role. If they disagree, nothing is answered. A role split is on by default (`DEFAULT_ROLE_SPLIT` in
    `packages/egress/src/types.ts`): reads go to publicnode and tenderly, verify to ethpandaops, broadcasts and receipt
