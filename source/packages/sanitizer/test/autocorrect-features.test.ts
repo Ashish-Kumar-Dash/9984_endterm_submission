@@ -112,6 +112,26 @@ describe('Autocorrect Feature 6: Mixed Currency / Dollar Notation', () => {
     expect(amt?.unit).toBe('USD');
     expect((amt as any)?.mixed_currency).toBe(true);
   });
+
+  it('does not steal $ before a following number or glue $amt handles to digits (0.05 $ 1,5)', () => {
+    const r = sanitize('0.05 $ 1,5');
+    expect(r.intake.text).toBe('$amt_1 $amt_2');
+    expect(r.intake.handles.find((h) => h.id === '$amt_1')).toMatchObject({ decimal: '0.05' });
+    expect(r.intake.handles.find((h) => h.id === '$amt_2')).toMatchObject({ decimal: '1.5', unit: 'USD' });
+  });
+
+  it('preserves trailing space after $ suffix (send 50$ to ...)', () => {
+    const r = sanitize('send 50$ to 0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+    expect(r.intake.text).toBe('send $amt_1 to $addr_1');
+    expect(r.intake.handles.find((h) => h.id === '$amt_1')).toMatchObject({ decimal: '50', unit: 'USD' });
+  });
+
+  it('does not glue $amt handles when $ or % immediately precedes digits (0.05$1, 5%1)', () => {
+    const rDollar = sanitize('0.05$1');
+    expect(rDollar.intake.text).not.toMatch(/\$amt_\d+\d/);
+    const rPercent = sanitize('5%1');
+    expect(rPercent.intake.text).not.toMatch(/\$amt_\d+\d/);
+  });
 });
 
 describe('Autocorrect: numbers that are not addresses or multipliers', () => {
