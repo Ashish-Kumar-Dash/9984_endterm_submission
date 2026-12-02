@@ -8,6 +8,7 @@
  * request id; the server files them under the one request waiting for MetaMask, when there is exactly one.
  */
 import { REQUEST_ID_HEADER, currentEgressScope, type EgressRecord } from '@acl/egress';
+import type { ModelCallRecord } from '@acl/wallet-access-layer';
 
 export type EgressWhere = 'remote' | 'helios' | 'local' | 'blocked';
 
@@ -57,6 +58,25 @@ export function egressAuditData(rec: EgressRecord, labels: ContractLabels): Reco
     ...(rec.padded ? { padded: rec.padded } : {}),
     tor: rec.tor === true,
     bytes: rec.bytes,
+  };
+}
+
+/**
+ * The `egress` audit event's data for one model request (`LLMRuntimeConfig.onModelCall`). The model is called directly,
+ * not through the RPC gateway, so it was missing from "Left this computer": a remote model saw the prompt (after the
+ * alias pass and the user's preview), a local one kept it here. Never the prompt itself. Tor never carries it.
+ */
+export function modelAuditData(call: ModelCallRecord): Record<string, string | number | boolean | string[]> {
+  return {
+    dest: call.dest.replace(/^https?:\/\//, ''),
+    where: call.leavesDevice ? 'remote' : 'local',
+    kind: 'model',
+    caller: 'app',
+    methods: ['model request'],
+    ...(call.channel ? { role: call.channel } : {}),
+    ...(call.ok ? {} : { failed: true }),
+    tor: false,
+    bytes: call.bytes,
   };
 }
 

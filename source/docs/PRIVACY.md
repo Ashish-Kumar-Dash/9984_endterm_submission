@@ -218,7 +218,20 @@ entry then says MetaMask broadcast through the RPC it is set to), MetaMask's gat
 request waits for it. The app's own calls outside any request (the header's balance and fee reads, the permissions
 panel, MetaMask's polling when no single request waits for it) are written under `background:<hour>`, each kind of call
 once per hour, and the Audit tab shows them as one row per hour (`backgroundFiler` in `packages/ui/src/egress-ledger.ts`;
-the console still prints every call). The broadcast entry says who broadcast (`by: app` or `by: wallet`); until 2026-11-21 it said
+the console still prints every call).
+
+**Privacy receipt, under each reply (2026-12-03):** the same events, per party, folded under every finished reply in
+the chat: who (provider and role, Helios and its upstream, MetaMask's RPC, a remote model, the public chain), what it
+saw in kind ("your address (a balance read)", "the ENS name you looked up", "your IP address" when Tor did not carry
+it), why the app asked (resolve a name, price the amount, cross-check, send the transaction), and whether Tor was on,
+off or on for part of it. Local work (the model on this computer, a local chain) is listed as staying here, and a
+request that reached no outside party says "nothing left this machine" (`packages/ui/app/privacy-receipt.ts`; tests:
+`packages/ui/test/privacy-receipt.test.ts`, `privacy-receipt-screen.test.ts`). Model requests were not recorded per
+request before: the model is called directly, not through the gateway. Each live model request is now written as an
+`egress` event (`kind: model`; endpoint origin and size only, never the prompt) under the request that made it
+(`onModelCall` in `packages/wallet-access-layer/src/llm.ts`, `modelAuditData` in `packages/ui/src/egress-ledger.ts`).
+
+The broadcast entry says who broadcast (`by: app` or `by: wallet`); until 2026-11-21 it said
 "via tor" or "via direct" from the setting, whatever route the transaction took.
 
 **Now closed (under default settings):**
