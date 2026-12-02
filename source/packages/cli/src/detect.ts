@@ -1,0 +1,312 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir, totalmem } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { binDir, homeEnvPath, modelsDir } from './catalog.ts';
+import { parseEnvText } from './config-writer.ts';
+
+export interface EnvReport {
+  platform: NodeJS.Platform;
+  arch: string;
+  ramGb: number;
+  node: { version: string; ok: boolean };
+  pnpm: { version: string | null; ok: boolean };
+  packagesInstalled: boolean;
+  uiBuilt: boolean;
+  gpu: { detected: boolean; name: string | null };
+  ollama: { installed: boolean; bin: string | null; running: boolean; models: string[] };
+  llamaCpp: { installed: boolean; bin: string | null; version: string | null; localModels: string[] };
+  foundry: { installed: boolean; anvil: string | null; cast: string | null };
+  tor: { installed: boolean; running: boolean };
+  docker: { installed: boolean; running: boolean; containerRunning: boolean; bin: string | null };
+  git: {
+    isRepo: boolean;
+    repoRoot: string | null;
+    branch: string | null;
+    aheadOfMain: number;
+    dirty: boolean;
+    hasLocalChanges: boolean;
+  };
+  envFile: { path: string; exists: boolean; values: Record<string, string> };
+}
+
+function runGit(cwd: string, args: string[]): { ok: boolean; out: string } {
+  try {
+    const r = spawnSync('git', ['-C', cwd, ...args], {
+      encoding: 'utf8',
+      timeout: 4_000,
+      windowsHide: true,
+    });
+    return { ok: r.status === 0, out: `${r.stdout ?? ''}`.trim() };
+  } catch {
+    return { ok: false, out: '' };
+  }
+}
+
+export function detectGitStatus(appRoot: string): EnvReport['git'] {
+  const top = runGit(appRoot, ['rev-parse', '--show-toplevel']);
+  if (!top.ok || !top.out) {
+    return { isRepo: false, repoRoot: null, branch: null, aheadOfMain: 0, dirty: false, hasLocalChanges: false };
+  }
+  const repoRoot = top.out;
+  const br = runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']);
+  const branch = br.ok && br.out ? br.out : null;
+
+  let aheadOfMain = 0;
+  const originAhead = runGit(repoRoot, ['rev-list', '--count', 'origin/main..HEAD']);
+  if (originAhead.ok && /^\d+$/.test(originAhead.out)) {
+    aheadOfMain = Number.parseInt(originAhead.out, 10);
+  } else {
+    const localAhead = runGit(repoRoot, ['rev-list', '--count', 'main..HEAD']);
+    if (localAhead.ok && /^\d+$/.test(localAhead.out)) {
+      aheadOfMain = Number.parseInt(localAhead.out, 10);
+    }
+  }
+
+  const st = runGit(repoRoot, ['status', '--porcelain']);
+  const dirty = st.ok && st.out.length > 0;
+  const hasLocalChanges = (branch !== null && branch !== 'main') || aheadOfMain > 0 || dirty;
+  return { isRepo: true, repoRoot, branch, aheadOfMain, dirty, hasLocalChanges };
+}
+
+export function dockerEnv(bin: string | null): NodeJS.ProcessEnv {
+  if (!bin) return { ...process.env };
+  const dir = dirname(bin);
+  const cur = process.env.PATH ?? '';
+  if (cur.split(delimiter).includes(dir)) return { ...process.env };
+  return { ...process.env, PATH: `${dir}${delimiter}${cur}` };
+}
+
+export function nodeSupported(version: string): boolean {
+  const parts = version.replace(/^v/, '').split('.').map(Number);
+  const maj = parts[0] ?? 0;
+  const min = parts[1] ?? 0;
+  return maj >= 25 ? maj < 27 : maj === 24 && min >= 15;
+}
+
+function runText(cmd: string, args: string[], timeout = 8_000): string | null {
+  try {
+    const r = spawnSync(cmd, args, {
+      encoding: 'utf8',
+      timeout,
+      shell: process.platform === 'win32',
+      windowsHide: true,
+    });
+    if (r.status !== 0) return null;
+    return `${r.stdout ?? ''}`.trim() || `${r.stderr ?? ''}`.trim() || '';
+  } catch {
+    return null;
+  }
+}
+
+function findCommand(name: string, extraPaths: string[] = []): string | null {
+  for (const p of extraPaths) {
+    if (p && existsSync(p)) return p;
+  }
+  const locator = process.platform === 'win32' ? 'where.exe' : 'which';
+  const out = runText(locator, [name], 4_000);
+  if (!out) return null;
+  const first = out.split(/\r?\n/)[0]?.trim();
+  return first || null;
+}
+
+function findLlamaServer(env: Readonly<Record<string, string | undefined>>): string | null {
+  const exe = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
+  const extra: string[] = [];
+  if (env.ACL_LLAMA_SERVER) extra.push(env.ACL_LLAMA_SERVER);
+  extra.push(join(binDir(), exe));
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    const pkgs = join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
+    if (existsSync(pkgs)) {
+      try {
+        for (const d of readdirSync(pkgs)) {
+          if (d.startsWith('ggml.llamacpp_')) {
+            extra.push(join(pkgs, d, 'llama-server.exe'));
+          }
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  return findCommand(exe, extra);
+}
+
+function findOllamaBin(env: Readonly<Record<string, string | undefined>>): string | null {
+  const exe = process.platform === 'win32' ? 'ollama.exe' : 'ollama';
+  const extra: string[] = [];
+  if (process.platform === 'win32' && env.LOCALAPPDATA) {
+    extra.push(join(env.LOCALAPPDATA, 'Programs', 'Ollama', 'ollama.exe'));
+  }
+  if (process.platform === 'darwin') {
+    extra.push('/Applications/Ollama.app/Contents/Resources/ollama', '/opt/homebrew/bin/ollama', '/usr/local/bin/ollama');
+  }
+  return findCommand(exe, extra);
+}
+
+const INTEGRATED_GPU = /\b(intel\(r\)\s+(uhd|hd|iris)|iris\(r\)|radeon\(tm\)\s+graphics|integrated|llvmpipe|microsoft basic)/i;
+
+function detectDiscreteGpu(llamaBin: string | null): { detected: boolean; name: string | null } {
+  const nv = runText('nvidia-smi', ['--query-gpu=name', '--format=csv,noheader'], 4_000);
+  if (nv) {
+    const first = nv.split(/\r?\n/)[0]?.trim();
+    if (first) return { detected: true, name: first };
+  }
+  if (llamaBin) {
+    try {
+      const r = spawnSync(llamaBin, ['--list-devices'], { encoding: 'utf8', timeout: 10_000, windowsHide: true });
+      const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      for (const line of text.split(/\r?\n/)) {
+        const m = /^\s*[A-Za-z]+\d+:\s+(.+?)\s+\((\d+)\s*MiB/.exec(line);
+        if (m && !INTEGRATED_GPU.test(m[1]!)) return { detected: true, name: m[1]!.trim() };
+      }
+    } catch { /* ignore */ }
+  }
+  if (process.platform === 'darwin') {
+    const sp = runText('system_profiler', ['SPDisplaysDataType'], 5_000);
+    if (sp && /Apple M\d|Radeon Pro|NVIDIA/i.test(sp)) {
+      const match = /Chipset Model:\s*(.+)/.exec(sp);
+      return { detected: true, name: match?.[1]?.trim() ?? 'Apple Silicon / Discrete GPU' };
+    }
+  } else if (process.platform === 'win32') {
+    const psOut = runText(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', '(Get-CimInstance Win32_VideoController).Name'],
+      5_000,
+    );
+    if (psOut) {
+      for (const line of psOut.split(/\r?\n/)) {
+        const name = line.trim();
+        if (name && !INTEGRATED_GPU.test(name)) return { detected: true, name };
+      }
+    }
+  }
+  return { detected: false, name: null };
+}
+
+async function fetchJson<T>(url: string, timeoutMs = 1_500): Promise<T | null> {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+export function activeEnvPath(appRoot: string): string {
+  const repoEnv = join(appRoot, '.env');
+  if (existsSync(repoEnv)) return repoEnv;
+  return homeEnvPath();
+}
+
+export async function detectEnvironment(appRoot: string): Promise<EnvReport> {
+  const env = process.env;
+  const envPath = activeEnvPath(appRoot);
+  const envExists = existsSync(envPath);
+  const envValues = envExists ? parseEnvText(readFileSync(envPath, 'utf8')) : {};
+
+  const pnpmFromUa = /pnpm\/(\S+)/.exec(env.npm_config_user_agent ?? '')?.[1] ?? null;
+  const pnpmVer = pnpmFromUa ?? runText('corepack', ['pnpm', '--version'], 5_000) ?? runText('pnpm', ['--version'], 5_000);
+
+  const llamaBin = findLlamaServer(env);
+  let llamaVer: string | null = null;
+  if (llamaBin) {
+    try {
+      const r = spawnSync(llamaBin, ['--version'], { encoding: 'utf8', timeout: 5_000, windowsHide: true });
+      const text = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      llamaVer = text.match(/version:\s*(\S+)/)?.[1] ?? (r.status === 0 ? text.trim().split(/\r?\n/)[0] ?? 'installed' : null);
+    } catch { /* ignore */ }
+  }
+
+  const localModels: string[] = [];
+  const mDir = modelsDir();
+  if (existsSync(mDir)) {
+    try {
+      for (const f of readdirSync(mDir)) {
+        if (f.endsWith('.gguf')) localModels.push(join(mDir, f));
+      }
+    } catch { /* ignore */ }
+  }
+
+  const ollamaBin = findOllamaBin(env);
+  const ollamaUrl = envValues.ACL_LLM_PROVIDER === 'ollama' && envValues.ACL_LLM_URL ? envValues.ACL_LLM_URL : 'http://127.0.0.1:11434';
+  const tags = await fetchJson<{ models?: Array<{ name?: string }> }>(`${ollamaUrl}/api/tags`);
+  const ollamaRunning = tags !== null;
+  const ollamaModels = (tags?.models ?? []).map((m) => m.name).filter((n): n is string => typeof n === 'string');
+
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const anvil = findCommand(`anvil${ext}`, [join(homedir(), '.foundry', 'bin', `anvil${ext}`), join(binDir(), `anvil${ext}`)]);
+  const cast = findCommand(`cast${ext}`, [join(homedir(), '.foundry', 'bin', `cast${ext}`), join(binDir(), `cast${ext}`)]);
+  const torBin = findCommand(`tor${ext}`, [join(binDir(), `tor${ext}`)]);
+  const gpu = detectDiscreteGpu(llamaBin);
+
+  const dockerBin = findCommand(
+    `docker${ext}`,
+    process.platform === 'win32' ? ['C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe'] : [],
+  );
+  let dockerRunning = false;
+  let containerRunning = false;
+  if (dockerBin) {
+    try {
+      const infoRes = spawnSync(dockerBin, ['info'], {
+        encoding: 'utf8',
+        timeout: 5_000,
+        env: dockerEnv(dockerBin),
+        windowsHide: true,
+      });
+      dockerRunning = infoRes.status === 0;
+      if (dockerRunning) {
+        const psRes = spawnSync(dockerBin, ['ps', '--filter', 'name=^/mp2-acl$', '--format', '{{.Names}}'], {
+          encoding: 'utf8',
+          timeout: 5_000,
+          env: dockerEnv(dockerBin),
+          windowsHide: true,
+        });
+        containerRunning = psRes.status === 0 && `${psRes.stdout ?? ''}`.split(/\r?\n/).some((l) => l.trim() === 'mp2-acl');
+      }
+    } catch { /* ignore */ }
+  }
+
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    ramGb: Math.round(totalmem() / 1024 ** 3),
+    node: { version: process.version, ok: nodeSupported(process.version) },
+    pnpm: { version: pnpmVer, ok: pnpmVer === '10.18.0' },
+    packagesInstalled: existsSync(join(appRoot, 'node_modules', '.pnpm')),
+    uiBuilt: existsSync(join(appRoot, 'packages', 'ui', 'dist', 'index.html')),
+    gpu,
+    ollama: {
+      installed: Boolean(ollamaBin) || ollamaRunning,
+      bin: ollamaBin,
+      running: ollamaRunning,
+      models: ollamaModels,
+    },
+    llamaCpp: {
+      installed: Boolean(llamaBin),
+      bin: llamaBin,
+      version: llamaVer,
+      localModels,
+    },
+    foundry: {
+      installed: Boolean(anvil),
+      anvil,
+      cast,
+    },
+    tor: {
+      installed: Boolean(torBin),
+      running: false,
+    },
+    docker: {
+      installed: Boolean(dockerBin),
+      running: dockerRunning,
+      containerRunning,
+      bin: dockerBin,
+    },
+    git: detectGitStatus(appRoot),
+    envFile: {
+      path: envPath,
+      exists: envExists,
+      values: envValues,
+    },
+  };
+}
