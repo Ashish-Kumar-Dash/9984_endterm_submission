@@ -51,6 +51,25 @@ describe('/api/confirm approves only what the screen showed', () => {
   });
 });
 
+describe('/api/confirm requires the "Yes, send it" box for a correction, explain request or hedge (BUGS #41)', () => {
+  const words = (): PendingForConfirm => ({ digest: D, render_model: { confirmation: 'NORMAL', fields: [], words_check: { kind: 'HEDGE' } } });
+
+  it('refuses without the box, whatever else is ticked', () => {
+    expect(confirmGate(words(), { digest: D, taint_ack: true })).toEqual({ status: 428, error: 'WORDS_ACK_REQUIRED' });
+    expect(confirmGate(words(), { digest: D, taint_ack: false, words_ack: false, confirm_twice: true })).toEqual({ status: 428, error: 'WORDS_ACK_REQUIRED' });
+  });
+
+  it('accepts with it; the digest is still checked first, and ask-twice still applies', () => {
+    expect(confirmGate(words(), { digest: D, taint_ack: false, words_ack: true })).toBeNull();
+    expect(confirmGate(words(), { digest: `0x${'cd'.repeat(32)}`, taint_ack: false, words_ack: true })).toEqual({ status: 409, error: 'DIGEST_MISMATCH' });
+    expect(confirmGate(words(), { digest: D, taint_ack: false, words_ack: true }, { askTwice: true })).toEqual({ status: 428, error: 'SECOND_CONFIRM_REQUIRED' });
+  });
+
+  it('a request without words_check needs no box', () => {
+    expect(confirmGate(pending('NORMAL'), { digest: D, taint_ack: false, words_ack: false })).toBeNull();
+  });
+});
+
 describe('withBroadcastApproval', () => {
   const dirs: string[] = [];
   const logs: AuditLog[] = [];

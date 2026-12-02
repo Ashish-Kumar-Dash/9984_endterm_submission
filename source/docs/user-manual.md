@@ -100,6 +100,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - "Public on chain" lists what anyone can see once it is sent. The network fee is shown too; it is not part of what you approve.
 - The approval digest is shown in groups; the first group is also on the Sign button. The wallet gets exactly the payload bound to it.
 - Press Sign (or Sign in MetaMask) to approve, or Reject to stop. Nothing is signed if you reject.
+- If your message corrected itself ("actually"), asked to explain, simulate or estimate ("dry run"), or sounded unsure ("maybe"), the screen says so and Sign stays off until you tick "Yes, send it".
 - After mining, the app checks the mined transaction matches what you approved (K6).
 
 ## explain-tx: Explaining a transaction or signature
