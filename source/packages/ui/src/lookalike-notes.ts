@@ -1,4 +1,8 @@
 import type { Submission } from '@acl/orchestrator';
+import { CLARIFY_TEXT } from '@acl/wallet-access-layer';
+
+// Only fixed sentences: other resolver block reasons can carry planner-written slot text (a chain name).
+const FIXED_REASONS = new Set<string>([CLARIFY_TEXT.AMOUNT_ZERO, CLARIFY_TEXT.AMOUNT_NEGATIVE]);
 
 /**
  * The look-alike sentences for the chat, for the rules that blocked: R15 (an address that resembles a saved contact or
@@ -14,4 +18,15 @@ export function lookalikeNotes(s: Pick<Submission, 'resolved' | 'verdict'> | nul
   const site = s?.resolved?.domain_lookalike_details?.message;
   if (site && blocked.has('R17')) out.push(site);
   return out;
+}
+
+/**
+ * Why the resolver refused, when policy only saw it as R1: a block the policy input has no field for ("0.1 - 0.1 ETH",
+ * a total of zero) reaches policy as an action outside the task set (resolver-bridge), and "R1 Task set only" says
+ * nothing about it. The resolver's reason is a fixed template too.
+ */
+export function refusalReason(s: Pick<Submission, 'resolved' | 'verdict'> | null | undefined): string | undefined {
+  const r1 = s?.verdict?.outcomes.some((o) => o.rule_id === 'R1' && o.status === 'BLOCK_VIOLATION');
+  const reason = s?.resolved?.status === 'BLOCK_VIOLATION' ? s.resolved.block_reason : undefined;
+  return r1 && reason && FIXED_REASONS.has(reason) ? reason : undefined;
 }
