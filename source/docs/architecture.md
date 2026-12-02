@@ -16,7 +16,10 @@ It cannot move funds the user did not approve.
 
 ## Request flow
 
-Every arrow is code except [3], [4] and [4b], which are the only model calls in a request. The model is called once
+Every arrow is code except [3], [4], [4b] and, for a help question, the help answerer (channel `AI1_HELP`,
+`wallet-access-layer/src/help.ts`), which are the only model calls in a request. `pipeline.ts` sends a help question
+down the explain path as `EXPLAIN` / `NONE`, which ends at `EXPLAINED`; a message that is exactly one catalogue code
+("R5") goes there before the planner runs. The model is called once
 more outside the request flow: when the user adds a preference sentence, R18's compiler turns it into a rule
 (`ui/src/preferences-api.ts`).
 
