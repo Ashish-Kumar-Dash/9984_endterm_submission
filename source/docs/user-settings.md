@@ -38,7 +38,9 @@ multiplied amount ("2 USDC for each of the 5 coffees", "3 x 4 USDC") and, since 
 than send ("everything except 5 USDC"), a share of a balance ("half my ETH") and a vague amount ("a few USDC")
 (`SHAPE_QUESTION`). A network other than the configured one named in
 the words ("on mainnet") is refused (`UNSUPPORTED_CHAIN`). An approximate amount ("about 5 USDC", "at most 5 USDC"), a
-draft or a correction still only lowers `EXECUTE` to `PREPARE` (one "Sign this request" press from signing). Since
+draft or a correction still only lowers `EXECUTE` to `PREPARE`. An approximate amount or a draft is then one "Sign this request"
+press from signing; a correction, an explain / simulate / estimate request or a hedge ("maybe") also needs the separate
+"Yes, send it" box (`words_check` in `request-shape.ts`, checked by `/api/confirm` and `RequestFlow.approve`). Since
 2026-11-27 a question ("should I send…?"), a what-if or a condition anywhere in the sentence ("if she asks", "unless
 gas is high") and a later time ("in 2 hours", "after lunch") ask instead: preparing them left one press between the
 user's words and a payment they had not asked for (`QUESTION`, `HYPOTHETICAL`, `DEFERRED` in `SHAPE_QUESTION`;
@@ -87,7 +89,7 @@ The checking egress gateway binds on loopback (`127.0.0.1`) at `ACL_EGRESS_PORT`
 
 ## Your preferences (R18)
 
-Rules in the user's own words, for example "never pay Shivam 2 any ETH", "alice gets no ETH, ever" or "ask me twice
+Rules in the user's own words, for example "never pay Shivam_2 any ETH", "alice gets no ETH, ever" or "ask me twice
 for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.json` next to the settings file
 (`packages/ui/src/preferences-api.ts`). The rule logic is in `packages/settings/src/preferences.ts`.
 
@@ -95,7 +97,8 @@ for anything over 0.5 ETH". They are kept in `$ACL_PREFERENCES` or `preferences.
 stored rule.
 
 1. **Code finds the values.** It finds every address and every amount written in the sentence. A contact's name is
-   taken out first, so the 2 in "Shivam 2" is never read as an amount. Amounts must be written in digits.
+   taken out first, with _ read as a space as in the sanitiser, so the 2 in "Shivam_2" or "Shivam 2" is never read
+   as an amount. Amounts must be written in digits.
 2. **The local model reads the sentence once.** Its output grammar is built for that sentence, and every field is an
    enum of options code made:
    - who: anyone, a contact by option id, or an address found in step 1;
@@ -110,7 +113,7 @@ stored rule.
    a 32-byte value in hex or base64 (whosever key it is: a preference has no "is this a transaction hash?" question),
    or long partial hex. Addresses and amounts pass.
 3. **Code checks the model's picks against the sentence.** It shows the result in fixed plain words ("Never send any
-   ETH to Shivam 2 (0x90F7…b906).") and warns when:
+   ETH to Shivam_2 (0x90F7…b906).") and warns when:
    - the sentence does not name the contact or token that was picked;
    - a name or amount in the sentence is used by no rule;
    - the rule blocks every payment.
