@@ -3,7 +3,7 @@
  * The chat "Quote" button: the quote's format, where it lands in the message box (after the draft, never over it),
  * that it is marked pasted, and that only a selection inside one assistant reply can be quoted.
  */
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it } from 'vitest';
 import { Composer } from '../app/Composer.tsx';
@@ -98,5 +98,41 @@ describe('Composer with a quote', () => {
     expect(host.querySelector('#composer-paste-hint')).not.toBeNull();
     act(() => root.unmount());
     host.remove();
+  });
+
+  it('keeps the quote when a key is pressed straight after Quote', async () => {
+    // Real scheduling, as in the browser: under act every update flushes at once and hides the race.
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    // Stands in for App and the Quote button: a click sets the quote prop.
+    const Page = () => {
+      const [quote, setQuote] = useState<{ text: string; n: number } | null>(null);
+      return createElement('div', null,
+        createElement('button', { id: 'quote', onClick: () => setQuote({ text: '> Blocked\n', n: 1 }) }),
+        createElement(Composer, { disabled: false, onSend: async () => true, quote }));
+    };
+    const settle = () => new Promise((r) => setTimeout(r, 20));
+    try {
+      root.render(createElement(Page));
+      await settle();
+      host.querySelector<HTMLButtonElement>('#quote')!.click();
+      // The click's own render runs in a microtask; a key event is a later task, so it comes after that only.
+      await Promise.resolve();
+      const area = host.querySelector('textarea')!;
+      // A key press as the browser sends it: beforeinput (jsdom's has no inputType), the new value, then input.
+      area.dispatchEvent(Object.defineProperty(new Event('beforeinput'), 'inputType', { value: 'insertText' }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, `${area.value}why?`);
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      await settle();
+      expect(area.value).toBe('> Blocked\nwhy?');
+      expect(host.querySelector('mark')?.textContent).toBe('> Blocked\n');
+    } finally {
+      root.unmount();
+      host.remove();
+      g.IS_REACT_ACT_ENVIRONMENT = true;
+    }
   });
 });
