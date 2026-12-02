@@ -294,7 +294,7 @@ export const digestGroups = (digest: string): string[] => digest.replace(/^0x/, 
 export function activityOf(turn: { local?: unknown; running: boolean; view: { state?: string; sign_request?: unknown } | null } | undefined): string | null {
   if (!turn || turn.local || !turn.running) return null;
   const v = turn.view;
-  if (v?.state === 'SENT_TO_WALLET') return v.sign_request ? 'Waiting for your signature in MetaMask. Check it sends the same amount to the same address.' : 'Sent. Waiting for it to be mined…';
+  if (v?.state === 'SENT_TO_WALLET') return v.sign_request ? 'Waiting for your signature in MetaMask. Check its recipient and amount against what you asked for.' : 'Sent. Waiting for it to be mined…';
   if (v?.state === 'AWAITING_CONFIRM') return 'Sending to your wallet…';
   return 'Working through the pipeline…';
 }

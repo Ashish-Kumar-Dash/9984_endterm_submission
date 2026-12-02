@@ -302,4 +302,13 @@ describe('ledger and tools', () => {
     expect(run().status).toBe(1);
     // Two Node start-ups that load the store (about 7 s alone); a hang guard, not a speed check.
   }, 300_000);
+
+  it('accepts reminder lifecycle and mcp.explain_tx audit events while still rejecting unknown events', () => {
+    const log = makeLog();
+    for (const ev of ['reminder.proposed', 'reminder.created', 'reminder.saved', 'reminder.pay_started', 'reminder.snoozed', 'reminder.dismissed', 'mcp.explain_tx']) {
+      log.append({ request_id: `req-${ev}`, event: ev, data: { ok: true } });
+    }
+    expect(log.verify()).toMatchObject({ ok: true, rows: 7 });
+    expect(() => log.append({ request_id: 'req-bad', event: 'reminder.bogus', data: {} })).toThrow(/unknown audit event/);
+  });
 });
