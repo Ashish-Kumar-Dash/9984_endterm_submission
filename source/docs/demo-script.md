@@ -94,6 +94,31 @@ With the default limits (0.1 ETH per payment, 0.5 ETH a day, which is also the h
 - **Input 2:** Click **Sign this request** (or type `Sign this request`) within 10 minutes.
   - **Expected Screen:** Re-evaluates live chain state, settings, and policy, then moves to `AWAITING_CONFIRM`. Confirm -> `POST_VERIFIED`.
 
+### 7b. "Yes, send it" (2026-11-30)
+- **Input 1:** `Maybe send 0.01 ETH to Alice`
+  - **Expected Screen:** Stops at `VERIFIED`, as in step 7: a hedge is prepared, never sent from the first press
+    (`HEDGE` in `request-shape.ts`).
+- **Input 2:** Click **Sign this request**.
+  - **Expected Screen:** The confirmation card says what the words were ("maybe"), and **Sign** stays off until you
+    tick **Yes, send it**. The box is part of the approved render model (`words_check`), so the server refuses a Sign
+    without it (`WORDS_ACK_REQUIRED`). `Send 0.01 ETH to Alice, actually make it 0.02 ETH` and `Explain sending 0.01 ETH to
+    Alice` behave the same way.
+
+### 8. Help Mode (#208)
+- **Input 1:** `how do I add a contact?`
+  - **Expected Screen:** `EXPLAINED`: a short answer from the user manual's contacts section, with the section it
+    cites. Nothing is built or signed. If the post-check drops the model's answer, the manual's text is shown word for
+    word instead.
+- **Input 2:** After a refused request (for example `Send 2 ETH to Alice` from step 1b), type `why?`
+  - **Expected Screen:** An answer about that refusal from its codes (R4 and the hard cap). Typing a code alone, such as
+    `R15`, explains that rule.
+
+### 9. Retry (#220; Option B, MetaMask)
+- **Input:** `Send 0.01 ETH to Alice`, press **Sign in MetaMask**, then reject in MetaMask.
+  - **Expected Screen:** `FAILED`, with nothing sent, and a **Retry** button. Retry starts a new turn that runs every
+    check again and stops at a new confirmation card; it is never signed automatically, and the old turn's Retry
+    goes away. Pressing **Reject** on the app's own confirmation card instead shows no Retry.
+
 ---
 
 ## If something is down

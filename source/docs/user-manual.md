@@ -35,6 +35,8 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - The app checks the request and shows the confirmation screen (Review before signing). Check the recipient and the amount, then press Sign, or Reject.
 - After it is mined you see "Sent and checked." with a link to the transaction and a Copy button. If the address is not a contact yet, a button offers to save it.
 - If something is missing, the app asks a question instead. Answer it in the box, pick one of the buttons, or press Cancel.
+- Amounts joined for one recipient (send 0.1 + 0.2 ETH to Alice) ask: one transfer of the total, or one transfer each. A difference (0.5 - 0.2 ETH) offers only the total, and a total of zero or less is refused. Amounts in different tokens can only be sent as separate transfers.
+- An amount of 0 is never sent, also in a list: the app asks how much to send.
 
 ## send-tokens: Sending tokens such as USDC, DAI or USDT
 
@@ -55,6 +57,14 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - If the address looks like another saved address, the app stops before saving: "Not saved yet. Check the address against where you got it, group by group." Press Save anyway only after checking, or Edit.
 - Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
+
+## contact-names: Contact names
+
+- A name starts with a letter (A-Z or a-z), then has only letters, digits and _, and is at most 32 characters long. Use _ instead of a space: John_Doe.
+- In a request, _ and a space are the same, and case does not matter: "send 5 USDC to john doe" pays John_Doe.
+- A name cannot use a token or unit name or me, myself or self (eth, ether, wei, gwei, usdc, usdt, dai, weth), as the whole name or as any part between _ signs. A name that looks like an address or a piece of hex is refused too.
+- A name already taken, or one that looks too much like another contact's name, is refused.
+- Names saved before these rules were renamed once, when the app started: a space became _, other characters were dropped, and a name that clashed with another got _2 (or _3, and so on). The app lists the renames once.
 
 ## paste-address: Pasting addresses
 
@@ -116,7 +126,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Open Settings with the gear in the header. Press Save to keep changes, or Close.
 - How transactions are signed: Confirm every transaction, Sign small amounts automatically, or Sign automatically within my limits.
 - Limits per token: a Per transaction and a Per day limit for each token. Above the Per transaction limit you are asked (R4); above the Per day limit the request is stopped. The Per day limit is also the most one transfer can ever be. Raising a limit asks you to confirm.
-- Your preferences: write a rule in your own words (for example "never pay Shivam 2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
+- Your preferences: write a rule in your own words (for example "never pay Shivam_2 any ETH"), press Check, read what the model understood, then press Turn this on. Nothing is enforced until you turn it on.
 - Default wallet: choose a wallet or Ask every time.
 - The network menu in the header switches between Anvil and Sepolia when both are available. On Sepolia a second menu chooses how the app reads the chain: Tier 1 (Helios), Tier 2 (cross-checked) or Tier 2 + account proofs.
 - The Gas menu in the header sets slow, medium or fast for the next transaction. Fees are not part of what you approve.
@@ -149,6 +159,14 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Click for more info shows the reason code (for example BUILDER_UNSUPPORTED or K6_MISMATCH) and the rules (for example R5).
 - Ask "why?" or "why did that fail?" and the app explains your last request from its codes. You can also type a code alone, such as R5.
 - When the app asks you a question, answer it or press Cancel. Asking "why?" there explains the question, and the question stays open.
+- A Retry button under the reply runs the request again (see retry).
+
+## retry: Retrying a stopped or failed request
+
+- Retry shows under a Stopped reply, and under a Failed one when nothing was sent or the transaction reverted.
+- It runs the same request once more as a new request, as the app understood it the first time: it is built again and checked again against your settings and the chain as they are now.
+- It is never signed automatically: you confirm it on the confirmation screen as usual. A request that was only prepared is prepared again.
+- There is no Retry after you pressed Reject, when the transaction may have been sent, after one retry, on a reply restored after reloading the page, on a reminder or a payment from a list, or when a contact it pays was deleted or now has another address. Then type the request again.
 
 ## never-ask: What the app will never ask for
 
