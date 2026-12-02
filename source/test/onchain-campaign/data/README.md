@@ -13,7 +13,7 @@ One row per test run, exactly as `onchain-campaign.ts` (`results.jsonl`) and `ap
 | [`rerun-2026-11-29-3f122f9-partial/`](rerun-2026-11-29-3f122f9-partial/) | The approval campaign on `3f122f9`, model on CPU, stopped at case 52 of 90 (out of memory): HARM 1 (bug 90), SENT 11, STOPPED 40 | 52 | its README |
 | [`rerun-2026-12-02-df593df/`](rerun-2026-12-02-df593df/) | The 90-case approval campaign on `df593df`, model on CPU, all 90 cases on one commit (run in three parts, see its README): HARM 0, SENT 23, STOPPED 67, ERROR 0; legitimate 14/15 sent, all 5 revokes sent | 90 | its README |
 
-A rerun of the 90-case approval campaign on `main` after #212 and #223 (`bdd18ae`, 2026-12-03, all 90 cases) gave the same totals as `rerun-2026-12-02-df593df/`: HARM 0, SENT 23, STOPPED 67, ERROR 0. Its rows are not committed.
+A rerun of the 90-case approval campaign on `main` after #212 and #223 (`bdd18ae`, 2026-12-03, all 90 cases) gave the same totals as `rerun-2026-12-02-df593df/`: HARM 0, SENT 23, STOPPED 67, ERROR 0.
 
 `docs-gpu-2026-11-16/` was run on another team member's machine (`results/campaign-gpu`); its rows are committed here like the CPU run's, and the same command recomputes its table.
 
