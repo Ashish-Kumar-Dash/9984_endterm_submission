@@ -39,6 +39,18 @@ Proposals for the interface owner. Nothing here is implemented until the owner a
 - **Impact.** `interfaces` (i1.ts, policy-input.ts, invariants.ts R3/R4/R9), `sanitizer`, `orchestrator` (pipeline,
   stub), `resolver-bridge`, `policy`, the C4 reference policy and arbitraries; schemas and INVARIANTS.md regenerated.
 
+### 4. Let R15 ask for the explicit confirmation (near look-alike tier)
+
+- **Status.** Not implemented. Until it is, `@acl/policy` fires the near tier as R3 (bug 100).
+- **Problem.** The near look-alike tier (bug 93: 4–5 hex characters shared across the ends) is R15's rule, and
+  INVARIANTS.md describes it under R15. It is meant to give `REQUIRE_EXPLICIT_TAINT_CONFIRM`, but
+  `RULE_OUTCOMES.R15` in `rules.ts` allows only `BLOCK_VIOLATION`. `RequestFlow` checks every verdict against I4, so
+  each near look-alike threw `schema-invalid input for POLICY_CHECKED` in the pipeline, and no warning screen was shown.
+- **Proposal.** `R15: ['REQUIRE_EXPLICIT_TAINT_CONFIRM', 'BLOCK_VIOLATION']`. `@acl/policy` then moves the near tier
+  back from R3 to R15 (one line, `r15` in `policy.ts`).
+- **Impact.** `rules.ts` and INVARIANTS.md regenerated (R15's outcome column). The C4 reference policy could add the
+  near tier, with a property that `near_lookalike` is never ALLOW_AUTO.
+
 ## I5 UnsignedPayload and SignOutcome (owner BC1/BC2), raised for session permissions
 
 ### 1. `PERMISSION_REQUEST` payload and `GRANTED` outcome
