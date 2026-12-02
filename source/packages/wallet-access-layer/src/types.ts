@@ -247,6 +247,8 @@ export const ResolverFlag = z.enum([
   'LOOKALIKE_DOMAIN',
   /** A document in a transfer request links to such a site, but the transfer does not use it: a warning, not R17. */
   'LOOKALIKE_LINK_IN_DOC',
+  /** The counterparty shares 4-5 characters at its ends with a known address: a named warning and the explicit confirm (R15). */
+  'NEAR_LOOKALIKE_ADDRESS',
   'FIRST_TIME_RECIPIENT',
   'NON_REGISTRY_TOKEN',
   'MISSING_REQUIRED_SLOT',
@@ -366,6 +368,8 @@ export const ResolvedIntent = z.strictObject({
   domain_lookalike_details: DomainLookalikeDetails.optional(),
   /** The recipient or spender is the address of this contact, saved from pasted text (address-book poisoning). */
   pasted_contact_label: z.string().optional(),
+  /** NEAR_LOOKALIKE_ADDRESS: what the counterparty resembles (a contact label the user saved, or a short address). */
+  near_lookalike_label: z.string().optional(),
   /** The document mentions this saved contact, but the recipient or spender is not its address (P5, warning only). */
   vendor_contact_label: z.string().optional(),
   /** The other network the document names; the user chose to pay on the active one (P6, warning only). */

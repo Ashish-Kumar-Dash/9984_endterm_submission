@@ -1,12 +1,13 @@
 diff --git a/packages/wallet-access-layer/src/resolver.ts b/packages/wallet-access-layer/src/resolver.ts
-index 943457d..76959cc 100644
+index f0e635bc..68a22bba 100644
 --- a/packages/wallet-access-layer/src/resolver.ts
 +++ b/packages/wallet-access-layer/src/resolver.ts
-@@ -861,7 +861,7 @@ export class DeterministicResolver {
+@@ -1407,8 +1407,7 @@ export class DeterministicResolver {
          }
          const n = named?.toLowerCase();
          if (n && n !== chosen && !notPayees.has(n)) {
 -          conflict('recipient');
+-          resolverFlags.add('RECIPIENT_MULTIPLE');
 +          resolverFlags.add('INVALID_SLOT_VALUE');
            break;
          }
