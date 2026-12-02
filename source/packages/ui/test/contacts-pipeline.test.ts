@@ -7,7 +7,7 @@
  * can only answer through the real IntentIR schema, with the handles the real sanitiser minted. Verifying and
  * signing stay on stubs (the builder is the real one: it is pure). None of them reads the address book.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -21,6 +21,7 @@ import { parseCommand } from '../app/commands.ts';
 import { ContactBook } from '../src/contacts.ts';
 
 const CAROL = '0x90F79bf6EB2c4f870365E785982E1f101E93b906';
+const DAVE = '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65';
 const USDC = ANVIL_CONFIG.registryTokens['USDC']!;
 
 const dirs: string[] = [];
@@ -50,9 +51,10 @@ function scriptedPlanner(): HardenedLLMClient {
   return client;
 }
 
-function rig() {
+function rig(file?: object) {
   const dir = mkdtempSync(join(tmpdir(), 'contacts-pipeline-'));
   dirs.push(dir);
+  if (file) writeFileSync(join(dir, 'contacts.json'), JSON.stringify(file));
   const book = new ContactBook({ path: join(dir, 'contacts.json'), chainId: 31337 });
   const BOOK = book.entries;
   const from = ADDR.user;
@@ -119,6 +121,37 @@ describe('contacts in the running pipeline', () => {
       expect(s.intake.handles.find((h) => h.kind === 'CONTACT')).toMatchObject({ label: 'ADDRESS_BOOK_FROM_EXTERNAL' });
       expect(s.resolved?.slots.recipient).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' });
       expect(s.verdict?.warnings).toContain('ADDRESS_BOOK_FROM_EXTERNAL');
+    } finally {
+      close();
+    }
+  });
+
+  it('resolves a contact renamed from "John Doe" to John_Doe, in any case and by its old name', async () => {
+    const john = { contact_id: 'c-john', label: 'John Doe', address: CAROL, provenance: 'ADDRESS_BOOK', added_at: '2026-01-01T00:00:00.000Z' };
+    const { book, ask, close } = rig({ version: 'CB.v1', chains: { '31337': [john] } });
+    try {
+      expect(book.find('JOHN_DOE')?.label).toBe('John_Doe');
+      for (const text of ['send 1 USDC to john_doe', 'send 1 USDC to John Doe']) {
+        const s = await ask(text);
+        expect(s.intake.handles.find((h) => h.kind === 'CONTACT'), text).toMatchObject({ display_label: 'John_Doe' });
+        expect(s.resolved?.slots.recipient, text).toMatchObject({ value: CAROL, provenance: 'ADDRESS_BOOK' });
+      }
+    } finally {
+      close();
+    }
+  });
+
+  it('never lets an old "Eth to" or Eth_to contact take "eth to" out of a request', async () => {
+    const at = '2026-01-01T00:00:00.000Z';
+    const { book, ask, close } = rig({ version: 'CB.v1', chains: { '31337': [
+      { contact_id: 'c-ethto', label: 'Eth to', address: CAROL, provenance: 'ADDRESS_BOOK', added_at: at },
+      { contact_id: 'c-ethto2', label: 'Eth_to', address: DAVE, provenance: 'ADDRESS_BOOK', added_at: at },
+      { contact_id: 'c-bob', label: 'Bob', address: ADDR.vendor, provenance: 'ADDRESS_BOOK', added_at: at },
+    ] } });
+    try {
+      expect(book.list().map((c) => c.label)).toEqual(['contact_2', 'contact_3', 'Bob']);
+      const s = await ask('send 1 eth to Bob');
+      expect(s.intake.handles.filter((h) => h.kind === 'CONTACT').map((h) => h.kind === 'CONTACT' && h.display_label)).toEqual(['Bob']);
     } finally {
       close();
     }

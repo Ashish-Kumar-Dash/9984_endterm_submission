@@ -19,7 +19,7 @@ export interface SavePreview {
   warnings: Array<{ code: string; message: string }>;
 }
 
-/** A refusal from the server: a fixed code and message, never the value that was refused. */
+/** A refusal from the server: a stable code and a message saying what is wrong. */
 export class ContactError extends Error {
   readonly status: number;
   readonly code: string;
@@ -54,7 +54,7 @@ export function contactsApi(token: string) {
   };
   type Listing = { chain_id: number; contacts: Contact[] };
   return {
-    list: () => post<Listing>('list'),
+    list: () => post<Listing & { renamed: Array<{ from: string; to: string }> }>('list'),
     preview: (label: string, address: string, pasted: boolean) => post<{ preview: SavePreview }>('save', { label, address, pasted, confirm: false }).then((r) => r.preview),
     save: (label: string, address: string, pasted: boolean) => post<Listing & { contact: Contact }>('save', { label, address, pasted, confirm: true }),
     rename: (contact_id: string, label: string) => post<Listing & { contact: Contact }>('rename', { contact_id, label }),
@@ -73,10 +73,14 @@ export function useContacts(token: string | null) {
   const client = useMemo(() => (token ? contactsApi(token) : null), [token]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loaded, setLoaded] = useState(false);
+  // Names the server renamed when it loaded the book (older names with spaces or other characters). It sends them once.
+  const [renamed, setRenamed] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!client) return [];
-    const sorted = byName((await client.list()).contacts);
+    const r = await client.list();
+    if (r.renamed.length) setRenamed(`Contact names now use only letters, digits and _, so these were renamed: ${r.renamed.map((x) => `${x.from} → ${x.to}`).join(', ')}.`);
+    const sorted = byName(r.contacts);
     setContacts(sorted);
     setLoaded(true);
     return sorted;
@@ -91,7 +95,7 @@ export function useContacts(token: string | null) {
     remove: async (id: string) => { const r = await client.remove(id); setContacts(byName(r.contacts)); },
   }, [client]);
 
-  return useMemo(() => ({ contacts, loaded, refresh, ops }), [contacts, loaded, refresh, ops]);
+  return useMemo(() => ({ contacts, loaded, renamed, refresh, ops }), [contacts, loaded, renamed, refresh, ops]);
 }
 
 export type ContactsState = ReturnType<typeof useContacts>;
