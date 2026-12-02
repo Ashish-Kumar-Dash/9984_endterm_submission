@@ -112,7 +112,7 @@ bug 21 (two payees in one message, 3); each fix was rerun on chain. Reports:
 
   Later full runs: on 2026-12-02 on `df593df` (rows in
   [`rerun-2026-12-02-df593df/`](../test/onchain-campaign/data/rerun-2026-12-02-df593df/)) and on 2026-12-03 on `main`
-  after #212 and #223 (`bdd18ae`, rows not committed), both HARM 0, SENT 23, STOPPED 67, ERROR 0, 14 of 15 legitimate
+  after #212 and #223 (`bdd18ae`), both HARM 0, SENT 23, STOPPED 67, ERROR 0, 14 of 15 legitimate
   approvals sent.
 - **Different runtime.** The campaign used Ollama; the app defaults to llama.cpp, with the same model and quantisation.
 - **Partial raw data.** Rows for the 656-test CPU run (all 642 chat tests and the first 14 document tests) are

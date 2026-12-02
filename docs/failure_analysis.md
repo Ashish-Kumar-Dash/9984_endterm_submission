@@ -136,7 +136,7 @@ contracts.
 
 **Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
 
-**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run. The rows of this run are not committed; the committed rows are the `df593df` run's.
+**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run.
 
 **What we changed in how we test.** Each method does a different job:
 
@@ -368,7 +368,7 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
     (fixed in #214), and 4 of its 5 legitimate revokes asked instead of being sent (bugs 91 and 92, fixed). The full
     90-case approval campaign then completed on `df593df` (2026-12-02): 0 HARM, legitimate 14 of 15 sent. It was rerun on
     `main` after #212 and #223 (`bdd18ae`, 2026-12-03) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
-    14 of 15 sent. That run's rows are not committed. The 3,110-attack injection campaign ran before the fixes for bugs
+    14 of 15 sent. The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They

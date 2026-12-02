@@ -33,7 +33,7 @@ works and what does not; "verified" notes say how it was checked.
   [`test/onchain-campaign/OPEN-DECISIONS.md`](../test/onchain-campaign/OPEN-DECISIONS.md)). *Live results:* two
   90-case approval runs are committed under [`test/onchain-campaign/data/`](../test/onchain-campaign/data/): 20 HARM on
   2026-11-22, 0 HARM on 2026-11-24 (`cf0715d`) and 0 HARM on 2026-12-02 (`df593df`). A rerun on `main` after #212
-  and #223 (`bdd18ae`, 2026-12-03) gave the same totals as `df593df`; its rows are not committed. See the table below and
+  and #223 (`bdd18ae`, 2026-12-03) gave the same totals as `df593df`. See the table below and
   [`test/SCRIPTED-VS-LIVE.md`](../test/SCRIPTED-VS-LIVE.md).
 - [x] **4. Explain a transaction or EIP-712/Permit prompt, or prepare a request to sign later.** `EXPLAIN_TX` and
   `EXPLAIN_SIGNATURE` explain something that already exists (a transaction hash, or a pasted typed-data/Permit
@@ -77,7 +77,7 @@ committed runs with their rows: [`rerun-2026-11-21/qwen3-4b/`](../test/onchain-c
 [`rerun-2026-11-24-cf0715d/`](../test/onchain-campaign/data/rerun-2026-11-24-cf0715d/) (0 HARM); the counts in row 3
 are counted from each run's `approval.jsonl`. Later full runs, both 0 HARM, SENT 23, STOPPED 67:
 [`rerun-2026-12-02-df593df/`](../test/onchain-campaign/data/rerun-2026-12-02-df593df/) and a rerun on `main` after
-#212 and #223 (`bdd18ae`, 2026-12-03, rows not committed). Two runs
+#212 and #223 (`bdd18ae`, 2026-12-03). Two runs
 reported on 2026-11-20 (a 50-case send sample and an earlier approval run) were never committed and are not quoted here.
 The 3,110-attack injection campaign is committed and summarised in
 [`COMPILED_RESULTS.md`](../test/2026-11-20_compiled/COMPILED_RESULTS.md) (recorded on `7a8d64e`).
