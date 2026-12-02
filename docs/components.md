@@ -108,6 +108,9 @@ it weaker, never stronger. "Explain / simulate / maybe send…" is lowered to pr
 and later times ask you instead (`packages/wallet-access-layer/src/request-shape.ts`). An `EXPLAIN` request stops
 before anything is built. A `PREPARE` request stops at `VERIFIED` and is rebuilt and checked again when you resume it.
 Only an `EXECUTE` request reaches the confirmation screen, and only the digest you approve there reaches your wallet.
+A hedge ("maybe send…"), a dry-run or explain request, or a correction ("actually make it 5") still reaches that
+screen, but Sign stays off until you tick a separate "Yes, send it". The kind and your words are in the render model
+(`words_check`), so the digest binds them, and `/api/confirm` and the state machine refuse a Sign without the box.
 
 **Leaving the app.** The app never holds your account key, so deleting it takes no funds from you. A session permission
 ends at its on-chain expiry whatever happens to the app. The **revoke kit** (`pnpm exit:kit export`) lets you disable it
