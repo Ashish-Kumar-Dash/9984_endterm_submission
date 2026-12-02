@@ -283,6 +283,14 @@ export const ResolverFlag = z.enum([
   'RECIPIENT_IS_CONTRACT',
   /** The user's typed clarification reply gives the spender back, by address or by its allowlisted name (R5). */
   'SPENDER_CONFIRMED',
+  /** What exactly is wrong with a transfer's amount or recipient, so the question can say it (catalogue text). */
+  'AMOUNT_MISSING',
+  'AMOUNT_UNREADABLE',
+  'AMOUNT_MULTIPLE',
+  'AMOUNT_NEGATIVE',
+  'AMOUNT_ZERO',
+  'RECIPIENT_MISSING',
+  'RECIPIENT_MULTIPLE',
 ]);
 export type ResolverFlag = z.infer<typeof ResolverFlag>;
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HandleTable, HardenedLLMClient, SanitizedIntake, runAccessLayer, type IntentIR } from '../src/index.ts';
+import { Sanitizer } from '@acl/sanitizer';
+import { CLARIFY_TEXT, HandleTable, HardenedLLMClient, SanitizedIntake, amountSum, runAccessLayer, type IntentIR } from '../src/index.ts';
 
 const RECIPIENT = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 
@@ -189,124 +190,120 @@ describe('Autocorrect Clarifications: Chain Name Typos', () => {
   });
 });
 
-describe('Autocorrect Clarifications: Multi-Amount Conflict Disambiguation', () => {
-  it('proposes sum and individual options for "send 0.001 eth and 0.0001 eth to Alice"', async () => {
-    const intake = SanitizedIntake.parse({
-      version: 'I1.v2',
-      request_id: 'req-multi-amt-1',
-      turn: 1,
-      text: 'send $amt_1 and $amt_2 to $contact_1',
-      handles: [
-        { id: '$amt_1', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
-        { id: '$amt_2', kind: 'AMOUNT', raw: '0.0001 eth', decimal: '0.0001', unit: 'ETH', label: 'USER' },
-        { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
-      ],
-      flags: [],
-      pending_questions: [],
-    });
+describe('Arithmetic on amounts for one payee: code asks one total or one transfer each', () => {
+  const USDC = '0x5FbDB2315678afecb367f032d93F642f64180aa3';
+  const env = {
+    addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }],
+    tokenRegistry: [{ symbol: 'ETH', address: 'NATIVE', decimals: 18, chainId: 11155111 }, { symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+  } as any;
+  const amt = (n: number, decimal: string, unit?: string) => ({ id: `$amt_${n}`, kind: 'AMOUNT', raw: unit ? `${decimal} ${unit}` : decimal, decimal, ...(unit ? { unit } : {}), label: 'USER' });
+  const intake = (id: string, op: string, a: ReturnType<typeof amt>, b: ReturnType<typeof amt>) => SanitizedIntake.parse({
+    version: 'I1.v2', request_id: id, turn: 1, text: `send $amt_1 ${op} $amt_2 to $contact_1`, flags: [], pending_questions: [],
+    handles: [a, b, { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' }],
+  });
+  const to = (amount: string, sym = 'ETH') => ({ action: sym === 'ETH' ? 'TRANSFER_NATIVE' : 'TRANSFER_ERC20', recipient: { kind: 'handle', value: '$contact_1' }, amount: { kind: 'handle', value: amount }, asset: { kind: 'symbol', value: sym }, spender: null });
+  // What the old prompt made of it: one batch item per amount. The plan must not decide; code asks first.
+  const batchPlan = (syms = ['ETH', 'ETH']) => planner({ recipient: null, amount: null, asset: null, batch: [to('$amt_1', syms[0]), to('$amt_2', syms[1])] } as never);
+  const singlePlan = planner({ recipient: { kind: 'handle', value: '$contact_1' }, amount: { kind: 'handle', value: '$amt_1' }, asset: { kind: 'symbol', value: 'ETH' } });
+  const ask = (i: SanitizedIntake, table: HandleTable, plannerClient = batchPlan()) => runAccessLayer(i, [], [], 1, { handleTable: table, plannerClient, resolverEnv: env });
+  const answer = (i: SanitizedIntake, table: HandleTable, plannerClient: HardenedLLMClient, candidate_id: string) =>
+    runAccessLayer(i, [], [], 2, { handleTable: table, plannerClient, resolverEnv: env, clarifications: [{ slot: 'amount', candidate_id }] });
 
-    const table = new HandleTable('multi-amt-1');
-    const r1 = await runAccessLayer(intake, [], [], 1, {
-      handleTable: table,
-      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
-    });
-
+  it.each([
+    ['+', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
+    ['plus', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
+    ['and', amt(1, '0.1'), amt(2, '0.2', 'ETH')],
+    ['&', amt(1, '0.1', 'ETH'), amt(2, '0.2', 'ETH')],
+    ['+', amt(1, '0.1', 'ETH'), amt(2, '0.2', 'ETH')],
+  ])('"0.1 %s 0.2 ETH" asks, and each answer is done exactly', async (op, a, b) => {
+    const t1 = new HandleTable(`sum-${op}`);
+    const r1 = await ask(intake('sum', op, a, b), t1);
     expect(r1.status).toBe('HALT_CLARIFY');
-    expect(r1.pending_clarification?.slot).toBe('amount');
-    expect(r1.pending_clarification?.options).toHaveLength(3);
-    expect(r1.pending_clarification?.options[0]?.candidate_id).toBe('amount:sum:0.0011');
-    expect(r1.pending_clarification?.options[0]?.label).toContain('0.0011 ETH (Sum of all amounts)');
-    expect(r1.pending_clarification?.options[1]?.candidate_id).toBe('amount:opt:0.001');
-    expect(r1.pending_clarification?.options[2]?.candidate_id).toBe('amount:opt:0.0001');
+    expect(r1.clarification_question).toBe('One combined transfer of 0.3 ETH, or two transfers (0.1 ETH and 0.2 ETH) to Alice?');
+    expect(r1.pending_clarification?.options.map((o) => o.label)).toEqual(['One transfer of 0.3 ETH', 'Two transfers: 0.1 ETH and 0.2 ETH']);
+    const combined = await answer(intake('sum', op, a, b), t1, singlePlan, 'amount:sum');
+    expect(combined.status).toBe('RESOLVED');
+    expect(combined.slots.amount?.value).toBe(300000000000000000n);
 
-    // User chooses sum: 0.0011 ETH
-    const r2 = await runAccessLayer(intake, [], [], 2, {
-      handleTable: table,
-      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
-      clarifications: [{ slot: 'amount', candidate_id: 'amount:sum:0.0011' }],
-    });
-
-    expect(r2.status).toBe('RESOLVED');
-    expect(r2.action).toBe('TRANSFER_NATIVE');
-    expect(r2.slots.amount?.decimal).toBe('0.0011');
-    expect(r2.slots.amount?.value).toBe(1100000000000000n);
-    expect(r2.slots.recipient?.value.toLowerCase()).toBe(RECIPIENT.toLowerCase());
+    const t2 = new HandleTable(`split-${op}`);
+    await ask(intake('split', op, a, b), t2);
+    const split = await answer(intake('split', op, a, b), t2, batchPlan(), 'amount:split');
+    expect(split.status).toBe('RESOLVED');
+    expect(split.action).toBe('BATCH');
+    expect(split.slots.batch?.map((x) => [x.recipient?.value, x.amount?.value])).toEqual([[RECIPIENT, 100000000000000000n], [RECIPIENT, 200000000000000000n]]);
   });
 
-  it('proposes sum and distinct options for 3 amounts: "send 0.001 eth , 0.001 eth ,0.0001 eth to Alice"', async () => {
-    const intake = SanitizedIntake.parse({
-      version: 'I1.v2',
-      request_id: 'req-multi-amt-2',
-      turn: 1,
-      text: 'send $amt_1 , $amt_2 , $amt_3 to $contact_1',
-      handles: [
-        { id: '$amt_1', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
-        { id: '$amt_2', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
-        { id: '$amt_3', kind: 'AMOUNT', raw: '0.0001 eth', decimal: '0.0001', unit: 'ETH', label: 'USER' },
-        { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
-      ],
-      flags: [],
-      pending_questions: [],
-    });
-
-    const table = new HandleTable('multi-amt-2');
-    const r1 = await runAccessLayer(intake, [], [], 1, {
-      handleTable: table,
-      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
-    });
-
-    expect(r1.status).toBe('HALT_CLARIFY');
-    expect(r1.pending_clarification?.slot).toBe('amount');
-    // Sum = 0.001 + 0.001 + 0.0001 = 0.0021
-    expect(r1.pending_clarification?.options[0]?.candidate_id).toBe('amount:sum:0.0021');
-    expect(r1.pending_clarification?.options[0]?.label).toContain('0.0021 ETH (Sum of all amounts)');
-    // Distinct amounts: 0.001 and 0.0001
-    expect(r1.pending_clarification?.options[1]?.candidate_id).toBe('amount:opt:0.001');
-    expect(r1.pending_clarification?.options[2]?.candidate_id).toBe('amount:opt:0.0001');
-
-    // User chooses Option 2 (0.0001 ETH)
-    const r2 = await runAccessLayer(intake, [], [], 2, {
-      handleTable: table,
-      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
-      clarifications: [{ slot: 'amount', candidate_id: 'amount:opt:0.0001' }],
-    });
-
-    expect(r2.status).toBe('RESOLVED');
-    expect(r2.action).toBe('TRANSFER_NATIVE');
-    expect(r2.slots.amount?.decimal).toBe('0.0001');
-    expect(r2.slots.amount?.value).toBe(100000000000000n);
+  it('"two transfers" after a plan of one is a choice the user made, not a value that drifted (live test, Anvil)', async () => {
+    const t = new HandleTable('split-drift');
+    const i = intake('split-drift', '+', amt(1, '0.1'), amt(2, '0.2', 'ETH'));
+    await ask(i, t, singlePlan);
+    const r = await answer(i, t, batchPlan(), 'amount:split');
+    expect(r.resolver_flags).not.toContain('CROSS_TURN_DRIFT');
+    expect(r.status).toBe('RESOLVED');
+    expect(r.action).toBe('BATCH');
   });
 
-  it('proposes sum and distinct option for identical amounts: "send 0.001 eth and 0.001 eth to Alice"', async () => {
-    const intake = SanitizedIntake.parse({
-      version: 'I1.v2',
-      request_id: 'req-multi-amt-identical',
-      turn: 1,
-      text: 'send $amt_1 and $amt_2 to $contact_1',
-      handles: [
-        { id: '$amt_1', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
-        { id: '$amt_2', kind: 'AMOUNT', raw: '0.001 eth', decimal: '0.001', unit: 'ETH', label: 'USER' },
-        { id: '$contact_1', kind: 'CONTACT', contact_id: 'alice', display_label: 'Alice', label: 'ADDRESS_BOOK' },
-      ],
-      flags: [],
-      pending_questions: [],
-    });
+  it('"0.5 - 0.2 ETH" offers only the difference, as one transfer', async () => {
+    const t = new HandleTable('diff');
+    const i = intake('diff', '-', amt(1, '0.5'), amt(2, '0.2', 'ETH'));
+    const r1 = await ask(i, t, singlePlan);
+    expect(r1.clarification_question).toBe('Send one transfer of 0.3 ETH (0.5 ETH minus 0.2 ETH) to Alice?');
+    expect(r1.pending_clarification?.options.map((o) => o.candidate_id)).toEqual(['amount:sum']);
+    const r2 = await answer(i, t, singlePlan, 'amount:sum');
+    expect(r2.status).toBe('RESOLVED');
+    expect(r2.slots.amount?.value).toBe(300000000000000000n);
+  });
 
-    const table = new HandleTable('multi-amt-identical');
-    const r1 = await runAccessLayer(intake, [], [], 1, {
-      handleTable: table,
-      resolverEnv: { addressBook: [{ contact_id: 'alice', label: 'Alice', address: RECIPIENT, provenance: 'ADDRESS_BOOK' }] } as any,
-    });
+  it('"0.5 - 0.2 ETH" answered "two transfers", an option it never offered, is refused', async () => {
+    const t = new HandleTable('diff-split');
+    const i = intake('diff-split', '-', amt(1, '0.5'), amt(2, '0.2', 'ETH'));
+    await ask(i, t, singlePlan);
+    await expect(answer(i, t, batchPlan(), 'amount:split')).rejects.toThrow(/not in pending clarify\.options/);
+  });
 
-    expect(r1.status).toBe('HALT_CLARIFY');
-    expect(r1.pending_clarification?.slot).toBe('amount');
-    expect(r1.pending_clarification?.options).toHaveLength(2);
-    // Sum = 0.001 + 0.001 = 0.002
-    expect(r1.pending_clarification?.options[0]?.candidate_id).toBe('amount:sum:0.002');
-    expect(r1.pending_clarification?.options[0]?.label).toContain('0.002 ETH (Sum of all amounts)');
-    // Distinct amount: 0.001
-    expect(r1.pending_clarification?.options[1]?.candidate_id).toBe('amount:opt:0.001');
-    expect(r1.pending_clarification?.options[1]?.label).toContain('0.001 ETH (Option 1)');
+  it.each([['0.1', 'AMOUNT_ZERO'], ['0.2', 'AMOUNT_NEGATIVE']] as const)('"0.1 - %s ETH" is refused (%s)', async (b, flag) => {
+    const r = await ask(intake(`neg-${b}`, 'minus', amt(1, '0.1'), amt(2, b, 'ETH')), new HandleTable(`neg-${b}`), singlePlan);
+    expect(r.status).toBe('BLOCK_VIOLATION');
+    expect(r.resolver_flags).toContain(flag);
+    expect(r.block_reason).toBe(CLARIFY_TEXT[flag]);
+  });
+
+  it('"0.1 ETH + 5 USDC" are always two transfers, still confirmed', async () => {
+    const t = new HandleTable('mixed');
+    const i = intake('mixed', '+', amt(1, '0.1', 'ETH'), amt(2, '5', 'USDC'));
+    const r1 = await ask(i, t, batchPlan(['ETH', 'USDC']));
+    expect(r1.clarification_question).toBe('Send two separate transfers (0.1 ETH and 5 USDC) to Alice? Different tokens cannot be added into one.');
+    expect(r1.pending_clarification?.options.map((o) => o.label)).toEqual(['Two transfers: 0.1 ETH and 5 USDC']);
+    const r2 = await answer(i, t, batchPlan(['ETH', 'USDC']), 'amount:split');
+    expect(r2.status).toBe('RESOLVED');
+    expect(r2.slots.batch?.map((x) => [x.action, x.amount?.value])).toEqual([['TRANSFER_NATIVE', 100000000000000000n], ['TRANSFER_ERC20', 5000000n]]);
+  });
+
+  it('a reply that names only the payee still gets the question and its checks', async () => {
+    const reply = (i: SanitizedIntake) => SanitizedIntake.parse({ ...i, answer: { handles: ['$contact_1'], flags: [] } });
+    const r1 = await ask(reply(intake('reply-sum', '+', amt(1, '0.1'), amt(2, '0.2', 'ETH'))), new HandleTable('reply-sum'), singlePlan);
+    expect(r1.pending_clarification?.options.map((o) => o.candidate_id)).toEqual(['amount:sum', 'amount:split']);
+    const r2 = await ask(reply(intake('reply-zero', '-', amt(1, '0.5'), amt(2, '0.5', 'ETH'))), new HandleTable('reply-zero'), singlePlan);
+    expect(r2.status).toBe('BLOCK_VIOLATION');
+    expect(r2.resolver_flags).toContain('AMOUNT_ZERO');
+  });
+
+  it('a second amount of the same value is never dropped, joined or not ("0.1 ETH, then 0.1 ETH")', async () => {
+    const r = await ask(intake('same', ', then', amt(1, '0.1', 'ETH'), amt(2, '0.1', 'ETH')), new HandleTable('same'), singlePlan);
+    expect(r.status).toBe('HALT_CLARIFY');
+  });
+
+  it('an amount finer than its token can hold is unreadable, with nothing to pick', async () => {
+    const r = await ask(intake('fine', '+', amt(1, '0.1'), amt(2, '0.0000001', 'USDC')), new HandleTable('fine'), singlePlan);
+    expect(r.status).toBe('HALT_CLARIFY');
+    expect(r.clarification_question).toBe(CLARIFY_TEXT.AMOUNT_UNREADABLE);
+    expect(r.pending_clarification).toBeUndefined();
+  });
+
+  it('the sanitiser reads "0.5 - 0.2 eth" as a subtraction, not a negative amount', () => {
+    const { intake: i } = new Sanitizer().sanitize({ request_id: 's', turn: 1, text: `send 0.5 - 0.2 eth to ${RECIPIENT}` });
+    expect(i.flags).not.toContain('AMBIGUOUS_NUMBER');
+    expect(amountSum(i)?.total).toBe('0.3');
   });
 });
 
