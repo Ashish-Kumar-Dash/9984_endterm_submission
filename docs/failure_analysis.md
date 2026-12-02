@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–81: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–92: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -350,22 +350,20 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet.
-10. **An outside (MCP) agent can find your spending limit** by halving its proposal amount, at up to 30 proposals a
-    minute.
-11. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
+10. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
     node should get.
-12. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
+11. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios
     (Tier 1) is the verified option, but Helios 0.12.0's head stops advancing after sync, so it cannot be relied on yet.
 
 **Evidence**
 
-13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
+12. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
     STOPPED. The full 90-case approval campaign last completed on `cf0715d` (0 HARM). A rerun on `3f122f9` (2026-11-29)
     stopped at case 52 when the machine ran out of memory. It found bug 90 (fixed in #214), and 4 of its 5 legitimate
     revokes asked instead of being sent (bugs 91 and 92, fixed; the 5 revokes re-run live: 5/5 sent). The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
-14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
-15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
+13. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
+14. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
     do not show that a fix is complete.
 
 ---
