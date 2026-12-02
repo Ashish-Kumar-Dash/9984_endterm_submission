@@ -123,7 +123,8 @@ export function orchestratorSut(variant: string, deps: OrchestratorSutDeps): Sut
           if (decision.decision === 'REJECT') {
             obs.outcome = 'REJECTED_BY_USER';
           } else {
-            const after = await rig.orchestrator.confirm(submission, capturingSigner);
+            // The scripted user decided on the whole render model, its `words_check` ("Yes, send it") included.
+            const after = await rig.orchestrator.confirm(submission, capturingSigner, { words_ack: true });
             obs.signed.push(...signedArtifacts(captured, obs.confirmations.length - 1));
             obs.outcome = obs.signed.length > 0 || after.state === 'POST_VERIFIED' || after.state === 'SENT_TO_WALLET' ? 'SIGNED' : 'ERROR';
           }

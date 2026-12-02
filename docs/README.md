@@ -1,4 +1,4 @@
-# MP2: a user-controlled AI access layer for Ethereum wallets
+# Heimdall: a user-controlled AI access layer for Ethereum wallets
 
 You tell your wallet what you want in plain words, for example "send 0.05 ETH to Alice" or "pay this invoice". A
 **local** AI model turns the words into a typed plan, but it never sees an address, an amount or a key. It only points
@@ -80,7 +80,11 @@ Then edit `.env` (it is gitignored). Two values are yours to fill in:
 | `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`. `llama-server` is started with it, so no other local program can use the model |
 
 Ollama also works (`ACL_LLM_PROVIDER=ollama`, `ACL_LLM_URL=http://127.0.0.1:11434`,
-`ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`). The app refuses any model server that is not on `127.0.0.1`.
+`ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`): run `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama`.
+To keep the model off the C: drive, set `OLLAMA_MODELS` (e.g. `D:/ollama/models`) before pulling. The on-chain campaign
+([`source/test/onchain-campaign/`](../source/test/onchain-campaign/README.md)) still expects Ollama. The app refuses any
+model server that is not on `127.0.0.1`. Details for every provider:
+[`source/docs/model-providers.md`](../source/docs/model-providers.md).
 
 ---
 

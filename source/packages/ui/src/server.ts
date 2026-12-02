@@ -1219,6 +1219,8 @@ const Confirm = z.strictObject({
   taint_ack: z.boolean().default(false),
   // The second Sign press for a request one of the user's "ask me twice" preferences matched (R18, confirm-gate.ts).
   confirm_twice: z.boolean().default(false),
+  // The "Yes, send it" box for a correction, an explain request or a hedge (render_model.words_check, BUGS #41).
+  words_ack: z.boolean().default(false),
 });
 const AnswerFx = z.strictObject({ request_id: z.uuid(), confirm: z.boolean() });
 const AnswerClarification = z.strictObject({
@@ -2391,7 +2393,7 @@ async function handler(path: string, body: string): Promise<Reply> {
         if (job.wallet) job.minBlock = await client.getBlockNumber();
         const agent = isAgentProposal && proposalSink ? await proposalSink.confirm(input.request_id, signer) : undefined;
         if (isAgentProposal && !agent) throw new Error('Agent proposal is no longer awaiting confirmation.');
-        const done = agent ? (agent as Submission) : await o.confirm(s!, signer);
+        const done = agent ? (agent as Submission) : await o.confirm(s!, signer, { words_ack: confirm?.words_ack === true });
         const sender = account;
         if (sender) {
           // A batch is one entry per action, so each transfer counts toward today's limit for its own token.

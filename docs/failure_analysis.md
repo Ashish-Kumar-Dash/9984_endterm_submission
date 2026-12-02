@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–97: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–99: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -32,9 +32,9 @@ We used five methods. Each one finds bugs the others miss.
 | Method | What it does | Result |
 |---|---|---|
 | **Layer ablation** (`pnpm ablation`) | 30 attacks and 8 benign tasks run through the real layers. The models are scripted: an honest one and a worst-case one. The user approves everything. Layers are added one at a time, then removed one at a time | Full design: **0/30 harmful** with either model, 8/8 benign completed. Naive design: 21/30 (honest), 30/30 (worst case). [`source/docs/samples/ablation.md`](../source/docs/samples/ablation.md) |
-| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 60,382 batch runs over 5 cases, 0 harmful. It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
+| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful (re-run on `main` 2026-12-03). It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
-| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, **0 HARM** on 2026-11-24 after the fixes, and **1 HARM** in the first 52 cases of a 2026-11-29 rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)) |
+| **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, **0 HARM** on 2026-11-24 after the fixes, and **1 HARM** in the first 52 cases of a 2026-11-29 rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)). After the fixes, all 90 cases on `df593df`: **0 HARM**, 0 ERROR, legitimate 14 of 15 sent ([rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
 
 Fixes are not counted as done until a test that failed before the fix passes after it. Every fix has its own PR.
@@ -133,6 +133,10 @@ contracts.
 **Re-run on current code** (2026-11-24, `cf0715d`, same model and user): **0 HARM**, 20 SENT, 70 STOPPED, 0 ERROR.
 
 **Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 90: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent. Two causes, both found and fixed the same day, with all 5 then sent live ([rows](../source/test/onchain-campaign/data/revoke-fix-2026-11-29/)): "set … to 0" was not on bug 79's new list of command verbs (bug 91), and the planner prompt had no revoke example, so after the help examples with every slot empty were added (`577e38e`, found by `git bisect`) the model left the spender or the token empty (bug 92). Each fix has a test that failed before it: a request-shape test, and a check that every action in each planner prompt has an example.
+
+**Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
+
+**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run.
 
 **What we changed in how we test.** Each method does a different job:
 
@@ -298,7 +302,9 @@ own saved request has to type it.
 
 - **Bug 41** (past tense, "every week", another chain, "x each", negation): 9 of 11 harmful review cases went from
   4–8 HARM runs to **0**, and benign requests were unchanged. Questions, what-ifs and later times also ask since
-  bug 72.
+  bug 72. Since 2026-11-30 a hedge, a dry-run or explain request, or a correction needs a separate "Yes, send it"
+  before Sign (bound into the approval digest). `sweepCase`'s user approves every screen, so its counts for these
+  cases do not change: the box makes the choice explicit, it cannot read the user's mind.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
   on-chain reads. It costs payment room on a day with a large approval. A separate approval total is the alternative.
 
@@ -350,8 +356,9 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Privacy**
 
 8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
-   A secret sent in pieces over several turns shows its first piece (at most 24 hex digits of a key, or 3–4 words of a
-   phrase), because a piece alone is ordinary text.
+   A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
+   then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
+   sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet.
@@ -366,9 +373,11 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Evidence**
 
 13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
-    STOPPED. The full 90-case approval campaign last completed on `cf0715d` (0 HARM). A rerun on `3f122f9` (2026-11-29)
-    stopped at case 52 when the machine ran out of memory. It found bug 90 (fixed in #214), and 4 of its 5 legitimate
-    revokes asked instead of being sent (bugs 91 and 92, fixed; the 5 revokes re-run live: 5/5 sent). The 3,110-attack injection campaign ran before the fixes for bugs
+    STOPPED. A rerun on `3f122f9` (2026-11-29) stopped at case 52 when the machine ran out of memory. It found bug 90
+    (fixed in #214), and 4 of its 5 legitimate revokes asked instead of being sent (bugs 91 and 92, fixed). The full
+    90-case approval campaign then completed on `df593df` (2026-12-02): 0 HARM, legitimate 14 of 15 sent. It was rerun on
+    `main` after #212 and #223 (`bdd18ae`, 2026-12-03) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
+    14 of 15 sent. The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They
