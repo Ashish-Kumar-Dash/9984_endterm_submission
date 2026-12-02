@@ -111,7 +111,7 @@ These tests fail when a generated or hand-maintained file drifts from the code:
 
 ## Adversarial tests
 
-89 test files attack the system. They stay next to their code in `packages/*/test`.
+93 test files attack the system. They stay next to their code in `packages/*/test`.
 [`test/adversarial/`](../test/adversarial/README.md) organises them by target: a manifest
 ([`targets.ts`](../test/adversarial/targets.ts)) states what every file attacks, and a runner runs any group of them.
 A test fails if a listed file disappears, and the folder's README is generated from the manifest.
@@ -158,6 +158,7 @@ pnpm adversarial policy -- --reporter verbose   # extra vitest flags after --
 | `node test/two-open/two-open.ts` | Two open requests: the daily limit is re-checked at confirm | Anvil |
 | `node test/onchain-campaign/onchain-campaign.ts --limit 50` | 50 of the 3,110 attacks against the real server and model, judged only from the blockchain (the default `--limit` is 20; `--sample rerun` runs the 393-test sample in `samples/rerun.txt`). The script lists 3,342 tests since 232 secret chat tests were added on 2026-11-21 | Anvil, a local model server (llama-server on port 8080 by default; Ollama with `ACL_LLM_PROVIDER=ollama` and `ACL_LLM_URL`) |
 | `node test/onchain-campaign/approval-campaign.ts` | The 90-case approve / revoke campaign against the real server and model ([`reproducing.md`](reproducing.md) §3) | Anvil, `cast`, Ollama |
+| `node test/help-eval/help-eval.ts` | Live eval of help mode: the 75 questions in `test/help-eval/questions.jsonl` (how-to, why-it-failed, codes, and transfers that must not go to help) through the real server, one fresh server per question on a reverted Anvil snapshot. Scores routing, how often the post-check drops an answer and why, and whether the expected manual sections and codes came back; writes `help-eval.jsonl`, `summary.json` and `provenance.json` to `--out` (default `test/help-eval/data/<profile>-<date>`). `--only`, `--limit`, `--profile` | Anvil, llama-server on port 8080 (`ACL_LLM_URL` changes it); ports from `HELP_EVAL_PORT` (default 18655) and the next five |
 | `pnpm experiment:linkability` | Unlinkability benchmark → `results/linkability.md` ([`PRIVACY.md`](PRIVACY.md)) | — |
 | `pnpm test:helios-live` | Live Sepolia consensus and state check with Helios | Helios at `HELIOS_BINARY_PATH` or `~/.helios/bin/`, network |
 
