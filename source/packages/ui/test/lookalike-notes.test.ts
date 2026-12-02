@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Submission } from '@acl/orchestrator';
 import { lookalikeMessage, domainLookalikeMessage } from '@acl/lookalike';
-import { lookalikeNotes } from '../src/lookalike-notes.ts';
+import { lookalikeNotes, refusalReason } from '../src/lookalike-notes.ts';
 
 const ALICE = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
 const ADDRESS = lookalikeMessage({ label: 'Alice', address: ALICE });
@@ -31,5 +31,16 @@ describe('lookalikeNotes', () => {
     expect(lookalikeNotes(sub(['R4']))).toEqual([]);
     expect(lookalikeNotes(sub(['R15'], 'PASS'))).toEqual([]);
     expect(lookalikeNotes(undefined)).toEqual([]);
+  });
+});
+
+describe('refusalReason', () => {
+  const blocked = (rule: string, block_reason: string | null) => ({ resolved: { status: 'BLOCK_VIOLATION', block_reason }, verdict: { outcomes: [{ rule_id: rule, status: 'BLOCK_VIOLATION' }] } }) as unknown as Submission;
+  it("gives the resolver's own reason when policy saw the block only as R1", () => {
+    expect(refusalReason(blocked('R1', 'The amount is zero, so nothing would be sent. How much should I send?'))).toMatch(/^The amount is zero/);
+  });
+  it('leaves a block policy names itself, or one with no reason, to the verdict', () => {
+    expect(refusalReason(blocked('R15', 'look-alike'))).toBeUndefined();
+    expect(refusalReason(blocked('R1', null))).toBeUndefined();
   });
 });

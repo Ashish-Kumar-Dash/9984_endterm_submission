@@ -38,7 +38,8 @@ import {
   configuredChainIdOf,
   DURATION_UNIT_SECONDS,
   DeterministicResolver,
-  multiAmountTransfer,
+  amountSum,
+  amountSumChoice,
   namedVendor,
   type ClarifiedGrantSlots,
   type ResolverEnvironment,
@@ -863,93 +864,39 @@ function typoPending(
     return { pending: { slot: 'asset', role: 'TOKEN', options }, optionValues: Object.fromEntries(typo.suggested_units.map((s) => [`asset:${s}`, s])) };
   }
 
-  const amtHandles = multiAmountTransfer(intake, resolved.action);
-  if (amtHandles && resolved.status === 'HALT_CLARIFY' && resolved.conflict_fields?.includes('amount')) {
-    const units = new Set(amtHandles.map((h) => (h.unit ?? 'ETH').toUpperCase()));
-    if (units.size === 1) {
-      const unit = [...units][0]!;
-      const decimalsCount = Math.max(...amtHandles.map((h) => (h.decimal.split('.')[1]?.length ?? 0)));
-      const factor = 10n ** BigInt(decimalsCount);
-      let sumScaled = 0n;
-      for (const h of amtHandles) {
-        const [whole = '0', frac = ''] = h.decimal.split('.');
-        const paddedFrac = frac.padEnd(decimalsCount, '0');
-        const scaled = BigInt(whole) * factor + BigInt(paddedFrac);
-        sumScaled += scaled;
-      }
-      const sumWhole = sumScaled / factor;
-      const rem = sumScaled % factor;
-      const sumFrac = rem > 0n ? rem.toString().padStart(decimalsCount, '0').replace(/0+$/, '') : '';
-      const sumDecimal = sumFrac.length > 0 ? `${sumWhole}.${sumFrac}` : `${sumWhole}`;
-
-      const options: PendingClarificationInfo['options'] = [];
-      const optionValues: Record<string, string> = {};
-
-      const sumId = `amount:sum:${sumDecimal}`;
-      const sumLabel = `${sumDecimal} ${unit} (Sum of all amounts)`;
-      options.push({ candidate_id: sumId, label: sumLabel, kind: 'AMOUNT' });
-      optionValues[sumId] = `${MULTI_AMOUNT_PREFIX}${sumDecimal}:${unit}`;
-
-      const seen = new Set<string>();
-      let optIdx = 1;
-      for (const h of amtHandles) {
-        if (seen.has(h.decimal)) continue;
-        seen.add(h.decimal);
-        const optId = `amount:opt:${h.decimal}`;
-        const optLabel = `${h.decimal} ${unit} (Option ${optIdx++})`;
-        options.push({ candidate_id: optId, label: optLabel, kind: 'AMOUNT' });
-        optionValues[optId] = `${MULTI_AMOUNT_PREFIX}${h.decimal}:${unit}`;
-      }
-
-      return {
-        pending: { slot: 'amount', role: 'AMOUNT_DUE', options },
-        optionValues,
-      };
-    }
+  const sum = resolved.status === 'HALT_CLARIFY' && resolved.resolver_flags.includes('AMOUNT_MULTIPLE') ? amountSum(intake) : null;
+  const choice = sum && amountSumChoice(sum);
+  if (choice && (choice.combined || choice.split)) {
+    const options = [
+      ...(choice.combined ? [{ candidate_id: 'amount:sum', label: choice.combined, kind: 'AMOUNT' }] : []),
+      ...(choice.split ? [{ candidate_id: 'amount:split', label: choice.split, kind: 'AMOUNT' }] : []),
+    ];
+    return { pending: { slot: 'amount', role: 'AMOUNT_DUE', options }, optionValues: { 'amount:sum': `${MULTI_AMOUNT_PREFIX}sum`, 'amount:split': `${MULTI_AMOUNT_PREFIX}split` } };
   }
   return undefined;
 }
 
-function applyMultiAmountAnswer(intake: SanitizedIntake, payload: string, table: HandleTable): SanitizedIntake {
-  const [decimal, unit = 'ETH'] = payload.split(':');
-  if (!decimal) return intake;
-
-  const amtHandles = intake.handles.filter((h): h is AmountHandleOf => h.kind === 'AMOUNT');
-  if (amtHandles.length === 0) return intake;
-
-  const primary = amtHandles[0]!;
-  const updatedPrimary: AmountHandleOf = {
-    ...primary,
-    decimal,
-    unit,
-    raw: `${decimal} ${unit}`,
-    suggested_units: undefined,
-  };
-
-  const primaryEntry = table.getEntry(primary.id);
-  if (primaryEntry) {
-    table.setEntry({
-      ...primaryEntry,
-      decimal,
-      unit,
-      value: decimal,
-    });
+/**
+ * The user's pick for "0.1 + 0.2 ETH to Alice", re-read from the same words: `sum` pays the total as the first amount,
+ * as if typed; `split` writes one "<amount> to <payee>" per amount (each with its token), a list the batch checks bind.
+ */
+function applyMultiAmountAnswer(intake: SanitizedIntake, choice: string, table: HandleTable): SanitizedIntake {
+  const sum = amountSum(intake);
+  if (!sum || (choice === 'sum' && sum.total === null)) return intake;
+  const first = sum.terms[0]!;
+  const changed = new Map(choice === 'sum' ? [[first.id, { decimal: sum.total!, unit: sum.unit! }]] : sum.terms.map((t) => [t.id, { decimal: t.decimal, unit: t.unit }]));
+  for (const [id, v] of changed) {
+    const entry = table.getEntry(id);
+    if (entry) table.setEntry({ ...entry, ...v, value: v.decimal });
   }
-
-  const dropIds = new Set(amtHandles.slice(1).map((h) => h.id));
-  const newHandles = intake.handles
-    .filter((h) => !dropIds.has(h.id))
-    .map((h) => (h.id === primary.id ? updatedPrimary : h));
-
-  let text = intake.text;
-  for (const id of dropIds) {
-    text = text.replace(new RegExp(`(?:\\s*,?\\s*(?:and|then|\\+)?\\s*)?${id.replace('$', '\\$')}`, 'gi'), '');
-  }
-
+  const dropped = new Set(choice === 'sum' ? sum.terms.slice(1).map((t) => t.id) : []);
   return {
     ...intake,
-    text: text.trim(),
-    handles: newHandles,
+    text: intake.text.replace(sum.chain, choice === 'sum' ? first.id : sum.terms.map((t) => t.id).join(` to ${sum.payee.id} and `)),
+    handles: intake.handles.filter((h) => !dropped.has(h.id)).map((h) => {
+      const v = changed.get(h.id);
+      return h.kind === 'AMOUNT' && v ? { ...h, ...v, raw: `${v.decimal} ${v.unit}`, suggested_units: undefined } : h;
+    }),
   };
 }
 
