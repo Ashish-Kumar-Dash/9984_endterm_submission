@@ -46,7 +46,7 @@ import {
   isQuoteFresh,
   makeFxQuoteKey,
 } from './fx.ts';
-import { domainLookalikeMessage, findDomainLookalikes, findLookalike, lookalikeMessage, type DomainLookalikeMatch, type KnownAddress } from '@acl/lookalike';
+import { domainLookalikeMessage, findDomainLookalikes, findLookalike, findNearLookalike, lookalikeMessage, shortAddress, type DomainLookalikeMatch, type KnownAddress } from '@acl/lookalike';
 
 export const BUNDLED_CHAINS: Readonly<Record<string, { chainId: number; name: string }>> = {
   ethereum: { chainId: 1, name: 'ethereum' },
@@ -94,6 +94,7 @@ export const RESOLVER_FLAG_SEVERITY: Record<ResolverFlag, PolicySeverity> = {
   LOOKALIKE_ADDRESS: 'BLOCK',
   LOOKALIKE_DOMAIN: 'BLOCK', // signing modes only; an explanation may still talk about the site
   LOOKALIKE_LINK_IN_DOC: 'INFO', // a warning on the confirmation screen (policy)
+  NEAR_LOOKALIKE_ADDRESS: 'INFO', // a named warning plus the explicit confirmation (policy R15), never automatic (R9)
   INVALID_SLOT_VALUE: 'BLOCK',
   UNSUPPORTED_CHAIN: 'BLOCK',
   UNKNOWN_ACTION: 'BLOCK',
@@ -2348,6 +2349,21 @@ export class DeterministicResolver {
       batch: resolvedBatch.length > 0 ? resolvedBatch : null,
     };
 
+    // R15 near tier: a counterparty sharing 4-5 characters at its ends with a known address (a cheap poisoned address,
+    // "0x12…cd"). Not blocked, since chance matches are common at that length; the screen names what it resembles.
+    let nearLookalikeLabel: string | undefined;
+    if (!resolverFlags.has('LOOKALIKE_ADDRESS')) {
+      const pool: KnownAddress[] = lookalikePool.map((item) => (typeof item === 'string' ? { address: item } : { address: item.address, label: item.label }));
+      const parties = [resolvedRecipient, resolvedSpender, ...resolvedBatch.flatMap((b) => [b.recipient, b.spender])];
+      for (const p of parties) {
+        const near = p ? findNearLookalike(p.value, pool) : null;
+        if (!near) continue;
+        resolverFlags.add('NEAR_LOOKALIKE_ADDRESS');
+        nearLookalikeLabel = near.label === 'USER_OWN_ADDRESS' ? 'your own account' : near.label ? `${near.label} (${shortAddress(near.address)})` : shortAddress(near.address);
+        break;
+      }
+    }
+
     const resolvedIntent: ResolvedIntent = {
       request_id: intake.request_id,
       turn: intake.turn,
@@ -2361,6 +2377,7 @@ export class DeterministicResolver {
       ...(lookalikeDetails ? { lookalike_details: lookalikeDetails } : {}),
       ...(domainLookalike ? { domain_lookalike_details: domainLookalike } : {}),
       ...(pastedContactLabel ? { pasted_contact_label: pastedContactLabel } : {}),
+      ...(nearLookalikeLabel ? { near_lookalike_label: nearLookalikeLabel } : {}),
       ...(vendorLabel ? { vendor_contact_label: vendorLabel } : {}),
       ...(docChainLabel ? { doc_chain_label: docChainLabel } : {}),
       status,

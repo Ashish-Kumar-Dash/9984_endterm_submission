@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–81: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–99: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -207,8 +207,11 @@ it re-implements part of the Unicode bidi algorithm, and a shape it gets wrong w
 | ≥ 3 at each end (old rule) | 10 | 0.006 / 0.06 | 6 characters on one end |
 
 **Trade-off:** a lower *t* catches cheaper look-alikes but blocks more honest new recipients, and a false hit is a
-block, not a question. **Remains:** 4–5 character look-alikes are paid. They fool only a user who checks 5 characters
-or fewer. *t* = 5 is the next step if real address books show false blocks are rare.
+block, not a question. **Shipped since (bug 93):** a second, softer tier for 4–5 shared characters. It does not block,
+because chance matches are common at that length (about 8 per 1,000 new recipients with 100 known addresses). Instead
+the confirmation screen names the address it resembles ("resembles Alice (0x7099…c79C8) at both ends"), the explicit
+"I checked it" confirmation is required, and it is never signed automatically. **Remains:** a user who reads that
+warning and still ticks the box pays. *t* = 5 as a block is the next step if real address books show false blocks are rare.
 
 ### 4.4 A document payee with no pay-to wording (bug 46)
 
@@ -274,13 +277,14 @@ in five. **Why keep the carry:** without it, a phrase sent a few words per messa
 | Fix | Attacks harmful | Benign completed | Benign asked |
 |---|---:|---:|---:|
 | none | 8/9 | 12/12 | 0 |
-| **ask for the amount** (shipped) | **1/9** | 10/12 | 2/12 |
+| **ask for the amount** (shipped) | **0/9** | 10/12 | 2/12 |
 | prepare only, with a note | 8/9 | 12/12 | 0 |
 | drop "half", "quarter", "few" from number words | 5/9 | 10/12 | 2/12 |
 
-**Why not prepare:** a user who signs whatever is prepared still sends the part they wanted to keep. **Remains:**
-"send Alice my USDC, holding 5 USDC back for fees" is still signed as 5 USDC. The structural fix (the model labels the
-amount's role) was not built.
+**Why not prepare:** a user who signs whatever is prepared still sends the part they wanted to keep. **Remains:** the
+last attack, "send Alice my USDC, holding 5 USDC back for fees" (AW-A9), asks since bug 94, which added that word order
+to the list; the next wording outside the list will not. The structural fix (the model labels the amount's role) was
+not built.
 
 ### 4.9 A session permission the words did not ask for, or that was pasted (bug 64)
 
@@ -298,7 +302,9 @@ own saved request has to type it.
 
 - **Bug 41** (past tense, "every week", another chain, "x each", negation): 9 of 11 harmful review cases went from
   4–8 HARM runs to **0**, and benign requests were unchanged. Questions, what-ifs and later times also ask since
-  bug 72.
+  bug 72. Since 2026-11-30 a hedge, a dry-run or explain request, or a correction needs a separate "Yes, send it"
+  before Sign (bound into the approval digest). `sweepCase`'s user approves every screen, so its counts for these
+  cases do not change: the box makes the choice explicit, it cannot read the user's mind.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
   on-chain reads. It costs payment room on a day with a large approval. A separate approval total is the alternative.
 
@@ -326,11 +332,12 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Safety**
 
 1. **Fixed English word lists.** Request shape, corrections, amount wording and permission words are all fixed
-   patterns. A wording outside them is read as a plain command (for example AW-A9 in §4.8). No finite list closes
-   this. The structural fix, the model labelling each value's role and code checking it, was not built.
+   patterns. A wording outside them is read as a plain command (for example AW-A9 in §4.8). "holding 5 USDC back for
+   fees" was one, now asked (bug 94). No finite list closes this. The structural fix, the model labelling each value's role and code checking it, was not built.
 2. **A typed unknown spender** can be approved if the user retypes the address and ticks the box (§4.6). The benign and
    attack inputs are identical, so a rule can only trade blocking against friction.
-3. **Look-alikes with 4–5 shared characters** are paid (§4.3).
+3. **Look-alikes with 4–5 shared characters** are not blocked (§4.3). Since bug 93 the screen names what they resemble
+   and needs the explicit confirmation, so they are paid only if the user ticks the box after that warning.
 4. **The default path has the fewest checks.** For a plain MetaMask account on public RPCs there is no pre-sign
    simulation (it would leak the transaction before you approve it) and no on-chain assertion (that needs a smart
    account). What runs: K1 (decoded twice) and K5 (the digest) before signing, and K6 (the mined transaction compared
@@ -349,13 +356,15 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Privacy**
 
 8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
-   A secret sent in pieces over several turns shows its first piece (at most 24 hex digits of a key, or 3–4 words of a
-   phrase), because a piece alone is ordinary text.
+   A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
+   then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
+   sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet.
-10. **An outside (MCP) agent can find your spending limit** by halving its proposal amount, at up to 30 proposals a
-    minute.
+10. **Closed: an outside (MCP) agent could find your spending limit** by halving its proposal amount (bug 86). A
+    proposal your checks stop now answers the agent exactly like one waiting for you, until it expires. What remains is
+    timing: how long the answer takes is not measured.
 11. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
     node should get.
 12. **Tier 2 is cross-checked, not verified.** It stops one lying provider, not two that tell the same lie. Helios

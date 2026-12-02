@@ -44,6 +44,7 @@
  * ("… friday"). Before, the sanitizer turned those digits into stray $amt handles (UNUSED_NUMBER, prepared); once dates
  * stayed plain text, "send $amt_1 to $contact_1 12 dec" read as a command to send now and R9 could sign it.
  */
+import type { WordsCheck } from '@acl/interfaces';
 import { extractDateTimeSpans } from '@acl/sanitizer';
 
 export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'NO_COMMAND'] as const;
@@ -179,6 +180,10 @@ const REMAINDER = new RegExp([
   String.raw`\b(?:the|my)\s+(?:rest|remainder|remaining|leftover)\b(?!\s+of\s+(?:the|this|my|that)\s+(?:day|week|month|year|time)\b)`,
   String.raw`\bwhat(?:ever)?(?:'s|\s+is)?\s+(?:left|remains)\b`,
   String.raw`\b(?:keep|keeping|leave|leaving|retain|retaining|hold back|holding back)\s+(?:(?:back|me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b|(?:a|an|one|two)\s+(?!tip\b|note\b|memo\b|message\b|comment\b|receipt\b))`,
+  // The kept amount before "back"/"aside": "holding $amt_1 USDC back for fees", "keep $amt_1 aside", "leave $amt_1 in reserve".
+  String.raw`\b(?:hold|holding|keep|keeping|leave|leaving|retain|retaining|set|setting|put|putting|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*\$amt_\d+(?:\s+[a-z]+)?\s+(?:back|aside|in reserve)\b`,
+  // "set aside $amt_1", "reserve $amt_1 for gas", "save $amt_1 for fees".
+  String.raw`\b(?:set(?:ting)? aside|put(?:ting)? aside|reserve|reserving|save|saving)\s+(?:(?:me|us|only|just|at least|about)\s+)*(?:\$amt_\d+|some\b|enough\b)`,
 ].join('|'));
 /**
  * A share of a balance: "half my ETH", "a quarter of my USDC", "$amt_1%". The number words alone are amounts ("half an
@@ -289,6 +294,41 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   return { imperative: list.length === 0, reasons: list };
 }
 
+/**
+ * The wordings that prepare a request the user may not mean to send (BUGS #41): a correction, a request to explain /
+ * simulate / estimate the action, a hedge. A prepared request is one press of "Sign this request" from the confirm
+ * screen, so for these the screen also needs a second, separate yes ("Yes, send it"). The kind and the words that
+ * fired go into the render model, so the approval digest binds them and the server checks the yes at sign time.
+ */
+const WORDS_CHECK_OF: ReadonlyArray<[ShapeReason, WordsCheck['kind'], readonly RegExp[]]> = [
+  ['CORRECTION', 'CORRECTION', [CORRECTION, NO_START]],
+  ['EXPLAIN_WORDS', 'EXPLAIN', [EXPLAIN_WORDS, LABEL_START]],
+  ['HEDGE', 'HEDGE', [HEDGE]],
+];
+
+/**
+ * The second yes a prepared request needs, or null. `text` is the intake text the shape was read from; `reasons` its
+ * shape. The first of correction, explain and hedge wins. Words are cut to 40 characters, and only ever a match of the
+ * fixed patterns, so no amount or handle can appear in them (`words`: "maybe", "actually", "dry run").
+ */
+export function wordsCheck(text: string, reasons: readonly string[]): WordsCheck | null {
+  const t = text.toLowerCase().replace(/[‘’ʼ]/g, "'");
+  for (const [reason, kind, patterns] of WORDS_CHECK_OF) {
+    if (!reasons.includes(reason)) continue;
+    let words = '';
+    for (const re of patterns) {
+      const clauses = re.source.startsWith('^') ? [...t.matchAll(/[^.!?\n;]+/g)].map((m) => m[0].trim().replace(FILLER, '')) : [t];
+      const hit = clauses.map((c) => re.exec(c)?.[0]).find((x) => x);
+      if (hit) {
+        words = hit.replace(/[\s:\-–]+$/, '').replace(/\s+/g, ' ').slice(0, 40);
+        break;
+      }
+    }
+    return { kind, words };
+  }
+  return null;
+}
+
 /** What the screen says when a request was prepared instead of sent. Fixed text, chosen by the first reason. */
 export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   QUESTION: 'Your message asks a question, so nothing was sent. To send it, say exactly what to send, and to whom.',
@@ -297,9 +337,9 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
   DEFERRED: 'Your message gives a later time, and this app only sends now. To send it now, say exactly what to send, and to whom.',
   PREPARE_WORDS: 'You asked for it to be prepared, so it was not sent.',
-  CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value before you sign.',
-  EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you press Sign.',
-  HEDGE: 'Your message sounds unsure, so this was prepared, not sent. Press Sign only if you do want to send it.',
+  CORRECTION: 'Your message corrects itself, so this was prepared, not sent. Check every value; to sign, tick "Yes, send it" on the next screen.',
+  EXPLAIN_WORDS: 'Your message asks to explain, simulate or estimate this, so it was prepared and checked, not sent. The screen shows what it would do; nothing is signed unless you tick "Yes, send it" and press Sign.',
+  HEDGE: 'Your message sounds unsure, so this was prepared, not sent. To send it, tick "Yes, send it" on the next screen and press Sign.',
   // The reasons below ask (SHAPE_QUESTION), apart from APPROXIMATE; a note is kept for the type and is not normally shown.
   PAST: 'Your message says this was already done, so this was prepared, not sent. Check you are not paying twice.',
   TO_USER: 'Your message asks for money to you, which this app cannot make anyone send, so this was prepared, not sent.',

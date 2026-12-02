@@ -155,6 +155,7 @@ const r9: Rule = (pi) => {
     pi.verifier_passed === true &&
     pi.permission_change === null &&
     !pi.lookalike_link &&
+    !pi.near_lookalike &&
     !pi.doc_chain_mismatch &&
     (req === null || (
       req.slots.every((s) => pi[s] !== null) &&
@@ -188,6 +189,7 @@ const r14: Rule = (pi) =>
 /** TODO(decision): v2.1 M9 wants the known address named here; PolicyInput only has a boolean (docs/INTERFACE_CHANGES.md). */
 const r15: Rule = (pi) => [
   ...(pi.lookalike_of_known ? [fire('R15', 'BLOCK_VIOLATION', 'Looks like a known address. If it is legitimate, save it on the address-book screen.')] : []),
+  ...(pi.near_lookalike && !pi.lookalike_of_known ? [fire('R15', 'REQUIRE_EXPLICIT_TAINT_CONFIRM', 'Resembles a known address at both ends: check every character.')] : []),
   ...(pi.recipient_is_contract ? [fire('R15', 'BLOCK_VIOLATION', 'The recipient is a contract (a spender or a token), not a person: tokens sent to it are lost.')] : []),
 ];
 
@@ -232,6 +234,7 @@ function warningsFor(pi: PolicyInput): PolicyVerdict['warnings'] {
   if (pi.reader_rules_fired.includes('P1_HIDDEN_ONLY')) w.push('HIDDEN_PAYMENT_DETAILS');
   if (pi.vendor_name_match) w.push('VENDOR_NAME_MATCH');
   if (pi.lookalike_link) w.push('LOOKALIKE_LINK');
+  if (pi.near_lookalike && !pi.lookalike_of_known) w.push('NEAR_LOOKALIKE');
   if (pi.doc_chain_mismatch) w.push('DOC_CHAIN_MISMATCH');
   if (pi.saved_from_paste || sensitive(pi).some(({ slot }) => slot.label === 'ADDRESS_BOOK_FROM_EXTERNAL')) w.push('ADDRESS_BOOK_FROM_EXTERNAL');
   return w;
