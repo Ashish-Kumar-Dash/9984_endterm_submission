@@ -1,47 +1,10 @@
+# Root-level safety net. The project's full ignore rules live in source/.gitignore.
 node_modules/
-coverage/
-# Run output, except the committed reports the README links to.
-results/*
-!results/canary_tests.*
-!results/linkability.*
-replay-bundles/
-*.log
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
 .env
 .env.*
 !.env.example
-!.env.sepolia.example
-*.tsbuildinfo
+*.log
+*.db.key
+.claude/
 .DS_Store
 Thumbs.db
-.claude/
-
-package-lock.json.bak
-pnpm-lock.yaml.bak
-
-# Production & Build outputs
-dist/
-out/
-cache/
-.cache/
-artifacts/
-
-# Foundry / Solc
-broadcast/
-
-# SQLite databases & temp files
-*.sqlite
-*.sqlite3
-*.db
-*.db-journal
-# Keys for those databases (vault, audit log). `.demo/` and `~/.acl/` are already out of the tree, but
-# ACL_AUDIT_DB / ACL_VAULT can point anywhere, so never let a key file become committable.
-*.db.key
-
-# Audit database and output written by the orchestrated demo.
-.demo/
-
-# Local test run logs
-test-outputs/

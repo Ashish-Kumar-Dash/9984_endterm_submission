@@ -3,11 +3,14 @@ name: sqlcipher
 on:
   pull_request:
     paths:
-      - 'packages/orchestrator/**'
+      - 'source/packages/orchestrator/**'
       - '.github/workflows/sqlcipher.yml'
 jobs:
   audit-store:
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: source
     strategy:
       fail-fast: false
       matrix:
@@ -17,9 +20,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: source/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: source/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm vitest run packages/orchestrator/test/audit

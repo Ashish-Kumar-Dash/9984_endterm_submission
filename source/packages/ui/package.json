@@ -1,0 +1,52 @@
+{
+  "name": "@acl/ui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "app": "node scripts/app.ts",
+    "server": "node --conditions=acl-test-build src/server.ts anvil",
+    "server:stub": "node --conditions=acl-test-build src/server.ts anvil --stub",
+    "server:metamask": "node src/server.ts anvil --stub --metamask",
+    "sepolia": "node src/server.ts sepolia --stub",
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck:app": "tsc -p tsconfig.app.json"
+  },
+  "dependencies": {
+    "@acl/builder": "workspace:*",
+    "@acl/config": "workspace:*",
+    "@acl/docnorm": "workspace:*",
+    "@acl/egress": "workspace:*",
+    "@acl/help": "workspace:*",
+    "@acl/interfaces": "workspace:*",
+    "@acl/lookalike": "workspace:*",
+    "@acl/mcp-gateway": "workspace:*",
+    "@acl/orchestrator": "workspace:*",
+    "@acl/sanitizer": "workspace:*",
+    "@acl/settings": "workspace:*",
+    "@acl/signer": "workspace:*",
+    "@acl/verifier": "workspace:*",
+    "@acl/wallet-access-layer": "workspace:*",
+    "viem": "2.57.16",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/ibm-plex-mono": "5.3.0",
+    "@fontsource/ibm-plex-sans": "5.3.0",
+    "@phosphor-icons/react": "2.1.10",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "motion": "14.12.0",
+    "oxlint": "^1.95.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.3.6"
+  }
+}
