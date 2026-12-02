@@ -330,6 +330,14 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
   }
   if (turn.error) return <Note tone="bad" more={<MoreInfo turn={turn} />}>{turn.error}</Note>;
   if (!v) return <p className="text-[15px] text-ink-2">Working through the pipeline…</p>;
+  // Under a failure or a block: the details, and Retry when the server says this request may run again.
+  const more = (
+    <>
+      <MoreInfo turn={turn} />
+      {v.retried && <p className="mt-3 text-sm text-ink-2">Retried, see below.</p>}
+      {v.retryable && <button onClick={() => onAct(turn, 'retry')} disabled={busy} className="mt-3 inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised disabled:opacity-40">Retry</button>}
+    </>
+  );
 
   switch (v.state) {
     case 'BLOCKED_SECRET':
@@ -404,10 +412,10 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (reason === 'USER_REJECTED') return <Note tone="neutral">Rejected. Nothing was signed.</Note>;
       // The user's own preference stopped it (R18): say which sentence, in the user's words.
       const mine = v.verdict?.preferences?.filter((p) => p.effect === 'BLOCK') ?? [];
-      if (mine.length) return <Note tone="bad" more={<MoreInfo turn={turn} />}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
+      if (mine.length) return <Note tone="bad" more={more}>Stopped by your preference “{mine[0]!.text}”: {mine[0]!.plain} Nothing was signed. You can change it in Settings.</Note>;
       // A stop after policy allowed it: the policy's own reason would read as if policy refused.
       return (
-        <Note tone="bad" more={<MoreInfo turn={turn} />}>
+        <Note tone="bad" more={more}>
           {screenText(reason, 'DENIED') ?? v.verdict?.reason ?? 'Policy refused this request. Nothing was signed.'}
           {/* R15/R17: name the contact or site it resembles, so the user can tell which one to check. */}
           {(v.lookalike ?? []).map((m) => <span key={m} className="mt-1 block">{m}</span>)}
@@ -477,7 +485,7 @@ function Reply({ turn, session, onAct, onAnswerHash, onAnswerFx, onAnswerClarifi
       if (v.permission_action === 'REVOKE_PERMISSION') return <Note tone="neutral">Session permission revoked: the DelegationManager now refuses it on chain. {v.tx_hash ? <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /> : null}</Note>;
       return <Done view={v} explorer={session?.explorer_url ?? null} recipient={approvedRecipient(turn)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} />;
     case 'FAILED':
-      return <Note tone="bad" more={<MoreInfo turn={turn} />}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
+      return <Note tone="bad" more={more}>{failure(lastReason(turn))}{v.tx_hash ? <> <TxLink hash={v.tx_hash} explorer={session?.explorer_url ?? null} /></> : null}</Note>;
     default:
       return <p className="text-[15px] text-ink-2">{turn.running ? 'Working through the pipeline…' : `Stopped at ${v.state}.`}</p>;
   }
