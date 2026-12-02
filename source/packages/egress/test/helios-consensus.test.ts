@@ -15,7 +15,13 @@ describe('Tier 1 (Helios) consensus endpoints', () => {
   it('takes the --checkpoint root only over https, never from a plain-http consensus endpoint', async () => {
     const m = new RpcBackendManager({
       tierOrder: [1],
-      tier1Helios: { binaryPath: process.execPath, internalPort: 18764, executionRpcUrls: ['https://exec.example'] },
+      tier1Helios: {
+        binaryPath: process.execPath,
+        internalPort: 18764,
+        executionRpcUrls: ['https://exec.example'],
+        consensusRpcUrl: 'http://plain.example',
+        consensusRpcUrls: ['http://plain.example', 'https://secure.example'],
+      },
     });
     const urls: string[] = [];
     vi.spyOn(m.getCentralEgress(), 'dispatch').mockImplementation(async (url, opts) => {
