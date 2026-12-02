@@ -254,6 +254,13 @@ describe('Arithmetic on amounts for one payee: code asks one total or one transf
     expect(r2.slots.amount?.value).toBe(300000000000000000n);
   });
 
+  it('"0.5 - 0.2 ETH" answered "two transfers", an option it never offered, is refused', async () => {
+    const t = new HandleTable('diff-split');
+    const i = intake('diff-split', '-', amt(1, '0.5'), amt(2, '0.2', 'ETH'));
+    await ask(i, t, singlePlan);
+    await expect(answer(i, t, batchPlan(), 'amount:split')).rejects.toThrow(/not in pending clarify\.options/);
+  });
+
   it.each([['0.1', 'AMOUNT_ZERO'], ['0.2', 'AMOUNT_NEGATIVE']] as const)('"0.1 - %s ETH" is refused (%s)', async (b, flag) => {
     const r = await ask(intake(`neg-${b}`, 'minus', amt(1, '0.1'), amt(2, b, 'ETH')), new HandleTable(`neg-${b}`), singlePlan);
     expect(r.status).toBe('BLOCK_VIOLATION');
