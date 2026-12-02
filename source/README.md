@@ -254,10 +254,17 @@ default tier order (Sepolia starts on Tier 2 with account proofs, above): set `S
 or switch to `tier1` for one run through `POST /api/egress/layer`. The server starts Helios when
 the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
 `heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
-Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
-404 to the light-client bootstrap Helios needs. Known issue (2026-11-18): Helios 0.12.0, tested through its npm build,
-syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be
-relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
+Its consensus endpoint is Nimbus's (`unstable.sepolia.beacon-api.nimbus.team`), with Lodestar's
+(`lodestar-sepolia.chainsafe.io`) as fallback; publicnode's beacon API answers 404 to the light-client bootstrap Helios
+needs. Until 2026-12-02 it was Lodestar's, and Helios's head kept falling behind ("out of sync: N seconds behind").
+The cause: Helios 0.12 moves its head only from the beacon node's light-client *finality* update and refuses reads once
+the head is 60 s old, and Lodestar refreshes that update once per epoch (6.4 min), Nimbus every slot. Measured side by
+side over 18 minutes, same checkpoint and upstream: on Lodestar, Helios was out of sync in 48 of 54 samples (up to
+407 s behind); on Nimbus it answered 53 of 54, 1 to 4 blocks behind a public node
+([test/helios-lag/RESULTS.md](test/helios-lag/RESULTS.md)). Helios 0.12.1 does not change this. Nimbus serves plain
+http only. Helios checks every update's signatures, and the server fetches the `--checkpoint` root over https only, so
+the network can delay updates but not forge them. If Helios falls behind while serving, it answers "out of sync" and
+that read moves to Tier 2 (with `STRICT_HELIOS`, it fails instead). The `docker compose --profile helios` service is not
 connected to the app.
 
 *MetaMask on the gateway.* Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
@@ -562,7 +569,7 @@ against this source
 | MetaMask's built-in Sepolia RPC (**Infura**) | MetaMask's own reads and broadcasts, unless you point MetaMask at the gateway (`127.0.0.1:8545`, see [§4](#4-run-on-sepolia-the-default); `walletRoute: GATEWAY_ONLY` makes the app wait for it) | Your address, balance reads, your signed transactions | None |
 | **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, token, expiry, and the recipient when the grant is EIP-712 typed data | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
 | **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
-| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
+| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `unstable.sepolia.beacon-api.nimbus.team` (Nimbus team, plain http), fallback `lodestar-sepolia.chainsafe.io` (ChainSafe), which also serves the checkpoint root | Its execution upstream sees the reads. The consensus endpoint sees your IP and when Helios runs, no addresses (light-client updates are the same for everyone); over http, so does the network path | None |
 | **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
 | **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | Planner: the sanitised request with handles in place of addresses and amounts. Reader: also a window of document text, 160 characters either side of each candidate (`buildSpotlightingWindow` in `wallet-access-layer/src/reader.ts`), which holds the document's own addresses and amounts. Keys and seed phrases are blocked or redacted first, except the encodings in [known limit 9](#known-limits-and-open-bugs) ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
 | **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
