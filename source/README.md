@@ -1,4 +1,4 @@
-# MP2: user-controlled AI access layer for Ethereum wallets
+# Heimdall: user-controlled AI access layer for Ethereum wallets
 
 Inter IIT Tech Meet 15.0, Ethereum Foundation problem statement.
 
