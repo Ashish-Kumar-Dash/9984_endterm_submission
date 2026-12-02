@@ -36,7 +36,7 @@ const env = {
   ...process.env, ANVIL_RPC_URL: `http://127.0.0.1:${ANVIL}`,
   ACL_EGRESS_PORT: String(ANVIL), // already taken by our Anvil, so the server starts no gateway
   ACL_API_PORT: String(API), ACL_UI_ORIGIN: ORIGIN,
-  ACL_VAULT: join(dir, 'vault.db'), ACL_SETTINGS: join(dir, 'settings.json'), ACL_CONTACTS: join(dir, 'contacts.json'),
+  ACL_VAULT: join(dir, 'vault.db'), ACL_AUDIT_DB: join(dir, 'audit.db'), ACL_SETTINGS: join(dir, 'settings.json'), ACL_CONTACTS: join(dir, 'contacts.json'),
 };
 const server = spawn(process.execPath, ['--conditions=acl-test-build', SERVER, 'anvil', '--stub'], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
 let out = '';
