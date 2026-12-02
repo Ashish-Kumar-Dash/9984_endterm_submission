@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowSquareOut, Broom, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
+import { ArrowDown, ArrowSquareOut, Broom, ChatCenteredText, CaretDown, Check, ClipboardText, Copy, FileText, GasPump, ShieldCheck, UserPlus, Wallet, Warning } from '@phosphor-icons/react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { entryOf } from '@acl/help/catalogue';
@@ -11,6 +11,7 @@ import { activityOf, describe, digestGroups, STAGES, type StageStatus } from './
 import { useStageProgression } from './useStageProgression.ts';
 import { ChainLoader } from './Loader.tsx';
 import { unverifiedSigningWallet } from './wallet.ts';
+import { quotableSelection, quoteText } from './quote.ts';
 
 /** Messages flip up into place from a slight 3D tilt. MotionConfig (main.tsx) drops the movement under reduced motion. */
 const enter = {
@@ -31,7 +32,7 @@ export interface ReminderActions {
   onCancelPay: (turn: Turn) => void;
 }
 
-export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions }: {
+export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash, onAnswerFx, onAnswerClarification, onCancelClarification, onSuggest, onConnect, pending = null, onLocal, savedAddresses, onSaveContact, approvalFor, onClear, reminderActions, onQuote }: {
   turns: Turn[];
   selected: string | null;
   session: Session | null;
@@ -55,6 +56,8 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
   /** Empties the conversation on screen; History keeps every transaction. */
   onClear?: () => void;
   reminderActions?: ReminderActions;
+  /** Quote button for text selected in an assistant reply: gets the formatted quote ("> …") for the message box. */
+  onQuote?: (quote: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const last = turns.at(-1);
@@ -176,7 +179,9 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
             {t.view?.queue && <motion.div {...enter}><QueueBanner queue={t.view.queue} /></motion.div>}
             <motion.div {...enter} className="flex max-w-full flex-col gap-3">
               <Progress turn={t} active={t.id === selected} onClick={() => onSelect(t.id)} />
+              <div data-quotable className="flex max-w-full flex-col gap-3">
               <Reply turn={t} session={session} onAct={onAct} onAnswerHash={onAnswerHash} onAnswerFx={onAnswerFx} onAnswerClarification={onAnswerClarification} onCancelClarification={onCancelClarification} busy={turns.some((x) => x.running)} savedAddresses={savedAddresses} onSaveContact={onSaveContact} approval={approvalFor?.(t) ?? null} reminderActions={reminderActions} />
+              </div>
             </motion.div>
           </li>
         ))}
@@ -192,6 +197,7 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         </AnimatePresence>
       </div>
     </div>
+      {onQuote && <QuoteButton onQuote={onQuote} />}
       <AnimatePresence>
         {showJump && (
           <motion.button
@@ -211,6 +217,46 @@ export function Thread({ turns, selected, session, onSelect, onAct, onAnswerHash
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/**
+ * "Quote" beside text selected in one assistant reply. It only offers what quotableSelection accepts: both ends in the
+ * same reply, never a user message. The quoted text then goes to the message box as pasted, untrusted input.
+ */
+function QuoteButton({ onQuote }: { onQuote: (quote: string) => void }) {
+  const [at, setAt] = useState<{ text: string; top: number; left: number } | null>(null);
+  useEffect(() => {
+    const update = () => {
+      const sel = typeof window === 'undefined' ? null : window.getSelection();
+      const q = quotableSelection(sel);
+      if (!q || !sel) { setAt(null); return; }
+      // Placed above the selection; falls back to the reply's box where a range has no geometry (jsdom).
+      const range = sel.getRangeAt(0);
+      const r = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : q.host.getBoundingClientRect();
+      setAt({ text: q.text, top: Math.max(8, r.top - 44), left: Math.max(8, r.left + r.width / 2 - 40) });
+    };
+    document.addEventListener('selectionchange', update);
+    return () => document.removeEventListener('selectionchange', update);
+  }, []);
+  if (!at) return null;
+  return (
+    <button
+      type="button"
+      // Keeps the selection: a mousedown on the button would otherwise clear it before the click.
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={() => {
+        const quote = quoteText(at.text);
+        if (quote) onQuote(quote);
+        window.getSelection()?.removeAllRanges();
+        setAt(null);
+      }}
+      style={{ position: 'fixed', top: at.top, left: at.left }}
+      className="z-20 inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-line bg-panel px-3 text-xs text-ink shadow-card hover:bg-raised"
+      aria-label="Quote the selected text in the message box"
+    >
+      <ChatCenteredText size={14} aria-hidden /> Quote
+    </button>
   );
 }
 
