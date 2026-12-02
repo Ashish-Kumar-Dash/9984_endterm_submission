@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "lib": [
+      "es2024"
+    ],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": [
+      "node"
+    ],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/scripts",
+    "experiments/sepolia-layer/src",
+    "experiments/sepolia-layer/test",
+    "experiments/linkability",
+    "test/adversarial",
+    "vitest.config.ts"
+  ],
+  "exclude": ["packages/ui/test/statement.test.ts", "packages/ui/test/tour.test.ts", "packages/ui/test/trace-hooks.test.ts", "packages/ui/test/ui-crash-guards.test.ts"]
+}
