@@ -17,6 +17,8 @@ export type Resolved = ResolvedIntentLike & {
   /** R17: the real site a link imitates, as a fixed sentence (`domainLookalikeMessage` in @acl/lookalike). */
   domain_lookalike_details?: { message: string } | undefined;
   clarification_question?: string | null | undefined;
+  /** The resolver's fixed sentence for its own block (shown when policy only saw it as R1). */
+  block_reason?: string | null | undefined;
   pending_clarification?: {
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry';
     role: string;

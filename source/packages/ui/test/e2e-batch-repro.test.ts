@@ -107,22 +107,22 @@ const cases: Array<{
     name: '2. two amounts to Alice (amount-first)',
     text: 'send 0.01 ETH and 0.02 ETH to Alice',
     intent: batchIntent([batchItem('$contact_1', '$amt_1'), batchItem('$contact_1', '$amt_2')]),
-    eoaState: 'DENIED',
-    smartState: 'AWAITING_CONFIRM',
+    eoaState: 'CLARIFYING', // amounts joined for one payee: code asks one total or one transfer each
+    smartState: 'CLARIFYING',
   },
   {
     name: '3. pay Alice two amounts (payee-first)',
     text: 'pay Alice 0.01 ETH and 0.02 ETH',
     intent: batchIntent([batchItem('$contact_1', '$amt_1'), batchItem('$contact_1', '$amt_2')]),
-    eoaState: 'DENIED',
-    smartState: 'AWAITING_CONFIRM',
+    eoaState: 'CLARIFYING', // amounts joined for one payee: code asks one total or one transfer each
+    smartState: 'CLARIFYING',
   },
   {
     name: '4. 1.0 eth + 2 eth to address',
     text: `send 1.0 eth + 2 eth to ${ADDR_A}`,
     intent: batchIntent([batchItem('$addr_1', '$amt_1'), batchItem('$addr_1', '$amt_2')]),
-    eoaState: 'DENIED',
-    smartState: 'AWAITING_CONFIRM',
+    eoaState: 'CLARIFYING', // amounts joined for one payee: code asks one total or one transfer each
+    smartState: 'CLARIFYING',
   },
   {
     name: '5. 2 eth - 1 eth to address (CLARIFY)',

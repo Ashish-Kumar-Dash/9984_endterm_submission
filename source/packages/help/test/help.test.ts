@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { RULE_IDS } from '@acl/interfaces';
 import { SIGNER_ERRORS } from '@acl/signer';
-import { checkHelpAnswer, READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, withoutCitations, withoutHandles } from '@acl/wallet-access-layer';
-import { isCatalogueCode, isHelpQuestion, loadManual, parseRecent, retrieve, type RecentOutcome } from '../src/index.ts';
+import { CLARIFY_TEXT, checkHelpAnswer, READER_RULE_SEVERITY, RESOLVER_FLAG_SEVERITY, withoutCitations, withoutHandles } from '@acl/wallet-access-layer';
+import { CATALOGUE, isCatalogueCode, isHelpQuestion, loadManual, parseRecent, retrieve, type RecentOutcome } from '../src/index.ts';
 
 describe('catalogue', () => {
   it('has an entry for every resolver flag, reader rule, policy rule and signer error (keyed by string at runtime)', () => {
     const codes = [...Object.keys(RESOLVER_FLAG_SEVERITY), ...Object.keys(READER_RULE_SEVERITY), ...RULE_IDS, ...SIGNER_ERRORS];
     expect(codes.filter((c) => !isCatalogueCode(c))).toEqual([]);
+  });
+
+  it('gives the same words as the question the resolver asks for an amount or a payee', () => {
+    for (const [flag, question] of Object.entries(CLARIFY_TEXT)) expect([flag, isCatalogueCode(flag) && CATALOGUE[flag].text]).toEqual([flag, question]);
   });
 });
 
