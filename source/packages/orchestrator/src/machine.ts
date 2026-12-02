@@ -102,6 +102,8 @@ export class FlowError extends Error {}
 export interface Approval {
   request_id: string;
   digest: `0x${string}`;
+  /** The user's separate "Yes, send it", required when the verified render model carries `words_check` (BUGS #41). */
+  words_ack?: boolean;
 }
 
 export interface FlowOptions {
@@ -124,6 +126,8 @@ export class RequestFlow {
   private spec: AssertionSpec | null = null;
   private digest: `0x${string}` | null = null;
   private boundDigest: `0x${string}` | null = null;
+  /** The verified render model carries `words_check`: approve() needs `words_ack`. */
+  private wordsCheck = false;
   private expiresAt: number | null = null;
   /** Set by `resume`: this request was prepared and the user asked to sign it, so it goes to their wallet. */
   private resumed = false;
@@ -205,6 +209,7 @@ export class RequestFlow {
       return;
     }
     this.digest = approvalDigest(this.payload, this.spec, rm);
+    this.wordsCheck = rm.words_check !== undefined;
     this.go('VERIFIED', { digest: this.digest, status, rule_ids: final.rule_ids });
     if (this.mode === 'PREPARE') {
       this.expiresAt = this.now() + this.ttlMs;
@@ -237,6 +242,8 @@ export class RequestFlow {
     if (this.state !== 'AWAITING_CONFIRM') return this.refuse('approval outside AWAITING_CONFIRM');
     if (approval.request_id !== this.requestId) return this.refuse('approval belongs to another request');
     if (approval.digest !== this.digest) return this.refuse('approved digest does not match the verified payload');
+    // Read from the render model the digest covers, so no client can approve the request without the second yes.
+    if (this.wordsCheck && approval.words_ack !== true) return this.refuse('the words of the request need a separate "Yes, send it" (words_check)');
     this.boundDigest = this.digest;
     this.audit({ request_id: this.requestId, type: 'approved', state: this.state, digest: this.digest });
   }

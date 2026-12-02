@@ -21,17 +21,18 @@ Both scripts do the same steps:
 3. Run every vitest file (unit, integration, adversarial).
 4. Write [`results.json`](results.json).
 
-The run needs Node 24 (corepack comes with it) and no GPU. Network access is needed only on the first run for
-`pnpm install --frozen-lockfile`; the tests themselves need no network. It takes about 15 min on a 12-core, 16 GB laptop.
+The run needs Node 24 to 26 and no GPU. It uses `corepack pnpm` when corepack exists (Node 24), else a `pnpm` on your
+PATH, else `npx pnpm@10.18.0` (Node 25+ ships no corepack; npx needs the network once to fetch it). It takes about 15 min on a 12-core, 16 GB
+laptop.
 
-Other suites, all run from `source/`:
+Other suites, all run from `source/` (with `corepack pnpm` instead of `pnpm` if you have corepack and no pnpm):
 
 | Command | What |
 |---|---|
-| `corepack pnpm adversarial [target]` | Only the adversarial files, grouped by the component they attack ([index](../source/test/adversarial/README.md)) |
-| `corepack pnpm fuzz-ci` | C4 compromised-model kit, 100,000 inputs |
+| `pnpm adversarial [target]` | Only the adversarial files, grouped by the component they attack ([index](../source/test/adversarial/README.md)) |
+| `pnpm fuzz-ci` | C4 compromised-model kit, 100,000 inputs |
 | `forge test` | Solidity tests for the on-chain assertions (needs Foundry) |
-| `corepack pnpm ablation` | Layer-by-layer attack table |
+| `pnpm ablation` | Layer-by-layer attack table |
 
 Every kind of test, and what each one needs: [`source/docs/testing.md`](../source/docs/testing.md).
 
