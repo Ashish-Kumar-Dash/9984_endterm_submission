@@ -194,6 +194,48 @@ describe('approval binding (TOCTOU guard)', () => {
   });
 });
 
+describe('words check: a correction, explain request or hedge (BUGS #41)', () => {
+  const WORDS_RENDER = { ...fixtures.renderT1(), words_check: { kind: 'HEDGE' as const, words: 'maybe' } };
+  const WORDS_DIGEST = approvalDigest(PAYLOAD, SPEC, WORDS_RENDER);
+  const toAwaiting = () => {
+    const { f, log } = flow();
+    f.sanitised();
+    f.interpreted('EXECUTE');
+    f.resolved();
+    f.policyChecked(v('REQUIRE_CONFIRM'));
+    f.prepared(PAYLOAD, SPEC);
+    f.verified({ ...verifiedInput('REQUIRE_CONFIRM'), renderModel: WORDS_RENDER });
+    return { f, log };
+  };
+
+  it('is bound into the digest: dropping it changes what is approved', () => {
+    expect(WORDS_DIGEST).not.toBe(DIGEST);
+    const { f } = toAwaiting();
+    expect(() => f.approve({ request_id: 'req-1', digest: DIGEST })).toThrow(/does not match/);
+  });
+
+  it('an approval without the "Yes, send it" is refused and sends nothing', () => {
+    const { f, log } = toAwaiting();
+    expect(() => f.approve({ request_id: 'req-1', digest: WORDS_DIGEST })).toThrow(FlowError);
+    expect(() => f.approve({ request_id: 'req-1', digest: WORDS_DIGEST, words_ack: false })).toThrow(/Yes, send it/);
+    expect(() => f.sendToWallet(PAYLOAD, SPEC, WORDS_RENDER)).toThrow(/no approval bound/);
+    expect(log.some((e) => e.type === 'approved')).toBe(false);
+  });
+
+  it('with it, the request goes to the wallet', () => {
+    const { f } = toAwaiting();
+    f.approve({ request_id: 'req-1', digest: WORDS_DIGEST, words_ack: true });
+    f.sendToWallet(PAYLOAD, SPEC, WORDS_RENDER);
+    expect(f.state).toBe('SENT_TO_WALLET');
+  });
+
+  it('a render model without it needs no yes', () => {
+    const { f } = toVerified('EXECUTE', 'REQUIRE_CONFIRM', 'REQUIRE_CONFIRM');
+    f.approve({ request_id: 'req-1', digest: DIGEST });
+    expect(() => f.sendToWallet(PAYLOAD, SPEC, RENDER)).not.toThrow();
+  });
+});
+
 describe('modes', () => {
   it('EXPLAIN stops at EXPLAINED', () => {
     const { f } = flow();
