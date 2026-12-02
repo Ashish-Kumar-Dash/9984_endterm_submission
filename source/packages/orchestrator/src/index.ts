@@ -4,6 +4,7 @@ export * from './audit-store.ts';
 export * from './document-store.ts';
 export * from './history-store.ts';
 export * from './permission-store.ts';
+export * from './reminder-store.ts';
 export * from './permissions.ts';
 export * from './vault.ts';
 export * from './documents.ts';

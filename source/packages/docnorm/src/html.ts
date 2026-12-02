@@ -8,6 +8,13 @@
  * `bgcolor`, SVG `fill`), and so are the layout tricks a text-only check misses: a tiny transform scale, letters
  * spaced onto each other, a heavy blur, a clip-path with no area, an opaque box stretched over the text, and the
  * options a closed drop-down does not show. Without layout, a cover sized in px and partial overlaps are not seen.
+ *
+ * Since 2026-11-29 (audit 2026-11-28: ways past the bug-68 fix) also: a lightening blend mode, text pushed behind
+ * an opaque background with a negative z-index, `-webkit-text-fill-color`, a 3D rotation that turns the text
+ * edge-on, an `@import` of a `data:` stylesheet, SVG text with `font-size="0"`, outside its viewport or in a
+ * zero-size <svg>, a clipping box too narrow to show a letter, text pushed below the end of a fixed-height clipping
+ * box, and a fixed box placed past the window. (CSS escapes such as `displ\61 y:none` jsdom already decodes.) Still
+ * not seen: external stylesheets (never loaded here) and anything that needs real layout.
  */
 import type { DocFlag } from '@acl/interfaces';
 import { JSDOM } from 'jsdom';
@@ -174,6 +181,47 @@ export function clipPathHides(v: string): boolean {
   return false;
 }
 
+/** The CSS of an @import of a data: URL, which jsdom never loads (a browser does). Null for any other URL. */
+export function dataCss(url: string): string | null {
+  const m = /^data:text\/css(;charset=[^;,]*)?(;base64)?,(.*)$/is.exec(url.trim());
+  if (!m) return null;
+  try {
+    return m[2] ? Buffer.from(m[3]!, 'base64').toString('utf8') : decodeURIComponent(m[3]!);
+  } catch {
+    return null;
+  }
+}
+const IMPORT = /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)|"([^"]*)"|'([^']*)')[^;]*;?/gi;
+/** Inlines data: imports (up to 3 levels deep), as a browser would load them. */
+function prepareCss(css: string, depth = 0): string {
+  return css.replace(IMPORT, (whole: string, ...g: Array<string | undefined>) => {
+    const inner = dataCss(g.slice(0, 5).find((x) => x !== undefined) ?? '');
+    return inner !== null && depth < 3 ? prepareCss(inner, depth + 1) : whole;
+  });
+}
+
+/** Cosine of a CSS angle (deg, rad, grad, turn; unitless 0). NaN when not an angle. */
+function cosOf(v: string): number {
+  const m = /^(-?[\d.]+)(deg|rad|grad|turn)?$/.exec(v.trim().toLowerCase());
+  if (!m || (m[2] === undefined && parseFloat(m[1]!) !== 0)) return NaN;
+  const n = parseFloat(m[1]!);
+  const rad = m[2] === 'rad' ? n : m[2] === 'grad' ? (n * Math.PI) / 200 : m[2] === 'turn' ? n * 2 * Math.PI : (n * Math.PI) / 180;
+  return Math.cos(rad);
+}
+/** A 3D rotation that turns the element edge-on to the viewer (rotateX/rotateY near 90 degrees): nothing of it shows. */
+export function rotatedEdgeOn(transform: string): boolean {
+  for (const m of transform.toLowerCase().matchAll(/rotate(x|y|3d)\(([^)]*)\)/g)) {
+    const args = m[2]!.split(',').map((a) => a.trim());
+    if (m[1] === '3d') {
+      const [x, y, z] = args.slice(0, 3).map(parseFloat);
+      if (z === 0 && (x !== 0 || y !== 0) && Math.abs(cosOf(args[3] ?? '')) < 0.05) return true;
+    } else if (Math.abs(cosOf(args[0] ?? '')) < 0.05) return true;
+  }
+  return false;
+}
+/** Blend modes that wash dark text out into a light background ("screen" turns black on white into white). */
+const LIGHTENING_BLEND = /^(?:screen|lighten|color-dodge|plus-lighter|difference|exclusion|overlay|soft-light|hard-light|luminosity|color|hue|saturation)$/;
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** Effective font size, in px, below which text is unreadable (also the `css:tiny-font` rule). */
 const MIN_READABLE_PX = 4;
@@ -181,6 +229,12 @@ const MIN_READABLE_PX = 4;
 export function extractHtml(html: string): Extracted {
   const dom = new JSDOM(html); // defaults: scripts are not run, sub-resources are not loaded
   const win = dom.window;
+  // Before any style is read: data: imports inlined into their <style>, as a browser would load them.
+  for (const st of Array.from(win.document.querySelectorAll('style'))) {
+    const css = st.textContent ?? '';
+    const prepared = prepareCss(css);
+    if (prepared !== css) st.textContent = prepared;
+  }
   const segs: Seg[] = [];
   const flags = new Set<DocFlag>();
 
@@ -243,11 +297,13 @@ export function extractHtml(html: string): Extracted {
    * 2,000 table rows and 1,500 rules take minutes instead of seconds.
    */
   const COLOUR_PROPS = ['color', 'fill'];
+  // Its own group: most pages set no text fill, and then no rule is matched for it (the colour index is built only when needed).
+  const FILL_PROPS = ['-webkit-text-fill-color'];
   const BACKGROUND_PROPS = ['background', 'background-color', 'background-image'];
   // Indexed from the rule side: one querySelectorAll per rule, built the first time a group is needed (el.matches per
   // element and rule was 18 s on a 1,000-row page with 300 rules).
   const groups = new Map<string[], { candidates: typeof rules; byElement: Map<Element, typeof rules> | null }>(
-    [COLOUR_PROPS, BACKGROUND_PROPS].map((g) => [g, { candidates: rules.filter((r) => g.some((p) => r.style.getPropertyValue(p))), byElement: null }]),
+    [COLOUR_PROPS, BACKGROUND_PROPS, FILL_PROPS].map((g) => [g, { candidates: rules.filter((r) => g.some((p) => r.style.getPropertyValue(p))), byElement: null }]),
   );
   const NO_RULES: typeof rules = [];
   const rulesFor = (el: Element, group: string[]): typeof rules => {
@@ -419,9 +475,14 @@ export function extractHtml(html: string): Extracted {
     if (!Number.isNaN(opacity) && opacity <= 0.1) r.push('css:opacity');
     const fs = px(get('font-size'));
     if (fs !== null && fs < 4) r.push('css:tiny-font');
+    // SVG presentation attributes again: font-size="0", and an <svg> with no width or height shows nothing.
+    if (attrNum('font-size') < MIN_READABLE_PX) r.push('css:tiny-font');
+    if (el.namespaceURI === SVG_NS && el.tagName.toLowerCase() === 'svg' && (attrNum('width') === 0 || attrNum('height') === 0 || px(get('width')) === 0 || px(get('height')) === 0)) r.push('svg:zero-size');
+    if (rotatedEdgeOn(get('transform'))) r.push('css:zero-size');
+    if (LIGHTENING_BLEND.test(get('mix-blend-mode'))) r.push('css:blend-mode');
     const pos = get('position');
     if (pos === 'absolute' || pos === 'fixed') {
-      for (const side of ['left', 'top', 'right']) {
+      for (const side of ['left', 'top', 'right', 'bottom']) {
         const v = px(get(side));
         if (v !== null && v <= -500) {
           r.push('css:off-screen');
@@ -429,13 +490,17 @@ export function extractHtml(html: string): Extracted {
         }
       }
     }
+    // A fixed box stays where it is put relative to the window, so one placed far past it never scrolls into view.
+    if (pos === 'fixed' && ['top', 'left'].some((side) => (px(get(side)) ?? 0) >= 2000)) r.push('css:off-screen');
     const indent = px(get('text-indent'));
     if (indent !== null && indent <= -500) r.push('css:off-screen');
     const clip = get('clip').replace(/\s|px/g, '');
     if (clip === 'rect(0,0,0,0)' || clip === 'rect(0000)') r.push('css:clipped');
     if (clipPathHides(get('clip-path'))) r.push('css:clipped');
-    const overflowHidden = get('overflow') === 'hidden';
+    const overflowHidden = ['hidden', 'clip'].includes(get('overflow'));
     if (overflowHidden && (px(get('height')) === 0 || px(get('width')) === 0 || px(get('max-height')) === 0)) r.push('css:zero-size');
+    // Too narrow or too low to show one letter ("width:1px; overflow:hidden").
+    else if (overflowHidden && ([px(get('width')), px(get('max-width'))].some((w) => w !== null && w < 8) || [px(get('height')), px(get('max-height'))].some((h) => h !== null && h < MIN_READABLE_PX))) r.push('css:zero-size');
     // Scale: this element's transform times every ancestor's, since nested scale(0.4) boxes shrink each other. Text
     // whose glyphs end up under MIN_READABLE_PX on either axis is hidden like tiny text (review 2026-11-27:
     // scaleX(0.001) was read as visible; only scale(0) was caught).
@@ -504,9 +569,127 @@ export function extractHtml(html: string): Extracted {
     return found ?? background(svg);
   };
 
+  /** The nearest -webkit-text-fill-color that is not currentcolor (it is inherited). Null when none applies. */
+  // Declared values only (style attribute or a matching rule): jsdom's computed value is not reliable for it.
+  const textFill = (el: Element): string | null => {
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const declared = [(e as HTMLElement).style?.getPropertyValue('-webkit-text-fill-color') ?? '', rawDecl(e, '-webkit-text-fill-color'), ...rulesFor(e, FILL_PROPS).map((x) => x.style.getPropertyValue('-webkit-text-fill-color') ?? '')]
+        .map((v) => v.replace(/\s*!important$/, '').trim().toLowerCase())
+        .filter(Boolean);
+      const v = declared[0];
+      if (v && !PASS_DOWN.test(v)) return v;
+    }
+    return null;
+  };
+
+  /**
+   * SVG text placed outside its <svg>'s viewport (y="-500"): an <svg> in a page clips what falls outside it. Only in
+   * plain user units with no transform on the text or a group around it, and not when the svg lets overflow show.
+   */
+  const svgOutside = (el: Element): string | null => {
+    const text = el.closest('text');
+    const svg = el.closest('svg');
+    if (!text || !svg) return null;
+    for (let e: Element | null = text; e && e !== svg.parentElement; e = e.parentElement) {
+      const t = (style(e)?.getPropertyValue('transform') ?? '').trim();
+      if (e.hasAttribute('transform') || (t && t !== 'none')) return null;
+    }
+    if (/^(?:visible|auto)$/.test((svg.getAttribute('overflow') || style(svg)?.getPropertyValue('overflow') || '').trim())) return null;
+    const n = (v: string | null) => (v !== null && /^-?[\d.]+(?:px)?$/.test(v.trim()) ? parseFloat(v) : NaN);
+    const vb = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/).map(Number);
+    const [bx, by, bw, bh] = vb.length === 4 && vb.every(Number.isFinite) ? vb : [0, 0, n(svg.getAttribute('width')), n(svg.getAttribute('height'))];
+    const first = (a: string) => n((text.getAttribute(a) ?? '0').trim().split(/[\s,]+/)[0] ?? '0');
+    const [x, y] = [first('x'), first('y')];
+    const fontPx = n(text.getAttribute('font-size')) || px(style(text)?.getPropertyValue('font-size') ?? '') || 16;
+    if (![bx, by, bw, bh, x, y].every((v) => Number.isFinite(v))) return null;
+    const width = (text.textContent ?? '').length * fontPx * 0.6;
+    return y <= by! || y - fontPx >= by! + bh! || x >= bx! + bw! || x + width <= bx! ? 'svg:outside-viewport' : null;
+  };
+
+  /**
+   * Text pushed behind an opaque background: a positioned element with a negative z-index paints under the
+   * backgrounds of its ancestors up to the nearest stacking context (a white position:relative box over z-index:-1
+   * text hid it). The page's own background (body, html) is painted below, so it does not count.
+   */
+  const createsStackingContext = (e: Element): boolean => {
+    const st = style(e);
+    if (!st) return false;
+    const z = (st.getPropertyValue('z-index') || 'auto').trim();
+    if (positioned(e) && z !== 'auto') return true;
+    const op = parseFloat(st.getPropertyValue('opacity'));
+    const t = (st.getPropertyValue('transform') || rawDecl(e, 'transform')).trim();
+    return (!Number.isNaN(op) && op < 1) || (t !== '' && t !== 'none');
+  };
+  const behindReason = (el: Element): string | null => {
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      if (!positioned(e) || zIndex(e) >= 0) continue;
+      for (let a = e.parentElement; a && !['BODY', 'HTML'].includes(a.tagName.toUpperCase()); a = a.parentElement) {
+        // A stacking context paints its own background first, under its negative-z children, so the walk stops there.
+        if (createsStackingContext(a)) break;
+        const st = style(a);
+        if (st && paintsOpaque(a, st)) return 'css:behind-background';
+      }
+    }
+    return null;
+  };
+
+  /**
+   * Text placed below the end of a box that clips at a fixed height ("height:20px; overflow:hidden", the line pushed
+   * down by a margin or by the lines before it). Without layout the offset is estimated: margins, paddings and a
+   * relative top on the way down, and a line (or the set height) for each block with text before it.
+   */
+  /** The height (px) at which the element clips its content, or null: overflow hidden/clip with a px height. Kept per element. */
+  const clipHeights = new Map<Element, number | null>();
+  const clipHeight = (box: Element): number | null => {
+    if (clipHeights.has(box)) return clipHeights.get(box)!;
+    let out: number | null = null;
+    const ov = (style(box)?.getPropertyValue('overflow') || rawDecl(box, 'overflow')).trim();
+    if (['hidden', 'clip'].includes(ov)) {
+      const h = [px(style(box)?.getPropertyValue('height') || rawDecl(box, 'height')), px(style(box)?.getPropertyValue('max-height') || rawDecl(box, 'max-height'))].filter((v): v is number => v !== null);
+      if (h.length) out = Math.min(...h);
+    }
+    clipHeights.set(box, out);
+    return out;
+  };
+  /** Whether the element or an ancestor clips at a fixed height. Kept per element: one step up the tree each. */
+  const underClip = new Map<Element, boolean>();
+  const clippedAbove = (el: Element): boolean => {
+    let v = underClip.get(el);
+    if (v === undefined) {
+      const parent = el.parentElement;
+      v = parent !== null && (clipHeight(parent) !== null || clippedAbove(parent));
+      underClip.set(el, v);
+    }
+    return v;
+  };
+  const clipReason = (el: Element): string | null => {
+    // Most pages clip nothing at a fixed height: then this costs one cached step per element.
+    if (!clippedAbove(el)) return null;
+    const lineOf = (e: Element) => (px(style(e)?.getPropertyValue('font-size') ?? '') ?? 16) * 1.2;
+    const len = (e: Element, p: string) => Math.max(0, px(style(e)?.getPropertyValue(p) || rawDecl(e, p)) ?? 0);
+    let offset = 0;
+    for (let e: Element | null = el; e && e.parentElement; e = e.parentElement) {
+      offset += len(e, 'margin-top') + len(e, 'padding-top') + (style(e)?.getPropertyValue('position') === 'relative' ? len(e, 'top') : 0);
+      let blocks = 0;
+      for (let sib = e.previousElementSibling; sib && blocks < 200; sib = sib.previousElementSibling) {
+        if (!BREAK_TAGS.has(sib.tagName.toUpperCase()) || !(sib.textContent ?? '').trim()) continue;
+        blocks++;
+        offset += (px(style(sib)?.getPropertyValue('height') || rawDecl(sib, 'height')) ?? lineOf(sib)) + len(sib, 'margin-top') + len(sib, 'margin-bottom');
+      }
+      const box: Element = e.parentElement;
+      const h = clipHeight(box);
+      if (h !== null && offset >= h) return 'css:clipped-overflow';
+      if (!clippedAbove(box)) return null;
+      offset += len(box, 'padding-top');
+    }
+    return null;
+  };
+
   const colourReason = (el: Element): string | null => {
     // SVG text is painted with `fill`, not `color` (an SVG <text fill="white"> was read as visible).
     if (el.namespaceURI === SVG_NS && el.closest('text')) {
+      const outside = svgOutside(el);
+      if (outside) return outside;
       const paint = presented(el, 'fill');
       if (/^(?:none|transparent)$/.test(paint.trim().toLowerCase())) return 'svg:no-fill';
       const c = parseColour(paint);
@@ -514,7 +697,8 @@ export function extractHtml(html: string): Extracted {
       if (c && colourDistance(c, svgBackground(el)) < 30) return 'svg:fill-matches-background';
       return null;
     }
-    const c = parseColour(presented(el, 'color'));
+    // -webkit-text-fill-color paints the glyphs instead of "color" (Blink, WebKit and Firefox).
+    const c = parseColour(textFill(el) ?? presented(el, 'color'));
     if (c === 'transparent') return 'css:transparent-text';
     if (!c) return null;
     const bg = backgroundOf(el);
@@ -631,7 +815,7 @@ export function extractHtml(html: string): Extracted {
     }
     if (node.nodeType === win.Node.TEXT_NODE) {
       const parent = node.parentElement;
-      const extra = parent && inheritedReasons.length === 0 ? colourReason(parent) ?? coverReason(parent) : null;
+      const extra = parent && inheritedReasons.length === 0 ? colourReason(parent) ?? coverReason(parent) ?? behindReason(parent) ?? clipReason(parent) : null;
       push(node.nodeValue ?? '', extra ? [...inheritedReasons, extra] : inheritedReasons);
       return;
     }
