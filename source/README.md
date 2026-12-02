@@ -37,7 +37,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 ## Start-up guide
 
-For dependencies, installation, and model configuration (`§1`–`§2`), see [`../docs/README.md`](../docs/README.md#1-dependencies). `pnpm run doctor` checks what this machine has and what is missing (write `pnpm run doctor`, not `pnpm doctor`).
+Steps 1–3 (dependencies, install, and basic model setup) live in [`../docs/README.md`](../docs/README.md#1-dependencies). `pnpm run doctor` checks what this machine has and what is missing (write `pnpm run doctor`, not `pnpm doctor`).
 
 ### 4. Run on Sepolia (the default)
 
@@ -206,7 +206,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 
 | You see | Cause | Fix |
 |---|---|---|
-| Not sure what is missing | — | `pnpm run doctor` lists what this machine has for each way of running the app ([§2](#2-install)) |
+| Not sure what is missing | — | `pnpm run doctor` lists what this machine has for each way of running the app ([Start-up guide](#start-up-guide)) |
 | `pnpm` not recognised | No pnpm on PATH (Node 25+ ships no corepack) | `corepack enable` (Node 24), or `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` |
 | `npm` / `npx` not recognised | Node is not on PATH | Add `C:\Program Files\nodejs` to PATH, or open a new terminal after installing Node |
 | `cannot open the vault … spawnSync powershell.exe ENOENT` | Windows PowerShell is not under `%SystemRoot%` (or `SystemRoot` is unset in this shell) | Open a normal terminal; check `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
@@ -250,7 +250,12 @@ variable below was traced to the code that reads it on 2026-11-24.
 | `ACL_LLM_MODEL` | unset | Model name. Required for Ollama (e.g. `qwen3:4b-instruct-2507-q4_K_M`; `resolveProvider` in `wallet-access-layer/src/provider.ts` throws without it); not needed for llama.cpp, which serves the file it loaded |
 | `ACL_LLM_THINKING` | `off` | `on` enables Qwen3 hidden reasoning |
 | `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
-| `ACL_LLAMA_MODEL`, `ACL_LLAMA_SERVER`, `ACL_LLAMA_THREADS`, `ACL_LLAMA_CTX`, `ACL_LLAMA_GPU`, `ACL_LLAMA_DEVICE` | see [§3](#3-configure-the-model) | `pnpm llama` only |
+| `ACL_LLAMA_MODEL` | — (required for `pnpm llama`) | Full path to the `.gguf` file with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) |
+| `ACL_LLAMA_SERVER` | winget's install folder (Windows), else `llama-server` on PATH (`llamaServerBinary` in `packages/ui/src/model-compute.ts`) | Path to `llama-server` when it is elsewhere (`pnpm llama` only) |
+| `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads (`pnpm llama` only); hyper-threads do not help |
+| `ACL_LLAMA_CTX` | `8192` | Context size (`pnpm llama` only) |
+| `ACL_LLAMA_GPU` | `off` | `on` runs the model on a dedicated GPU (`pnpm llama` only). Easier: **Settings → Model hardware** in the UI |
+| `ACL_LLAMA_DEVICE` | discrete GPU with the most memory | Force a device from `llama-server --list-devices`, e.g. `Vulkan1` (`pnpm llama` only); integrated graphics are never picked on their own |
 
 **Chain and RPC**
 
