@@ -1141,7 +1141,8 @@ export class Orchestrator {
     let post_verified = await this.registry.components.postVerify(toSign, tx_hash, maxFeeCapWei).catch(() => false);
     // A revoke is done when the DelegationManager says the delegation is disabled, not when a transaction mined.
     if (post_verified && s.resolved?.action === 'REVOKE_PERMISSION' && s.permission_record && this.permissions) {
-      post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall);
+      // Unreadable is not proof of a revoke: the request fails K6 and the permission stays listed.
+      post_verified = await isDisabledOnChain(s.permission_record.delegation, this.ethCall).catch(() => false);
       if (post_verified) {
         this.permissions.store.markRevoked(s.permission_record.id, tx_hash);
         this.log.append({ request_id: s.request_id, event: 'permission.revoked', data: { id: s.permission_record.id, tx_hash } });
