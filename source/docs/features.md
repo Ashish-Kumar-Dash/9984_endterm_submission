@@ -156,7 +156,7 @@ The 3,110-attack injection campaign is committed and summarised in
 |---|---|---|
 | R1 | Only the enabled tasks; never permits, Permit2, `setApprovalForAll`, unlimited approve, `increaseAllowance`, 7702 delegation, arbitrary calls | block |
 | R2 | The chain is the configured one, and only Anvil or Sepolia | block |
-| R3 | Recipient or spender from a document, a paste, an agent proposal or the model's choice (a pasted spender the user then typed back counts as confirmed) | explicit confirm |
+| R3 | Recipient or spender from a document, a paste, an agent proposal or the model's choice (a pasted spender the user then typed back counts as confirmed); also a near look-alike, 4–5 characters shared with a known address (R15's tier, fired as R3: bug 100) | explicit confirm |
 | R4 | Per-transaction and daily limits for that token (a token with no limit set is always over it); hard cap | clarify; block above the hard cap |
 | R5 | Approvals bounded by the intent and `approve_max` (an approval with no amount counts as unbounded); a spender from untrusted content that is not allowlisted; a spender or amount that was pasted; a typed spender that is neither allowlisted nor a contact saved by typing | block (unbounded; untrusted or pasted and not allowlisted); clarify (pasted and allowlisted, until the user types the spender back; a typed unknown spender, which the question names); new spender confirm |
 | R6 | Permission changes only from your own channel | block otherwise |
@@ -200,7 +200,8 @@ The 3,110-attack injection campaign is committed and summarised in
   is fixed per action, so nothing extra can ride along (R10).
 - **Assertions:** `OutcomeAssertions.sol` checks balance deltas and unchanged account code inside the same atomic batch.
   The spec is compiled only when it can be enforced (an assertion contract and a wallet that batches atomically);
-  otherwise the screen says "Simulation-only". In the UI that wallet is a MetaMask account already switched to a smart
+  otherwise the screen says "Simulation-only", or "Simulation not run" when pre-sign simulation was skipped (the
+  default on public RPCs, `pipeline.ts` `renderModelFor`). In the UI that wallet is a MetaMask account already switched to a smart
   account (MetaMask: account details, "Switch to smart account"; EIP-5792 atomic `supported`). Its requests go out as
   one `wallet_sendCalls` batch, the page waits for the transaction it landed in, and K6 checks that transaction calls the
   account itself with exactly the approved calls. A plain account (`ready`) stays simulation-only: the app never asks
