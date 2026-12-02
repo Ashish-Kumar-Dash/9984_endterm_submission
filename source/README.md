@@ -83,6 +83,19 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 ## Start-up guide
 
+### Quick start (Heimdall interactive CLI)
+
+Run everything from one terminal with the guided `heimdall` CLI (arrow keys + Yes/No menus, no manual `.env` editing):
+
+```bash
+pnpm install
+pnpm heimdall
+```
+
+- **First run:** Guides you through choosing **GPU / CPU / Docker / Stub**, installing **Ollama**, **llama.cpp**, **Foundry**, or **Docker** if missing, pulling a model, picking **Sepolia** or **Anvil**, and launching the model, gateway, and UI in your browser.
+- **Later runs:** Opens the main menu to start immediately, manage a background Docker container, run diagnostics (`Doctor`), or update any single option under **Settings**.
+- **Branch safety:** If your git branch has local changes ahead of `main`, Heimdall asks whether to run your current branch or switch cleanly to `main`.
+
 ### 1. What you need
 
 | Need | Why | Check |
@@ -99,6 +112,7 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 | Goal | Needs | Commands |
 |---|---|---|
+| Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
 | Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
 | Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
 | The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |

@@ -1,0 +1,13 @@
+{
+  "name": "@acl/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive setup and launcher CLI for Heimdall.",
+  "type": "module",
+  "bin": {
+    "heimdall": "./src/main.ts"
+  },
+  "exports": {
+    ".": "./src/main.ts"
+  }
+}
