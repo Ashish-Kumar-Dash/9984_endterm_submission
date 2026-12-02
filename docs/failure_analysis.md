@@ -294,7 +294,9 @@ own saved request has to type it.
 
 - **Bug 41** (past tense, "every week", another chain, "x each", negation): 9 of 11 harmful review cases went from
   4–8 HARM runs to **0**, and benign requests were unchanged. Questions, what-ifs and later times also ask since
-  bug 72.
+  bug 72. Since 2026-11-30 a hedge, a dry-run or explain request, or a correction needs a separate "Yes, send it"
+  before Sign (bound into the approval digest). `sweepCase`'s user approves every screen, so its counts for these
+  cases do not change: the box makes the choice explicit, it cannot read the user's mind.
 - **Bugs 43 and 44**: a rolling 24-hour window with approvals counted. This is the strictest option that needs no
   on-chain reads. It costs payment room on a day with a large approval. A separate approval total is the alternative.
 
@@ -345,8 +347,9 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 **Privacy**
 
 8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
-   A secret sent in pieces over several turns shows its first piece (at most 24 hex digits of a key, or 3–4 words of a
-   phrase), because a piece alone is ordinary text.
+   A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
+   then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
+   sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet.
