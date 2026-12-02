@@ -13,7 +13,12 @@ describe('chat commands', () => {
   });
 
   it('parses /save with a typed address as typed', () => {
-    expect(parseCommand(typed(`/save Alice Smith ${CAROL}`))).toEqual({ kind: 'save', label: 'Alice Smith', address: CAROL, pasted: false });
+    expect(parseCommand(typed(`/save Alice_Smith ${CAROL}`))).toEqual({ kind: 'save', label: 'Alice_Smith', address: CAROL, pasted: false });
+  });
+
+  it('says what is wrong with a /save name', () => {
+    expect(parseCommand(typed(`/save Alice Smith ${CAROL}`))).toEqual({ kind: 'refused', reason: 'SAVE_USAGE', detail: 'A name cannot contain spaces; use _ instead (John_Doe).' });
+    expect(parseCommand(typed(`/save 7eleven ${CAROL}`))).toMatchObject({ detail: 'A name must start with a letter, not a digit.' });
   });
 
   it('marks the address pasted when the segment holding it was pasted', () => {
@@ -40,7 +45,7 @@ describe('chat commands', () => {
     ['/save'],
   ])('refuses %j without carrying any of it', (text) => {
     const r = parseCommand(typed(text));
-    expect(r).toEqual({ kind: 'refused', reason: 'SAVE_USAGE' });
+    expect(r).toMatchObject({ kind: 'refused', reason: 'SAVE_USAGE' });
     // The refusal text is fixed: none of the input can reach the screen through it.
     expect(REFUSALS.SAVE_USAGE).not.toContain('test test');
     expect(JSON.stringify(r)).not.toMatch(/test|abab|junk/);

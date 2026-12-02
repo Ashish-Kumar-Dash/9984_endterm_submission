@@ -388,6 +388,7 @@ async function startServer(dir: string, contacts: Contact[], logPath: string, mo
     ACL_API_PORT: String(API_PORT),
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
+    ACL_AUDIT_DB: join(dir, 'audit.db'), // never the user's own ~/.acl/ui-audit.db
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
     ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',

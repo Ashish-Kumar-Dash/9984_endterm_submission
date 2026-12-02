@@ -18,7 +18,7 @@ export const TEST_KEY_ADDRESS = privateKeyToAddress(`0x${TEST_KEY}`);
 export const TX_HASH = '8a7d2f9c3b1e4a6d5c0f9e8b7a6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d';
 
 export const ALICE = { contact_id: 'contact-alice', label: 'Alice', address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', provenance: 'ADDRESS_BOOK' as const };
-export const ALICE_SMITH = { contact_id: 'contact-alice-smith', label: 'Alice Smith', address: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', provenance: 'ADDRESS_BOOK' as const };
+export const ALICE_SMITH = { contact_id: 'contact-alice-smith', label: 'Alice_Smith', address: '0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359', provenance: 'ADDRESS_BOOK' as const };
 export const RAHUL = { contact_id: 'contact-rahul', label: 'Rahul', address: '0xdbF03B407c01E7cD3CBea99509d93f8DDDC8C6FB', provenance: 'ADDRESS_BOOK_FROM_EXTERNAL' as const };
 
 export function makeSanitizer(ctx: SanitizerContext = {}) {

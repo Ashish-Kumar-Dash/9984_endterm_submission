@@ -58,7 +58,7 @@ import { PreferencesApi, preferencesPath } from './preferences-api.ts';
 
 import { entriesFor, historyRoutes, knownCounterparties, type ReceiptCheck } from './history.ts';
 import { analyzeReminderSegments, mergeReminderPayReply, reminderRoutes, ReminderSchemas, replaySegmentsForExecution, resolveExplicitDateTime, contactWarningFor, type ReminderClarificationState, type ReminderPayQuestionState, type ReminderProposal } from './reminders.ts';
-import { lookalikeNotes } from './lookalike-notes.ts';
+import { lookalikeNotes, refusalReason } from './lookalike-notes.ts';
 import { keyPathFor, loadOrCreateVaultKey, vaultPath } from './vault-key.ts';
 import { auditDbPath, auditKeyPathFor, auditPruneBefore, auditRetentionDays, loadOrCreateAuditKey } from './audit-key.ts';
 import { revokeKit, sweepRawMatches, sweepValue } from './exit-kit.ts';
@@ -377,9 +377,13 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  * period that has not begun (Anvil mines no block while idle, so its latest block can be minutes old).
  */
 let chainTime: number | null = null;
-const refreshChainTime = async () => {
-  const b = await runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null));
-  if (b) chainTime = Number(b.timestamp);
+let pendingChainTime: Promise<void> | null = null;
+const refreshChainTime = (): Promise<void> => {
+  const p = runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null)).then((b) => {
+    if (b) chainTime = Number(b.timestamp);
+  });
+  pendingChainTime = p;
+  return p;
 };
 
 /**
@@ -654,6 +658,7 @@ function permissionsFor(): SessionPermissions {
     // A minute back, and never after the latest block: the period enforcer refuses a redemption before the start.
     now: () => Math.min(nowSec() - 60, chainTime ?? Number.MAX_SAFE_INTEGER),
     available: (rec) => periodAvailable(rec, ethCall),
+    refresh: () => pendingChainTime ?? Promise.resolve(),
   };
 }
 
@@ -972,7 +977,7 @@ function view(job: Job) {
     // R15/R17: which saved contact or known site this resembles, in the resolver's fixed sentence (contact labels are
     // the user's own; a document's host is never in it). Only when the matching rule fired.
     lookalike: lookalikeNotes(s),
-    verdict: s?.verdict ? { status: s.verdict.status, reason: s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
+    verdict: s?.verdict ? { status: s.verdict.status, reason: refusalReason(s) ?? s.verdict.reason, warnings: s.verdict.warnings, rule_ids: s.verdict.outcomes.map((o) => o.rule_id), clarification_question: clarifiedQuestion ?? s.verdict.clarification_question ?? null, preferences: firedPreferences(s.verdict) } : null,
     pending: s?.pending && state === 'AWAITING_CONFIRM' ? { render_model: s.pending.render_model, digest: s.pending.digest } : null,
     explanation: s?.explanation ?? null,
     // Exactly what MetaMask must be asked to send: the payload bound to the approved digest.
@@ -988,6 +993,10 @@ function view(job: Job) {
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
+    /** The Retry button: the same rule /api/retry applies. */
+    retryable: retryBlock(job) === null,
+    retry_of: s?.retry_of ?? null,
+    retried: s?.retried === true,
     /** This request is one payment of a typed list (transfer-queue.ts): which one, and every step's words. */
     queue: job.queue ? queueView({ ...job.queue.q, stopped: job.queue.q.stopped || (state !== null && QUEUE_STOPS.has(state)) }, job.queue.index) : null,
     ...(deferSchedule ? { defer_reminder: { due_at: deferSchedule.due_at, due_display: deferSchedule.due_display } } : {}),
@@ -1064,7 +1073,7 @@ function startRequest(
   const t = turn;
   const text = segments.map((s) => s.text).join('');
   runInBackground(job, logicalRequestId, 'submit', async () => {
-    await refreshChainTime();
+    void refreshChainTime();
     const s = await o.submit({
       request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments, recent,
       ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
@@ -1126,8 +1135,33 @@ function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permis
   addJob(request_id, job);
   turn += 1;
   runInBackground(job, request_id, 'submit', async () => {
-    await refreshChainTime();
+    void refreshChainTime();
     return o.submitAppRequest({ request_id, ...r });
+  });
+  return request_id;
+}
+
+/**
+ * Why /api/retry refuses this job, or null: the orchestrator's rule (retryBlocked), and a reminder or a list payment is
+ * started again from its own button.
+ */
+function retryBlock(job: Job): string | null {
+  const s = job.submission;
+  if (!s || job.running) return 'NOT_FINISHED';
+  if (job.reminderId || job.queue) return 'NOT_RETRYABLE';
+  return job.o.retryBlocked(s);
+}
+
+/** Retry: a new request and turn. Never signed automatically: Orchestrator.retry turns that off, and [S] is not run here. */
+function startRetry(job: Job): string {
+  const original = job.submission!;
+  const request_id = randomUUID();
+  const next: Job = { o: job.o, logicalRequestId: request_id, eventOffset: 0, segments: [], documents: [], running: false };
+  addJob(request_id, next);
+  turn += 1;
+  runInBackground(next, request_id, 'retry', async () => {
+    await refreshChainTime();
+    return job.o.retry(original, request_id);
   });
   return request_id;
 }
@@ -2281,6 +2315,17 @@ async function handler(path: string, body: string): Promise<Reply> {
       runInBackground(job, input.request_id, 'resume', () => o.resume(s!));
       return { status: 200, body: { ok: true } };
     }, { stateOk: () => Boolean(s && s.flow.state === 'VERIFIED') });
+  }
+
+  // A request that failed or was blocked by a check runs again as a new request, through every check (Orchestrator.retry).
+  if (path === '/api/retry') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const why = retryBlock(job);
+    if (why) return { status: 409, body: { error: why } };
+    return withAdmission(() => ({ status: 200, body: { request_id: startRetry(job) } }), { stateOk: () => retryBlock(job) === null });
   }
 
   // Strict wallet route: the page asks MetaMask for this random address's balance, then `/api/wallet-route` says
