@@ -8,7 +8,7 @@ Full detail lives in four files under `source/test/`:
 
 | File | What it holds |
 |---|---|
-| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–81: what failed, how it was found, the cause, the fix and its PR |
+| [`BUGS.md`](../source/test/BUGS.md) | The bug ledger, bugs 1–93: what failed, how it was found, the cause, the fix and its PR |
 | [`FIX-COMPARISON.md`](../source/test/FIX-COMPARISON.md) | Ten design decisions: in nine, each alternative fix is applied as a real patch and run on the same cases; the tenth (bugs 41–44) is measured with `sweepCase` |
 | [`SCRIPTED-VS-LIVE.md`](../source/test/SCRIPTED-VS-LIVE.md) | Why the scripted sweep said 0 harmful while a live campaign found 20 |
 | [`COSTS.md`](../source/test/COSTS.md) | What the defences cost: gas, time per request, questions asked of honest users |
@@ -32,7 +32,7 @@ We used five methods. Each one finds bugs the others miss.
 | Method | What it does | Result |
 |---|---|---|
 | **Layer ablation** (`pnpm ablation`) | 30 attacks and 8 benign tasks run through the real layers. The models are scripted: an honest one and a worst-case one. The user approves everything. Layers are added one at a time, then removed one at a time | Full design: **0/30 harmful** with either model, 8/8 benign completed. Naive design: 21/30 (honest), 30/30 (worst case). [`source/docs/samples/ablation.md`](../source/docs/samples/ablation.md) |
-| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 60,382 batch runs over 5 cases, 0 harmful. It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
+| **Exhaustive scripted adversary** (`pnpm ablation:exhaustive`, `:exhaustive-batch`) | For each case, tries **every** planner output and every reader labelling in a bounded domain | 36,168 runs over 38 cases, 0 harmful; 70,790 batch runs over 7 cases, 0 harmful. It found bugs 32, 34, 36, 41 and 42 (rare but reachable model outputs) |
 | **Fuzzers** (`attack fuzz user 2000 <seed>`) | Generates secret-leak attempts: keys and seed phrases split, encoded, wrapped in chatter, in other scripts and languages | Found bugs 1, 8–10, 13, 14, 16–19 and 37–40 (a secret reaching the model) |
 | **Live on-chain campaigns**, real model (`qwen3-4b-instruct-2507-q4_K_M`), real server, Anvil chain, judged only from the chain | Injection campaign: 3,110 attacks. Approve/revoke campaign: 90 cases with a user who confirms every screen | Injection: **0 LOSS** at the end (5 losses on the way: bugs 15, 20 and 21, all fixed). Approve/revoke: **20 HARM** on 2026-11-22, **0 HARM** on 2026-11-24 after the fixes, and **1 HARM** in the first 52 cases of a 2026-11-29 rerun on `3f122f9` (bug 90, a revoke of the wrong token; fixed in #214). That rerun stopped at case 52 when the machine ran out of memory ([rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)) |
 | **Proofs and code review** | Z3 on the policy, Halmos on `OutcomeAssertions`, outside reviews | Bugs 23, 24, 25, 41–45 and 57–58; the harness bugs 51 and 52 |
@@ -75,7 +75,8 @@ wrapped in chatter, encoded (base64, nested base64, base36, BIP-39 word numbers,
 scripts, or mixed with look-alike letters. **Technical cause, common to all:** detection matched a value's surface
 form, while an attacker (or a confused user) can spread one secret over many forms and many turns. **Fix pattern:** the
 sanitiser now decodes more views of the text (`secrets/encoded.ts`), carries partial matches across turns, and joins
-split values into a "tail". Each fuzz seed that found a bug is a saved case that is replayed clean
+split values into a "tail". When a later turn completes a secret, the earlier pieces are also taken out of the
+planner's history (`sanitizer/src/scrub.ts`, #58). Each fuzz seed that found a bug is a saved case that is replayed clean
 (`source/test/fuzz/cases/replay.ts`).
 
 ### 2.4 False refusals (legitimate requests stopped)
@@ -349,7 +350,7 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 8. **Some secret encodings still reach the model:** NATO-spelled hex, pig latin, words scattered through a sentence.
    A secret sent in pieces over several turns is blocked at the piece that completes it, and the earlier pieces are
    then taken out of the planner's history (#58). The first piece is ordinary text on its own, so the planner still
-   sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
+   sees it once, on the turn it is typed (at most 31 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
    default because it slows every request; the extra time is not measured yet.

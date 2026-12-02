@@ -37,7 +37,8 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
   --maxWorkers=3` 6,453 passed, 6 skipped, 0 failed across 215 files (about 19 min). On the same laptop (12 threads, 16 GB,
   under 1 GB free) a plain `pnpm test`, with the 7 workers configured then (one per 2 GB; now one per 4 GB, `vitest.config.ts`), crashed
   workers with exit code `0xC0000142` and ran only 7 files; see [Troubleshooting](#8-troubleshooting). Without Foundry more tests skip (2026-11-28, Node 26, plain `pnpm test`: 7,533
-  passed, 21 skipped, 0 failed across 236 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
+  passed, 21 skipped, 0 failed across 236 files; 2026-12-03, Node 24.22.2, `pnpm exec vitest run --maxWorkers=3`: 8,096
+  passed, 21 skipped, 0 failed across 267 files): mostly tests that need a running `anvil` (golden end-to-end runs, session permissions on Anvil,
   simulation, the CREATE2 address check), plus one that needs `llama-server`, one that needs a live
   `SEPOLIA_RPC_URL`, two POSIX-only file-permission checks and one open spec question (`attackerAudit.test.ts`).
   `pnpm typecheck` (which also checks the UI app, `packages/ui/tsconfig.app.json`) is clean.
@@ -533,6 +534,7 @@ written as `\uXXXX` escapes.
 | `experiments/sepolia-layer` | non-runtime | Standalone Sepolia chain/token checks, Helios config, wallet capability detection, the ERC-7715 permission-request spike page, deployments, smoke runner (not imported by runtime `packages/*`) |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs; first-run CLI |
 | `ui` | [U] | The API server and the React app: chat, panels, MetaMask, network switch, developer trace page |
+| `help` | help mode | The user manual's sections and their BM25 search, the error catalogue, the recent outcomes as catalogue codes, and the backup route for a help question; code only (the answerer is in `wallet-access-layer/src/help.ts`) |
 | `mcp-gateway` | §5.15 | Zero-authority MCP server for external agents and its loopback bridge into the orchestrator |
 | `attackgen` | §11.4b | Attack cases, mutators, deterministic oracles and a fuzz loop for the chat and document channels |
 | `harness` | §11 | Scenarios, oracles G1–G12, the C4 compromised-model kit, mutators, triage, record/replay |
@@ -562,7 +564,7 @@ against this source
 | **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
 | **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
 | **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
-| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | Planner: the sanitised request with handles in place of addresses and amounts. Reader: also a window of document text, 160 characters either side of each candidate (`buildSpotlightingWindow` in `wallet-access-layer/src/reader.ts`), which holds the document's own addresses and amounts. Keys and seed phrases are blocked or redacted first, except the encodings in [known limit 9](#known-limits-and-open-bugs) ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
+| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b], help answerer (`AI1_HELP`); refused if not on 127.0.0.1 | Planner: the sanitised request with handles in place of addresses and amounts. Reader: also a window of document text, 160 characters either side of each candidate (`buildSpotlightingWindow` in `wallet-access-layer/src/reader.ts`), which holds the document's own addresses and amounts. Help answerer: the sanitised question with handles, the manual sections and catalogue texts code picked, and recent outcome codes; never pasted text (`PASTED`). Keys and seed phrases are blocked or redacted first, except the encodings in [known limit 9](#known-limits-and-open-bugs) ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
 | **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
 | **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
 | **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder when `cast` is missing | Local | None (used by the signers below) |
@@ -573,12 +575,12 @@ against this source
 quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
 extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
 `@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader`, `Explainer` + `G10`,
-`DeterministicResolver` + request-shape mode floor, `HardenedLLMClient` + `remote-filter`, the latter not reachable in
+`DeterministicResolver` + request-shape mode floor, `HelpAnswerer` + its post-check, `HardenedLLMClient` + `remote-filter`, the latter not reachable in
 the app because the model is local-only), `@acl/resolver-bridge`,
 `@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier`
 (`K1`–`K6`), `@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit
 log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, cross-checks, opt-in Merkle account proofs, decoys,
-role split, opt-in Tor and jitter; its `CanaryDetector` is used only by a test), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
+role split, opt-in Tor and jitter; its `CanaryDetector` is used only by a test), `@acl/help` (manual BM25 search, error catalogue, recent outcomes), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
 `@acl/ablation`.
 
 The signers this repo built, and what they may sign:
@@ -740,7 +742,7 @@ was never blocked. Irregular groups now count when a person would read them as o
 a–f, one group of 8+ digits, no address among them), and a turn of nothing but hex joins the split-value tail
 (`packages/sanitizer/src/secrets/hex32.ts`; tests in `packages/sanitizer/test/irregular-hex.test.ts` and
 `packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces then still showed up to 40 digits before the rest
-was redacted; since 2026-11-24 it shows at most 24 (limit 9 above), because no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
+was redacted; since 2026-11-24 it shows at most 31 (limit 9 above), because no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
 100 USDC" passed as a payment if the model read it as one, because "give" counts as a transfer word (spending-permission
 wording now asks for an approval, `actionInWords` in `packages/wallet-access-layer/src/resolver.ts`); your "ask twice"
 preferences were checked in the page only (`/api/confirm` now refuses a single press with `SECOND_CONFIRM_REQUIRED`,
