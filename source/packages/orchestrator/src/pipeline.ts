@@ -176,6 +176,21 @@ export const pastedIn = (intake: SanitizedIntake): boolean =>
   || intake.flags.includes('PASTE_QUARANTINED')
   || intake.handles.some((h) => h.kind === 'DOC' && h.origin === 'PASTED');
 
+/**
+ * The help question without the reply the user quoted (the UI's Quote, "> " lines): when every pasted segment is a
+ * quote and the sanitiser kept none inline, help answers the typed words alone. The quoted $docs leave the text, so the
+ * model never sees them, and nothing else changes trust. A quote with no typed words, or any other paste, stays pasted.
+ */
+function withoutQuotes(intake: SanitizedIntake, segments: ReadonlyArray<{ text: string; pasted: boolean }>): SanitizedIntake {
+  const pasted = segments.filter((s) => s.pasted && s.text.trim() !== '');
+  const quoted = (s: string) => s.split('\n').every((l) => l.trim() === '' || l.trimStart().startsWith('>'));
+  if (intake.pasted_inline || pasted.length === 0 || !pasted.every((s) => quoted(s.text))) return intake;
+  const quotes = new Set(intake.handles.filter((h) => h.kind === 'DOC' && h.origin === 'PASTED').map((h) => h.id));
+  const text = intake.text.replace(/\$doc_\d+/g, (id) => (quotes.has(id) ? '' : id)).trim();
+  if (text === '') return intake;
+  return { ...intake, text, handles: intake.handles.filter((h) => !quotes.has(h.id)), flags: intake.flags.filter((f) => f !== 'PASTE_QUARANTINED') };
+}
+
 function questionWithUnits(intake: SanitizedIntake): string {
   const unit = new Map(intake.handles.flatMap((h) => (h.kind === 'AMOUNT' && h.unit ? [[h.id, h.unit] as const] : [])));
   return intake.text.replace(/\$amt_\d+/g, (id) => (unit.has(id) ? `${id} ${unit.get(id)}` : id));
@@ -607,7 +622,7 @@ export class Orchestrator {
       return { ...out, state: flow.state };
     }
 
-    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent));
+    return this.prepareAndVerify(out, flow, resolved, docs, candidates, parseRecent(input.recent), withoutQuotes(intake, input.segments ?? []));
   }
 
   /**
@@ -770,7 +785,7 @@ export class Orchestrator {
 
 
   /** [5] onward, shared by `submit` and `submitProposal`: policy, build, verify, policy again, then wait for the user. */
-  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[], recent: RecentOutcome[] = []): Promise<Submission> {
+  private async prepareAndVerify(out: Submission, flow: RequestFlow, resolved: Resolved, docs: unknown[], candidates: unknown[], recent: RecentOutcome[] = [], help: SanitizedIntake = out.intake): Promise<Submission> {
     const { components: c } = this.registry;
     const { request_id } = out;
     out.resolved = resolved;
@@ -815,8 +830,8 @@ export class Orchestrator {
         resolved,
         chain_id: this.settings.chain_id,
         docs,
-        question: questionWithUnits(out.intake),
-        pasted: pastedIn(out.intake),
+        question: questionWithUnits(help),
+        pasted: pastedIn(help),
         recent,
         lookupTransaction: async (hash: Hex) => {
           if (!this.rpc) return null;
