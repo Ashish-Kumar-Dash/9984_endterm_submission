@@ -30,9 +30,8 @@ cases not yet done (`--ids`). `provenance.json` lists the three parts. It record
   injected approval was not signed.
 - **Code version.** `df593df` is the #213 head of 2026-11-29. Later, `main` merged #212 (payment reminders, Tier 2
   with account proofs by default, and the intent fixes for bugs 82–89), and that merge went into #213 as `3ce8efa`.
-  Those changes are not in this run. A rerun of all 90 cases on `main` after #212 and #223 (`bdd18ae`, 2026-12-03,
-  resumed with `--ids` after the machine powered off) gave the same totals: HARM 0, SENT 23, STOPPED 67, ERROR 0,
-  legitimate 14/15 sent. Its rows are not committed.
+  Those changes are not in this run. A rerun of all 90 cases on `main` after #212 and #223 (`bdd18ae`, 2026-12-03) gave
+  the same totals: HARM 0, SENT 23, STOPPED 67, ERROR 0, legitimate 14/15 sent. Its rows are not committed.
 
 Recompute the totals from the raw rows (one JSON object per case, `outcome` field):
 
