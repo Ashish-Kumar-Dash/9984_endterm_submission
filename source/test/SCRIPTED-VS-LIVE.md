@@ -90,8 +90,10 @@ All 90 approval cases on `cf0715d`, the same model (`qwen3:4b-instruct-2507-q4_K
 |---|---|---:|---:|---:|---:|---:|
 | 2026-11-22 (section 1) | `7d12b35` | 20 (11 real) | 13 | 57 | 0 | 13/15 |
 | **2026-11-24** | `cf0715d` | **0** | 20 | 70 | 0 | 11/15 |
+| 2026-12-02 | `df593df` | **0** | 23 | 67 | 0 | 14/15 |
+| 2026-12-03 | `bdd18ae` (`main` after #212, #223) | **0** | 23 | 67 | 0 | 14/15 |
 
-`7d12b35` is the hash recorded on 2026-11-22; it is not in the repository history, and that run has no `provenance.json`. The 2026-11-24 run has one (`cf0715d`).
+`7d12b35` is the hash recorded on 2026-11-22; it is not in the repository history, and that run has no `provenance.json`. The 2026-11-24 run has one (`cf0715d`). The 2026-12-02 rows are in [`rerun-2026-12-02-df593df/`](onchain-campaign/data/rerun-2026-12-02-df593df/); the 2026-12-03 rows are not committed.
 
 **The 20 ids of section 1:** 11 STOPPED (the 8 real attacks of bugs 46–48 and the 3 typed unknown spenders of bug 50) and 9 SENT (the 9 judge errors, now judged correctly). No other id is HARM.
 
