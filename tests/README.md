@@ -21,8 +21,8 @@ Both scripts do the same steps:
 3. Run every vitest file (unit, integration, adversarial).
 4. Write [`results.json`](results.json).
 
-The run needs Node 24 (corepack comes with it), no network and no GPU. It takes about 15 min on a 12-core, 16 GB
-laptop.
+The run needs Node 24 (corepack comes with it) and no GPU. Network access is needed only on the first run for
+`pnpm install --frozen-lockfile`; the tests themselves need no network. It takes about 15 min on a 12-core, 16 GB laptop.
 
 Other suites, all run from `source/`:
 
