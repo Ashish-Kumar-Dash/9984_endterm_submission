@@ -37,7 +37,107 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
 
 ## Start-up guide
 
-Steps 1–2 (dependencies and model setup) live in [`../docs/README.md`](../docs/README.md#1-dependencies). `pnpm run doctor` checks what this machine has and what is missing (write `pnpm run doctor`, not `pnpm doctor`).
+### Quick start (Heimdall interactive CLI)
+
+Run everything from one terminal with the guided `heimdall` CLI (arrow keys + Yes/No menus, no manual `.env` editing):
+
+```bash
+pnpm install
+pnpm heimdall
+```
+
+- **First run:** Guides you through choosing **GPU / CPU / Docker / Stub**, installing **Ollama**, **llama.cpp**, **Foundry**, or **Docker** if missing, pulling a model, picking **Sepolia** or **Anvil**, and launching the model, gateway, and UI in your browser.
+- **Later runs:** Opens the main menu to start immediately, manage a background Docker container, run diagnostics (`Doctor`), or update any single option under **Settings**.
+- **Branch safety:** If your git branch has local changes ahead of `main`, Heimdall asks whether to run your current branch or switch cleanly to `main`.
+
+### 1. What you need
+
+| Need | Why | Check |
+|---|---|---|
+| **Node 24.15 or newer, below 27** (24 LTS; `.nvmrc`, `engines` in `package.json`) | Runs the TypeScript sources directly; the document sandbox uses Node's permission model | `node --version` |
+| **pnpm 10.18.0** (pinned in `package.json`) | Installs and runs everything. Node 24: `corepack enable`. Node 25 and later no longer ship corepack: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
+| **Foundry** (`anvil`, `cast`), optional on Sepolia | `anvil` for the local chain; `cast` is the verifier's second decoder (K1). Without `cast`, K1 uses an independent in-process decoder (ethers v6) instead (`packages/verifier/src/verifier.ts`) | `cast --version`, or set `ACL_CAST_PATH` |
+| **llama.cpp** (`llama-server`) | Runs the local model for the planner [3] and reader [4]. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`; or a release build from the llama.cpp GitHub page | `llama-server --version` |
+| **A GGUF model file** | Best tested: Qwen3-4B-Instruct-2507, Q4_K_M (2.33 GB on disk as measured in [Resource usage](#resource-usage), runs on a CPU-only laptop). Download a `*Q4_K_M.gguf` from Hugging Face (search "Qwen3-4B-Instruct-2507-GGUF") | the file exists |
+| **MetaMask with Sepolia ETH** | Sepolia only: MetaMask signs; the app never holds a key | — |
+| **Windows: Windows PowerShell** (built in) | The vault, audit and session keys are protected with DPAPI through `powershell.exe`, found by full path under `%SystemRoot%` | `Test-Path $env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe` |
+
+**Not everything is needed for every run.** Pick the smallest setup for what you want to see:
+
+| Goal | Needs | Commands |
+|---|---|---|
+| Guided one-command setup & launch (recommended) | Node, pnpm | `pnpm install`, `pnpm heimdall` |
+| Run the tests and the attack table | Node, pnpm (Foundry only for the Anvil tests, which are skipped without it) | `pnpm install`, `pnpm test`, `pnpm ablation` |
+| Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
+| The app with the real model, local chain | + llama.cpp and the GGUF (2.33 GB) | §3 and §5 below |
+| The app on Sepolia | + MetaMask with Sepolia ETH | §3 and §4 below |
+| The whole app in one container, nothing else installed | Docker (linux/amd64) and the GGUF | "Everything in Docker" in §6 |
+
+### 2. Install
+
+```bash
+pnpm install
+```
+
+If `pnpm` is not recognised, see the pnpm row above (`corepack enable`, or on Node 25+ `npm install -g corepack` first).
+If `npm` is not recognised either, Node is not on your PATH (it lives in `C:\Program Files\nodejs` on Windows). Without a
+global install, `npx --yes pnpm@10.18.0 <command>` runs the same pnpm.
+
+To see what this machine has and what is missing, run the pre-flight check (`scripts/doctor.ts`):
+
+```bash
+pnpm run doctor
+```
+
+It reads `.env` as the app does and prints one line per item: Node, pnpm, installed packages and (on Windows) Windows
+PowerShell are required, and it exits 1 if one is missing; Foundry, `llama-server`, the model file, the API key and
+whether the model server answers (for `ACL_LLM_PROVIDER=ollama`, only whether Ollama answers) are reported as
+`optional`, with the command or setting that fixes each. Write
+`pnpm run doctor`, not `pnpm doctor`: the short form runs pnpm's own built-in command, not this script.
+
+### 3. Configure the model
+
+```bash
+cp .env.example .env
+```
+
+Then edit `.env` (it is gitignored). The provider is already llama.cpp (`ACL_LLM_PROVIDER=llamacpp`,
+`ACL_LLM_URL=http://127.0.0.1:8080`); two values are yours to fill in:
+
+| Variable | Set it to | Why |
+|---|---|---|
+| `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) | `pnpm llama` loads it |
+| `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"` | `llama-server` is started with it and the model client refuses a llama-server without one (§5.15), so no other local program can use the model |
+
+Optional, all read by `pnpm llama`:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ACL_LLAMA_SERVER` | winget's install folder (Windows), else `llama-server` on PATH (`llamaServerBinary` in `packages/ui/src/model-compute.ts`) | Path to the binary when it is elsewhere |
+| `ACL_LLAMA_THREADS` | Physical cores (half the logical ones) | CPU threads; hyper-threads do not help |
+| `ACL_LLAMA_CTX` | `8192` | Context size |
+| `ACL_LLAMA_GPU` | `off` | `on` runs the model on a dedicated GPU. Easier: **Settings → Model hardware** in the UI, which restarts `llama-server` for you and then wins over `.env` |
+| `ACL_LLAMA_DEVICE` | the discrete GPU with the most memory | Force a device from `llama-server --list-devices`, e.g. `Vulkan1`; integrated graphics are never picked on their own |
+| `ACL_LLM_THINKING` | `off` | Qwen3's hidden reasoning; off keeps CPU latency down |
+| `ACL_LLM_TIMEOUT_MS` | `120000` | Per model call |
+
+A variable set in the shell wins over `.env`. The `cast` path and the rest are in `.env.example`.
+
+<details>
+<summary>Using Ollama instead (supported, not the default)</summary>
+
+```
+ACL_LLM_PROVIDER=ollama
+ACL_LLM_URL=http://127.0.0.1:11434
+ACL_LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M
+```
+
+Then `ollama pull qwen3:4b-instruct-2507-q4_K_M` and skip `pnpm llama` below. To keep the model off the C: drive, set `OLLAMA_MODELS` (e.g. `D:/ollama/models`) before
+`ollama serve`. Ollama needs no API key, so any
+local program can call it. The on-chain campaign ([`test/onchain-campaign/`](test/onchain-campaign/README.md)) still
+expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/model-providers.md).
+
+</details>
 
 ### Run on Sepolia (the default)
 

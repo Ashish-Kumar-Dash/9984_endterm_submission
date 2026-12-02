@@ -1,10 +1,16 @@
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 
-/** The repository root's .env (gitignored; see .env.example). Variables already set in the shell win. */
+/**
+ * The repository root's .env (gitignored; see .env.example) and ~/.acl/.env (created by the CLI).
+ * Variables already set in the shell win, then repo .env, then ~/.acl/.env.
+ */
 export function loadRepoEnv(): void {
-  const file = resolve(import.meta.dirname, '..', '..', '..', '.env');
-  if (existsSync(file)) process.loadEnvFile(file);
+  const repoEnv = resolve(import.meta.dirname, '..', '..', '..', '.env');
+  if (existsSync(repoEnv)) process.loadEnvFile(repoEnv);
+  const homeEnv = join(homedir(), '.acl', '.env');
+  if (existsSync(homeEnv)) process.loadEnvFile(homeEnv);
 }
 
 /** Variables that older copies of .env.example set and this app never reads, with what to do instead. */
