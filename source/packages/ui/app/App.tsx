@@ -150,6 +150,8 @@ export function App() {
   const [prefill, setPrefill] = useState<PaidAddress | null>(null);
   // A contact's name sent to the message box.
   const [insert, setInsert] = useState<{ text: string; n: number } | null>(null);
+  // A quote from an assistant reply, for the message box (quote.ts).
+  const [quote, setQuote] = useState<{ text: string; n: number } | null>(null);
   // Wide screens dock the left panel, open by default; narrow ones keep it a drawer (panelOpen).
   const wide = useWide();
   const [leftOpen, setLeftOpen] = useState(true);
@@ -1007,6 +1009,7 @@ export function App() {
           savedAddresses={savedAddresses}
           onSaveContact={saveContact}
           approvalFor={approvalFor}
+          onQuote={(text) => setQuote((p) => ({ text, n: (p?.n ?? 0) + 1 }))}
           reminderActions={{
             onSaveDraft: (t, save, ov) => void saveReminderDraft(t, save, ov),
             onPickSchedule: (t, d) => void pickReminderSchedule(t, d),
@@ -1084,6 +1087,7 @@ export function App() {
             disabled={!session?.from || busy}
             onSend={send}
             insert={insert}
+            quote={quote}
             attachButton={<AttachButton disabled={!session?.from || busy || docs.attached.length >= MAX_ATTACHMENTS} uploading={docs.uploading} onFiles={(f) => void docs.upload(f.slice(0, MAX_ATTACHMENTS - docs.attached.length))} />}
             attachments={<AttachmentChips docs={docs.attached} onRemove={docs.detach} />}
           />
