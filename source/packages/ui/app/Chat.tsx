@@ -2,7 +2,7 @@ import { ArrowDown, ArrowSquareOut, Broom, CaretDown, Check, ClipboardText, Copy
 import { AnimatePresence, motion } from 'motion/react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { entryOf } from '@acl/help/catalogue';
-import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderField, Session, View } from './api.ts';
+import type { Action, ActOptions, ExplanationView, FeeQuote, QueueView, RenderField, Session, View, WordsCheckView } from './api.ts';
 import type { FiredPreference } from './preferences.ts';
 import { formatEther } from 'viem';
 import type { Turn } from './App.tsx';
@@ -996,10 +996,21 @@ function source(f: RenderField): string {
 }
 
 /**
+ * What the user's words were, for a request that needs a separate "Yes, send it" (render_model.words_check). Fixed
+ * sentences; the quoted words come from the server's fixed patterns ("maybe", "actually", "dry run").
+ */
+export function wordsNotice(w: WordsCheckView): string {
+  const quoted = w.words ? ` (“${w.words}”)` : '';
+  if (w.kind === 'CORRECTION') return `Your message corrected itself${quoted}, so it was only prepared. Check that every value above is the one you mean before you send it.`;
+  if (w.kind === 'EXPLAIN') return `Your message asked to explain, simulate or estimate this${quoted}, not to send it. Nothing is sent unless you say so here.`;
+  return `Your message sounded unsure${quoted}, so it was only prepared. Send it only if you have decided to.`;
+}
+
+/**
  * The confirmation screen (§5.1). It shows the render model exactly as the server sent it: the approval digest binds
  * these fields, so the screen never reformats a value it did not receive.
  */
-function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, onAct, approval }: {
+export function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, onAct, approval }: {
   turn: Turn;
   pending: NonNullable<View['pending']>;
   verdict: View['verdict'];
@@ -1017,8 +1028,11 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
   // An ask-twice preference also raises the confirmation to explicit; the "came from pasted text" box is only for taint.
   const taint = rm.confirmation === 'TAINT_EXPLICIT' && (!double || rm.fields.some((f) => f.untrusted));
   const [ack, setAck] = useState(false);
+  // A correction, an explain request or a hedge (BUGS #41): a separate "Yes, send it", checked by the server too.
+  const words = rm.words_check;
+  const [wordsAck, setWordsAck] = useState(false);
   const groups = digestGroups(pending.digest);
-  const ready = canSign && (!taint || ack) && !turn.running;
+  const ready = canSign && (!taint || ack) && (!words || wordsAck) && !turn.running;
 
   return (
     <section aria-label="Review and sign" className="lift-flat overflow-hidden rounded-2xl border border-line bg-panel shadow-card">
@@ -1052,6 +1066,16 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
         </p>
       </div>
 
+      {words && (
+        <div role="note" aria-label="Your words" className="flex flex-col gap-2 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
+          <p className="flex gap-2 text-warn"><Warning size={16} className="mt-0.5 shrink-0" aria-hidden />{wordsNotice(words)}</p>
+          <label className="flex min-h-11 items-start gap-3">
+            <input type="checkbox" checked={wordsAck} onChange={(e) => setWordsAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
+            <span>Yes, send it. I want exactly what is shown above signed.</span>
+          </label>
+        </div>
+      )}
+
       {taint && (
         <label className="flex min-h-11 items-start gap-3 border-t border-warn/30 bg-warn/5 px-5 py-3 text-sm">
           <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[var(--warn)]" />
@@ -1064,14 +1088,14 @@ function Confirm({ turn, pending, verdict, metamask, canSign, unverifiedWallet, 
           <div role="alertdialog" aria-label="Confirm again" className="flex w-full flex-col gap-2 rounded-xl border border-warn/40 px-4 py-3">
             <p className="text-sm">You asked: “{double[0]!.text}”. Sign this one?</p>
             <div className="flex flex-wrap gap-2">
-              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack, confirm_twice: true })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+              <button onClick={() => onAct(turn, 'confirm', { taint_ack: ack, words_ack: wordsAck, confirm_twice: true })} disabled={!ready} autoFocus className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
                 Yes, sign <span className="font-mono">{groups[0]}</span>
               </button>
               <button onClick={() => setAgain(false)} className="min-h-11 rounded-xl border border-line px-4 text-sm text-ink hover:bg-raised">Not yet</button>
             </div>
           </div>
         ) : (
-          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm', { taint_ack: ack }))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
+          <button onClick={() => (double ? setAgain(true) : onAct(turn, 'confirm', { taint_ack: ack, words_ack: wordsAck }))} disabled={!ready} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-accent px-4 text-sm font-medium text-on-accent hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40">
             {metamask ? 'Sign in MetaMask' : 'Sign'} <span className="font-mono">{groups[0]}</span>
           </button>
         )}

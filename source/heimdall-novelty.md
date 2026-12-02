@@ -1,6 +1,6 @@
-# What is novel in MP2
+# What is novel in Heimdall
 
-**MP2 — a user-controlled AI access layer for an Ethereum wallet**
+**Heimdall — a user-controlled AI access layer for an Ethereum wallet**
 Inter IIT Tech Meet 15.0 · Ethereum Foundation problem statement
 
 Every claim below points at the code that implements it, and §17 lists the test that proves it. Anything with no
@@ -582,7 +582,7 @@ The spine of this design is not new in general: it is the published answer to pr
 These are the sources, what each one contributed, and what this repository changed. The citations were checked
 against the papers' own pages on 2026-11-28.
 
-| Idea here | Prior work | What MP2 does with it |
+| Idea here | Prior work | What Heimdall does with it |
 |---|---|---|
 | The planner never sees untrusted values, only symbols for them (§1) | S. Willison, ["The Dual LLM pattern for building AI assistants that can resist prompt injection"](https://simonwillison.net/2023/Apr/25/dual-llm-pattern/), blog post, 25 April 2023: a privileged LLM that sees only variables such as `$VAR1`, a quarantined LLM that reads untrusted content and has no tools | The symbols are typed wallet slots (`$addr_1`, `$amt_1`, `$doc_1.PAYEE`) in a strict schema, and the planner also never sees values the *user* typed. An amount the model writes must be number words found in the user's own text (`corroborateLiteralWords`) |
 | Values carry their origin, and code decides what may flow into an action (§2) | E. Debenedetti, I. Shumailov, T. Fan, J. Hayes, N. Carlini et al., ["Defeating Prompt Injections by Design"](https://arxiv.org/abs/2503.18813) (CaMeL), arXiv:2503.18813, 2025: control flow from the trusted query, capabilities on every value, policies enforced by an interpreter. Information-flow labels for agent planners: M. Costa, B. Köpf et al., ["Securing AI Agents with Information-Flow Control"](https://arxiv.org/abs/2505.23643) (FIDES), arXiv:2505.23643, 2025 | No interpreter and no general programs: one action per request, a closed provenance set (`USER`, `ADDRESS_BOOK`, `UNTRUSTED_EXTERNAL`, `AGENT_PROPOSED`, …), and a policy (R3, R4, R9) whose verdict, and so the confirmation screen the user gets, depends on that origin |

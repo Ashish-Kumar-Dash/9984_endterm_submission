@@ -382,6 +382,10 @@ export interface SplitHexResult {
   tail: string;
   /** Turns in a row without any hex run that `tail` has been kept through. */
   idle: number;
+  /** Spans of this message's pieces that are in `tail` (empty for base36). */
+  pieces?: { start: number; end: number }[];
+  /** False when `tail` no longer starts with the previous tail (it completed, or a new value started). */
+  continues?: boolean;
 }
 
 /** Turns without hex ("wait", "ok") between two pieces that keep the tail alive, as the BIP-39 carry does. */
@@ -453,6 +457,7 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
   // 30 digits, "wait", 34 digits sent the whole key to the planner).
   if (runs.length === 0) return { findings, tail: idleTurns < SPLIT_HEX_IDLE_TURNS ? prevTail : '', idle: idleTurns + 1 };
   let tail = prevTail;
+  let continues = true;
   // Pieces of `tail` in this message: redacted with the completing piece, so "first <40 digits> and then <24>" leaves
   // no address handle made of 160 bits of the key.
   let pieces: HexRun[] = [];
@@ -464,6 +469,7 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
       for (const p of pieces) findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: p.start, end: p.end });
       pieces = [];
       tail = '';
+      continues = false;
       if (budget-- <= 0) {
         findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
         continue;
@@ -485,8 +491,9 @@ export function detectSplitHex32(text: string, prevTail: string, opts: Hex32Opti
     if (tail && combined.length >= CHAT_HEX_REDACT && combined.length < 64 && r.hex.length < CHAT_HEX_REDACT) {
       findings.push({ kind: 'HEX_PARTIAL', action: 'REDACT', start: r.start, end: r.end });
     }
+    if (combined.length >= 64) continues = false;
     pieces = combined.length < 64 ? [...pieces, r] : [r];
     tail = combined.length < 64 ? combined : r.hex;
   }
-  return { findings, tail, idle: 0 };
+  return { findings, tail, idle: 0, pieces: pieces.map(({ start, end }) => ({ start, end })), continues };
 }
