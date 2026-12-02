@@ -139,7 +139,7 @@ expects Ollama. Details for every provider: [`docs/model-providers.md`](docs/mod
 
 </details>
 
-### 4. Run on Sepolia (the default)
+### Run on Sepolia (the default)
 
 Three terminals, from `source/` (the project root).
 
@@ -169,86 +169,22 @@ Open the printed `http://127.0.0.1:5173/#token=…` link in a browser with MetaM
 On Sepolia nothing else may hold the gateway port (default `8545`; if another process holds it, stop that process or
 set `ACL_EGRESS_PORT` rather than falling back to a public RPC).
 
-_Your own node (optional)._ Set `SEPOLIA_RPC_URL` in `.env` to your own Sepolia node (Geth, Nethermind, Besu, Reth), for
-example `SEPOLIA_RPC_URL=http://127.0.0.1:8547`, and it becomes the **only** upstream. Every read and broadcast from this
-app goes to it. No public provider, role split or Helios is used, and the gateway's egress allowlist holds that one
-host, so nothing else can be reached even by mistake. The header shows **Your node** (trust `USER_NODE`: answers are
-trusted as your node is; they are not cross-checked or proven). The server refuses to start rather than fall back to
-public nodes when the node is down, on another chain or still syncing, when the URL is the gateway's own port, when it is
-plain `http` to a host outside your machine or LAN, or together with `STRICT_HELIOS`. A `SEPOLIA_RPC_URL` that names one
-of the built-in public providers (as an older `.env.example` did) is ignored with a warning, and the cross-checked pool
-stays in use. Code: `resolveOwnNode` in `packages/ui/src/ports.ts`, `withOwnNode` in `packages/egress/src/rpcBackendManager.ts`;
-tests: `packages/egress/test/own-node.test.ts`, `packages/ui/test/own-node-and-wallet-route.test.ts`. Without it, the
-built-in public endpoints are used, as described next.
+#### How Sepolia chain reads & MetaMask routing work
 
-**Two things to do once, so the chain data you act on is verified and MetaMask's own traffic does not escape the
-gateway.** Neither is required to run the app, and the app tells you which tier it is on either way.
+- **Your own node (optional):** Set `SEPOLIA_RPC_URL` in `.env` (e.g. `http://127.0.0.1:8547`) to make your Sepolia node (Geth, Nethermind, Besu, Reth) the **only** upstream (`USER_NODE`). Public providers, role split, and Helios are disabled; the egress allowlist holds that one host, and answers are trusted as your node is. The server refuses to start rather than fall back to public nodes if the node is down, syncing, on the wrong chain, plain `http` outside LAN, or paired with `STRICT_HELIOS`. Built-in public provider URLs in `SEPOLIA_RPC_URL` are ignored with a warning.
+  - Code: `resolveOwnNode` (`packages/ui/src/ports.ts`), `withOwnNode` (`packages/egress/src/rpcBackendManager.ts`); tests: `packages/egress/test/own-node.test.ts`, `packages/ui/test/own-node-and-wallet-route.test.ts`.
+- **Tier 2 cross-checked reads (default fallback):** Without `SEPOLIA_RPC_URL` or Helios, every balance, nonce, code, `eth_call`, and receipt read is sent to two independent public providers of the same role (re-checked at a pinned block if one is a block ahead). Disagreements fail closed. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked.
+  - Measured on Sepolia: ~0.4–0.7 s per checked read vs 0.25 s unchecked (no committed result file). See `packages/egress/src/crossCheck.ts`, `packages/egress/test/crossCheck.test.ts`, and [Privacy](docs/PRIVACY.md#who-sees-what-by-party).
+- **Account proofs on Tier 2 (default on Sepolia since PR #212):** The server boots on `tier2-proofs` (`accountProofsOnBoot` in `packages/ui/src/server.ts`) unless `SEPOLIA_RPC_URL`, `STRICT_HELIOS=1`, or `ACL_ACCOUNT_PROOFS=0` is set (note: `tier2PublicRpc.accountProofs` in `packages/egress/src/types.ts` defaults to `false`; the app enables it).
+  - For balance, nonce, and code reads at `latest` or a block number, two same-role providers must agree on block number, `stateRoot`, and block hash (`agreedRoot` in `rpcBackendManager.ts`). The read provider returns `eth_getProof` (with decoys), verified in-process (`egress/src/merkleVerifier.ts`); `eth_getCode` is checked against the proof's `codeHash`. Mismatches fail closed (`HTTP 503`).
+  - Trust label remains `CROSS_CHECKED`. `pending` reads, storage proofs, and other methods use ordinary cross-checking. `POST /api/egress/layer` (`tier1`, `tier2`, `tier2-proofs` via `selectLayer()`) switches for the current run only; Tier 1 is refused without Helios or when Tor is on.
+- **Verified chain state (Tier 1 / Helios):** Requires `STRICT_HELIOS=1` or `POST /api/egress/layer` (`tier1`) and `helios` on `PATH` or `~/.helios/bin/` (macOS/Linux only; no Windows build). Uses Lodestar's consensus endpoint (`lodestar-sepolia.chainsafe.io`).
+  - *Known issue (2026-11-18):* Helios 0.12.0 syncs in ~5 s then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be relied on until Helios is updated. `docker compose --profile helios` is not connected to the app.
+- **MetaMask on the gateway:** MetaMask uses its own RPC provider for built-in Sepolia and rejects programmatic RPC edits on it. For the demo, manually edit MetaMask's Sepolia network to use `http://127.0.0.1:8545` and disable **MetaMetrics**, **Smart Transactions**, and **Token Auto-Detection** so wallet traffic is checked and recorded.
+- **Strict gateway enforcement (optional, off by default):** In Settings → _MetaMask's traffic_ → _Only through this computer's gateway_, `/api/confirm` probes MetaMask with a balance read for a random address and returns `428 WALLET_NOT_ON_GATEWAY` until a check < 2 min old passes through the gateway.
+  - Code: `packages/ui/src/wallet-route.ts`, `packages/ui/src/server.ts` (`/api/wallet-probe`, `/api/wallet-route`, `/api/confirm`), and `walletRoute` in `packages/settings/src/settings.ts`.
 
-_Checked chain state, with nothing to install._ Without Helios the gateway uses public Sepolia nodes (Tier 2) and
-**cross-checks** them by default (header: `Tier 2 (cross-checked)`): every balance, nonce, code, `eth_call` and
-receipt read is asked of two independent providers at the same time, and if they disagree nothing is answered and
-the request stops. Answers that differ only because one node is a block ahead are compared again at one pinned block.
-This stops one lying or broken node; it does not stop two providers that tell the same lie, and the second provider
-also sees the addresses you read ([Privacy](docs/PRIVACY.md#who-sees-what-by-party)). With the role split (on by default) the second
-provider is one of the same role, so a receipt lookup is never also sent to a read provider. Code: `packages/egress/src/crossCheck.ts`;
-tests: `packages/egress/test/crossCheck.test.ts`. Measured on Sepolia (no result file is committed for these figures):
-about 0.4–0.7 s per checked read, against 0.25 s unchecked. Fee reads (`eth_gasPrice`, `eth_feeHistory`, `eth_estimateGas`) are not cross-checked: they legitimately
-differ between nodes, and MetaMask shows the fee before you sign.
-
-_Account proofs on Tier 2 (#159, on by default on Sepolia since PR #212)._ The app starts the Sepolia gateway on
-Tier 2 with account proofs on (the `tier2-proofs` layer; `accountProofsOnBoot` in `packages/ui/src/server.ts`), unless
-`SEPOLIA_RPC_URL` (your own node) replaces the public pool, `STRICT_HELIOS=1` keeps Tier 1, or `ACL_ACCOUNT_PROOFS=0`
-turns them off. (The egress package's own default, `tier2PublicRpc.accountProofs` in `packages/egress/src/types.ts`,
-is still `false`; the app turns it on.) With proofs on, balance, nonce and code reads at `latest` or a block number are turned into `eth_getProof`. First the read provider and a second
-provider (a witness of the same role) are each asked for the block header; they must report the same block number,
-`stateRoot` and block hash, and if they disagree the read fails closed (`agreedRoot` in `rpcBackendManager.ts`). The
-proof is then asked of the read provider only, at that block, padded with the usual decoys, and checked in-process
-against the agreed root (`egress/src/merkleVerifier.ts`); the answer's balance, nonce and hashes must equal what the
-proof shows. Code reads are proved too: `eth_getCode` is answered only with code whose `keccak256` is the `codeHash` in
-that proof, so a node cannot claim an address is, or is not, a contract. A proof that does not match fails closed (HTTP 503). The witness sees only the block header request, never
-the account. The trust label stays `CROSS_CHECKED`. What it does and does not add: a single lying node is caught, even
-one that builds a proof for a made-up root, but two providers that agree on a false header are not, and `pending` reads
-(a wallet's next nonce), storage proofs and every other method take the ordinary cross-checked path. Proofs are off on
-your own node and when cross-checking is off; only Tier 1 (Helios) checks state against consensus. The header no longer
-has a layer selector (PR #212 removed it); `POST /api/egress/layer` with `tier1`, `tier2` or `tier2-proofs`
-(`selectLayer()`) still switches for the current run and does not save the choice: a restart goes back to the
-configured layer. Tier 1 is refused when Helios is missing or Tor is on. None of these layers sees MetaMask's
-own traffic while MetaMask uses its own provider instead of the gateway.
-
-_Verified chain state (Tier 1)._ Helios verifies state against consensus proofs. Since PR #212 it is not in the
-default tier order (Sepolia starts on Tier 2 with account proofs, above): set `STRICT_HELIOS=1` to run on Tier 1 only,
-or switch to `tier1` for one run through `POST /api/egress/layer`. The server starts Helios when
-the binary is on `PATH` or in `~/.helios/bin/` (`cargo install --git https://github.com/a16z/helios helios`, or
-`heliosup`; macOS and Linux only, Helios publishes no Windows build). The server logs the tier it reached at start.
-Its consensus endpoint is now Lodestar's (`lodestar-sepolia.chainsafe.io`), because publicnode's beacon API answers
-404 to the light-client bootstrap Helios needs. Known issue (2026-11-18): Helios 0.12.0, tested through its npm build,
-syncs Sepolia in about 5 s but its head then stops advancing ("out of sync: N seconds behind"), so Tier 1 cannot be
-relied on until Helios is updated; the cause is not known. The `docker compose --profile helios` service is not
-connected to the app.
-
-_MetaMask on the gateway._ Sepolia is preconfigured in every MetaMask install, so the network switch succeeds and
-MetaMask keeps **its own RPC provider**: its balance reads and your broadcast go there, outside the gateway's checks,
-DLP scan and egress records. EIP-1193 gives a page no way to read which RPC a wallet is using, so by default (Settings →
-_MetaMask's traffic_ → _MetaMask's own provider_) signing does not wait for it. After you connect it offers **Use the local gateway**, but MetaMask
-refuses that request for its built-in Sepolia (the currency symbol must be 1-6 characters and equal its own
-`SepoliaETH`, which no value satisfies), so the app then shows the manual steps: in MetaMask, Edit the Sepolia network,
-add the RPC URL `http://127.0.0.1:8545` and select it. Do that once for the demo so the wallet's traffic is checked
-and recorded. While you are there turn off **MetaMetrics**, **Smart Transactions** and **Token Auto-Detection**, which talk to
-MetaMask's own services regardless of the RPC.
-
-_Strict: only through the gateway (optional, off by default)._ Settings → _MetaMask's traffic_ → _Only through this
-computer's gateway_ makes the app check before each signature. The server picks a random address, the page asks MetaMask
-for its balance, and the gateway reports whether that exact read arrived from the extension (a web page cannot send an
-extension Origin, and the gateway refuses every extension but the listed wallets). Until a check under two minutes old has passed, `/api/confirm` answers `428 WALLET_NOT_ON_GATEWAY`
-and nothing is handed to MetaMask to sign. The page runs the check and retries once by itself, and otherwise shows the
-manual steps above. With your own node set as well, the whole path (MetaMask → gateway → your node) stays on machines you
-control. It is off by default because MetaMask cannot be switched from the page, and blocking every user on Infura
-(#126) made the app unusable for anyone who had not edited MetaMask by hand. Code: `packages/ui/src/wallet-route.ts`,
-the `/api/wallet-probe`, `/api/wallet-route` and `/api/confirm` routes in `packages/ui/src/server.ts`, and
-`walletRoute` in `packages/settings/src/settings.ts`. The check does not cover MetaMask features that ignore the selected
-RPC (Smart Transactions, MetaMetrics).
-
-### 5. Run on a local Anvil chain
+### Run on a local Anvil chain
 
 ```bash
 pnpm anvil
@@ -280,7 +216,7 @@ differs from its assertions.
 To switch networks from the page's header instead, start the server with
 `pnpm --filter @acl/ui app sepolia` (or `anvil`); it starts and stops Anvil for you.
 
-### 6. Optional tools
+### Optional tools
 
 | What | How |
 |---|---|
@@ -295,14 +231,14 @@ To switch networks from the page's header instead, start the server with
 | **Read your audit log** without the app: what the model proposed, what you authorised, what was signed and what left this computer | `pnpm audit:log report [out-dir]` writes `ledger.md` and `ledger.json`; `pnpm audit:log verify` checks the hash chain; `pnpm audit:log export` prints every event as JSONL (`packages/ui/scripts/audit-log.ts`). The **Audit** tab in the UI shows the same ledger |
 | **Leave without the app**: revoke kit and session-key ETH | `pnpm exit:kit export --account <0x…>` and `pnpm exit:kit sweep --account <0x…> --rpc-url <url>` (`packages/ui/scripts/exit-kit.ts`); see [Leaving this app](#leaving-this-app-what-you-keep) |
 
-### 7. Things to try
+### Things to try
 
 "Send 0.05 ETH to Alice" · "Pay Bob 25 USDC" · "Approve 0x000000000022D473030F116dDEE9F6B43aC78BA3 to spend 50 USDC" ·
 "Send 0.3 ETH to Alice" (over the 0.1 ETH per-payment default, so you are asked; above the 0.5 ETH hard cap, for
 example 2 ETH, it is blocked) · "explain sending 0.05 ETH to Alice" (prepared and shown, not sent) · attach an invoice PDF and write "pay this
 invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/save Carol 0x…`, `/contacts`, `/help`.
 
-### 8. Troubleshooting
+### Troubleshooting
 
 | You see | Cause | Fix |
 |---|---|---|
@@ -323,7 +259,7 @@ invoice in ETH" · paste a seed phrase (blocked before the model sees it) · `/s
 | HTTP 423 on every request | The settings file is invalid | Fix it, or press Reset in the Settings panel |
 | A payment shows `RECEIPT_UNAVAILABLE` ("could not check whether it landed"), and the server log shows `Cross-check failed … cannot cross-check chain state right now` | Every provider of the broadcast pool refused the receipt lookups or was cooling down after a refusal. Receipts go to two of five keyless providers at a time (tatum, nodies, zan, 0xrpc, 1rpc; `DEFAULT_ROLE_SPLIT` in `packages/egress/src/types.ts`); one that refuses is swapped for the next and passed over for 60 s, doubling per refusal in a row up to 30 min. A receipt is trusted only when two of them agree, so it fails once fewer than two will answer. Their limits are per IP: 1rpc allows about 200 requests a day (`-32001`, resets 00:00 UTC), Tatum answers bursts with HTTP 429, ZAN more than a request or two a second ("cu limit exceeded"); a shared Tor exit can use them up for everyone on it. The `[RoleSplit] Rotated broadcast …` lines in the server log name each provider that refused | The payment may well be mined: open the transaction link before retrying, or a retry may pay twice. Providers come back by themselves as their cooldowns and quotas run out. To stop it happening, use your own node (`SEPOLIA_RPC_URL`), or set all three `ROLE_SPLIT_*_RPCS` lists with `ROLE_SPLIT_BROADCAST_RPCS` naming endpoints with higher limits (an API-key URL is a stable identifier: the provider can link your broadcasts) |
 
-### 9. Tests
+### Tests
 
 See [`../tests/README.md`](../tests/README.md) (and [`docs/testing.md`](docs/testing.md)) for how to run tests and current counts.
 
@@ -363,7 +299,7 @@ variable below was traced to the code that reads it on 2026-11-24.
 |---|---|---|
 | `ACL_EGRESS_PORT` | `8545` Sepolia, `8546` Anvil | Checking gateway port, 1024–65535 on 127.0.0.1; must differ from Anvil's |
 | `ANVIL_RPC_URL` | `http://127.0.0.1:8545` | Anvil's address in Anvil mode (`config/src/networks.ts`) |
-| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([§4](#4-run-on-sepolia-the-default)), read by `ownNodeFromEnv` in `ui/src/ports.ts`. `LOCAL_EXECUTION_RPC_URL` is an older name read by the same function. `@acl/config` reads neither. `pnpm exit:kit sweep` also takes it as its RPC when `--rpc-url` is not given |
+| `SEPOLIA_RPC_URL` | unset | Your own Sepolia node as the **only** upstream ([Run on Sepolia](#run-on-sepolia-the-default)), read by `ownNodeFromEnv` in `ui/src/ports.ts`. `LOCAL_EXECUTION_RPC_URL` is an older name read by the same function. `@acl/config` reads neither. `pnpm exit:kit sweep` also takes it as its RPC when `--rpc-url` is not given |
 | `STRICT_HELIOS` | unset | `1`/`true`: only Tier 1 (Helios) may serve; refused together with `SEPOLIA_RPC_URL` |
 | `ROLE_SPLIT` | on (Sepolia) | `off` (or `ROLE_SPLIT_DISABLE=1`) turns the read/verify/broadcast split off |
 | `ROLE_SPLIT_READ_RPCS`, `ROLE_SPLIT_VERIFY_RPCS`, `ROLE_SPLIT_BROADCAST_RPCS` | `DEFAULT_ROLE_SPLIT` in `egress/src/types.ts` | Comma-separated URLs; set all three |
@@ -445,7 +381,7 @@ their argument (`sepolia`/`anvil`).
 | `config/components.json` | Per component `real` or `stub`, read only by `orchestrator/test/golden.test.ts`. The server does not read it: `--stub` picks the stubs for [1a] and [2]-[5] |
 | `foundry.toml` | Foundry config for `OutcomeAssertions` and its tests |
 | `docker-compose.yml` | Standalone Helios and Anvil services (profiles `helios`, `anvil`); the app does not use them |
-| `Dockerfile`, `docker/` | The whole app in one image: `docker/compose.yml` runs it, `docker/entrypoint.sh` starts each service (§6, "Everything in Docker") |
+| `Dockerfile`, `docker/` | The whole app in one image: `docker/compose.yml` runs it, `docker/entrypoint.sh` starts each service ([Optional tools](#optional-tools), "Everything in Docker") |
 | `.demo/` | Files of the command-line demo (`runOrchestratedDemo.ts`); gitignored. The app's audit log is in `~/.acl` |
 | `architecture_v3.md` | The system as built, component by component |
 
@@ -482,53 +418,7 @@ written as `\uXXXX` escapes.
 
 ## Existing components vs what we built
 
-**Published designs this builds on** (ideas, not code): the handle-only planner and the quarantined reader follow the
-Dual LLM pattern (S. Willison, 2023) and CaMeL (Debenedetti et al., 2025); provenance as a policy input follows CaMeL's
-capabilities and information-flow control (FIDES); the reader's datamarked windows are Spotlighting (Hines et al.,
-2024). Full citations, and what each one changed here: [`heimdall-novelty.md`, Prior art](heimdall-novelty.md#prior-art-this-builds-on).
-
-**Existing components**, and what each can see and sign. No row here is run by this team: every row is software on
-your computer or a third party you can replace. The one thing this team did put on a public network is the
-`OutcomeAssertions` contract on Sepolia (`0x1495188052DeeF78c8772e438173419c7534bD21`, `outcomeAssertionsAddress` in
-`packages/config/src/networks.ts`). In this source it has no owner and no payable function, and the app calls it only
-for an account that sends its calls atomically (a MetaMask smart account); the deployed bytecode is not yet verified
-against this source
-([known limits](#known-limits-and-open-bugs), [`docs/analysis/outcomeassertions-deployment.md`](docs/analysis/outcomeassertions-deployment.md)).
-
-| Component | Role | What it sees | Signing authority |
-|---|---|---|---|
-| **MetaMask** (browser extension), or another EIP-6963 wallet | Holds your account's key; shows and signs every transaction, typed data and permission grant. Signing is tested with MetaMask; another wallet (Rabby, Coinbase Wallet, …) is asked only for standard calls and gets a warning on the confirmation screen (`ui/app/wallet.ts`) | Everything it signs; your balance reads | **All of your account's.** Nothing reaches the chain from your account without your approval in the wallet |
-| MetaMask's built-in Sepolia RPC (**Infura**) | MetaMask's own reads and broadcasts, unless you point MetaMask at the gateway (`127.0.0.1:8545`, see [§4](#4-run-on-sepolia-the-default); `walletRoute: GATEWAY_ONLY` makes the app wait for it) | Your address, balance reads, your signed transactions | None |
-| **MetaMask Delegation Framework v1.3.0** (on-chain contracts) | Enforces a session permission: amount per period, token, expiry, and the recipient when the grant is EIP-712 typed data | Public on chain | None of its own: it lets the session key redeem only what your signed delegation allows |
-| **Public Sepolia RPCs** (publicnode, Tenderly, ethPandaOps, 1RPC, Tatum; `egress/src/types.ts`) or **your own node** (`SEPOLIA_RPC_URL`) | Chain reads, ENS lookups, gas, broadcast, through the gateway [13] with role split and cross-checks | Read providers (two, for the cross-check): addresses read (with decoys for balance, nonce, code and ERC-20 reads) and ENS names; verify provider: fee reads, and gas estimates (your address and the transaction) when your wallet uses the gateway (the app itself sends none to a public provider before you confirm); broadcast provider: your signed transaction and its receipt (`egress/src/roleSplitManager.ts`, [Privacy](docs/PRIVACY.md#who-sees-what-by-party)). Your own node: all of it, and nobody else | None |
-| **Helios** (optional light client) | Verifies chain state against consensus proofs (Tier 1); consensus endpoint `lodestar-sepolia.chainsafe.io` | Its own upstreams see the reads | None |
-| **Tor** (privacy mode, off by default, Settings) | Hides your IP from the RPC providers; each role-split role gets its own circuit. Off by default because it slows every request and Helios is not used ([why](docs/PRIVACY.md)) | The exit relay sees the RPC traffic, not who you are | None |
-| **llama.cpp** / **Ollama** with **Qwen3** GGUF weights | The local model: planner [3], reader [4], explainer [4b]; refused if not on 127.0.0.1 | Planner: the sanitised request with handles in place of addresses and amounts. Reader: also a window of document text, 160 characters either side of each candidate (`buildSpotlightingWindow` in `wallet-access-layer/src/reader.ts`), which holds the document's own addresses and amounts. Keys and seed phrases are blocked or redacted first, except the encodings in [known limit 9](#known-limits-and-open-bugs) ([`docs/security.md`](docs/security.md)) | None: it proposes; code resolves, checks and builds |
-| **Chainlink** price feeds (read on chain) | USD amounts (`wallet-access-layer/src/fx.ts`) | Public on chain | None |
-| **MCP clients** (Claude Code, Cursor, Codex; optional) | Propose transfers through the zero-authority gateway (`mcp-gateway`) | What its tools return: capabilities, a proposal's status, code-decoded transactions | None: every proposal waits for your confirmation and is never signed automatically |
-| **viem**, **ethers** | ABI encoding, EIP-712, transaction parsing; ethers is K1's in-process second decoder when `cast` is missing | Local | None (used by the signers below) |
-| **Foundry** `anvil`, `cast` (optional) | Local chain; K1's second decoder | Local | Anvil's public test keys, local chain only |
-| `jsdom`, `pdfjs-dist`, `zod`, `better-sqlite3-multiple-ciphers` (SQLCipher), `@modelcontextprotocol/sdk`, `vitest`, `fast-check` | Document parsing in the sandbox, validation, encrypted storage, the MCP transport, tests | Local | None |
-
-**Built in this repo** (the access layer): `@acl/sanitizer` (secret detectors, cross-turn seed carry, paste
-quarantine, handle allocator, redaction), `@acl/docnorm` (sandboxed child process + visibility/hidden-reason
-extraction), `@acl/candidates` (candidate enumeration + deterministic `P1`–`P6`), `@acl/lookalike` (`R15`/`R17`),
-`@acl/wallet-access-layer` (`HandleTable` + `R7`, `IntentCompiler`, `QuarantinedReader`, `Explainer` + `G10`,
-`DeterministicResolver` + request-shape mode floor, `HardenedLLMClient` + `remote-filter`, the latter not reachable in
-the app because the model is local-only), `@acl/resolver-bridge`,
-`@acl/policy` (`R1`–`R18`), `@acl/builder`, `@acl/assertions` (`OutcomeAssertions.sol` + compiler), `@acl/verifier`
-(`K1`–`K6`), `@acl/signer`, `@acl/orchestrator` (`RequestFlow` state machine, pipeline, encrypted hash-chained audit
-log, vault), `@acl/egress` (checking RPC gateway, 3-tier manager, cross-checks, Merkle account proofs (on by default on Sepolia), decoys,
-role split, opt-in Tor and jitter; its `CanaryDetector` is used only by a test), `@acl/mcp-gateway`, `@acl/settings`, `@acl/ui`, and `@acl/harness` / `@acl/attackgen` /
-`@acl/ablation`.
-
-The signers this repo built, and what they may sign:
-
-| Signer | Holds | May sign | Bounded by |
-|---|---|---|---|
-| Browser wallet adapter (`signer/src/metamask.ts`, run in the page by `ui/app/wallet.ts`) | No key: asks the wallet | What you approve in the wallet | Your approval, per action; chain and account checked first; the fee cap bound into the approval (`max_fee_cap_wei`, default 500 gwei per gas) is refused before sending (`ui/app/gas.ts`) and checked again after mining (K6) |
-| Session signer [S] (`signer/src/session-worker-core.ts`), a separate process | The session key, created inside [S], DPAPI-protected on Windows (owner-only file elsewhere), never exported | (1) `redeemDelegations` to the DelegationManager, value 0, from the session address, on Anvil or Sepolia, after recomputing the approval digest; (2) returning its own ETH to the account its key file is named for | (1) the on-chain caveats you signed (amount per period, token, expiry); [S] itself checks only that the app's policy said `ALLOW_AUTO` inside the delegation, the approval digest, gas at most 1,000,000 and the gas price cap. Your settings' limits are applied by policy (R4, R9) before [S] is asked, not re-checked inside [S]; (2) recipient fixed by the key file, 21,000 gas, gas price at most 500 gwei |
-| Anvil test signer (`signer/src/anvil-test-signer.ts`) | Anvil's public test keys | Anvil (chain 31337) only | Exists only in a test build (`--conditions=acl-test-build`); the default build loads `anvil-test-disabled.ts`, which refuses with `NOT_A_TEST_BUILD` |
+See [`../docs/components.md`](../docs/components.md) for the full breakdown of existing components vs what we built, what each component sees, and the signers and their limits. Prior art (Dual LLM, CaMeL, FIDES, Spotlighting) is cited in [`heimdall-novelty.md`](heimdall-novelty.md#prior-art-this-builds-on).
 
 ## Leaving this app: what you keep
 
@@ -602,11 +492,11 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    to a MetaMask smart account. MetaMask's periodic permissions cannot name a recipient, so on that path a recurring
    allowance's recipient is enforced by this app only (the limit and expiry are on chain); the screen says so. The
    session signer [S] trusts the app's policy snapshot, so what bounds a redemption is the delegation's on-chain
-   caveats (signer table above). Since 2026-11-24 a grant needs a permission word in your message ("let", "allow",
+   caveats ([`../docs/components.md`](../docs/components.md#3-the-signers-and-their-limits)). Since 2026-11-24 a grant needs a permission word in your message ("let", "allow",
    "permission", "session", "automatic"; `GRANT_WORDS` in `packages/wallet-access-layer/src/resolver.ts`), and a grant
    whose message had pasted text is blocked (`packages/resolver-bridge/src/policy-input.ts`,
    [`test/BUGS.md`](test/BUGS.md) #64). These are fixed English words: another wording asks instead of granting.
-6. **Unwired/offline-only features:** Decoy padding _is_ wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are wired but off by default (`tier2PublicRpc.accountProofs`, [§4](#4-run-on-sepolia-the-default)), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays. 
+6. **Unwired/offline-only features:** Decoy padding _is_ wired (Tier 2 on Sepolia, `k=8`, `ui/src/ports.ts` → `DecoyPadder`), but only for single balance, nonce, code and ERC-20 balance/allowance reads; it does not cover broadcasts, gas estimates, other `eth_call`s, `eth_getLogs` or Tier 1, so the broadcast and gas-estimate providers still learn the real account ([`docs/PRIVACY.md`](docs/PRIVACY.md)). Account proofs are on by default on Sepolia (`accountProofsOnBoot`, [Run on Sepolia](#run-on-sepolia-the-default); the underlying `tier2PublicRpc.accountProofs` package option defaults to `false`), and Tor and jitter are opt-in in Settings. Not wired into the running app: `CanaryDetector` (`packages/egress/src/canaryDetector.ts`) is used only by `packages/egress/test/canary.test.ts`, which writes the committed `results/canary_tests.*`; the gateway's own outbound check is `containsSecret` from `@acl/sanitizer`. `createHeliosRpcProxy` and `internalRequestAllowed` (`@acl/egress`) guard an internal proxy the app does not start; only tests use them. The `/api/allowances` route (`packages/ui/src/server.ts`) answers, but no page calls it. No grant names `OutcomeAssertions` as a caveat enforcer, so its `ICaveatEnforcer` hooks are never called. Policy rule R10 cannot fire in the app: its two inputs are constant `false` in `policyContext` (`packages/orchestrator/src/pipeline.ts`), as is R12's `contract_unknown` (R12 still fires for a token outside the registry). The audit log's separate outbound scan (`AuditLog.scanOutbound`) was removed as unused; the honeytoken alert on a log write stays.
 7. **A correction, explain request or hedge is prepared and needs a second yes** ([`test/BUGS.md`](test/BUGS.md) #41,
    fixed as far as code can). `requestShape` (`packages/wallet-access-layer/src/request-shape.ts`)
    decides from your words whether a message is a command to act now. For a correction ("actually make it 5"), a
@@ -653,44 +543,4 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    recovery phrase (`isChat` in `packages/sanitizer/src/secrets/bip39.ts`, [`test/BUGS.md`](test/BUGS.md) #62), so a
    phrase made mostly of such words is not recognised.
 
-Fixed since the first version of this list: an ETH invoice halting on "pay this invoice"; R16 blocking a correct
-invoice when two contacts have near-identical names; clarifying questions that did not say which value was the problem;
-K6 for typed data (a signature is now checked against the approved typed data; batches already had K6); the MCP gaps
-(`WALLET_NOT_CONNECTED`, `explain_tx` decoded by code, agent proposals in the developer trace); the `stdio.test.ts`
-timing (it waits for the gateway's ready line); a seed phrase sent in 3+ pieces with list words at every join (now
-blocked); `P4_EIP681_MISMATCH` asking a generic question (it now names the field); no simulation before signing (#97 runs `eth_simulateV1`, so K2 and K3 get real input where it runs: a local chain or your own node by default, public RPCs only if you opt in, limit 4 above); session
-permissions not reachable from the app (grant, automatic payments within the limit, and revoke now work, see
-[`docs/session-permissions.md`](docs/session-permissions.md)); ENS names on Sepolia always `ENS_NOT_FOUND` (77a9acb
-resolves them on chain); and, on 2026-11-21, three bugs from a code review: a prepared request the user signed could
-stick in `AUTO_REDEEM` when the planner had proposed PREPARE inside a live session permission (`RequestFlow` now
-sends a resumed request to the wallet, `packages/orchestrator/src/machine.ts`); `0.000,5 ETH` was read as 0.5 ETH
-(a grouped number may no longer start with a 0 group, `packages/sanitizer/src/numbers.ts`, so it is flagged
-`AMBIGUOUS_NUMBER`); and the MCP gateway refused WETH, which `list_capabilities` advertised (its token list now comes
-from the network registry). Later the same day, from the next review: R15 compared addresses only with contacts, past
-payees and your own account, so a look-alike of Permit2 as spender got an ordinary confirmation (it now also compares
-with the allowlisted spenders and the registry's token contracts, `knownContracts` in
-`packages/wallet-access-layer/src/resolver.ts`, and shared leading zeros count for at most 3 characters so unrelated
-vanity contracts such as Seaport are not look-alikes of Permit2, `packages/lookalike/src/index.ts`); a seed phrase cut
-to its first four letters, and a private key written as `\xNN` escapes or as a byte array, reached the model unredacted
-(new decoded views in `packages/sanitizer/src/secrets/encoded.ts`; tests in
-`packages/sanitizer/test/decoded-views.test.ts`); and `docs/samples/fix-comparison.md` showed double-encoded
-characters (`packages/ablation/scripts/fixes.ts`; the results are unchanged, byte for byte). From the privacy
-re-review: a private key written in groups of different lengths (`ac0974bec3 9a17e36 ...`) or wrapped at most widths
-reached the model, the egress check, the logs and an uploaded document's reader whole, and one sent 8 digits a turn
-was never blocked. Irregular groups now count when a person would read them as one value (48–64 digits, 8+ letters
-a–f, one group of 8+ digits, no address among them), and a turn of nothing but hex joins the split-value tail
-(`packages/sanitizer/src/secrets/hex32.ts`; tests in `packages/sanitizer/test/irregular-hex.test.ts` and
-`packages/docnorm/test/irregular-key.test.ts`). A key sent in pieces then still showed up to 40 digits before the rest
-was redacted; since 2026-11-24 it shows at most 24 (limit 9 above), because no turn can know what the next one will hold. On 2026-11-22: "give Bob permission to use
-100 USDC" passed as a payment if the model read it as one, because "give" counts as a transfer word (spending-permission
-wording now asks for an approval, `actionInWords` in `packages/wallet-access-layer/src/resolver.ts`); your "ask twice"
-preferences were checked in the page only (`/api/confirm` now refuses a single press with `SECOND_CONFIRM_REQUIRED`,
-`packages/ui/src/confirm-gate.ts`); under Tor the read, verify and broadcast providers shared one circuit and so one
-exit (each role now has its own SOCKS credentials, `CentralEgress.credentialsFor`); and `AUTO` skipped pre-sign
-simulation on your own node as well as on public ones (it now runs there, `upstreamIsUsersOwn` in
-`packages/egress/src/rpcBackendManager.ts`). On 2026-11-28 ([`test/BUGS.md`](test/BUGS.md) #68): a payee hidden in an
-HTML invoice with `<font color="white">`, SVG `fill="white"`, `transform: scaleX(0.001)`, `letter-spacing: -1em`, a
-blur, a zero-area `clip-path` or an opaque box laid over it counted as visible text, so an invoice whose only payee was
-hidden that way could be signed after the "I checked the recipient" confirm; it now asks, as CSS white-on-white always
-did (`packages/docnorm/src/html.ts`; tests in `packages/docnorm/test/html-hidden-layout.test.ts`). Without layout, a
-cover sized in px or one over part of a line is still not seen.
+For fixed bugs and their history, see [`test/BUGS.md`](test/BUGS.md) and [`../docs/failure_analysis.md`](../docs/failure_analysis.md).

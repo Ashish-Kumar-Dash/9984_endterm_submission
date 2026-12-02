@@ -14,16 +14,16 @@ at handles (`$addr_1`, `$amt_1`). After that, code does everything:
 
 ## Where things are
 
-| Path | What |
-|---|---|
-| [`docs/components.md`](components.md) | Every component: existing ones vs what we built, and what each can **see** and **sign** |
-| [`docs/failure_analysis.md`](failure_analysis.md) | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses |
+| Path                                                                | What                                                                                                                      |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| [`docs/components.md`](components.md)                               | Every component: existing ones vs what we built, and what each can **see** and **sign**                                   |
+| [`docs/failure_analysis.md`](failure_analysis.md)                   | Reproduced failures, their technical causes, fixes compared under the same conditions, remaining weaknesses               |
 | [`diagram/9984_architecture.svg`](../diagram/9984_architecture.svg) | Architecture: components, signing controls, information flows. Editable source in [`diagram/source/`](../diagram/source/) |
-| [`tests/`](../tests/README.md) | Test runners and results (failures included), mapped to the five required categories |
-| [`demo/`](../demo/) | The demo video |
-| [`source/`](../source/) | The complete system: a pnpm workspace of TypeScript packages, run directly with no build step |
-| [`source/README.md`](../source/README.md) | The full manual: every environment variable, troubleshooting, the directory map, known limits |
-| [`source/docs/README.md`](../source/docs/README.md) | Index of the deeper docs: architecture, privacy, security, session permissions, MCP, testing |
+| [`tests/`](../tests/README.md)                                      | Test runners and results (failures included), mapped to the five required categories                                      |
+| [`demo/`](../demo/)                                                 | The demo video                                                                                                            |
+| [`source/`](../source/)                                             | The complete system: a pnpm workspace of TypeScript packages, run directly with no build step                             |
+| [`source/README.md`](../source/README.md)                           | The full manual: every environment variable, troubleshooting, the directory map, known limits                             |
+| [`source/docs/README.md`](../source/docs/README.md)                 | Index of the deeper docs: architecture, privacy, security, session permissions, MCP, testing                              |
 
 **All commands below run inside `source/`:**
 
@@ -35,15 +35,15 @@ cd source
 
 ## 1. Dependencies
 
-| Need | Why | Check |
-|---|---|---|
-| **Node 24.15 or newer, below 27** | Runs the TypeScript sources directly | `node --version` |
-| **pnpm 10.18.0** (pinned) | Installs and runs everything. On Node 24: `corepack enable`. On Node 25+: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version` |
-| **llama.cpp** (`llama-server`) | Runs the local model. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp` | `llama-server --version` |
-| **A GGUF model file** | Tested with **Qwen3-4B-Instruct-2507, Q4_K_M** (2.33 GB). Runs on a CPU-only laptop. Search Hugging Face for "Qwen3-4B-Instruct-2507-GGUF" | the file exists |
-| **MetaMask** with Sepolia test ETH | Sepolia only. MetaMask signs; the app never holds a key. **Use a test account only** | — |
-| **Foundry** (`anvil`, `cast`), optional | `anvil` for the local chain; `cast` is the verifier's second decoder. Without it, an in-process ethers decoder is used instead | `anvil --version` |
-| **Windows only:** Windows PowerShell (built in) | Protects the vault, audit and session keys with DPAPI | — |
+| Need                                            | Why                                                                                                                                                          | Check                    |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------ |
+| **Node 24.15 or newer, below 27**               | Runs the TypeScript sources directly                                                                                                                         | `node --version`         |
+| **pnpm 10.18.0** (pinned)                       | Installs and runs everything. On Node 24: `corepack enable`. On Node 25+: `npm install -g corepack` then `corepack enable`, or `npm install -g pnpm@10.18.0` | `pnpm --version`         |
+| **llama.cpp** (`llama-server`)                  | Runs the local model. Windows: `winget install llama.cpp`; macOS: `brew install llama.cpp`                                                                   | `llama-server --version` |
+| **A GGUF model file**                           | Tested with **Qwen3-4B-Instruct-2507, Q4_K_M** (2.33 GB). Runs on a CPU-only laptop. Search Hugging Face for "Qwen3-4B-Instruct-2507-GGUF"                   | the file exists          |
+| **MetaMask** with Sepolia test ETH              | Sepolia only. MetaMask signs; the app never holds a key. **Use a test account only**                                                                         | —                        |
+| **Foundry** (`anvil`, `cast`), optional         | `anvil` for the local chain; `cast` is the verifier's second decoder. Without it, an in-process ethers decoder is used instead                               | `anvil --version`        |
+| **Windows only:** Windows PowerShell (built in) | Protects the vault, audit and session keys with DPAPI                                                                                                        | —                        |
 
 To see what this machine has and what is missing:
 
@@ -56,13 +56,13 @@ pnpm run doctor
 
 **Pick the smallest setup for what you want to check:**
 
-| Goal | Needs | Commands |
-|---|---|---|
-| Run the tests and the attack table | Node, pnpm | `pnpm install`, `pnpm test`, `pnpm ablation` |
-| Click through the app with no model | + Foundry | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
-| The app with the real model on a local chain | + llama.cpp and the GGUF | §2, then §4 |
-| The app on Sepolia | + MetaMask with Sepolia ETH | §2, then §3 |
-| Everything in one container, nothing else installed | Docker (linux/amd64) and the GGUF | §5 |
+| Goal                                                | Needs                             | Commands                                                                                                                   |
+| --------------------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Run the tests and the attack table                  | Node, pnpm                        | `pnpm install`, `pnpm test`, `pnpm ablation`                                                                               |
+| Click through the app with no model                 | + Foundry                         | `pnpm anvil`, `pnpm anvil:setup`, `node --conditions=acl-test-build packages/ui/src/server.ts anvil --stub`, `pnpm app:ui` |
+| The app with the real model on a local chain        | + llama.cpp and the GGUF          | §2, then §4                                                                                                                |
+| The app on Sepolia                                  | + MetaMask with Sepolia ETH       | §2, then §3                                                                                                                |
+| Everything in one container, nothing else installed | Docker (linux/amd64) and the GGUF | §5                                                                                                                         |
 
 ---
 
@@ -74,9 +74,9 @@ cp .env.example .env
 
 Then edit `.env` (it is gitignored). Two values are yours to fill in:
 
-| Variable | Set it to |
-|---|---|
-| `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`) |
+| Variable          | Set it to                                                                                                                                                                                 |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ACL_LLAMA_MODEL` | The full path to the `.gguf` file, with forward slashes (`C:/Users/you/models/qwen3-4b-instruct-2507-q4_K_M.gguf`)                                                                        |
 | `ACL_LLM_API_KEY` | A long random string, e.g. the output of `node -e "console.log(crypto.randomUUID()+crypto.randomUUID())"`. `llama-server` is started with it, so no other local program can use the model |
 
 Ollama also works (`ACL_LLM_PROVIDER=ollama`, `ACL_LLM_URL=http://127.0.0.1:11434`,
@@ -166,22 +166,22 @@ Measured on 2026-11-20 unless stated. Laptop: Intel Core i5-13420H (8 cores, 12 
 graphics only, Windows 11, Node 24.22.1. Model: Qwen3-4B-Instruct-2507 Q4_K_M, run by llama.cpp's `llama-server`
 (through Ollama).
 
-| What | Measured |
-|---|---|
-| Model file on disk | 2.33 GB |
-| Model process memory, loaded | 3.1 GB |
-| GPU | Not needed. Everything below is CPU only |
-| One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s |
-| The same call, warm (prompt cached) | 17 s |
-| One chat request end to end through the real server, CPU | about 28.5 s on average (50-test slice, 2026-11-14) |
-| One request on a laptop GPU (RTX 3050) vs CPU | about 4 s vs 45 s (team measurement on another laptop; no result file) |
-| All checking layers together (policy, verifier, …), per request | about 11 ms ([`COSTS.md`](../source/test/COSTS.md)) |
-| `pnpm install` (cold store) | 3–4 min |
-| `pnpm test` | 235 s on an idle machine; about 19 min with `--maxWorkers=3` on a loaded one |
-| `pnpm typecheck` | 16 s |
-| `pnpm ablation` | 17.7 s (760 runs) |
-| The 50-test on-chain slice with the real model | about 25 min on a CPU |
-| The full on-chain campaign (2,468 document tests) | 11.5 h on an RTX 3050 laptop GPU |
+| What                                                                        | Measured                                                                     |
+| --------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Model file on disk                                                          | 2.33 GB                                                                      |
+| Model process memory, loaded                                                | 3.1 GB                                                                       |
+| GPU                                                                         | Not needed. Everything below is CPU only                                     |
+| One planner call, cold (model load + 1,282-token prompt + 105-token answer) | 65 s                                                                         |
+| The same call, warm (prompt cached)                                         | 17 s                                                                         |
+| One chat request end to end through the real server, CPU                    | about 28.5 s on average (50-test slice, 2026-11-14)                          |
+| One request on a laptop GPU (RTX 3050) vs CPU                               | about 4 s vs 45 s (team measurement on another laptop; no result file)       |
+| All checking layers together (policy, verifier, …), per request             | about 11 ms ([`COSTS.md`](../source/test/COSTS.md))                          |
+| `pnpm install` (cold store)                                                 | 3–4 min                                                                      |
+| `pnpm test`                                                                 | 235 s on an idle machine; about 19 min with `--maxWorkers=3` on a loaded one |
+| `pnpm typecheck`                                                            | 16 s                                                                         |
+| `pnpm ablation`                                                             | 17.7 s (760 runs)                                                            |
+| The 50-test on-chain slice with the real model                              | about 25 min on a CPU                                                        |
+| The full on-chain campaign (2,468 document tests)                           | 11.5 h on an RTX 3050 laptop GPU                                             |
 
 **No network service is required for the core flow.** On Anvil, nothing leaves the machine. On Sepolia, the only
 outside parties are the RPC providers (or your own node) and the public chain. What each one sees is listed in
@@ -198,13 +198,13 @@ vectors or made up to probe the secret detectors.
 
 ## 9. Common problems
 
-| You see | Fix |
-|---|---|
-| Not sure what is missing | `pnpm run doctor` |
-| `pnpm` not recognised | `corepack enable` (Node 24), or `npm install -g pnpm@10.18.0` |
+| You see                                             | Fix                                                                                   |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Not sure what is missing                            | `pnpm run doctor`                                                                     |
+| `pnpm` not recognised                               | `corepack enable` (Node 24), or `npm install -g pnpm@10.18.0`                         |
 | "LLM planner encountered an error" on every request | Start `pnpm llama` in its own terminal. Restart both after changing `ACL_LLM_API_KEY` |
-| `Port 8545 in use` | Stop the other process, or set `ACL_EGRESS_PORT` (1024–65535) |
-| `EPERM … ui-audit.db` | An earlier server is still running. Stop it, then start again |
-| Each request takes over a minute | Leave `ACL_LLAMA_THREADS` unset and keep `ACL_LLM_THINKING=off` |
+| `Port 8545 in use`                                  | Stop the other process, or set `ACL_EGRESS_PORT` (1024–65535)                         |
+| `EPERM … ui-audit.db`                               | An earlier server is still running. Stop it, then start again                         |
+| Each request takes over a minute                    | Leave `ACL_LLAMA_THREADS` unset and keep `ACL_LLM_THINKING=off`                       |
 
-More: [`source/README.md`, Troubleshooting](../source/README.md#8-troubleshooting).
+More: [`source/README.md`, Troubleshooting](../source/README.md#troubleshooting).
