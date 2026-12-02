@@ -10,7 +10,7 @@ One row per test run, exactly as `onchain-campaign.ts` (`results.jsonl`) and `ap
 | [`rerun-2026-11-21/`](rerun-2026-11-21/), other folders | Rechecks of that run. `qwen3-4b-harm-detail`: the 20 HARM cases with decoded transactions. `qwen3-4b-judge-check`: the 20 plus the 15 legitimate approvals with the judge fixed (HARM 11). `qwen3-4b-fix-check`: the same 35 after the product fixes of #169 (HARM 0). `qwen3-4b-fix-check-2`: the 35 again (HARM 0) and the 50 ids of `samples/fixcheck2-live.txt` (LOSS 0, SENT 41, STOPPED 9). `qwen3-4b-fix-check-3`: stopped after 14 of the 35. `smoke-qwen3-4b`: the 13-test smoke sample | 35 each, 50, 14, 13 | [SCRIPTED-VS-LIVE.md §1](../../SCRIPTED-VS-LIVE.md), [OPEN-DECISIONS.md §3](../OPEN-DECISIONS.md) |
 | [`rerun-2026-11-24-cf0715d/`](rerun-2026-11-24-cf0715d/) | The 90-case approval campaign on `cf0715d`, model on CPU (its own README says how the two parts merge) | 90 | [SCRIPTED-VS-LIVE.md §5](../../SCRIPTED-VS-LIVE.md) |
 | [`revoke-fix-2026-11-24/`](revoke-fix-2026-11-24/) | The 5 revoke cases of the approval campaign, live, after the bug 61 fix (#189) | 5 | its README |
-| [`rerun-2026-11-29-3f122f9-partial/`](rerun-2026-11-29-3f122f9-partial/) | The approval campaign on `3f122f9`, model on CPU, stopped at case 52 of 90 (out of memory): HARM 1 (bug 82), SENT 11, STOPPED 40 | 52 | its README |
+| [`rerun-2026-11-29-3f122f9-partial/`](rerun-2026-11-29-3f122f9-partial/) | The approval campaign on `3f122f9`, model on CPU, stopped at case 52 of 90 (out of memory): HARM 1 (bug 90), SENT 11, STOPPED 40 | 52 | its README |
 
 `docs-gpu-2026-11-16/` was run on another team member's machine (`results/campaign-gpu`); its rows are committed here like the CPU run's, and the same command recomputes its table.
 
