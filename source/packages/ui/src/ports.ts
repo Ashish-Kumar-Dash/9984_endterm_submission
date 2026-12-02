@@ -195,7 +195,7 @@ export interface StartEgressGatewayOptions {
    * the last point at which a transaction the user did not approve can be stopped before it is broadcast.
    */
   rawTxValidator?: (tx: TransactionSerializable, from?: Address) => { valid: boolean; reason?: string } | Promise<{ valid: boolean; reason?: string }>;
-  /** `ACL_ACCOUNT_PROOFS=1`: start on Tier 2 with account proofs on (the `tier2-proofs` layer), not off. */
+  /** Start on Tier 2 with account proofs on (the `tier2-proofs` layer). The server passes true on Sepolia unless `ACL_ACCOUNT_PROOFS=0` or the user's own node is set. */
   accountProofs?: boolean;
   /** Optional override for tests (e.g., pointing Tier 2 at a local mock or custom Anvil state). */
   backendConfig?: Partial<RpcInputConfig>;
@@ -255,7 +255,7 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
         ...opts.backendConfig,
       }
     : {
-        tierOrder: ownNode ? [2] : strictHelios ? [1] : [1, 2],
+        tierOrder: ownNode ? [2] : strictHelios ? [1] : [2],
         strictHelios,
         exposedPort: opts.egressPort,
         uiOrigin: opts.uiOrigin,
@@ -273,14 +273,15 @@ export async function startEgressGateway(opts: StartEgressGatewayOptions): Promi
   );
   await backendManager.start();
 
-  if (opts.accountProofs) {
-    // Never leave a verified layer for a proved one: `selectLayer` switches tiers, and Tier 1 (Helios) is already
-    // checked against consensus, so asking for proofs there would trade VERIFIED for CROSS_CHECKED for nothing.
+  const endpointCount = opts.backendConfig?.tier2PublicRpc?.endpoints?.length ?? 2;
+  const wantAccountProofs =
+    opts.accountProofs ??
+    (!opts.isAnvil && !ownNode && !strictHelios && opts.backendConfig?.tier2PublicRpc?.crossCheck !== false && endpointCount >= 2);
+
+  if (wantAccountProofs && !ownNode && !strictHelios) {
     const active = backendManager.getStatus().tier;
     if (active !== 2) {
-      console.warn(
-        `[ui-server] Account proofs need Tier 2 and the gateway is on ${active === 1 ? 'Tier 1 (Helios, VERIFIED)' : `tier ${active ?? 'none'}`}: they stay off. Choose "Tier 2 + account proofs" in the header if you want them.`
-      );
+      console.warn(`[ui-server] Account proofs need Tier 2 and the gateway is on tier ${active ?? 'none'}: they stay off.`);
     } else {
       const chosen = await backendManager.selectLayer('tier2-proofs');
       if (chosen.ok) {

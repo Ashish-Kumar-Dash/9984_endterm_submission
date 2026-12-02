@@ -23,7 +23,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 
 - Press Connect wallet in the header. If more than one wallet is installed, choose one in the Choose a wallet list.
 - The header then shows your account, your ETH balance and the network. Click the balance to see token balances and how much of your limits is left in the last 24 h.
-- With MetaMask, each transaction opens MetaMask after you press Sign in MetaMask on the confirmation screen; MetaMask shows its own screen, so check it sends the same amount to the same address.
+- With MetaMask, each transaction opens MetaMask after you press Sign in MetaMask on the confirmation screen. Check the recipient and amount on MetaMask's screen against what you asked for: a tampered build of this app could draw a false confirmation screen, but not MetaMask's. If MetaMask does not show where the money goes, reject it. A hardware wallet moves that check onto a screen nothing on this computer can draw.
 - Disconnect wallet in the header disconnects MetaMask.
 - On a local Anvil chain, `pnpm app:anvil` signs with Anvil's public test account, so no MetaMask is needed.
 - The session key is a separate key this app holds. It only pays for you inside a session permission you granted (see session-permissions), and only if Settings, How transactions are signed allows automatic signing.

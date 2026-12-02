@@ -2,11 +2,12 @@ import { ArrowsClockwise, BookOpen, Check, CopySimple, Info, GearSix, Moon, Side
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { formatEther, formatUnits } from 'viem';
-import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type EgressLayer, type FeeQuote, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
+import { api, ApiError, errorDetail, takeToken, type Action, type ActOptions, type FeeQuote, type ReminderItem, type Session, type WalletStatus, type TraceEvent, type View } from './api.ts';
 import { AttachButton, AttachmentChips } from './Attach.tsx';
 import { DocumentsList, MAX_ATTACHMENTS, useDocuments } from './Documents.tsx';
 import { History, useHistory } from './History.tsx';
 import { Audit } from './Audit.tsx';
+import { RemindersTab, useReminders } from './Reminders.tsx';
 import { SidePanel, initialPanelTab, rememberPanelTab, type PanelTab } from './SidePanel.tsx';
 import { documentsApi } from './documents-api.ts';
 import { Thread, type Approval, type PaidAddress } from './Chat.tsx';
@@ -45,6 +46,8 @@ export interface Turn {
   /** Label of the clarification option clicked by the user. */
   clarificationAnswer?: string;
   clarificationCancelled?: boolean;
+  /** True after user filled missing amount/recipient details for a due reminder prompt. */
+  reminderPaySubmitted?: boolean;
   /** Came back from a reload while the server still waits for MetaMask's answer, which only the old page could give. */
   staleWallet?: boolean;
   /** Started by the app as the next payment of the user's list, not typed: shown without a message bubble of its own. */
@@ -178,6 +181,30 @@ export function App() {
 
   // The saved conversation for this chain and account: loaded when they are known, saved on every change after that.
   const turnsKey = session?.from ? `${session.chain_id}:${session.from}` : null;
+  const reminders = useReminders(client, turnsKey);
+  const remindersRefreshRef = useRef(reminders.refresh);
+  remindersRefreshRef.current = reminders.refresh;
+  const wideRef = useRef(wide);
+  wideRef.current = wide;
+  const openedDueIds = useRef(new Set<string>());
+  useEffect(() => {
+    openedDueIds.current.clear();
+  }, [turnsKey]);
+  useEffect(() => {
+    if (reminders.due.length === 0) return;
+    let hasNewDue = false;
+    for (const r of reminders.due) {
+      if (!openedDueIds.current.has(r.reminder_id)) {
+        openedDueIds.current.add(r.reminder_id);
+        hasNewDue = true;
+      }
+    }
+    if (hasNewDue) {
+      showTab('reminders');
+      if (wideRef.current) setLeftOpen(true);
+      else setPanelOpen(true);
+    }
+  }, [reminders.due, showTab]);
   const loadedKey = useRef<string | null>(null);
   useEffect(() => {
     if (!session?.from) return;
@@ -264,6 +291,7 @@ export function App() {
             .catch(() => undefined);
         }
         if (!p.running) {
+          void remindersRefreshRef.current();
           const q = p.view?.queue;
           if (q && !q.stopped && q.remaining > 0 && p.view?.state === 'POST_VERIFIED') void nextInQueue(id);
           break;
@@ -381,7 +409,12 @@ export function App() {
     try {
       const { request_id } = await client.submit(segments, docs.attached.map((d) => d.id));
       docs.clearAttached();
-      setTurns((ts) => [...ts, { id: request_id, segments, events: [], view: null, running: true, error: null }]);
+      setTurns((ts) => {
+        const updated = ts.map((t) => (t.view?.reminder_pay_question && !t.reminderPaySubmitted ? { ...t, reminderPaySubmitted: true } : t));
+        // If replying in-place to cancel an open reminder ask, reload that turn's view instead of adding a duplicate bubble.
+        if (updated.some((t) => t.id === request_id)) return updated;
+        return [...updated, { id: request_id, segments, events: [], view: null, running: true, error: null }];
+      });
       setSelected(request_id);
       setNotice(null);
       void follow(request_id, 0);
@@ -405,6 +438,99 @@ export function App() {
     setNotice(null);
     void follow(request_id, 0);
   }, [follow]);
+
+  const payReminder = useCallback(async (r: ReminderItem) => {
+    if (!client) return;
+    try {
+      const { request_id } = await client.payReminder(r.reminder_id);
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: r.summary, pasted: false }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      setPane('chat');
+      if (!wide) setPanelOpen(false);
+      setNotice(null);
+      void follow(request_id, 0);
+      void reminders.refresh();
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request or connect your wallet first.' : 'Could not start reminder payment.');
+    }
+  }, [client, follow, reminders, wide]);
+
+  const saveReminderDraft = useCallback(async (turn: Turn, save: boolean, override?: { date?: string; time?: string }) => {
+    if (!client) return;
+    try {
+      const res = await client.saveReminderDraft(turn.id, save, override);
+      if (res.saved && res.reminder) {
+        patch(turn.id, (t) => ({
+          ...t,
+          view: t.view ? { ...t.view, state: 'EXPLAINED', reminder_proposal: null, reminder_saved: { reminder_id: res.reminder!.reminder_id, summary: res.reminder!.summary, due_display: res.reminder!.due_display } } : t.view,
+        }));
+        void reminders.refresh();
+      } else {
+        patch(turn.id, (t) => ({
+          ...t,
+          view: t.view ? { ...t.view, state: 'EXPLAINED', reminder_proposal: null, reminder_cancelled: true } : t.view,
+        }));
+      }
+      setNotice(null);
+    } catch {
+      setNotice('Could not update that reminder. Check the date/time and try again.');
+    }
+  }, [client, patch, reminders]);
+
+  const pickReminderSchedule = useCallback(async (turn: Turn, due_at: string) => {
+    if (!client) return;
+    try {
+      await client.pickReminderSchedule(turn.id, due_at);
+      setNotice(null);
+      void follow(turn.id, turn.events.at(-1)?.seq ?? 0);
+    } catch {
+      setNotice('Could not select that reminder date.');
+    }
+  }, [client, follow]);
+
+  const saveDeferredReminder = useCallback(async (turn: Turn) => {
+    if (!client) return;
+    try {
+      const res = await client.saveDeferredReminder(turn.id);
+      if (res.saved) {
+        patch(turn.id, (t) => ({
+          ...t,
+          view: t.view ? { ...t.view, state: 'EXPLAINED', defer_reminder: null, reminder_saved: { reminder_id: res.reminder.reminder_id, summary: res.reminder.summary, due_display: res.reminder.due_display } } : t.view,
+        }));
+        void reminders.refresh();
+        setNotice(null);
+      }
+    } catch {
+      setNotice('Could not save payment reminder.');
+    }
+  }, [client, patch, reminders]);
+
+  const answerReminderPay = useCallback(async (turn: Turn, payload: { amount?: string; token?: string; recipient?: string; recipient_pasted?: boolean }) => {
+    if (!client) return;
+    try {
+      const { request_id } = await client.answerReminderPay(turn.id, payload);
+      patch(turn.id, (t) => ({ ...t, reminderPaySubmitted: true }));
+      const desc = [payload.amount ? `${payload.amount}${payload.token ? ` ${payload.token}` : ''}` : null, payload.recipient ? `to ${payload.recipient}` : null].filter(Boolean).join(' ');
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: desc || 'Payment details', pasted: Boolean(payload.recipient_pasted) }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      setNotice(null);
+      void follow(request_id, 0);
+      void reminders.refresh();
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'Finish the current request first.' : 'Could not prepare reminder payment.');
+    }
+  }, [client, follow, patch, reminders]);
+
+  const cancelReminderPay = useCallback(async (turn: Turn) => {
+    if (!client) return;
+    try {
+      await client.cancelReminderPay(turn.id);
+      patch(turn.id, (t) => ({ ...t, view: t.view ? { ...t.view, state: 'EXPLAINED', reminder_pay_question: null, reminder_cancelled: true } : t.view }));
+      void reminders.refresh();
+    } catch {
+      setNotice('Could not cancel reminder payment.');
+    }
+  }, [client, patch, reminders]);
 
   /**
    * Does MetaMask read through this computer's gateway? The server picks a random address, MetaMask is asked its
@@ -547,7 +673,9 @@ export function App() {
         for (const p of proposals) {
           if (seenProposals.current.has(p.request_id)) continue;
           seenProposals.current.add(p.request_id);
-          const label = `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
+          const label = p.stopped
+            ? `MCP agent proposal, stopped by your settings (the agent was not told): send ${p.amount} ${p.token} to ${p.to}`
+            : `MCP agent proposal: send ${p.amount} ${p.token} to ${p.to}`;
           setTurns((ts) => [...ts, { id: p.request_id, segments: [{ text: label, pasted: false }], events: [], view: null, running: false, error: null }]);
           setSelected((cur) => cur ?? p.request_id);
           void follow(p.request_id, 0);
@@ -612,25 +740,6 @@ export function App() {
     setNotice(`Could not start on ${to === 'anvil' ? 'Anvil' : 'Sepolia'}. See the server's terminal.`);
     client.session().then(setSession).catch(() => setFatal('offline'));
   }, [client, turns.length]);
-
-  const [layerSwitching, setLayerSwitching] = useState(false);
-  /** The header's layer menu: the gateway reads through another layer from now on, for this run (not saved). */
-  const switchLayer = useCallback(async (layer: EgressLayer) => {
-    if (!client) return;
-    setLayerSwitching(true);
-    try {
-      const r = await client.switchLayer(layer);
-      setSession((s) => (s ? { ...s, rpc_tier: r.tier, rpc_trust: r.trust, rpc_mode: r.mode, account_proofs: r.account_proofs } : s));
-      setNotice(r.ok ? null : (r.reason ?? 'The layer was not changed.'));
-    } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 409 ? 'The layer cannot change while a request is running. Try again when it finishes.' : 'The layer was not changed.');
-    } finally {
-      setLayerSwitching(false);
-    }
-  }, [client]);
-  const currentLayer: EgressLayer = session?.rpc_tier === 1 ? 'tier1' : session?.account_proofs ? 'tier2-proofs' : 'tier2';
-  /** The menu is for public Sepolia reads: your own node is the only upstream by design, and a local chain has one node. */
-  const layerMenu = (session?.rpc_tier === 1 || session?.rpc_tier === 2) && session?.rpc_trust !== 'USER_NODE';
 
   // Re-read when the account changes and whenever a request finishes, since a payment moves the balance.
   const finished = turns.filter((t) => !t.running).length;
@@ -749,34 +858,6 @@ export function App() {
             ) : (
               <span data-tour="network" className={`${CHIP} ${TONE.neutral} hidden max-w-[18ch] truncate sm:inline-flex`} title={`${session.network} · chain ${session.chain_id}`}>{session.network}</span>
             )}
-            {session.rpc_tier && layerMenu && (
-              <select
-                data-tour="layer"
-                aria-label="How this app reads Sepolia"
-                value={currentLayer}
-                disabled={layerSwitching || busy}
-                onChange={(e) => void switchLayer(e.target.value as EgressLayer)}
-                className={`${SELECT} hidden cursor-pointer pr-1 font-mono xl:inline-flex disabled:cursor-wait ${currentLayer === 'tier2' ? 'text-ink-2 hover:border-ink-3' : 'border-ok/40 text-ok hover:border-ok'}`}
-                title={
-                  (currentLayer === 'tier1'
-                    ? 'Tier 1: Helios, a light client on this computer, checks every read against the chain\'s consensus. The only verified layer.'
-                    : currentLayer === 'tier2-proofs'
-                      ? 'Tier 2 with account proofs: balance and nonce reads come with a Merkle proof, checked here against a block two independent providers agree on, so the second provider sees a block number, not your address. Same trust as cross-checking (two providers must tell the same lie), not a consensus proof. Other reads are cross-checked.'
-                      : 'Tier 2: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.') +
-                  (walletOnGateway === false ? ' This is for this app\'s own reads and checks: MetaMask reads and broadcasts through its own provider until you point it at the gateway.' : '') +
-                  ' Not saved: a restart goes back to the configured layer.'
-                }
-              >
-                <option value="tier1">Tier 1 (Helios)</option>
-                <option value="tier2">Tier 2 (cross-checked)</option>
-                <option value="tier2-proofs">Tier 2 + account proofs</option>
-              </select>
-            )}
-            {session.rpc_tier && !layerMenu && (
-              <span data-tour="layer" className={`${CHIP} hidden font-mono xl:inline-flex ${session.rpc_tier === 1 ? TONE.ok : TONE.neutral}`} title={session.rpc_trust === 'USER_NODE' ? 'Your own node (SEPOLIA_RPC_URL) answers every read and the broadcast; no public provider is used. Answers are trusted as your node is: not cross-checked, not a proof.' : session.rpc_trust === 'CROSS_CHECKED' ? 'Public RPC: every balance, code, call and receipt read is asked of two independent providers, and nothing is answered if they disagree. Not a proof: Helios (Tier 1) verifies.' : `RPC Tier ${session.rpc_tier} (${session.rpc_trust ?? 'UNVERIFIED'})`}>
-                {session.rpc_tier === 1 ? 'Tier 1 (Helios)' : session.rpc_trust === 'USER_NODE' ? 'Your node' : session.rpc_trust === 'CROSS_CHECKED' ? 'Tier 2 (cross-checked)' : `Tier ${session.rpc_tier} (${session.rpc_trust ?? 'Public RPC'})`}
-              </span>
-            )}
             {session.wallet === 'metamask' && session.from && walletOnGateway !== null && (
               <button
                 type="button"
@@ -872,9 +953,10 @@ export function App() {
         </div>
       </header>
 
-      <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
+      <SidePanel open={showPanel} docked={wide} tab={panelTab} onTab={showTab} onClose={closePanel} dueReminders={reminders.dueCount} edge={<Resizer side="start" value={leftW} onChange={setLeftW} {...LEFT} label="Resize the contacts, history and documents panel" />}>
         {panelTab === 'session' && <SessionList turns={turns} selected={current?.id ?? null} onSelect={openTurn} name={sessionName} onRename={setSessionName} />}
         {panelTab === 'contacts' && <Contacts state={contacts} busy={busy} network={session?.network ?? null} prefill={prefill} onUse={(c) => { setInsert((p) => ({ text: c.label, n: (p?.n ?? 0) + 1 })); setPane('chat'); if (!wide) setPanelOpen(false); }} />}
+        {panelTab === 'reminders' && <RemindersTab client={client} state={reminders} contacts={contacts.contacts} busy={busy} connected={Boolean(session?.from)} explorer={session?.explorer_url ?? null} onPay={(r) => void payReminder(r)} />}
         {panelTab === 'history' && <History state={history} explorer={session?.explorer_url ?? null} network={session?.network ?? null} account={session?.from ?? null} active={showPanel && panelTab === 'history'} />}
         {panelTab === 'audit' && <Audit client={client} active={showPanel && panelTab === 'audit'} />}
         {panelTab === 'documents' && (
@@ -889,7 +971,32 @@ export function App() {
       </SidePanel>
 
       <main className={`min-h-0 flex-col ${pane === 'chat' ? 'flex' : 'hidden'} lg:flex`}>
-        <Thread onClear={() => { setTurns([]); setSelected(null); setNotice(null); }} turns={turns} selected={current?.id ?? null} session={session} onSelect={(id) => { setSelected(id); setPane('trace'); }} onAct={act} onAnswerHash={(t, yes) => void answerHash(t, yes)} onAnswerFx={(t, yes) => void answerFx(t, yes)} onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)} onCancelClarification={(t) => void cancelClarification(t)} onSuggest={(text) => void send([{ text, pasted: false }])} onConnect={() => void connectWallet()} pending={connecting ? 'Connecting your wallet… approve it in the wallet window.' : switching ? 'Switching network… the server is restarting.' : layerSwitching ? 'Switching how this app reads the chain…' : null} onLocal={(id, m, a) => void commands.act(id, m, a)} savedAddresses={savedAddresses} onSaveContact={saveContact} approvalFor={approvalFor} />
+        <Thread
+          onClear={() => { setTurns([]); setSelected(null); setNotice(null); }}
+          turns={turns}
+          selected={current?.id ?? null}
+          session={session}
+          onSelect={(id) => { setSelected(id); setPane('trace'); }}
+          onAct={act}
+          onAnswerHash={(t, yes) => void answerHash(t, yes)}
+          onAnswerFx={(t, yes) => void answerFx(t, yes)}
+          onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)}
+          onCancelClarification={(t) => void cancelClarification(t)}
+          onSuggest={(text) => void send([{ text, pasted: false }])}
+          onConnect={() => void connectWallet()}
+          pending={connecting ? 'Connecting your wallet… approve it in the wallet window.' : switching ? 'Switching network… the server is restarting.' : null}
+          onLocal={(id, m, a) => void commands.act(id, m, a)}
+          savedAddresses={savedAddresses}
+          onSaveContact={saveContact}
+          approvalFor={approvalFor}
+          reminderActions={{
+            onSaveDraft: (t, save, ov) => void saveReminderDraft(t, save, ov),
+            onPickSchedule: (t, d) => void pickReminderSchedule(t, d),
+            onSaveDeferred: (t) => void saveDeferredReminder(t),
+            onAnswerPay: (t, p) => void answerReminderPay(t, p),
+            onCancelPay: (t) => void cancelReminderPay(t),
+          }}
+        />
         <div className="mx-auto w-full max-w-[760px] px-4 pb-4 lg:px-6">
           {(notice ?? docs.error) && <p role="status" className="mb-2 text-sm text-warn">{notice ?? docs.error}</p>}
           {routeBlocked && session && (
@@ -975,7 +1082,7 @@ export function App() {
       {walletChoices && <WalletPicker choices={walletChoices} onPick={(rdns) => void connectWallet(rdns)} onClose={() => setWalletChoices(null)} />}
       <Tour open={tourOpen} onClose={() => setTourOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
       <Manual open={manualOpen} onClose={() => setManualOpen(false)} theme={theme} onToggleTheme={toggleTheme} />
-      {token && <Settings theme={theme} onToggleTheme={toggleTheme} gas={gas} onGas={setGas} token={token} open={settingsOpen} onClose={() => setSettingsOpen(false)} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
+      {token && <Settings theme={theme} onToggleTheme={toggleTheme} gas={gas} onGas={setGas} token={token} open={settingsOpen} onClose={() => { setSettingsOpen(false); void client?.session().then(setSession).catch(() => undefined); }} onNewConversation={() => { setTurns([]); setSelected(null); }} onAppRequest={startedByApp} />}
     </div>
   );
 }

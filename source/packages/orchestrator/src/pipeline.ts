@@ -560,7 +560,8 @@ export class Orchestrator {
     // turned EXECUTE into PREPARE (request-shape.ts). The flow follows the lowered mode, and the log says why.
     const shape = resolved.request_shape;
     const lowered = intent.mode === 'EXECUTE' && shape?.lowered_from === 'EXECUTE' && resolved.mode === 'PREPARE';
-    if (shape) this.imperative.set(request_id, shape.imperative);
+    if (input.skip_auto_redeem) this.imperative.set(request_id, false);
+    else if (shape) this.imperative.set(request_id, shape.imperative);
     if (intake.pasted_inline) this.pastedText.add(request_id);
     else this.pastedText.delete(request_id);
     if (lowered) this.log.append({ request_id, event: 'intent.mode_lowered', data: { from: 'EXECUTE', to: 'PREPARE', reasons: [...shape!.reasons] } });
