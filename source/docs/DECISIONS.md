@@ -319,5 +319,31 @@ Newest last. Changing a decision means adding a new entry that supersedes the ol
   padded read. Decoys hide which account is yours from a read provider that sees no broadcast or gas estimate; they do
   not hide that the sessions are one account's ([`PRIVACY.md`](PRIVACY.md) §2).
 
+## D-042 Retry runs a refused or failed request again as a new request, once (#220)
+- **Context.** After a refusal or a failure the user had to type the request again. Reusing the old request would
+  reuse a payload, digest or signature checked against an older chain, and retrying a failure that may already have
+  been broadcast could pay twice.
+- **Decision.** `Orchestrator.retry` starts a new request from the same resolved intent and runs policy, build, verify
+  and policy again; nothing of the old payload, digest or signature is reused, R9's `imperative` is off so it never
+  signs automatically, and a `PREPARE` request stays `PREPARE`. Only a request `DENIED` by a check (never the user's
+  Reject) or `FAILED` before broadcast or by a mined revert (`RETRYABLE_FAILURES`), only once, and not when a contact it
+  pays was deleted or re-pointed (`retryRefusal`, `retryBlocked` in `pipeline.ts`). The server also refuses a reminder or
+  a list payment (`retryBlock` in `server.ts`), and a turn restored after a reload shows no Retry (`saved-turns.ts`).
+  The new request's `request.received` and `intent.proposed` events carry `{source: 'RETRY', retry_of}`.
+- **Consequences.** One button instead of retyping, with every check run again. A failure that may have left a live
+  transaction (a receipt timeout, a wallet timeout, K6) cannot be retried; the user checks the explorer and asks again.
+
+## D-043 Contact names: one ASCII word with `_`, reserved words refused, old names renamed once (#219)
+- **Context.** Contact names match as words anywhere in a request (`sanitizer/src/handles.ts`). A name with spaces,
+  look-alike letters, a token or unit word ("eth") or "me" could make a request name the wrong payee or amount.
+- **Decision.** A name is an ASCII letter, then letters, digits and `_`, at most 32 characters (`ui/src/contact-name.ts`),
+  matched without case, with `_` matching a space in a request. A token or unit name or me / myself / self cannot be
+  the name or any `_`-part of it, and hex, a taken name or a look-alike of another name is refused (`checkName`,
+  `#checkLabel` in `ui/src/contacts.ts`). Names saved before the rules are renamed once when the book is loaded (a space
+  becomes `_`, a clash gets `_2`; `migrateNames`); the page shows the renames once and the server prints them to its
+  console, not to the audit log. Preferences read `_` as a space too (`settings/src/preferences.ts`).
+- **Consequences.** Names are unambiguous in a request and cannot be read as a token, a unit or the user. A name made of
+  an ordinary word ("Bill", "Max") is still allowed ([`test/BUGS.md`](../test/BUGS.md), Noted, not fixed).
+
 ## Tooling notes
 - pnpm 12 is superseded by D-017 (pnpm 10.18).
