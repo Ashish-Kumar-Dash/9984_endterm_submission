@@ -311,6 +311,7 @@ async function startServer(dir: string, logPath: string): Promise<{ child: Child
     ACL_API_PORT: String(API_PORT),
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
+    ACL_AUDIT_DB: join(dir, 'audit.db'), // never the user's own ~/.acl/ui-audit.db
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
     // Same defaults as the onchain campaign: the repo's llama-server, not an Ollama tag that llama-server cannot serve.

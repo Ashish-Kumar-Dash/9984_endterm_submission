@@ -74,7 +74,7 @@ const AFTER_NUM_BAD = new RegExp(`^[${NUM_ADJ}]`, 'u');
  * sign was left in the text for only the model to see, so 0.1 would be sent for "-0.1". Flagged AMBIGUOUS_NUMBER, so
  * the resolver asks. Only a sign that starts a word counts: "2026-11-20" and "0.1-0.2" are digits joined by a hyphen.
  */
-const MINUS_BEFORE = /(?:^|[\s(:=$])[-−–]\s?\$?$/u;
+export const MINUS_BEFORE = /(?:^|[\s(:=$])[-−–]\s?\$?$/u;
 const GROUPED_DIGITS = new RegExp(`(?<![${NUM_ADJ}.,])\\d{1,3}(?:[ '\\u2019]\\d{3})+(?:[.,]\\d+)?(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 const SCIENTIFIC = new RegExp(`(?<![${NUM_ADJ}.,])(\\d+(?:\\.\\d+)?)[eE]([+-]?\\d{1,3})(?![${NUM_ADJ}]|[.,]\\d)`, 'gu');
 
@@ -196,7 +196,8 @@ const CONTACT_STOPWORDS = new Set([
 
 /**
  * The one saved contact `typed` is probably a typo of, or undefined. One edit for a name of up to five letters, two for
- * a longer one; the same first letter (or the first two swapped); and no other contact as close.
+ * a longer one; the same first letter (or the first two swapped); and no other contact as close. A saved name's _ reads
+ * as a space, so "Alice Smiht" is a typo of Alice_Smith.
  */
 export function contactTypoOf<C extends ContactEntry>(typed: string, book: readonly C[]): C | undefined {
   const lower = typed.normalize('NFC').toLowerCase();
@@ -205,7 +206,7 @@ export function contactTypoOf<C extends ContactEntry>(typed: string, book: reado
   let bestDistance = Infinity;
   let tie = false;
   for (const c of book) {
-    const label = c.label.normalize('NFC').trim().toLowerCase();
+    const label = c.label.normalize('NFC').trim().toLowerCase().replace(/_/g, ' ');
     if (label.length < 3 || label.includes(' ') !== lower.includes(' ')) continue;
     if (label === lower) return undefined; // an exact name is matched by step 4, never "corrected"
     const sameStart = label[0] === lower[0] || (label[0] === lower[1] && label[1] === lower[0]);
@@ -329,6 +330,9 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   const claim = (c: Claim) => {
     if (free(c.start, c.end)) claims.push(c);
   };
+  // A sign, not "0.5 - 0.2 ETH": a minus right after another amount subtracts, and the resolver asks about that.
+  const signed = (start: number) => MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))
+    && !claims.some((c) => c.handle?.kind === 'AMOUNT' && /^\s*[-−–]\s*$/u.test(text.slice(c.end, start)));
 
   /**
    * An amount is pasted when the whole value it was written as occurs in a pasted span: "50 USDC" is not inside
@@ -450,12 +454,13 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   };
   if (opts.suggestContacts) contactTypos(2);
 
-  // 4. Address-book contacts, longest label first ("Alice Smith" before "Alice").
+  // 4. Address-book contacts, longest label first ("Alice_Smith" before "Alice"). Case-insensitive, and an _ in a name
+  //    also matches one space (not a line break), so a contact renamed from "John Doe" to John_Doe is still found by its old name.
   const contacts = [...opts.addressBook].sort((a, b) => b.label.length - a.label.length);
   for (const c of contacts) {
     const label = c.label.normalize('NFC').trim();
     if (!label) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, 'giu');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label).replace(/_/g, '(?:_| )')}(?![\\p{L}\\p{N}_])`, 'giu');
     for (const m of text.matchAll(re)) {
       const start = m.index;
       const end = start + m[0].length;
@@ -488,7 +493,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     const start = m.index;
     let end = start + m[0].length;
     if (!free(start, end)) continue;
-    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
+    if (signed(start)) flags.add('AMBIGUOUS_NUMBER');
     const decimal = sciToDecimal(m[1]!, Number(m[2]));
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');
@@ -549,7 +554,7 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
     // "10\u00B2", "1\uFF10", "10x": not a clean number. A known unit glued on ("10USDC") is fine (audit SEC-03).
     if (!magnitudeMultiplier && !dollarSuffix && AFTER_NUM_BAD.test(text.slice(end)) && !(num !== '0' && gluedUnit(text.slice(end)))) continue;
     if (!free(start, end)) continue;
-    if (MINUS_BEFORE.test(text.slice(Math.max(0, start - 4), start))) flags.add('AMBIGUOUS_NUMBER');
+    if (signed(start)) flags.add('AMBIGUOUS_NUMBER');
     let decimal = parseDecimal(num, opts.locale);
     if (decimal === null) {
       flags.add('AMBIGUOUS_NUMBER');

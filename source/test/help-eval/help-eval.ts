@@ -93,6 +93,7 @@ async function startServer(dir: string, logPath: string, proxyUrl: string): Prom
     ACL_HELP_DEBUG: '1',
     ACL_UI_ORIGIN: ORIGIN,
     ACL_VAULT: join(dir, 'vault.db'),
+    ACL_AUDIT_DB: join(dir, 'audit.db'), // never the user's own ~/.acl/ui-audit.db
     ACL_SETTINGS: join(dir, 'settings.json'),
     ACL_CONTACTS: join(dir, 'contacts.json'),
     ACL_LLM_PROVIDER: process.env.ACL_LLM_PROVIDER ?? 'llamacpp',

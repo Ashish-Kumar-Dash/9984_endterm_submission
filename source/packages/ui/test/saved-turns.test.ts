@@ -44,6 +44,11 @@ describe('toSaved', () => {
     expect(t!.error).toMatch(/^Interrupted/);
     expect('staleWallet' in t!).toBe(false);
   });
+  it('never restores a Retry offer', () => {
+    const [t] = toSaved([turn({ view: { state: 'FAILED', blocked: null, retryable: true } as Turn['view'] })]);
+    expect(t!.error).toBeNull();
+    expect((t!.view as unknown as { retryable: boolean }).retryable).toBe(false);
+  });
   it('keeps a running request as interrupted', () => {
     const [t] = toSaved([turn({ view: view(null), running: true })]);
     expect(t!.running).toBe(false);

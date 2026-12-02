@@ -16,7 +16,7 @@ import { ANVIL_CONFIG } from '@acl/config';
 import { ADDR, type IntentIR } from '@acl/interfaces';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings } from '@acl/orchestrator';
 import { Sanitizer } from '@acl/sanitizer';
-import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
+import { CLARIFY_TEXT, HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
 import { parseEther } from 'viem';
 import { ContactBook } from '../src/contacts.ts';
 
@@ -93,7 +93,7 @@ describe('a name that is not a saved contact', () => {
       expect(second.intake.handles.some((h) => h.kind === 'CONTACT')).toBe(false);
       expect(second.resolved?.slots.recipient ?? null).toBeNull();
       expect(second.resolved?.status).toBe('HALT_CLARIFY');
-      expect(second.resolved?.clarification_question).toMatch(/recipient/i);
+      expect(second.resolved?.clarification_question).toBe(CLARIFY_TEXT.CONTACT_NOT_FOUND);
       expect(second.pending).toBeUndefined();
     } finally {
       close();

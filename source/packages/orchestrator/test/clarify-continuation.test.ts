@@ -14,7 +14,7 @@ import { ANVIL_CONFIG } from '@acl/config';
 import { ADDR, type IntentIR } from '@acl/interfaces';
 import { Sanitizer } from '@acl/sanitizer';
 import { decodeWithEthers } from '@acl/verifier';
-import { HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
+import { CLARIFY_TEXT, HardenedLLMClient, type LLMCompletionRequest } from '@acl/wallet-access-layer';
 import { getAddress, parseUnits } from 'viem';
 import { AuditLog, Orchestrator, createReal, createRegistry, createStubs, limitsFromNetwork, tokenRegistryFromNetwork, type Settings } from '../src/index.ts';
 
@@ -152,6 +152,21 @@ describe('the coverage guard and typed replies', () => {
     const { second } = await rig()('send 0.01 ETH to Alice, actually 0.02 ETH', '0.02 ETH');
     expect(second.state).toBe('VERIFIED');
     expect(paid(second).amount ?? second.resolved?.slots.amount?.value.toString()).toBe('20000000000000000');
+  });
+});
+
+describe('amounts joined for one payee (live test, Anvil)', () => {
+  it('"0.1 - 0.1 ETH" is refused for its own reason, not only as R1', async () => {
+    const { first } = await rig()('send 0.1 - 0.1 eth to Alice', 'ok');
+    expect(first.state).toBe('DENIED');
+    expect(first.verdict?.rule_ids).toContain('R1');
+    expect(first.resolved?.block_reason).toBe(CLARIFY_TEXT.AMOUNT_ZERO);
+  });
+
+  it('"0.1 ETH or 0.2 ETH" asks which amount, not as if 0.1 were chosen', async () => {
+    const { first } = await rig()('send 0.1 eth or 0.2 eth to Alice', 'ok');
+    expect(first.state).toBe('CLARIFYING');
+    expect(first.resolved?.clarification_question).toBe(CLARIFY_TEXT.AMOUNT_MULTIPLE);
   });
 });
 
