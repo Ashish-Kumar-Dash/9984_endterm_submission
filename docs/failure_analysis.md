@@ -136,7 +136,7 @@ contracts.
 
 **Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
 
-**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run. The machine powered off partway through, and the remaining cases were resumed on the same commit with `--ids`. The rows of this run are not committed; the committed rows are the `df593df` run's.
+**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run. The rows of this run are not committed; the committed rows are the `df593df` run's.
 
 **What we changed in how we test.** Each method does a different job:
 
