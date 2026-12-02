@@ -32,8 +32,18 @@ describe('providerRefused', () => {
     ['HTTP 403, plain-text rate limit', 403, 'Rate limit reached'],
     ['HTTP 402, batch on a keyless plan (tatum)', 402, rpcError(-16402, 'Batch calls are available for paid plans only.')],
     ['HTTP 200, bare string error and no id (zan, 2026-11-28)', 200, JSON.stringify({ timestamp: '2026-11-27T20:39:51Z', status: 200, error: 'cu limit exceeded; Request too fast per second. Please visit https://zan.top/ and register to unlock more.', path: '/eth-sepolia' })],
+    ['HTTP 401, unauthorized plain text', 401, 'Unauthorized'],
+    ['HTTP 402, payment required', 402, 'Payment Required'],
+    ['HTTP 403, Cloudflare HTML challenge', 403, '<html><title>Attention Required! | Cloudflare</title></html>'],
+    ['HTTP 403, empty body', 403, ''],
+    ['HTTP 200, unregistered account (zan.top)', 200, JSON.stringify({ status: 200, error: 'Method "eth_sendRawTransaction" is not available for unregistered accounts.' })],
   ])('%s: ask another provider', (_name, status, body) => {
     expect(providerRefused(status, body)).toBe(true);
+  });
+
+  it('does not treat EVM reverts mentioning "blocked" as provider refusal', () => {
+    expect(providerRefused(400, rpcError(3, 'execution reverted: Transfer blocked by policy'))).toBe(false);
+    expect(providerRefused(200, rpcError(-32000, 'execution reverted: Transfer blocked'))).toBe(false);
   });
 
   it.each([

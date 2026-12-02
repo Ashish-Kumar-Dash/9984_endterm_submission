@@ -29,6 +29,9 @@ export const AUDIT_EVENTS = [
   // A delegation the app still listed as ACTIVE was found disabled on chain just before an automatic payment, which
   // was then refused (decision 4; bug 73).
   'permission.disabled_on_chain',
+  // Scheduled payment reminder lifecycle and local MCP transaction-explainer bridge events.
+  'reminder.proposed', 'reminder.created', 'reminder.saved', 'reminder.updated', 'reminder.pay_started', 'reminder.snoozed', 'reminder.dismissed',
+  'mcp.explain_tx',
   'state.transition', 'state.refused', 'alert.honeytoken', 'crash',
 ] as const;
 const isEvent = (s: string) => (AUDIT_EVENTS as readonly string[]).includes(s) || /^clarify\.[a-z_]+$/.test(s);
