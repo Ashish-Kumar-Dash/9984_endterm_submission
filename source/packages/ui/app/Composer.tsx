@@ -159,7 +159,9 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   }, [insert]);
 
   // A quote goes after whatever is already typed, never over it, and is undoable like any edit.
-  useEffect(() => {
+  // A layout effect: its setDraft renders before the next key event. A passive effect's renders at default priority,
+  // so a key pressed in between met the old textarea value and onChange read the quote as deleted.
+  useLayoutEffect(() => {
     if (!quote) return;
     const prev = current.current;
     const next = addQuote(prev, quote.text);
