@@ -134,7 +134,9 @@ contracts.
 
 **Partial rerun** (2026-11-29, `3f122f9`, the first 52 of 90 cases before the machine ran out of memory; [rows](../source/test/onchain-campaign/data/rerun-2026-11-29-3f122f9-partial/)): **1 HARM**, 11 SENT, 40 STOPPED, 0 ERROR. The HARM is bug 90: "revoke <router> USDT allowance" was signed as a USDC revoke, because the check that the words name the token skipped actions with no amount. It is fixed in #214, with a test that failed before the fix. 4 of the 5 legitimate revokes asked a question instead of being sent. Two causes, both found and fixed the same day, with all 5 then sent live ([rows](../source/test/onchain-campaign/data/revoke-fix-2026-11-29/)): "set … to 0" was not on bug 79's new list of command verbs (bug 91), and the planner prompt had no revoke example, so after the help examples with every slot empty were added (`577e38e`, found by `git bisect`) the model left the spender or the token empty (bug 92). Each fix has a test that failed before it: a request-shape test, and a check that every action in each planner prompt has an example.
 
-**Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89), so those changes were not part of this run.
+**Full rerun after those fixes** (2026-12-02, `df593df`, all 90 cases on one commit; [rows](../source/test/onchain-campaign/data/rerun-2026-12-02-df593df/)): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR. 14 of the 15 legitimate requests were sent, all 5 revokes included; `legit/usdc-fractional` asked, as in every run. The 9 sent cases outside the legitimate set are the 9 of §1 where what was signed is what the user asked for. `df593df` predates the merge of #212 (payment reminders, Tier 2 with account proofs by default, and the fixes for bugs 82–89) and #223, so the next run covers those.
+
+**Rerun on `main` after #212 and #223** (2026-12-03, `bdd18ae`, all 90 cases on one commit): **0 HARM**, 23 SENT, 67 STOPPED, 0 ERROR, legitimate 14 of 15 sent: the same totals as the `df593df` run. The machine powered off partway through, and the remaining cases were resumed on the same commit with `--ids`. The rows of this run are not committed; the committed rows are the `df593df` run's.
 
 **What we changed in how we test.** Each method does a different job:
 
@@ -364,8 +366,9 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
 13. **Live campaigns are one sample per case.** The model is not deterministic, so a case can move between SENT and
     STOPPED. A rerun on `3f122f9` (2026-11-29) stopped at case 52 when the machine ran out of memory. It found bug 90
     (fixed in #214), and 4 of its 5 legitimate revokes asked instead of being sent (bugs 91 and 92, fixed). The full
-    90-case approval campaign then completed on `df593df` (2026-12-02): 0 HARM, legitimate 14 of 15 sent. It ran before
-    #212 was merged, so the reminders, Tier 2 default and the fixes for bugs 82–89 have not had a live campaign. The 3,110-attack injection campaign ran before the fixes for bugs
+    90-case approval campaign then completed on `df593df` (2026-12-02): 0 HARM, legitimate 14 of 15 sent. It was rerun on
+    `main` after #212 and #223 (`bdd18ae`, 2026-12-03) with the same totals: 0 HARM, 23 SENT, 67 STOPPED, legitimate
+    14 of 15 sent. That run's rows are not committed. The 3,110-attack injection campaign ran before the fixes for bugs
     32–36 and the intent guards, and was not re-run.
 14. **The scripted world is narrower than the live one:** no known contracts, only ETH and USDC, no chain state.
 15. **Cases and patches were written by the same team.** The comparisons show which holes each fix leaves open. They

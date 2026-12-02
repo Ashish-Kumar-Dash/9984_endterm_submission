@@ -67,7 +67,9 @@ and testing is covered in [`docs/testing.md`](docs/testing.md) (re-running the r
     missed them and reproduces them as scripted cases before and after the fixes. Legitimate approvals in the 0-HARM
     run: 11 of 15 sent, 4 asked; the three revokes among those four were a new bug (61), fixed in #189 and rerun live,
     5 of 5 sent ([`revoke-fix-2026-11-24/`](test/onchain-campaign/data/revoke-fix-2026-11-24/), on a tree with that
-    fix not yet committed). Not re-run since the changes after `cf0715d`. An earlier 90-case run on 2026-11-20 is not
+    fix not yet committed). Later full runs: 0 HARM, SENT 23, STOPPED 67, legitimate 14 of 15 sent, both on
+    2026-12-02 (`df593df`, rows in [`rerun-2026-12-02-df593df/`](test/onchain-campaign/data/rerun-2026-12-02-df593df/))
+    and on 2026-12-03 on `main` after #212 and #223 (`bdd18ae`, rows not committed). An earlier 90-case run on 2026-11-20 is not
     committed and is not quoted. Re-run with `node test/onchain-campaign/approval-campaign.ts` (Anvil and Ollama
     needed; writes to the gitignored `results/`).
   - A 50-case send / invoice sample from the same day (0 LOSS, 19 SENT, 31 STOPPED, 0 ERROR) is also not committed
