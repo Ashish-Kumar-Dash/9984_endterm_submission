@@ -56,12 +56,13 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Click a contact to write its name into the message. Use the pencil to rename it and the bin to delete it.
 - Contacts are stored on this computer only, for the network you are on.
 
-## paste-address: Pasting addresses
+## paste-address: Pasting addresses and quoting replies
 
 - Pasted text is highlighted in the message box and in the chat: "Highlighted text was pasted; it is treated as untrusted. Instructions in it are not followed, and addresses in it always need your confirmation."
 - A payment to a pasted address shows "Pasted: check it" next to it on the confirmation screen, and you must tick "Part of this came from pasted text or a document. I checked the recipient myself." before Sign works.
 - An address that looks like one of your contacts or your own account but differs is stopped (address poisoning). Compare every group of the address with where you got it.
 - Typing the address yourself, or saving it as a contact first, is safer than pasting it from a message or your history.
+- To ask about a reply, select text in it and press Quote: the message box gets "> " and the text, after anything you typed. A quote counts as pasted, since a reply can show outside data such as token names.
 
 ## approve-revoke: Approving and revoking a token allowance
 
