@@ -676,6 +676,7 @@ export function limitsFromNetwork(network: NetworkConfig, spentToday = 0n): Toke
     token: 'ETH',
     per_tx: network.policyLimits.perTxLimitBaseUnits.toString(),
     daily_remaining: (daily > 0n ? daily : 0n).toString(),
+    daily: network.policyLimits.dailyLimitBaseUnits.toString(),
     hard_cap: network.policyLimits.hardCapBaseUnits.toString(),
     approve_max: network.policyLimits.maxApproveBaseUnits.toString(),
   }];

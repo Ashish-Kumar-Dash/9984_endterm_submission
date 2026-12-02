@@ -249,6 +249,10 @@ Differences from the plan above:
 - **A grant's period cap is bounded by the user's limits.** The cap is what the chain lets the session key move at once
   with no prompt, so it may not exceed the hard cap the user set for that token (`GRANT_ABOVE_LIMIT`), and a token with
   no limit set cannot be granted at all (`GRANT_NO_LIMIT`). A grant has no `amount`, so R4 never saw the cap before.
+  Nor may it add up to more than the user's daily limit in a day (`GRANT_ABOVE_DAILY_LIMIT`, `grantPerDay`): the cap
+  times the periods that start in a day, 24 for an hourly grant, 1 for a daily or longer one. Before 2026-12-03 an hourly
+  grant at the hard cap let the chain release 24 times the daily limit per day, which the app's own daily check never
+  sees. Like the app's daily limit, this counts per calendar day, so a window across midnight can see two days' worth.
 - **`auto_sign_max` is not clamped to the period cap.** The within-scope check already compares each amount with what
   the period enforcer says is left, so an amount above the cap is never inside the delegation.
 - **Liveness: the vault lists it, the chain decides.** A permission is live when the vault has it as `ACTIVE`, it is

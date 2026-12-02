@@ -94,6 +94,17 @@ const sameToken = (a: PermissionScope['token'], b: PermissionScope['token']): bo
 const sameRecipient = (a: PermissionScope['recipient'], b: PermissionScope['recipient']): boolean =>
   a === null || b === null ? a === b : isAddressEqual(a, b);
 
+/**
+ * The most a grant lets the session key move in one calendar day: the period cap times the number of periods that start
+ * in a day (24 for an hourly grant, 1 for a daily or longer one). Like the app's own daily limit, it is counted per day,
+ * so a window across midnight can see two days' worth.
+ */
+export function grantPerDay(scope: Pick<PermissionScope, 'period_amount' | 'period_seconds'>): bigint {
+  const day = 86_400;
+  const periods = scope.period_seconds >= day ? 1 : Math.ceil(day / Math.max(1, scope.period_seconds));
+  return scope.period_amount * BigInt(periods);
+}
+
 /** Why a permission action cannot be built here, or null. Codes go to the screen as the reason. */
 export function permissionPrecheck(
   action: string,
@@ -101,7 +112,7 @@ export function permissionPrecheck(
   active: PermissionRecord | readonly PermissionRecord[] | null,
   newScope?: PermissionScope | null,
   /** The user's limits per token (settings). A grant's period cap is checked against them; absent, it is not. */
-  limits?: readonly { token: string; hard_cap: string }[],
+  limits?: readonly { token: string; hard_cap: string; daily?: string | undefined }[],
 ): CatalogueCode | null {
   if (action !== 'GRANT_PERMISSION' && action !== 'REVOKE_PERMISSION') return null;
   if (!perms) return 'PERMISSIONS_UNAVAILABLE';
@@ -118,6 +129,10 @@ export function permissionPrecheck(
       const row = limits.find((l) => l.token.toLowerCase() === t);
       if (!row) return 'GRANT_NO_LIMIT';
       if (newScope.period_amount > BigInt(row.hard_cap)) return 'GRANT_ABOVE_LIMIT';
+      // Nor may it move more in a day than the user's daily limit: an hourly cap equal to the hard cap let the session key
+      // move 24 times the daily limit per day on chain (audit 2026-12-03). The app's own daily check covers only what it
+      // signs itself; the chain enforces the grant's caveats whatever the app does.
+      if (row.daily !== undefined && grantPerDay(newScope) > BigInt(row.daily)) return 'GRANT_ABOVE_DAILY_LIMIT';
     }
     const conflict = list.some((r) => sameToken(r.scope.token, newScope.token) && sameRecipient(r.scope.recipient, newScope.recipient));
     return conflict ? 'PERMISSION_ALREADY_ACTIVE' : null;
