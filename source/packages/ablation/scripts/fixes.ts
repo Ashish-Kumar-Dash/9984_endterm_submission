@@ -28,7 +28,18 @@ const args = process.argv.slice(2);
 const wanted = args.filter((a) => !a.startsWith('--'));
 const git = (...a: string[]) => execFileSync('git', a, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
 
+/**
+ * Patches name files relative to `root` (the workspace), which is not the git top level since the code moved into
+ * source/. `git apply` reads patch paths from the top level and silently skips ("Skipped patch") any outside the
+ * current directory, so without `--directory` every alternative ran the shipped code and scored like it.
+ */
+const prefix = git('rev-parse', '--show-prefix').toString().trim().replace(/\/$/, '');
+const applyArgs = prefix ? [`--directory=${prefix}`] : [];
 const patchFiles = (p: string) => [...readFileSync(p, 'utf8').matchAll(/^diff --git a\/(\S+) b\//gm)].map((m) => m[1]!);
+/** True when none of `files` differs from HEAD in the working tree. */
+const unchanged = (files: readonly string[]) => {
+  try { git('diff', '--quiet', '--', ...files); return true; } catch { return false; }
+};
 const changedLines = (p: string) => readFileSync(p, 'utf8').split('\n').filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---)/.test(l)).length;
 
 function runOne(d: Decision, patch: string | null): { rows: FixRow[]; seconds: number } {
@@ -39,13 +50,18 @@ function runOne(d: Decision, patch: string | null): { rows: FixRow[]; seconds: n
     for (const f of files) {
       try { git('diff', '--quiet', '--', f); git('diff', '--cached', '--quiet', '--', f); } catch { throw new Error(`${f} has uncommitted changes; refusing to apply ${patch}`); }
     }
-    git('apply', path);
+    git('apply', ...applyArgs, path);
+    // A patch that applied nothing would measure the shipped code under the alternative's name.
+    if (unchanged(files)) throw new Error(`${patch} changed nothing; refusing to report it as an alternative`);
   }
   try {
     const out = execFileSync(process.execPath, ['packages/ablation/scripts/fixes-one.ts', d.id], { cwd: root, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] }).toString().trim().split('\n').pop()!;
     return { rows: JSON.parse(out) as FixRow[], seconds: (performance.now() - t0) / 1000 };
   } finally {
-    if (path) git('apply', '-R', path);
+    if (path) {
+      git('apply', ...applyArgs, '-R', path);
+      if (!unchanged(files)) throw new Error(`reverting ${patch} left changes in ${files.join(', ')}`);
+    }
   }
 }
 
