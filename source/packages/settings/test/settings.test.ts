@@ -49,6 +49,8 @@ describe('presets map onto existing policy inputs', () => {
     const [eth, usdc] = policySettings(settings('CONFIRM_ALL'), spent).limits;
     expect(eth?.daily_remaining).toBe('380');
     expect(usdc?.daily_remaining).toBe('0');
+    // The limit itself goes along too: a session permission is checked against a whole day, not what is left today.
+    expect(eth?.daily).toBe('500');
   });
 });
 

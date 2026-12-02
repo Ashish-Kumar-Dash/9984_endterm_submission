@@ -59,7 +59,11 @@ export interface ResolvedIntentLike {
  * The user's limits for one token, in its base units (from the settings step). `auto_sign_max` is the largest amount
  * the session path may take without a wallet prompt; anything above it goes to the wallet for confirmation.
  */
-export type TokenLimits = PolicyInput['limits'] & { auto_sign_max?: string | undefined };
+export type TokenLimits = PolicyInput['limits'] & {
+  auto_sign_max?: string | undefined;
+  /** The daily limit itself (not what is left of it today): what a session permission may move per day. */
+  daily?: string | undefined;
+};
 
 /** Facts the resolver does not know: settings, the UI state and, after verification, the verifier's result. */
 export interface PolicyContext {
@@ -220,7 +224,7 @@ export function toPolicyInput(r: ResolvedIntentLike, ctx: PolicyContext): Policy
   const action = r.status === 'BLOCK_VIOLATION' && !blockIsExpressed ? 'ARBITRARY_CALL' : r.action;
 
   // Limits for the token this request moves. An unknown token has no PolicyInput token; R12 blocks it whatever the limits.
-  const { auto_sign_max, ...limits } = limitsFor(ctx.limits, token?.address ?? 'ETH');
+  const { auto_sign_max, daily: _daily, ...limits } = limitsFor(ctx.limits, token?.address ?? 'ETH');
   // Above the auto-sign limit the session path is not taken: the wallet asks. The bridge only ever moves a request off the
   // session path, never onto it, and R9 still decides whether anything on the session path is signed automatically.
   const overAutoLimit = amount != null && auto_sign_max !== undefined && amount.value > BigInt(auto_sign_max);
