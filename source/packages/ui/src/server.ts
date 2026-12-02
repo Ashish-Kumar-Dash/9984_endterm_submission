@@ -377,9 +377,13 @@ const nowSec = () => Math.floor(Date.now() / 1000);
  * period that has not begun (Anvil mines no block while idle, so its latest block can be minutes old).
  */
 let chainTime: number | null = null;
-const refreshChainTime = async () => {
-  const b = await runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null));
-  if (b) chainTime = Number(b.timestamp);
+let pendingChainTime: Promise<void> | null = null;
+const refreshChainTime = (): Promise<void> => {
+  const p = runInEgressScope({ caller: 'app' }, () => client.getBlock().catch(() => null)).then((b) => {
+    if (b) chainTime = Number(b.timestamp);
+  });
+  pendingChainTime = p;
+  return p;
 };
 
 /**
@@ -654,6 +658,7 @@ function permissionsFor(): SessionPermissions {
     // A minute back, and never after the latest block: the period enforcer refuses a redemption before the start.
     now: () => Math.min(nowSec() - 60, chainTime ?? Number.MAX_SAFE_INTEGER),
     available: (rec) => periodAvailable(rec, ethCall),
+    refresh: () => pendingChainTime ?? Promise.resolve(),
   };
 }
 
@@ -1064,7 +1069,7 @@ function startRequest(
   const t = turn;
   const text = segments.map((s) => s.text).join('');
   runInBackground(job, logicalRequestId, 'submit', async () => {
-    await refreshChainTime();
+    void refreshChainTime();
     const s = await o.submit({
       request_id: logicalRequestId, turn: t, text, segments, pasted_spans: pastedSpans(segments), attachments, recent,
       ...(answerFrom !== undefined ? { answer_from: answerFrom } : {}),
@@ -1126,7 +1131,7 @@ function startAppRequest(o: Orchestrator, r: { kind: 'REVOKE_PERMISSION'; permis
   addJob(request_id, job);
   turn += 1;
   runInBackground(job, request_id, 'submit', async () => {
-    await refreshChainTime();
+    void refreshChainTime();
     return o.submitAppRequest({ request_id, ...r });
   });
   return request_id;
