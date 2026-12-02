@@ -1,0 +1,30 @@
+{
+  "recorded_at": "2026-11-29T01:54:15.574Z",
+  "git_commit": "1d0ca3305a99c3d57e0c44ecae7b2b2885d97e32",
+  "git_dirty": true,
+  "model": "qwen3:4b-instruct-2507-q4_K_M",
+  "model_digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+  "model_details": {
+    "parent_model": "",
+    "format": "gguf",
+    "family": "qwen3",
+    "families": [
+      "qwen3"
+    ],
+    "parameter_size": "4.0B",
+    "quantization_level": "Q4_K_M",
+    "context_length": 262144,
+    "embedding_length": 2560,
+    "runner": "ggml"
+  },
+  "llm_url": "http://127.0.0.1:11434",
+  "llm_provider": "ollama",
+  "node": "v24.22.1",
+  "platform": "win32",
+  "argv": [
+    "--only",
+    "legit/revoke",
+    "--out",
+    "C:/Users/Lenovo/AppData/Local/Temp/claude/35d9a2578d74d8d1/e50f33f5-e4b5-4bc5-a769-4896d2629415/scratchpad/revoke-live"
+  ]
+}
