@@ -144,8 +144,9 @@ export function Composer({ disabled, onSend, attachButton, attachments, insert, 
   };
 
   // An empty box gets the sample around it ("send 0.001 ETH to Alice"); otherwise it goes at the end. Typed, since the
-  // user chose it; the undo history gets it like any edit.
-  useEffect(() => {
+  // user chose it; the undo history gets it like any edit. A layout effect, like the quote's below, so a key pressed
+  // straight after it meets the new textarea value.
+  useLayoutEffect(() => {
     if (!insert) return;
     const prev = current.current;
     const text = prev.text === '' ? `${SAMPLE}${insert.text}` : `${prev.text}${/\s$/.test(prev.text) ? '' : ' '}${insert.text}`;

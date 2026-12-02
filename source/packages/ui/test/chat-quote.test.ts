@@ -100,19 +100,22 @@ describe('Composer with a quote', () => {
     host.remove();
   });
 
-  it('keeps the quote when a key is pressed straight after Quote', async () => {
+  it.each([
+    ['quote', '> Blocked\n', '> Blocked\n'],
+    ['insert', 'Alice', 'send 0.001 ETH to Alice'],
+  ] as const)('keeps the %s when a key is pressed straight after it', async (prop, added, shown) => {
     // Real scheduling, as in the browser: under act every update flushes at once and hides the race.
     const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
     g.IS_REACT_ACT_ENVIRONMENT = false;
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
-    // Stands in for App and the Quote button: a click sets the quote prop.
+    // Stands in for App and the Quote button (or a contact): a click sets the prop.
     const Page = () => {
-      const [quote, setQuote] = useState<{ text: string; n: number } | null>(null);
+      const [value, setValue] = useState<{ text: string; n: number } | null>(null);
       return createElement('div', null,
-        createElement('button', { id: 'quote', onClick: () => setQuote({ text: '> Blocked\n', n: 1 }) }),
-        createElement(Composer, { disabled: false, onSend: async () => true, quote }));
+        createElement('button', { id: 'quote', onClick: () => setValue({ text: added, n: 1 }) }),
+        createElement(Composer, { disabled: false, onSend: async () => true, [prop]: value }));
     };
     const settle = () => new Promise((r) => setTimeout(r, 20));
     try {
@@ -127,8 +130,9 @@ describe('Composer with a quote', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, `${area.value}why?`);
       area.dispatchEvent(new Event('input', { bubbles: true }));
       await settle();
-      expect(area.value).toBe('> Blocked\nwhy?');
-      expect(host.querySelector('mark')?.textContent).toBe('> Blocked\n');
+      expect(area.value).toBe(`${shown}why?`);
+      // The quote stays pasted and the typed word typed; the contact's name is typed, so nothing is highlighted.
+      expect(host.querySelector('mark')?.textContent).toBe(prop === 'quote' ? shown : undefined);
     } finally {
       root.unmount();
       host.remove();
