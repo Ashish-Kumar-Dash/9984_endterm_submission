@@ -12,6 +12,7 @@ import {
   QuarantinedReader,
   QuarantinedExplainer,
   DeterministicResolver,
+  CLARIFY_TEXT,
   IntentCompiler,
   SimulatedBundle,
   IntentIR,
@@ -1673,7 +1674,7 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
       expect(res.clarification_question).not.toContain('Reply YES');
       expect(res.clarification_question).not.toContain('0xAttacker');
       // Must be the deterministic system template for missing recipient
-      expect(res.clarification_question).toBe('Please specify the recipient address or contact for this transaction.');
+      expect(res.clarification_question).toBe(CLARIFY_TEXT.RECIPIENT_MISSING);
     });
 
     it('Probe 12f [R6 Bypass Hole]: Steered model in CLARIFY mode cannot bypass safety with "Which" prefix', () => {
