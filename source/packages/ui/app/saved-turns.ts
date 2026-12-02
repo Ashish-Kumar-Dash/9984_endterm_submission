@@ -20,8 +20,12 @@ const key = (chainId: number, from: string) => `acl.turns.${chainId}.${from.toLo
  * completes a secret begun in earlier turns, the text of every turn before it goes too: the earlier pieces passed on
  * their own, and together they are the secret. A request that had not ended comes back as interrupted,
  * with nothing to act on: its server job is gone after a restart, so Sign or an answer would only fail.
+ *
+ * With transcripts off (the default) no typed text is kept at all, only what each request did: the audit log keeps
+ * just a keyed hash of the text then, and this browser must not keep more than the log does. `keepText` is true only
+ * when the user turned transcripts on.
  */
-export function toSaved<T extends Savable>(turns: readonly T[]): T[] {
+export function toSaved<T extends Savable>(turns: readonly T[], keepText = false): T[] {
   const kept = turns.slice(-MAX_TURNS);
   let lastCrossTurn = -1;
   kept.forEach((t, i) => {
@@ -29,15 +33,16 @@ export function toSaved<T extends Savable>(turns: readonly T[]): T[] {
   });
   return kept.map((t, i) => {
     if (t.local) return t;
-    const keepText =
-      t.view && !t.view.blocked && !t.view.redacted && i > lastCrossTurn && !(t.view.hash_question && t.hashAnswer !== 'yes');
+    const keepThis =
+      keepText && t.view && !t.view.blocked && !t.view.redacted && i > lastCrossTurn && !(t.view.hash_question && t.hashAnswer !== 'yes');
     // A "Stop waiting" offer is only true while this server still has the job: saved, it is interrupted again, and the
     // next load asks the server afresh (App, after loadTurns).
     const ended = !t.staleWallet && !t.running && (t.error !== null || FINAL.has(t.view?.state ?? ''));
     const { staleWallet: _stale, ...rest } = t;
     return {
       ...(rest as T),
-      segments: keepText ? t.segments : [],
+      segments: keepThis ? t.segments : [],
+      ...(keepThis ? {} : { hashAnswer: undefined }),
       running: false,
       error: ended ? t.error : t.staleWallet ? INTERRUPTED : t.error ?? INTERRUPTED,
       // Retry needs this server's job too (a restart, or an earlier session, has none): never offered on a restored turn.
@@ -56,9 +61,9 @@ export function loadTurns<T extends Savable>(chainId: number, from: string): T[]
   }
 }
 
-export function saveTurns(chainId: number, from: string, turns: readonly Savable[]): void {
+export function saveTurns(chainId: number, from: string, turns: readonly Savable[], keepText = false): void {
   try {
-    if (turns.length) localStorage.setItem(key(chainId, from), JSON.stringify(toSaved(turns)));
+    if (turns.length) localStorage.setItem(key(chainId, from), JSON.stringify(toSaved(turns, keepText)));
     else localStorage.removeItem(key(chainId, from));
   } catch { /* storage blocked or full: the conversation still works, it just is not kept */ }
 }
