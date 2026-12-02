@@ -333,7 +333,8 @@ export class SettingsApi {
       // Written only when strict: the default is the field's absence, so a default user's file is what older versions
       // of the app (strict schema) also read.
       ...((input.walletRoute ?? prev.walletRoute) === 'GATEWAY_ONLY' ? { walletRoute: 'GATEWAY_ONLY' as const } : {}),
-      ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : {}),
+      // A saved proxy is kept when broadcasting directly, so turning Tor back on finds it.
+      ...(input.privacy.broadcast === 'TOR' ? { tor_proxy: prev.tor_proxy ?? 'socks5h://127.0.0.1:9050' } : prev.tor_proxy ? { tor_proxy: prev.tor_proxy } : {}),
     });
     if (!parsed.success) return { status: 400, body: { error: 'invalid', issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) } };
     const next = parsed.data;

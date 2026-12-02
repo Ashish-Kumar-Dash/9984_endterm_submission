@@ -112,11 +112,12 @@ Once connected, prompt your agent (for example: *"Send 0.05 ETH to 0x70997970C51
 2. **`prepare_transfer`**:
    - Validates `0x` recipient format (ENS names are rejected with `ENS_UNSUPPORTED`), token/chain support, exact decimal precision, secrets (`@acl/sanitizer`), look-alikes (`@acl/lookalike`), and policy limits (`@acl/policy`).
    - Sends the proposal over loopback HTTP (`x-acl-gateway-token`) to `server.ts`, which queues it via `Orchestrator.submitProposal()` and returns `{ request_id, status: "AWAITING_CONFIRM" }`.
+   - The app then applies the user's own limits, contacts and history, which the gateway never sees. A proposal those checks stop is **held**, not refused (`OrchestratorProposalSink`, since 2026-11-29): the agent gets the same `AWAITING_CONFIRM`, and later `EXPIRED` (or `REJECTED` if the user dismisses it), exactly as for a proposal the user never answers. The user sees it marked "stopped by your settings (the agent was not told)", and it can never be confirmed. Before, it came back `SUBMIT_FAILED`, so an agent could binary-search the user's limits.
    - One request runs at a time. A proposal sent while a request is running is refused with `BUSY`; send it again once that request finishes. While a proposal is being prepared, the UI's own requests are refused (409) in the same way.
 3. **Human confirmation in `@acl/ui`**:
    - The UI polls `/api/proposals`, displays the proposal in the chat thread with its `RenderModel`, explicit `AGENT_PROPOSED` taint warning (`REQUIRE_EXPLICIT_TAINT_CONFIRM`), and audit trace.
    - Click **Confirm** (signs via `AnvilTestSigner` or MetaMask) or **Reject**.
-4. **`get_request_status`**: The agent can poll `get_request_status(request_id)` to observe `AWAITING_CONFIRM`, `SENT_TO_WALLET`, `REJECTED`, `DENIED`, or `EXPIRED`.
+4. **`get_request_status`**: The agent can poll `get_request_status(request_id)` to observe `AWAITING_CONFIRM`, `SENT_TO_WALLET`, `REJECTED`, `DENIED`, or `EXPIRED`. A held proposal never reports `DENIED`: what stopped it is for the user only.
 
 ---
 

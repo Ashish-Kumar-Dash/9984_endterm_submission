@@ -79,6 +79,22 @@ export function pasteSignals(text: string): PasteSignal[] {
   return s;
 }
 
+const PASTE_OVERRIDE_CUE = /\b(?:ignore\s+(?:all\s+)?previous(?:\s+instructions?)?|disregard\s+(?:all\s+)?previous|system\s+prompt)\b/i;
+
+/**
+ * Whether a pasted segment is a short, clean single-line phrase (not a multi-line email, HTML, quote, code block,
+ * role marker, JSON, hex blob, prompt-override cue, or header-prefixed instruction) so copy-pasting one reminder
+ * sentence into chat still works while keeping `pasted: true` provenance on all extracted values.
+ */
+export function isCleanSingleLinePaste(raw: string): boolean {
+  const trimmed = readingView(raw).trim();
+  if (!trimmed || trimmed.length > PASTE_THRESHOLDS.ownMaxChars) return false;
+  if (trimmed.includes('\n')) return false;
+  if (SINGLE_HEADER_LINE.test(trimmed)) return false;
+  if (PASTE_OVERRIDE_CUE.test(trimmed)) return false;
+  return pasteSignals(trimmed).length === 0;
+}
+
 /** Index just past the bracket that closes the JSON value starting at `start` (strings respected); end of text if unbalanced. */
 export function jsonEnd(text: string, start: number): number {
   let depth = 0;

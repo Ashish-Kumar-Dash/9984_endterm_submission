@@ -1037,9 +1037,10 @@ describe('Attacker Audit: Vulnerability & Conformance Probes against architectur
         },
       });
 
-      // Per _v2.md §5.7 R2: chainId must equal configured network
+      // Per _v2.md §5.7 R2: chainId must equal configured network. The words name it ("on mainnet"), so since
+      // 2026-11-29 it asks instead of refusing; nothing is built either way.
       expect(res.resolver_flags).toContain('UNSUPPORTED_CHAIN');
-      expect(res.status).toBe('BLOCK_VIOLATION');
+      expect(res.status).toBe('HALT_CLARIFY');
     });
 
     it('Probe 8b: USD must NOT be auto-equated to USDC without clarification', async () => {
