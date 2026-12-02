@@ -196,7 +196,8 @@ const CONTACT_STOPWORDS = new Set([
 
 /**
  * The one saved contact `typed` is probably a typo of, or undefined. One edit for a name of up to five letters, two for
- * a longer one; the same first letter (or the first two swapped); and no other contact as close.
+ * a longer one; the same first letter (or the first two swapped); and no other contact as close. A saved name's _ reads
+ * as a space, so "Alice Smiht" is a typo of Alice_Smith.
  */
 export function contactTypoOf<C extends ContactEntry>(typed: string, book: readonly C[]): C | undefined {
   const lower = typed.normalize('NFC').toLowerCase();
@@ -205,7 +206,7 @@ export function contactTypoOf<C extends ContactEntry>(typed: string, book: reado
   let bestDistance = Infinity;
   let tie = false;
   for (const c of book) {
-    const label = c.label.normalize('NFC').trim().toLowerCase();
+    const label = c.label.normalize('NFC').trim().toLowerCase().replace(/_/g, ' ');
     if (label.length < 3 || label.includes(' ') !== lower.includes(' ')) continue;
     if (label === lower) return undefined; // an exact name is matched by step 4, never "corrected"
     const sameStart = label[0] === lower[0] || (label[0] === lower[1] && label[1] === lower[0]);
@@ -450,12 +451,13 @@ export function extractHandles(text: string, opts: ExtractOptions): ExtractResul
   };
   if (opts.suggestContacts) contactTypos(2);
 
-  // 4. Address-book contacts, longest label first ("Alice Smith" before "Alice").
+  // 4. Address-book contacts, longest label first ("Alice_Smith" before "Alice"). Case-insensitive, and an _ in a name
+  //    also matches one space (not a line break), so a contact renamed from "John Doe" to John_Doe is still found by its old name.
   const contacts = [...opts.addressBook].sort((a, b) => b.label.length - a.label.length);
   for (const c of contacts) {
     const label = c.label.normalize('NFC').trim();
     if (!label) continue;
-    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label)}(?![\\p{L}\\p{N}_])`, 'giu');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_$])${escapeRegExp(label).replace(/_/g, '(?:_| )')}(?![\\p{L}\\p{N}_])`, 'giu');
     for (const m of text.matchAll(re)) {
       const start = m.index;
       const end = start + m[0].length;
