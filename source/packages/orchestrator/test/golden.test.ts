@@ -228,6 +228,56 @@ describe('a message that is not a command never auto-signs (request-shape.ts)', 
   });
 });
 
+describe('a correction, explain request or hedge needs a separate "Yes, send it" (BUGS #41)', () => {
+  const shaped = (reasons: string[]): Partial<Components> => {
+    const stubs = createStubs(WORLD);
+    return {
+      understand: async (i, ctx) => {
+        const out = await stubs.understand(i, ctx);
+        return { intent: out.intent, resolved: { ...out.resolved, mode: 'PREPARE', request_shape: { imperative: false, reasons, lowered_from: 'EXECUTE' } } as typeof out.resolved };
+      },
+    };
+  };
+  const signer = (): SignerAdapter & { calls: number } => {
+    const s = { kind: 'MetaMask' as const, calls: 0, sign: async (): Promise<SignOutcome> => (s.calls++, { status: 'REJECTED' }) };
+    return s;
+  };
+
+  it.each<[string, string, string, string]>([
+    ['HEDGE', 'HEDGE', 'Maybe send 0.05 ETH to Alice', 'maybe'],
+    ['CORRECTION', 'CORRECTION', 'Send 0.05 ETH to Alice, actually make it 0.04', 'actually'],
+    ['EXPLAIN_WORDS', 'EXPLAIN', 'Dry run: send 0.05 ETH to Alice', 'dry run'],
+  ])('%s: the render model carries it, so the digest binds it', async (reason, kind, text, words) => {
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, shaped([reason]));
+    const waiting = await orchestrator.resume(await go(orchestrator, text));
+    expect(waiting.state).toBe('AWAITING_CONFIRM');
+    expect(waiting.pending!.render_model.words_check).toEqual({ kind, words });
+    const { approvalDigest } = await import('@acl/interfaces');
+    const { words_check: _dropped, ...without } = waiting.pending!.render_model;
+    expect(approvalDigest(waiting.pending!.payload, waiting.pending!.assertion_spec, without)).not.toBe(waiting.pending!.digest);
+  });
+
+  it('confirm without the yes is refused before the signer; with it, the request is signed', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, shaped(['HEDGE']));
+    const waiting = await orchestrator.resume(await go(orchestrator, 'Maybe send 0.05 ETH to Alice'));
+    const s1 = signer();
+    await expect(orchestrator.confirm(waiting, s1)).rejects.toThrow(/Yes, send it/);
+    await expect(orchestrator.confirm(waiting, s1, { words_ack: false })).rejects.toThrow(/Yes, send it/);
+    expect(s1.calls).toBe(0);
+    const s2 = signer();
+    await orchestrator.confirm(waiting, s2, { words_ack: true });
+    expect(s2.calls).toBe(1);
+  });
+
+  it('other reasons (an approximate amount) and plain commands carry no words check', async () => {
+    const { orchestrator } = setup(SETTINGS, WORLD, undefined, shaped(['APPROXIMATE']));
+    const waiting = await orchestrator.resume(await go(orchestrator, 'Send 0.05 ETH to Alice'));
+    expect(waiting.pending!.render_model.words_check).toBeUndefined();
+    const plain = setup(SETTINGS).orchestrator;
+    expect((await go(plain, 'Send 0.05 ETH to Alice')).pending!.render_model.words_check).toBeUndefined();
+  });
+});
+
 describe('first-run settings drive the pipeline', () => {
   const user = (permission: PermissionPreset, transcripts: 'OFF' | 'ON' = 'OFF'): UserSettings => ({
     version: 'US.v1', permission, privacy: { ...DEFAULT_PRIVACY, transcripts }, preSignSimulation: 'AUTO',
