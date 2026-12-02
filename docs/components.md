@@ -86,7 +86,7 @@ document  ─► [1b] normaliser ─► [1c] candidates ─► (rules decide, or
 | `orchestrator` | [10], [12] | The request state machine (`RequestFlow`). **K5**: computes the approval digest (a hash of what the screen shows, the payload and the assertions) and refuses to hand the wallet any payload that does not hash to the digest you approved. Also the encrypted, hash-chained audit log and the encrypted vault | Everything in the request, inside your machine | Hands the approved payload to your wallet. Cannot sign |
 | `signer` | [11], [S] | The MetaMask adapter (asks the wallet, holds no key). The session signer `[S]`, a separate process. The Anvil test signer, which exists only in test builds | See [§3](#3-the-signers-and-their-limits) | See [§3](#3-the-signers-and-their-limits) |
 | `egress` | [13] | The local checking RPC gateway. It checks Host, Origin and the method allowlist, scans for leaked secrets (DLP) and allows only listed hosts. It also runs the three backend tiers (Helios / cross-checked public providers / your node or Anvil), decoy padding, the role split, optional Merkle account proofs, Tor and jitter. Its **broadcast gate** lets out only a signed transaction that matches a call you approved (same destination, value, calldata, sender and fee cap), the session key's redemption, or the session key's gas sweep. Anything else gets HTTP 403 (`TOCTOU_GATE_REJECTED`) | Every RPC call the app (and the wallet, if pointed at it) makes | Can block a broadcast. Cannot sign |
-| `ui` | [U] | The local API server and the React app: chat, the confirmation screen, MetaMask connection, the Audit tab (what left the computer, per request) and the developer trace page | Your session | Shows you the digest you approve |
+| `ui` | [U] | The local API server and the React app: chat, the confirmation screen, MetaMask connection, the Audit tab (what left the computer, per request), the privacy receipt under each reply and the developer trace page | Your session | Shows you the digest you approve |
 | `settings` | — | Permission presets, per-token limits and privacy choices, mapped onto policy inputs | Your settings | Sets the limits that policy enforces |
 | `mcp-gateway` | — | A zero-authority MCP server for outside agents. A proposal enters labelled `AGENT_PROPOSED`, goes through policy, build and verify, and stops at `AWAITING_CONFIRM`. The bridge has no confirm route | Its own proposals | None |
 | `interfaces` | contracts | The zod schemas (I1–I5, `RenderModel`, `PolicyInput`), the approval digest, the rule registry. Parsed at every boundary | — | — |
@@ -138,7 +138,10 @@ that tries every planner output and reader labelling on 38 cases finds 0 harmful
 **What leaves this computer, and why.** See [`source/docs/PRIVACY.md`, Who sees what, by party](../source/docs/PRIVACY.md#who-sees-what-by-party).
 In short: RPC providers see the addresses you read (padded with decoys) and your broadcast, because the chain has to;
 the public chain sees sender, recipient, amount and gas, and never a note. The Audit tab lists every RPC call per
-request (provider, role, method, whether decoys or Tor were used), without its parameters.
+request (provider, role, method, whether decoys or Tor were used), without its parameters. Under each finished reply,
+a **privacy receipt** says the same per party: who it was, what it saw (in kind: "your address", "the ENS name you
+looked up", never the value), why the app asked, and whether Tor carried it; a request that reached no one says
+"nothing left this machine" (`packages/ui/app/privacy-receipt.ts`).
 
 ---
 

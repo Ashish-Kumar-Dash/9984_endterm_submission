@@ -352,7 +352,8 @@ Stated plainly. Each item says why it is still open, and what it would cost to c
    sees it once, on the turn it is typed (at most 24 hex digits of a key, or 3–4 words of a phrase).
 9. **RPC providers see your reads and broadcasts.** Decoys cover single balance, nonce, code and ERC-20 reads only.
    ENS names are looked up before you confirm, without decoys. Without Tor, providers also see your IP. Tor is off by
-   default because it slows every request; the extra time is not measured yet.
+   default because it slows every request; the extra time is not measured yet. Each reply's privacy receipt lists the
+   parties a request reached and what each saw, so this is visible per request, not hidden.
 10. **An outside (MCP) agent can find your spending limit** by halving its proposal amount, at up to 30 proposals a
     minute.
 11. **"Your own node" is decided by the URL alone.** A hosted provider set as `SEPOLIA_RPC_URL` gets what only your own
