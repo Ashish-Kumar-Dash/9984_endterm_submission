@@ -38,7 +38,7 @@ const grant = (over: Partial<Resolved['slots']> & { expiry?: number | null } = {
 });
 const revoke = (): Resolved => ({ request_id: crypto.randomUUID(), mode: 'EXECUTE', action: 'REVOKE_PERMISSION', slots: {}, fired_reader_rules: [], resolver_flags: [], status: 'RESOLVED' });
 
-function rig(opts: { via?: 'TYPED_DATA' | 'ERC7715'; session?: Address | null; ready?: boolean; ethCall?: (to: string, data: Hex) => Hex } = {}) {
+function rig(opts: { via?: 'TYPED_DATA' | 'ERC7715'; session?: Address | null; ready?: boolean; ethCall?: (to: string, data: Hex) => Hex; usdcDaily?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'perm-pipe-'));
   dirs.push(dir);
   const log = new AuditLog({ path: join(dir, 'audit.db'), keyHex: 'cd'.repeat(32) });
@@ -47,7 +47,7 @@ function rig(opts: { via?: 'TYPED_DATA' | 'ERC7715'; session?: Address | null; r
   const settings: Settings = {
     from: user.address, chain_id: 31337, path: 'PER_ACTION', act_mode: false, within_delegation_scope: null,
     limits: [
-      { token: USDC.toLowerCase(), per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '0' },
+      { token: USDC.toLowerCase(), per_tx: '100000000', daily_remaining: '100000000', hard_cap: '1000000000', approve_max: '0', ...(opts.usdcDaily ? { daily: opts.usdcDaily } : {}) },
       { token: 'ETH', per_tx: (10n ** 17n).toString(), daily_remaining: (10n ** 17n).toString(), hard_cap: (10n ** 18n).toString(), approve_max: '0' },
     ],
   };
@@ -159,6 +159,22 @@ describe('granting a permission (typed data, as on Anvil)', () => {
     expect(over.pending).toBeUndefined();
     const atCap = await run(grant({ limit: { amount: 1_000_000_000n, period_seconds: DAY, provenance: 'USER' } } as never));
     expect(atCap.state).toBe('AWAITING_CONFIRM');
+  });
+
+  // Audit 2026-12-03: the hard cap bounds one period, not a day. An hourly grant at the hard cap let the session key move
+  // 24 times the daily limit per day on chain, where the app's own daily check never runs.
+  it('a grant that adds up to more than the daily limit per day is refused, whatever its period', async () => {
+    const { run } = rig({ usdcDaily: '100000000' }); // 100 USDC a day, hard cap 1000 USDC
+    const HOUR = 3_600;
+    const hourly = await run(grant({ limit: { amount: 5_000_000n, period_seconds: HOUR, provenance: 'USER' } } as never)); // 5 x 24 = 120
+    expect(hourly.state).toBe('DENIED');
+    expect(reasonOf(hourly)).toBe('GRANT_ABOVE_DAILY_LIMIT');
+    expect(hourly.pending).toBeUndefined();
+    const weekly = await run(grant({ limit: { amount: 100_000_001n, period_seconds: 7 * DAY, provenance: 'USER' } } as never));
+    expect(reasonOf(weekly)).toBe('GRANT_ABOVE_DAILY_LIMIT');
+    // Exactly the daily limit per day goes ahead, hourly or daily.
+    const hourlyOk = await run(grant({ limit: { amount: 4_166_666n, period_seconds: HOUR, provenance: 'USER' } } as never)); // 99.99 a day
+    expect(hourlyOk.state).toBe('AWAITING_CONFIRM');
   });
 
   it('a grant for a token the user set no limit for is refused', async () => {
