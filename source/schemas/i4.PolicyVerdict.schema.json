@@ -118,7 +118,8 @@
           "VENDOR_NAME_MATCH",
           "ADDRESS_BOOK_FROM_EXTERNAL",
           "LOOKALIKE_LINK",
-          "DOC_CHAIN_MISMATCH"
+          "DOC_CHAIN_MISMATCH",
+          "NEAR_LOOKALIKE"
         ]
       }
     }

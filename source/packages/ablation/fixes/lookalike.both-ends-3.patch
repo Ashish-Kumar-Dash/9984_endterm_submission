@@ -1,13 +1,13 @@
 diff --git a/packages/lookalike/src/index.ts b/packages/lookalike/src/index.ts
-index b8f085b..f7b5406 100644
+index 68a19002..e4504e09 100644
 --- a/packages/lookalike/src/index.ts
 +++ b/packages/lookalike/src/index.ts
-@@ -49,7 +49,7 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
+@@ -70,7 +70,7 @@ function shared(a: string, b: string): { prefix: number; suffix: number } {
  }
  
- function matches(prefix: number, suffix: number): boolean {
--  return prefix + suffix >= LOOKALIKE_RULE.minShared;
-+  return prefix >= 3 && suffix >= 3;
+ function matches(prefix: number, suffix: number, min: number = LOOKALIKE_RULE.minShared): boolean {
+-  return prefix + suffix >= min;
++  return min === LOOKALIKE_RULE.minShared ? prefix >= 3 && suffix >= 3 : prefix + suffix >= min;
  }
  
  /** True if `candidate` is a different address that looks like `known`. Case and the 0x prefix do not matter. */
