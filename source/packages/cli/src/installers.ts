@@ -36,6 +36,14 @@ export async function buildUiDist(appRoot: string): Promise<boolean> {
   return fallback === 0;
 }
 
+export async function buildWorkspace(appRoot: string): Promise<boolean> {
+  statusLine('info', 'Rebuilding workspace (pnpm -r run build)...');
+  const code = await runInherit('corepack', ['pnpm', '-r', 'run', 'build'], appRoot);
+  if (code === 0) return true;
+  const fallback = await runInherit('pnpm', ['-r', 'run', 'build'], appRoot);
+  return fallback === 0;
+}
+
 async function waitForOllama(url = 'http://127.0.0.1:11434', timeoutMs = 20_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

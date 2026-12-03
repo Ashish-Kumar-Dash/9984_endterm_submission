@@ -1,9 +1,9 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readdirSync, statSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { basename, dirname, extname, join, normalize, resolve } from 'node:path';
 import { dockerEnv, isWsl } from './detect.ts';
-import { buildUiDist, ensureOllamaServing } from './installers.ts';
+import { buildWorkspace, ensureOllamaServing } from './installers.ts';
 import { describeBlockedPort, ensurePortFree, killProcessTree } from './port-guard.ts';
 import { startSpinner, statusLine } from './ui.ts';
 
@@ -128,11 +128,70 @@ export interface LaunchOptions {
   openBrowser: boolean;
 }
 
+const IGNORED_REBUILD_DIRS = new Set([
+  'node_modules',
+  'dist',
+  '.git',
+  'out',
+  'cache',
+  'coverage',
+  '.turbo',
+  '.vite',
+  'artifacts',
+  'tmp',
+  'results',
+]);
+
+function isIgnoredRuntimeFile(name: string): boolean {
+  return name === '.env' || /\.(?:db|db-wal|db-shm|log|part)$/i.test(name);
+}
+
+/**
+ * Returns true if `buildMarkerPath` is missing or any source file in `appRoot` is newer than it.
+ */
+export function needsWorkspaceRebuild(
+  appRoot: string,
+  buildMarkerPath: string = join(appRoot, 'packages', 'ui', 'dist', 'index.html'),
+): boolean {
+  if (!existsSync(buildMarkerPath)) return true;
+  let buildMtimeMs: number;
+  try {
+    buildMtimeMs = statSync(buildMarkerPath).mtimeMs;
+  } catch {
+    return true;
+  }
+
+  const walk = (dir: string): boolean => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (IGNORED_REBUILD_DIRS.has(entry.name)) continue;
+        if (walk(join(dir, entry.name))) return true;
+      } else if (entry.isFile()) {
+        if (isIgnoredRuntimeFile(entry.name)) continue;
+        try {
+          if (statSync(join(dir, entry.name)).mtimeMs > buildMtimeMs) return true;
+        } catch { /* ignore transient file */ }
+      }
+    }
+    return false;
+  };
+
+  return walk(appRoot);
+}
+
 export async function launchApp(opts: LaunchOptions): Promise<void> {
   const distDir = join(opts.appRoot, 'packages', 'ui', 'dist');
-  if (!existsSync(join(distDir, 'index.html'))) {
-    const built = await buildUiDist(opts.appRoot);
-    if (!built) throw new Error('Failed to build UI bundle (`packages/ui/dist`).');
+  const distIndex = join(distDir, 'index.html');
+  if (needsWorkspaceRebuild(opts.appRoot, distIndex)) {
+    statusLine('info', existsSync(distIndex) ? 'Source changes detected — rebuilding workspace...' : 'Building workspace...');
+    const built = await buildWorkspace(opts.appRoot);
+    if (!built) throw new Error('Failed to build workspace (`pnpm -r run build`).');
   }
 
   const apiPort = Number(process.env.ACL_API_PORT ?? 8787);
