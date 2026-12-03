@@ -1716,11 +1716,22 @@ export class DeterministicResolver {
     // without a question (audit 2026-11-28). A document's token (doc_role) is checked by the reader; a USD amount is
     // converted and confirmed (FX_CONVERSION_CONFIRM). The same check runs on each item of a list (below).
     const movesValue = (action: IntentAction) => action === 'TRANSFER_NATIVE' || action === 'TRANSFER_ERC20' || action === 'APPROVE';
-    const namedTokens = new Set((this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY).map((t) => t.symbol.toUpperCase()).filter((sym) => tokenNamedInText(sym, intake.text)));
+    const handleTokens = new Set(
+      intake.handles.flatMap((h) => (
+        h.kind === 'AMOUNT' && h.unit && DURATION_UNIT_SECONDS[h.unit.toUpperCase()] === undefined && h.unit.toUpperCase() !== 'USD'
+          ? [h.unit.toUpperCase()]
+          : []
+      )),
+    );
+    const namedTokens = new Set([
+      ...(this.env.tokenRegistry ?? BUNDLED_TOKEN_REGISTRY).map((t) => t.symbol.toUpperCase()).filter((sym) => tokenNamedInText(sym, intake.text)),
+      ...handleTokens,
+    ]);
     const tokenIsAGuess = (amtSlot: IntentIR['slots']['amount'], assetSlot: IntentIR['slots']['asset'], asset: ResolvedAsset): boolean => {
       if (assetSlot?.kind === 'doc_role') return false;
       const unitless = amtSlot?.kind === 'literal' || (amtSlot?.kind === 'handle' && entryOf(amtSlot.value)?.unit === undefined);
-      const onlyThisOne = tokenNamedInText(asset.symbol, intake.text) && [...namedTokens].every((sym) => sym === asset.symbol.toUpperCase());
+      const sym = asset.symbol.toUpperCase();
+      const onlyThisOne = (tokenNamedInText(asset.symbol, intake.text) || handleTokens.has(sym)) && [...namedTokens].every((s) => s === sym);
       return unitless && !onlyThisOne;
     };
     // A revoke has no amount, so the check above never sees its token: "revoke <router> USDT allowance" was signed as a
