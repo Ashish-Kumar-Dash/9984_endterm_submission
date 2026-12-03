@@ -244,6 +244,20 @@ Scores below are therefore also given without `StringLiteral` for every part.
 110-243: chain id, zero addresses, start / expiry bounds, exact caveat terms, an ETH limit that must forbid calldata).
 Property tests for these follow in #273.
 
+**Rest of the sanitizer** (2026-12-04, `handles.ts`, `sanitize.ts`, `schedule.ts`, `spans.ts`; 2,093 mutants without
+`StringLiteral`): 1,145 killed, 509 survived, 438 not covered, 1 timed out. Score 54.8 %, 69.2 % of covered ones.
+
+| File | Score % | Killed | Survived | No coverage | Timeout |
+|---|---|---|---|---|---|
+| `sanitizer/src/handles.ts` | 73.3 | 543 | 158 | 40 | 1 |
+| `sanitizer/src/sanitize.ts` | 56.1 | 236 | 87 | 98 | 0 |
+| `sanitizer/src/schedule.ts` | 38.7 | 350 | 254 | 300 | 0 |
+| `sanitizer/src/spans.ts` | 61.5 | 16 | 10 | 0 | 0 |
+
+143 survivors remove a check; 83 are in the reminder parser (`schedule.ts`). The ones that guard security: the
+invisible-character flags (`ZERO_WIDTH_REMOVED`, `TAG_CHARS_REMOVED`, `VARIATION_SELECTORS_REMOVED`, `BIDI_REMOVED`),
+pasted provenance across segments, the cross-turn secret buffers, and the EIP-55 `UNCHECKSUMMED` marking.
+
 ## Adversarial tests
 
 93 test files attack the system. They stay next to their code in `packages/*/test`.
