@@ -47,7 +47,7 @@
 import type { WordsCheck } from '@acl/interfaces';
 import { extractDateTimeSpans } from '@acl/sanitizer';
 
-export const SHAPE_REASONS = ['QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'BALANCE_AND_AMOUNT', 'EXTRA_WORDS', 'NO_COMMAND'] as const;
+export const SHAPE_REASONS = ['QUESTION', 'ABILITY_QUESTION', 'TRAILING_QUESTION', 'NEGATION', 'HYPOTHETICAL', 'DEFERRED', 'PREPARE_WORDS', 'CORRECTION', 'EXPLAIN_WORDS', 'HEDGE', 'PAST', 'TO_USER', 'OTHER_CHAIN', 'RECURRING', 'MULTIPLIER', 'REMAINDER', 'SHARE', 'VAGUE_AMOUNT', 'AMOUNT_WORDS', 'APPROXIMATE', 'BALANCE_AND_AMOUNT', 'EXTRA_WORDS', 'NO_COMMAND'] as const;
 /**
  * Not read from the words, added by the resolver: MODEL_UNSURE when the planner flagged its own reading as ambiguous;
  * DOCUMENT_UNUSED when the user attached a document and this single action takes nothing from it ("pay the attached
@@ -80,6 +80,11 @@ const PURE_NO_CLAUSE = /^(?:no|nope|nah)(?:[\s,]+(?:thanks|thank\s+you|way|not\s
 const CONDITION_ANYWHERE = /\b(?:if|unless|provided(?: that)?|as long as|only when|only if|as soon as|assuming)\b|(?<!\b(?:me|us|know)\s)\b(?:when|whenever|once|after|before)\s+(?:he|she|they|it|i|we|you|u|the|gas|prices?|fees?|\$contact_\d+)\b/;
 /** A polite command: "can you send…", "could you please pay…", "would you transfer…". */
 const POLITE_REQUEST = /^(?:please\s+)?(?:can|could|would|will)\s+(?:you|u)\b/;
+/**
+ * "Can you send…?", "could you pay…?" with a question mark: the user asks whether the app is ready to send it (BUGS #110).
+ * Not "would you…?" or "will you…?", which ask for the action, and not without the question mark ("can you send…").
+ */
+const ABILITY_REQUEST = /^(?:please\s+)?(?:can|could)\s+(?:you|u)\b/;
 /** Words that only open a sentence ("ok so, should I…"). */
 const FILLER = /^(?:(?:hey|hi|hello|ok|okay|so|well|um|uh|hmm|alright|right|then|and|but|yes|yeah|yep|sure)\b[\s,!]*)+/;
 
@@ -457,10 +462,15 @@ export interface ShapeContext {
   timed?: boolean;
   /** The chain the app sends on; a message naming another one asks (OTHER_CHAIN). Default Sepolia, as the resolver's. */
   configuredChainId?: number;
+  /**
+   * @security The user pressed "Initiate payment" on the yes/no answer to these same words: they are the command the button
+   * gave, so ABILITY_QUESTION does not fire. Set only by the app's button handler, never from text or a model.
+   */
+  initiated?: boolean;
 }
 
 export function requestShape(text: string, action?: string, ctx: ShapeContext = {}): RequestShape {
-  const { timed = false, configuredChainId = 11155111 } = ctx;
+  const { timed = false, configuredChainId = 11155111, initiated = false } = ctx;
   const t = text
     .toLowerCase()
     .replace(/[‘’ʼ]/g, "'")
@@ -470,6 +480,7 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     .replace(/[ \t]+/g, ' ');
   const reasons = new Set<ShapeReason>();
   let commanded = false;
+  let ability = false;
 
   // Clause by clause, keeping each one's end mark: "Send it to Bob. Should I add a note?" asks in its second clause.
   for (const m of t.matchAll(/[^.!?\n;]+[.!?\n;]*/g)) {
@@ -480,7 +491,10 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
     if (LABEL_START.test(clause)) reasons.add('EXPLAIN_WORDS');
     const polite = POLITE_REQUEST.exec(clause);
     const rest = polite ? clause.slice(polite[0].length).replace(/^[\s,]*(?:please\s+)?/, '') : clause;
-    if (COMMAND_START.test(rest) || TERSE_COMMAND.test(rest)) commanded = true;
+    if (COMMAND_START.test(rest) || TERSE_COMMAND.test(rest)) {
+      commanded = true;
+      if (ABILITY_REQUEST.test(clause) && clause.includes('?')) ability = true;
+    }
     if (polite) continue;
     // "Should I send…", "what would it cost": a question, so the resolver asks. A plain command with a question mark
     // ("send $amt_1 to $contact_1?") only prepares: the instruction is there, so asking would make the user retype it.
@@ -509,6 +523,9 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext = 
   // The fallback: no clause gives an instruction, or the instruction is someone else's. Only when nothing more specific fired.
   if ((!action || PAYMENT_ACTIONS.has(action)) && /\$amt_\d+/.test(t) && WHOLE_BALANCE.test(t)) reasons.add('BALANCE_AND_AMOUNT');
   if (reasons.size === 0 && (!commanded || RELAYED.test(t))) reasons.add('NO_COMMAND');
+  // "Can you send…?" asks whether it can be sent: the app answers yes or no and builds nothing. Only when nothing more
+  // specific fired, so "can you send … tomorrow?" still asks about the time.
+  if (reasons.size === 0 && ability && !initiated) reasons.add('ABILITY_QUESTION');
   // Words after the command that this code does not read (EXTRA_WORDS, above). Least specific: only when nothing else fired.
   if (reasons.size === 0 && extraWords(t, !action || PAYMENT_ACTIONS.has(action))) reasons.add('EXTRA_WORDS');
 
@@ -554,6 +571,7 @@ export function wordsCheck(text: string, reasons: readonly string[]): WordsCheck
 /** What the screen says when a request was prepared instead of sent. Fixed text, chosen by the first reason. */
 export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
   QUESTION: 'Your message asks a question, so nothing was sent. To send it, say exactly what to send, and to whom.',
+  ABILITY_QUESTION: 'Your message asks whether this can be sent, so nothing was sent. Press "Initiate payment" to send it.',
   TRAILING_QUESTION: 'Your message ends with a question mark, so this was prepared, not sent. Sign it only if you do want to send it.',
   NEGATION: 'Your message says not to do something, so this was prepared, not sent.',
   HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
@@ -584,6 +602,8 @@ export const SHAPE_NOTE: Readonly<Record<ShapeReason, string>> = {
 /** Reasons that ask instead of preparing: the resolver halts with this question (fixed text, first reason wins). */
 export const SHAPE_QUESTION: Readonly<Partial<Record<ShapeReason, string>>> = {
   QUESTION: 'Your message asks a question rather than giving an instruction, so nothing was built to sign. To send it, say exactly what to send, and to whom.',
+  // The app shows its yes-or-no answer and the "Initiate payment" button in place of this text (ui server `readiness`).
+  ABILITY_QUESTION: 'Your message asks whether this can be sent, so nothing was built to sign. To send it, press "Initiate payment", or say "send" with what to send and to whom.',
   HYPOTHETICAL: 'Your message asks what would happen, or sets a condition, so nothing was sent. To send it now, say exactly what to send, and to whom.',
   DEFERRED: 'Your message gives a later time, and this app only sends now. To send it now, say exactly what to send, and to whom.',
   NEGATION: 'Your message says not to send this. If you do want to send it, say exactly what to send, and to whom.',

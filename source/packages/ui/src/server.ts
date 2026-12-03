@@ -35,6 +35,7 @@ import { AuditLog, installCrashRedaction, Orchestrator, Vault, createFxSignVerif
 import { DELEGATION_FRAMEWORK } from '@acl/builder';
 import { createDocumentStage, recentOutcomes, simulatePayload } from '@acl/orchestrator';
 import { isAboutPending, shouldContinueClarification } from './clarification.ts';
+import { readinessOf, type Readiness, type ReadinessAsset } from './readiness.ts';
 import { MAX_ATTACHMENTS, attachmentsFor, documentRoutes, uploadBodyLimit } from './documents.ts';
 import type { PendingProposal, ProposalSink } from '@acl/mcp-gateway/gateway';
 import { startProposalBridgeServer, type ProposalBridgeServer } from '@acl/mcp-gateway/http-sink';
@@ -52,6 +53,7 @@ import { mainnet, sepolia } from 'viem/chains';
 import { z } from 'zod';
 import { unreadEnvWarning } from './env.ts';
 import { admissionGate } from './admission.ts';
+import { continuable, runStep, signUnlessStopped, stopJob, type StoppableJob } from './stop-request.ts';
 import { dropOldest } from './bounded.ts';
 import { SettingsApi } from './settings-api.ts';
 import { PreferencesApi, preferencesPath } from './preferences-api.ts';
@@ -784,7 +786,8 @@ await useSessionKeyFor(account);
 let orchestrator: Orchestrator | null = account ? orchestratorFor(account) : null;
 let proposalSink: OrchestratorProposalSink | null = orchestrator ? new OrchestratorProposalSink({ orchestrator, trace: agentTrace }) : null;
 
-interface Job {
+/** `StoppableJob`: Stop and Continue (stop-request.ts). */
+interface Job extends StoppableJob {
   /** The orchestrator the request started on, for resume. */
   o: Orchestrator;
   /** Shared request id across clarification turns so HandleTable preserves state. */
@@ -818,6 +821,10 @@ interface Job {
   hashQuestion?: { refs: string[]; segments: Segment[]; documents: string[] };
   /** Pending FX conversion quote confirmation (`FX_CONVERSION_CONFIRM`), answered only via `/api/answer-fx`. */
   fxQuestion?: { question: string; segments: Segment[]; documents: string[] };
+  /** The yes-or-no answer to "can you send…?" (readiness.ts, BUGS #110). A yes offers "Initiate payment" (`/api/initiate`). */
+  readiness?: Readiness;
+  /** "Initiate payment" was pressed for this answer: it starts one fresh request, once. */
+  initiated?: true;
   /** Browser IANA timezone passed from the page when creating/clarifying a reminder. */
   timezone?: string;
   /** Due payment reminder id when this job was launched from "Pay now" on a saved reminder. */
@@ -889,24 +896,24 @@ let turn = 0;
 /** Runs one step at a time, so a second click cannot race the first one through the state machine. */
 function runInBackground(job: Job, request_id: string, kind: string, step: () => Promise<Submission>): void {
   busy = true;
-  job.running = true;
-  void inRequest(request_id, kind, step)
-    .then((s) => {
+  void runStep(job, () => inRequest(request_id, kind, step), {
+    ok: (s) => {
       job.submission = s;
       const st = s.flow.state;
       if (job.reminderId && (st === 'FAILED' || st === 'DENIED' || st === 'BLOCKED_SECRET')) {
         vault.reminders.revertTriggered(job.reminderId);
       }
-    })
-    .catch((e: unknown) => {
+    },
+    fail: (e) => {
       if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
       // An error can quote what it failed on (model output, request text): redacted before stderr or the screen.
       const known = { knownAddresses: ownAccounts.list() };
       console.error('[ui-server] step failed:', redactSecrets(e instanceof Error ? (e.stack ?? e.message) : String(e), known));
       job.error = 'This request stopped with an internal error.';
       job.errorDetail = redactSecrets(e instanceof Error ? `${e.name}: ${e.message}` : String(e), known).slice(0, 500);
-    })
-    .finally(() => { busy = false; job.running = false; });
+    },
+    release: () => { busy = false; },
+  });
 }
 
 /** The user's own preferences that fired (R18), with the sentence each came from, for the chat and the Sign screen. */
@@ -925,6 +932,26 @@ const REDACTION_MARK = /\[(?:REDACTED:|UNPARSED_HEX\])/;
 
 /** What the screen needs from a submission. Everything else stays on the server. */
 function view(job: Job) {
+  if (job.stopped) {
+    return {
+      state: 'STOPPED',
+      blocked: null,
+      intent: null,
+      prepared_because: null,
+      lookalike: [],
+      verdict: null,
+      pending: null,
+      explanation: null,
+      sign_request: null,
+      tx_hash: null,
+      post_verified: null,
+      hash_question: false,
+      fx_question: null,
+      pending_clarification: null,
+      queue: null,
+      stopped: { continuable: continuable(job) },
+    };
+  }
   if (job.reminderBlocked) {
     return {
       state: 'BLOCKED_SECRET',
@@ -1028,6 +1055,8 @@ function view(job: Job) {
     hash_question: job.hashQuestion !== undefined,
     /** Pending FX conversion confirmation, answered only via /api/answer-fx. */
     fx_question: job.fxQuestion?.question ?? null,
+    /** The yes-or-no answer to "can you send…?"; a yes shows "Initiate payment" (/api/initiate) until it is pressed. */
+    readiness: job.readiness ? { ...job.readiness, initiated: job.initiated === true } : null,
     pending_clarification: s?.resolved?.pending_clarification ?? null,
     /** The Retry button: the same rule /api/retry applies. */
     retryable: retryBlock(job) === null,
@@ -1071,6 +1100,8 @@ function startRequest(
     reminderId?: string;
     /** A help question about the open clarifying question ("why?"): that question stays the one a reply answers. */
     keepPending?: boolean;
+    /** "Initiate payment" on a yes to "can you send…?" (BUGS #110). Only `/api/initiate` sets it. */
+    initiated?: boolean;
   },
 ): string {
   // A new request overtakes any open "is this a transaction hash?" or FX confirmation question.
@@ -1108,6 +1139,10 @@ function startRequest(
   turn += 1;
   const t = turn;
   const text = segments.map((s) => s.text).join('');
+  job.stoppable = true;
+  if (!continueJob && !queue && !reminderId && !opts?.keepPending) {
+    job.restart = () => startRequest(o, segments, documents, attachments, confirmed, confirmFxConversion, opts);
+  }
   runInBackground(job, logicalRequestId, 'submit', async () => {
     void refreshChainTime();
     const s = await o.submit({
@@ -1116,10 +1151,11 @@ function startRequest(
       ...(confirmed.length ? { confirmed_tx_hash_refs: confirmed } : {}),
       ...(confirmFxConversion ? { confirm_fx_conversion: true } : {}),
       ...(skipAutoRedeem ? { skip_auto_redeem: true } : {}),
+      ...(opts?.initiated ? { initiated: true } : {}),
       ...(opts?.clarifications?.length ? { clarifications: opts.clarifications } : {}),
     });
-    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt.
-    if (s.flow.state === 'AUTO_REDEEM') return runAutomatic(o, s);
+    // R9 allowed it inside the live delegation: [S] signs it with the session key, no wallet prompt. Not once stopped.
+    if (s.flow.state === 'AUTO_REDEEM') return signUnlessStopped(job, s, (x) => runAutomatic(o, x));
     const refs = s.intake.pending_questions.filter((q) => q.kind === 'IS_THIS_A_TX_HASH').map((q) => q.ref);
     if (s.flow.state === 'CLARIFYING' && refs.length > 0) job.hashQuestion = { refs, segments, documents };
     if (s.flow.state === 'CLARIFYING' && s.resolved?.resolver_flags.includes('FX_CONVERSION_CONFIRM')) {
@@ -1128,6 +1164,11 @@ function startRequest(
         segments,
         documents,
       };
+    }
+    // "Can you send…?" (BUGS #110): the yes-or-no answer. The request stopped before anything was built; this only reads.
+    if (s.flow.state === 'CLARIFYING' || s.flow.state === 'DENIED') {
+      const answer = await readinessOf(s.resolved, s.verdict, balanceFor);
+      if (answer) job.readiness = answer;
     }
     return s;
   });
@@ -1422,6 +1463,22 @@ async function onConfiguredChain(): Promise<boolean> {
   return backendManager.getStatus().chainId === network.chainId;
 }
 const wrongChain: Reply = { status: 503, body: { error: 'wrong_chain' } };
+
+/**
+ * The account's balance of one token, for the yes-or-no answer to "can you send…?" (readiness.ts): one of the reads
+ * /api/balance makes, through the same client. Null when it cannot be read (no account, wrong chain, RPC down).
+ */
+async function balanceFor(asset: ReadinessAsset): Promise<bigint | null> {
+  if (!account || !(await onConfiguredChain())) return null;
+  const owner = account as Hex;
+  try {
+    return asset.contractAddress
+      ? await client.readContract({ address: asset.contractAddress as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [owner] })
+      : await client.getBalance({ address: owner });
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Single admission gate for every execution route: busy lock, configured-chain check, and settings/preferences snapshot.
@@ -2297,6 +2354,27 @@ async function handler(path: string, body: string): Promise<Reply> {
     );
   }
 
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #110): the same words again as a fresh request through the whole
+  // pipeline (resolver, policy, build, verifier), read as the command the button gave. It ends on the confirmation screen:
+  // never signed automatically (pipeline: `initiated` turns R9's automatic signing off). Once per answer.
+  if (path === '/api/initiate') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    const o = orchestrator;
+    const open = () => job.readiness?.ready === true && !job.initiated && job.submission?.flow.state === 'CLARIFYING';
+    if (!o || !open()) return conflict;
+    const attachments = attachmentsFor(vault.documents, job.documents);
+    if (!attachments) return notFound;
+    return withAdmission(() => {
+      stopQueues();
+      job.initiated = true;
+      const id = startRequest(o, job.segments, job.documents, attachments, [], false, { initiated: true, skipAutoRedeem: true, ...(job.timezone ? { timezone: job.timezone } : {}) });
+      return { status: 200, body: { request_id: id } };
+    }, { stateOk: open });
+  }
+
   if (path === '/api/answer-clarification') {
     const input = parse(AnswerClarification, body);
     if (!input) return bad;
@@ -2341,7 +2419,7 @@ async function handler(path: string, body: string): Promise<Reply> {
     if (!job) return notFound;
     const events = eventsFor(input.request_id, input.after);
     // A full page means more are stored: report running so the page polls again straight away.
-    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
+    return { status: 200, body: { events, running: job.running || events.length === POLL_PAGE, stoppable: Boolean(job.running && job.stoppable), error: job.error ?? null, error_detail: job.errorDetail ?? null, view: view(job) } };
   }
 
   // A request the model only prepared stops at VERIFIED; the user asks to sign it, so it is rebuilt and re-verified.
@@ -2491,6 +2569,40 @@ async function handler(path: string, body: string): Promise<Reply> {
               : { ...outcome, tx_hash: outcome.tx_hash as Hex },
     );
     return { status: 200, body: { ok: true } };
+  }
+
+  // Stop (the square button, or Esc) while a chat request is still being worked out, e.g. after spotting a typo in the
+  // amount. The step cannot be cut off part-way: it finishes in the background and what it returns is dropped. The lock
+  // is freed now, so the corrected request starts at once.
+  // ponytail: the model call is not aborted, so the next request waits for it at the model; pass an AbortSignal through
+  // the planner if that wait matters.
+  if (path === '/api/stop') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (!stopJob(job)) return conflict;
+    busy = false;
+    if (job.reminderId) vault.reminders.revertTriggered(job.reminderId);
+    if (job.queue) {
+      job.queue.q.stopped = true;
+      queues.delete(job.queue.q.id);
+    }
+    log.append({ request_id: job.logicalRequestId, event: 'request.stopped', data: {} });
+    return { status: 200, body: { ok: true } };
+  }
+
+  // Continue after Stop: the same message runs again from the start, through every check, as a new request.
+  if (path === '/api/continue') {
+    const input = parse(ById, body);
+    if (!input) return bad;
+    const job = jobs.get(input.request_id);
+    if (!job) return notFound;
+    if (!continuable(job) || job.o !== orchestrator) return conflict;
+    return withAdmission(() => {
+      job.continued = true;
+      return { status: 200, body: { request_id: job.restart!() } };
+    }, { stateOk: () => continuable(job) });
   }
 
   // The page that asked MetaMask was reloaded: its promise, the only thing that could report back here, is gone, so

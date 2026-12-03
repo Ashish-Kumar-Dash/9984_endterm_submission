@@ -232,9 +232,36 @@ export async function periodAvailable(record: PermissionRecord, call: (to: Addre
   return BigInt(r.slice(0, 66));
 }
 
-/** After a revoke is mined: does the DelegationManager now say the delegation is disabled? */
+const NONCE_VIEW = parseAbi(['function currentNonce(address delegationManager, address delegator) view returns (uint256)']);
+
+/**
+ * Does the chain no longer honour this delegation? Disabled at the DelegationManager, or (for a grant with a
+ * NonceEnforcer caveat, as every MetaMask ERC-7715 grant has) the user's nonce moved past the caveat's, which is how a
+ * revoke-all in MetaMask lands. Throws when either answer cannot be read: callers decide, and none may read it as live.
+ */
 export async function isDisabledOnChain(d: Delegation, call: (to: Address, data: Hex) => Promise<Hex | null>): Promise<boolean> {
-  const data = encodeFunctionData({ abi: DELEGATION_MANAGER_V13_ABI, functionName: 'disabledDelegations', args: [delegationHash(d)] });
-  const r = await call(DELEGATION_FRAMEWORK.contracts.DelegationManager, data).catch(() => null);
-  return r !== null && r !== '0x' && BigInt(r) === 1n;
+  const c = DELEGATION_FRAMEWORK.contracts;
+  const word = async (to: Address, data: Hex) => {
+    const r = await call(to, data).catch(() => null);
+    if (!r || r.length < 66) throw new Error('the chain could not be read');
+    return BigInt(r.slice(0, 66));
+  };
+  if ((await word(c.DelegationManager, encodeFunctionData({ abi: DELEGATION_MANAGER_V13_ABI, functionName: 'disabledDelegations', args: [delegationHash(d)] }))) === 1n) return true;
+  const nonce = d.caveats.find((x) => isAddressEqual(x.enforcer, c.NonceEnforcer));
+  if (!nonce) return false;
+  return (await word(c.NonceEnforcer, encodeFunctionData({ abi: NONCE_VIEW, functionName: 'currentNonce', args: [c.DelegationManager, d.delegator] }))) !== BigInt(nonce.terms);
+}
+
+/**
+ * After a revoke is mined: reads until the chain shows the delegation disabled, or `tries` reads have not. Right after
+ * the receipt, one of the cross-checked providers can still be a block behind (BUGS #109, seen on Sepolia), so a single
+ * read reports a revoke that worked as not done. An unreadable chain counts as not disabled yet.
+ */
+export async function waitUntilDisabled(d: Delegation, call: (to: Address, data: Hex) => Promise<Hex | null>, opts: { tries?: number; waitMs?: number } = {}): Promise<boolean> {
+  const { tries = 6, waitMs = 5_000 } = opts;
+  for (let i = 1; ; i++) {
+    if (await isDisabledOnChain(d, call).catch(() => false)) return true;
+    if (i >= tries) return false;
+    await new Promise((r) => setTimeout(r, waitMs));
+  }
 }
