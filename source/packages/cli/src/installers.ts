@@ -4,16 +4,18 @@ import { spawn, spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { LLAMA_CPP_LINUX_X64, binDir } from './catalog.ts';
-import { WSL_WIN_DOCKER_EXE, isWsl } from './detect.ts';
+import { WSL_WIN_DOCKER_EXE, isWsl, resolveSpawn } from './detect.ts';
 import { installFoundryWindows, prependToPath, verifyFoundryBinaries } from './foundry-install.ts';
 import { clearProgressLine, renderProgress, startSpinner, statusLine } from './ui.ts';
 
 function runInherit(cmd: string, args: string[], cwd?: string): Promise<number> {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, {
+    const spec = resolveSpawn(cmd, args);
+    const child = spawn(spec.file, spec.args, {
       stdio: 'inherit',
       cwd,
-      shell: process.platform === 'win32',
+      shell: false,
+      ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     child.on('error', () => resolve(1));
     child.on('exit', (code) => resolve(code ?? 1));

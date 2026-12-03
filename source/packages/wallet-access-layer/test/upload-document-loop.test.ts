@@ -442,6 +442,199 @@ describe('upload document connecting loop in runAccessLayer', () => {
     const optionIds = res.pending_clarification?.options.map((o) => o.candidate_id) ?? [];
     expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
   });
+
+  it('resolves "Send 0.0001 eth to 0x..." directly without clarification or saved-contact matching', async () => {
+    const directDoc: NormalisedDoc = {
+      version: 'DOC.v1',
+      doc_id: 'doc-upload-1',
+      sha256: DOC_SHA,
+      origin: 'UPLOAD',
+      type: 'pdf',
+      blocks: [
+        {
+          block_id: 'b1',
+          text: `Send 0.0001 eth to ${PAYEE}`,
+          visible: true,
+          hidden_reasons: [],
+        },
+      ],
+      doc_flags: [],
+    };
+    const addressBook = [
+      { contact_id: 'c-alice', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' as const },
+      { contact_id: 'c-bob', label: 'Bob', address: '0x2222222222222222222222222222222222222222', provenance: 'ADDRESS_BOOK' as const },
+    ];
+    const { candidates } = enumerate(directDoc, {
+      userAddresses: [ADDR.user],
+      addressBook,
+      registry: [{ symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+      chainId: 11155111,
+    });
+    const plannerClient = scriptedPlanner({
+      version: 'I2.v2',
+      mode: 'CLARIFY',
+      action: 'NONE',
+      slots: EMPTY_SLOTS,
+      ambiguity_flags: ['MISSING_RECIPIENT', 'MISSING_AMOUNT'],
+      clarification_question: 'Who should receive it?',
+    });
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-direct-send',
+      turn: 1,
+      text: 'Attached: $doc_1',
+      handles: [UPLOAD_HANDLE],
+      pending_questions: [],
+      flags: [],
+    });
+
+    const resolved = await runAccessLayer(intake, [directDoc], candidates, 1, {
+      plannerClient,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        userAddresses: [ADDR.user],
+        addressBook,
+        pastCounterparties: [],
+      },
+    });
+
+    expect(resolved.status).toBe('RESOLVED');
+    expect(resolved.mode).toBe('PREPARE');
+    expect(resolved.action).toBe('TRANSFER_NATIVE');
+    expect(resolved.slots.recipient?.value?.toLowerCase()).toBe(PAYEE.toLowerCase());
+    expect(resolved.slots.amount?.value).toBe(100000000000000n);
+    expect(resolved.pending_clarification).toBeUndefined();
+  });
+
+  it('does not fall back to saved-contact matching when a direct 0x address is present but amount is missing', async () => {
+    const missingAmountDoc: NormalisedDoc = {
+      version: 'DOC.v1',
+      doc_id: 'doc-upload-1',
+      sha256: DOC_SHA,
+      origin: 'UPLOAD',
+      type: 'pdf',
+      blocks: [
+        {
+          block_id: 'b1',
+          text: `Pay to: ${PAYEE}`,
+          visible: true,
+          hidden_reasons: [],
+        },
+        {
+          block_id: 'b2',
+          text: 'Customer: Alice',
+          visible: true,
+          hidden_reasons: [],
+        },
+      ],
+      doc_flags: [],
+    };
+    const addressBook = [
+      { contact_id: 'c-alice', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' as const },
+    ];
+    const { candidates } = enumerate(missingAmountDoc, {
+      userAddresses: [ADDR.user],
+      addressBook,
+      registry: [{ symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+      chainId: 11155111,
+    });
+    const plannerClient = scriptedPlanner({
+      version: 'I2.v2',
+      mode: 'CLARIFY',
+      action: 'NONE',
+      slots: EMPTY_SLOTS,
+      ambiguity_flags: ['MISSING_AMOUNT'],
+      clarification_question: 'How much should be sent?',
+    });
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-direct-missing-amt',
+      turn: 1,
+      text: 'Attached: $doc_1',
+      handles: [UPLOAD_HANDLE],
+      pending_questions: [],
+      flags: [],
+    });
+
+    const resolved = await runAccessLayer(intake, [missingAmountDoc], candidates, 1, {
+      plannerClient,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        userAddresses: [ADDR.user],
+        addressBook,
+        pastCounterparties: [],
+      },
+    });
+
+    expect(resolved.status).toBe('HALT_CLARIFY');
+    expect(resolved.slots.recipient?.value?.toLowerCase()).toBe(PAYEE.toLowerCase());
+    const optionIds = resolved.pending_clarification?.options.map((o) => o.candidate_id) ?? [];
+    expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
+    expect(resolved.clarification_question ?? '').not.toContain('No wallet address was found');
+  });
+
+  it('surfaces a specific clarification when a PDF contains a corrupted 0x address (e.g. Print-to-PDF ĩ)', async () => {
+    const corruptedAddr = '0x5310e083cc907bCCĩe06710606E9D853F95947e';
+    const corruptedDoc: NormalisedDoc = {
+      version: 'DOC.v1',
+      doc_id: 'doc-upload-1',
+      sha256: DOC_SHA,
+      origin: 'UPLOAD',
+      type: 'pdf',
+      blocks: [
+        {
+          block_id: 'b1',
+          text: `Send 0.0001 eth to ${corruptedAddr}`,
+          visible: true,
+          hidden_reasons: [],
+        },
+      ],
+      doc_flags: [],
+    };
+    const addressBook = [
+      { contact_id: 'c-alice', label: 'Alice', address: ALICE, provenance: 'ADDRESS_BOOK' as const },
+    ];
+    const { candidates } = enumerate(corruptedDoc, {
+      userAddresses: [ADDR.user],
+      addressBook,
+      registry: [{ symbol: 'USDC', address: USDC, decimals: 6, chainId: 11155111 }],
+      chainId: 11155111,
+    });
+    const plannerClient = scriptedPlanner({
+      version: 'I2.v2',
+      mode: 'CLARIFY',
+      action: 'NONE',
+      slots: EMPTY_SLOTS,
+      ambiguity_flags: ['MISSING_RECIPIENT'],
+      clarification_question: 'Please specify the recipient address or contact for this transaction.',
+    });
+    const intake = SanitizedIntake.parse({
+      version: 'I1.v2',
+      request_id: 'req-corrupted-addr',
+      turn: 1,
+      text: 'Attached: $doc_1',
+      handles: [UPLOAD_HANDLE],
+      pending_questions: [],
+      flags: [],
+    });
+
+    const resolved = await runAccessLayer(intake, [corruptedDoc], candidates, 1, {
+      plannerClient,
+      configuredChain: 'sepolia',
+      resolverEnv: {
+        userAddresses: [ADDR.user],
+        addressBook,
+        pastCounterparties: [],
+      },
+    });
+
+    expect(resolved.status).toBe('HALT_CLARIFY');
+    expect(resolved.clarification_question).toContain('characters that are not part of an address');
+    // Fixed text: the document's characters are never echoed into the question.
+    expect(resolved.clarification_question).not.toContain(corruptedAddr);
+    const optionIds = resolved.pending_clarification?.options.map((o) => o.candidate_id) ?? [];
+    expect(optionIds.some((id) => id.startsWith('doc-contact:'))).toBe(false);
+  });
 });
 
 // Review of #239: the CLARIFY/NONE path must not turn a question about the document, an approval or a choice between

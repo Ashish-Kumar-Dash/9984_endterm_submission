@@ -9,3 +9,4 @@ export * from './report.ts';
 export * from './exhaustive.ts';
 export * from './exhaustive-report.ts';
 export * from './exhaustive-batch.ts';
+export * from './repro.ts';
