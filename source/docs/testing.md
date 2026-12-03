@@ -225,7 +225,24 @@ Two findings from writing those properties, not changed here:
 
 **Remaining parts** (builder and look-alike, the rest of the sanitizer, the rest of `resolver.ts`) run with 6
 runners and `"mutator": { "excludedMutations": ["StringLiteral"] }`, since those mutants only change message text.
-Scores below are therefore also given without `StringLiteral` for every part. Results follow.
+Scores below are therefore also given without `StringLiteral` for every part.
+
+**Builder, look-alike, sanitizer `numbers` / `unicode` / `flags`** (2026-12-04, 1,227 mutants without `StringLiteral`):
+891 killed, 275 survived, 50 not covered, 11 timed out. Score 73.5 %, 76.6 % of covered ones.
+
+| File | Score % | Killed | Survived | No coverage | Timeout |
+|---|---|---|---|---|---|
+| `builder/src/builder.ts` | 67.5 | 77 | 33 | 4 | 0 |
+| `builder/src/permission.ts` | 81.4 | 276 | 39 | 24 | 0 |
+| `lookalike/src/domains.ts` | 68.5 | 259 | 110 | 12 | 6 |
+| `lookalike/src/index.ts` | 83.2 | 75 | 11 | 5 | 4 |
+| `sanitizer/src/flags.ts` | 81.0 | 64 | 14 | 1 | 0 |
+| `sanitizer/src/unicode.ts` | 66.7 | 43 | 18 | 4 | 1 |
+| `sanitizer/src/numbers.ts` | 66.0 | 97 | 50 | 0 | 0 |
+
+47 survivors remove a check, most of them in the session-permission scope validator (`builder/src/permission.ts`
+110-243: chain id, zero addresses, start / expiry bounds, exact caveat terms, an ETH limit that must forbid calldata).
+Property tests for these follow in #273.
 
 ## Adversarial tests
 
