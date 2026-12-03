@@ -1,7 +1,7 @@
 diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet-access-layer/src/request-shape.ts
 --- a/packages/wallet-access-layer/src/request-shape.ts
 +++ b/packages/wallet-access-layer/src/request-shape.ts
-@@ -145,7 +145,7 @@
+@@ -170,7 +170,7 @@ const CHAIN_WORDS: ReadonlyArray<[RegExp, number]> = [
   * $contact_1 and $contact_2" is one amount per payee (a batch), while "send $contact_1 $amt_1 each" leaves the total
   * unsaid. Payees are counted from the user's words (their handles), never from the plan.
   */
@@ -10,7 +10,7 @@ diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet
  const PER_PAYEE = /\beach\b|\bapiece\b/;
  /**
   * The amount written is what to keep, not what to send: "everything except $amt_1", "all but $amt_1", "the rest of my
-@@ -258,9 +258,6 @@
+@@ -515,13 +515,9 @@ export function requestShape(text: string, action?: string, ctx: ShapeContext =
    if (CHAIN_WORDS.some(([re, id]) => id !== configuredChainId && re.test(t))) reasons.add('OTHER_CHAIN');
    const payees = new Set(t.match(PAYEE_HANDLE) ?? []).size;
    if (MULTIPLIER.test(t) || DIGIT_MULTIPLIER.test(t) || (payees < 2 && PER_PAYEE.test(t))) reasons.add('MULTIPLIER');
@@ -20,3 +20,7 @@ diff --git a/packages/wallet-access-layer/src/request-shape.ts b/packages/wallet
    if (AMOUNT_WORDS.test(t)) reasons.add('AMOUNT_WORDS');
    if ((!action || PAYMENT_ACTIONS.has(action)) && APPROXIMATE.test(t)) reasons.add('APPROXIMATE');
    // The fallback: no clause gives an instruction, or the instruction is someone else's. Only when nothing more specific fired.
+-  if ((!action || PAYMENT_ACTIONS.has(action)) && /\$amt_\d+/.test(t) && WHOLE_BALANCE.test(t)) reasons.add('BALANCE_AND_AMOUNT');
+   if (reasons.size === 0 && (!commanded || RELAYED.test(t))) reasons.add('NO_COMMAND');
+   // "Can you send…?" asks whether it can be sent: the app answers yes or no and builds nothing. Only when nothing more
+   // specific fired, so "can you send … tomorrow?" still asks about the time.
