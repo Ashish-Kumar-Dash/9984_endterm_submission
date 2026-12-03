@@ -169,7 +169,7 @@ questions from these sections: each `## id: Title` heading is one section, and i
 - Retry shows under a Stopped reply, and under a Failed one when nothing was sent or the transaction reverted.
 - It runs the same request once more as a new request, as the app understood it the first time: it is built again and checked again against your settings and the chain as they are now.
 - It is never signed automatically: you confirm it on the confirmation screen as usual. A request that was only prepared is prepared again.
-- There is no Retry after you pressed Reject, when the transaction may have been sent, after one retry, on a reply restored after reloading the page, on a reminder or a payment from a list, or when a contact it pays was deleted or now has another address. Then type the request again.
+- There is no Retry after you pressed Reject, when a security check stopped it for what the request itself says (a look-alike address, a hidden or pasted value, an unbounded approval), when the transaction may have been sent, after one retry, on a reply restored after reloading the page, on a reminder or a payment from a list, or when a contact it pays was deleted or now has another address. Then type the request again.
 
 ## never-ask: What the app will never ask for
 
