@@ -310,6 +310,7 @@ export function createReal(opts: RealOptions): Components {
       ...(opts.readerClient ? { readerClient: opts.readerClient } : {}),
       clarifications: [...ctx.clarifications] as ClarificationResolution[],
       ...(ctx.confirm_fx_conversion ? { confirmFxConversion: true } : {}),
+      ...(ctx.initiated ? { initiated: true } : {}),
       // Copied, because the clarification-binding pass rewrites slots on the same object afterwards and the audit
       // log records what the model proposed, not what the binding pass made of it.
       onIntentCompiled: (intent) => { proposed = structuredClone(intent); },

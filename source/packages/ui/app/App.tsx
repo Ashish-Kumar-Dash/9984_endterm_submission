@@ -357,6 +357,23 @@ export function App() {
     }
   }, [client, follow, patch]);
 
+  // "Initiate payment" on a yes to "can you send…?" (BUGS #107): the server runs the same words again as a fresh request.
+  const initiate = useCallback(async (turn: Turn) => {
+    if (!client) return false;
+    try {
+      const { request_id } = await client.initiate(turn.id);
+      patch(turn.id, (t) => (t.view?.readiness ? { ...t, view: { ...t.view, readiness: { ...t.view.readiness, initiated: true } } } : t));
+      setNotice(null);
+      setTurns((ts) => [...ts, { id: request_id, segments: [{ text: 'Initiate payment.', pasted: false }], events: [], view: null, running: true, error: null }]);
+      setSelected(request_id);
+      void follow(request_id, 0);
+      return true;
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 409 ? 'That answer is no longer open. Ask again.' : 'Could not reach the local server.');
+      return false;
+    }
+  }, [client, follow, patch]);
+
   const answerClarification = useCallback(async (
     turn: Turn,
     slot: 'recipient' | 'amount' | 'asset' | 'spender' | 'chain' | 'limit' | 'period' | 'expiry',
@@ -998,6 +1015,7 @@ export function App() {
           onAct={act}
           onAnswerHash={(t, yes) => void answerHash(t, yes)}
           onAnswerFx={(t, yes) => void answerFx(t, yes)}
+          onInitiate={(t) => void initiate(t)}
           onAnswerClarification={(t, slot, cid, label) => void answerClarification(t, slot, cid, label)}
           onCancelClarification={(t) => void cancelClarification(t)}
           onSuggest={(text) => void send([{ text, pasted: false }])}

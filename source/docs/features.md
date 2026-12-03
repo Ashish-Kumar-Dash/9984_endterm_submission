@@ -45,7 +45,10 @@ works and what does not; "verified" notes say how it was checked.
   and nothing is signed unless the user presses **Sign this request**. The same function reads the other shapes from
   the user's own words (`SHAPE_REASONS`).   These prepare: a draft, a correction, a request to explain / simulate / estimate the action, an approximate amount
   ("about 5 USDC", `APPROXIMATE`) and a plain command that only ends in a question mark ("send 0.05 ETH to Alice?",
-  `TRAILING_QUESTION`). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
+  `TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" (`ABILITY_QUESTION`, "can/could you … ?" when nothing
+  more specific fires) is answered, never built: the app says **Yes** or **No** from the resolver, the policy verdict
+  (settings, limits) and one balance read (`packages/ui/src/readiness.ts`), and a yes offers **Initiate payment**,
+  which runs the same words as a fresh request that always ends on the confirm screen (`initiated`, BUGS #107). These ask instead (`SHAPE_QUESTION`): a question ("should I send…?"), a hypothetical or a
   condition anywhere in the sentence ("… if she asks"), something for later ("tomorrow", "in 2 hours"), a negation, something already done, money to the user, a
   repeating payment, a multiplied amount, an amount to keep rather than send (`REMAINDER`), a share of a balance
   (`SHARE`), a vague amount (`VAGUE_AMOUNT`), a word that changes the amount ("50 cents of USDC", "5 thousand",

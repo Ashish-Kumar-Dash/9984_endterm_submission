@@ -511,7 +511,10 @@ in `~/.acl`, so deleting the repository keeps them. Delete `~/.acl` too to remov
    ("if Alice replies…", "unless gas is high") and a later time ("tomorrow", "in 2 hours", "after lunch") ask a
    question instead of preparing, because a prepared request was one press from signing the payment the user had not
    asked for. A plain command that only ends in a question mark ("send 0.05 ETH to Alice?") still prepares
-   (`TRAILING_QUESTION`). Wordings that ask for something other than one payment now ask a question instead:
+   (`TRAILING_QUESTION`). "Can you send 0.05 ETH to Alice?" is a question about whether it can be sent: the app
+   answers **Yes** or **No** (balance, settings, the policy's checks) and builds nothing; a yes offers **Initiate
+   payment**, which prepares it for the confirm screen (never signed automatically). Before 2026-12-03 it was read as a
+   command and a live session permission signed it with no prompt ([`test/BUGS.md`](test/BUGS.md) #107). Wordings that ask for something other than one payment now ask a question instead:
    a negation ("never send…", "cancel that", "refrain from"), already sent ("I already sent…"), money to you ("Alice
    should send me…", "Alice sent me…"), a repeating payment ("every week"), a multiplied amount ("2 USDC for each of
    the 5 coffees", "3 x 4 USDC", "twice", "double 5 USDC"), an amount to keep rather than send ("everything except 5
