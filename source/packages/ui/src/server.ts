@@ -69,7 +69,7 @@ import { devRoutes, devUiOn, record } from './dev-traces.ts';
 import { computeRoutes } from './model-compute.ts';
 import { buildEnsRegistry } from './ens-registry.ts';
 import { ANVIL_DEFAULT_PORT, bootEgressGateway, ownNodeFromEnv, parseEgressPort, resolveOwnNode, staticGasUpperBound, type StartedEgressGateway } from './ports.ts';
-import { ensurePortFree } from './free-port.ts';
+import { describeBlockedPort, ensurePortFree } from './free-port.ts';
 import { ensureTor } from '../scripts/tor.ts';
 import { WalletRouteProbe } from './wallet-route.ts';
 import { BroadcastGate } from './broadcast-gate.ts';
@@ -238,8 +238,13 @@ async function withPortFailsafe<T>(port: number, label: string, fn: () => Promis
     return await fn();
   } catch (err) {
     if (!isAddrInUseError(err)) throw err;
-    await ensurePortFree(port);
-    console.warn(`[ui-server] Port ${port} (${label}) was in use — freed it and retrying`);
+    const freed = await ensurePortFree(port);
+    if (!freed.freed) {
+      // Not one of ours (the user's own node or dev server): leave it running and fail as before.
+      if (freed.blockedBy.length > 0) console.warn(`[ui-server] ${label}: ${describeBlockedPort(port, freed.blockedBy)}`);
+      throw err;
+    }
+    console.warn(`[ui-server] Port ${port} (${label}) was held by a leftover process of this app; stopped it and retrying`);
     return await fn();
   }
 }
