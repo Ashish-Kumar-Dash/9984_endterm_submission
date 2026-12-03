@@ -779,6 +779,9 @@
     "doc_chain_mismatch": {
       "type": "boolean"
     },
+    "quoted_reply": {
+      "type": "boolean"
+    },
     "contract_unknown": {
       "type": "boolean"
     },
