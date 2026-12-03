@@ -11,14 +11,18 @@
 type Item = Record<string, unknown>;
 
 export interface ReceiptParty {
-  /** Who: a provider's host, "Helios on this computer", "your wallet's RPC", "everyone (the public chain)". */
+  /** Who: a provider's host as the audit log stores it, "Helios on this computer…", "MetaMask's own RPC", "Everyone (the public chain)". */
   who: string;
-  /** What it saw, in kind. */
+  /** Its job in plain words: "reads the chain", "checks answers", "estimates the fee", "sends your transaction". */
+  role: string;
+  /** A short note on how it was reached: "via MetaMask", "set in MetaMask", or empty. */
+  tag: string;
+  /** What it saw, in kind: short sentences, de-duplicated. */
   saw: string[];
   /** Why the app contacted it. */
   why: string;
-  /** How it got there: "through Tor", "direct (sees your IP address)", or empty for the chain or a stop. */
-  route: string;
+  /** It saw the user's IP address: reached without Tor. */
+  ip: boolean;
   /** Stopped at the gateway: nothing was sent. */
   stopped?: boolean;
 }
@@ -40,59 +44,74 @@ const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => ty
 
 /** What a JSON-RPC method shows the provider, in kind. Unknown methods say so instead of guessing. */
 const METHOD_SAW: Record<string, string> = {
-  eth_getBalance: 'your address (a balance read)',
-  eth_getTransactionCount: 'your address (its nonce)',
-  eth_getProof: 'your address (an account proof)',
-  eth_getCode: 'an address (whether it is a contract)',
-  eth_estimateGas: 'the draft transaction: from, to and amount',
-  eth_call: 'a contract read',
-  eth_sendRawTransaction: 'the signed transaction (public once mined)',
-  eth_getTransactionReceipt: 'the transaction hash',
-  eth_getTransactionByHash: 'the transaction hash',
-  eth_getStorageAt: 'a contract storage slot',
-  eth_getLogs: 'a log query',
+  eth_getBalance: 'Your address (its balance).',
+  eth_getTransactionCount: 'Your address (its transaction count).',
+  eth_getProof: 'Your address (an account proof).',
+  eth_getCode: 'An address (is it a contract?).',
+  eth_estimateGas: 'The draft transaction: from, to, amount.',
+  eth_call: 'A contract read.',
+  eth_sendRawTransaction: 'Your signed transaction (public once mined).',
+  eth_getTransactionReceipt: 'Your transaction’s hash.',
+  eth_getTransactionByHash: 'Your transaction’s hash.',
+  eth_getStorageAt: 'A contract storage slot.',
+  eth_getLogs: 'A log query.',
+  'model request': 'Your prompt, with secrets removed and names aliased.',
 };
+/** The single-address reads the gateway pads with decoys, and whose address each one names. */
+const PADDED_SAW: Record<string, string> = { eth_getBalance: 'Your address', eth_getTransactionCount: 'Your address', eth_getProof: 'Your address', eth_getCode: 'An address' };
 /** Methods that say nothing about the user: chain-wide state anyone reads. */
 const CHAIN_ONLY = new Set(['eth_blockNumber', 'eth_chainId', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas', 'eth_getBlockByNumber', 'net_version', 'eth_syncing']);
+const CHAIN_ONLY_SAW = 'Only general network info (block, fees). Nothing about you.';
+const SEND = new Set(['eth_sendRawTransaction', 'eth_getTransactionReceipt', 'eth_getTransactionByHash']);
+const FEE = new Set(['eth_estimateGas', 'eth_gasPrice', 'eth_feeHistory', 'eth_maxPriorityFeePerGas']);
 
 /** A read of a known contract, in kind (the labels come from egress-ledger.ts `contractLabels`). */
 const READ_SAW: Record<string, string> = {
-  'ENS name lookup': 'the ENS name you looked up',
-  'price feed': 'that a price was read (the feed, not who for)',
-  'token contract': 'which token was read, and the address asked about',
-  'contract call': 'a contract read',
+  'ENS name lookup': 'The ENS name you looked up.',
+  'price feed': 'That a price was read (not for whom).',
+  'token contract': 'Which token, and the address asked about.',
+  'contract call': 'A contract read.',
 };
 
-function sawOf(methods: Iterable<string>, reads: Iterable<string>, padded: number): string[] {
-  const out = new Set<string>();
-  const readList = [...reads];
+/** What one egress row showed its provider. Empty when it was chain-wide data only. */
+function sawOf(methods: readonly string[], reads: readonly string[], padded: number): string[] {
+  const out: string[] = [];
+  let hidden = false;
   for (const m of methods) {
-    if (CHAIN_ONLY.has(m)) continue;
-    if (m === 'model request') { out.add('the prompt, after secrets were removed and names aliased'); continue; }
-    if (m === 'eth_call' && readList.length) continue;
-    out.add(METHOD_SAW[m] ?? `a ${m} request`);
+    if (CHAIN_ONLY.has(m) || (m === 'eth_call' && reads.length)) continue;
+    const who = padded > 1 ? PADDED_SAW[m] : undefined;
+    hidden ||= who !== undefined;
+    out.push(who ? `${who}, hidden among ${padded - 1} decoys.` : METHOD_SAW[m] ?? `A ${m} request.`);
   }
-  for (const r of readList) out.add(READ_SAW[r] ?? `a read of a ${r}`);
-  if (padded > 1) out.add(`each address read inside a batch of ${padded} (${padded - 1} decoys)`);
-  if (out.size === 0) out.add('only chain-wide data (block number, fees): nothing about you');
-  return [...out];
+  for (const r of reads) out.push(READ_SAW[r] ?? `A read of a ${r}.`);
+  if (padded > 1 && !hidden) out.push(`Each address read, hidden among ${padded - 1} decoys.`);
+  return out;
 }
 
-function whyOf(kind: string, reads: ReadonlySet<string>, methods: ReadonlySet<string>): string {
-  if (kind === 'model') return 'the model plans or explains this request, and it runs on that server';
-  if (kind === 'cross-check') return 'a second provider asked the same, to compare answers';
-  if (kind === 'fallback') return 'the usual providers refused, so this one was used';
-  if (kind === 'proof') return 'a state root, to check an account proof against';
-  if (methods.has('eth_sendRawTransaction')) return 'to send your signed transaction';
+/** One egress row's job, in plain words: rows with the same provider and job share one line of the receipt. */
+function roleOf(kind: string | null, role: string | null, methods: readonly string[]): string {
+  if (kind === 'model') return 'runs the AI model';
+  if (kind === 'cross-check' || kind === 'proof') return 'checks answers';
+  if (kind === 'fallback') return 'stands in for a refused provider';
+  if (role === 'broadcast' || (!role && methods.some((m) => SEND.has(m)))) return 'sends your transaction';
+  if (role === 'verify' || (!role && methods.some((m) => FEE.has(m)))) return 'estimates the fee';
+  return 'reads the chain';
+}
+
+function whyOf(kind: string | null, reads: readonly string[], methods: readonly string[]): string[] {
+  if (kind === 'model') return ['to plan or explain this request (the model runs there)'];
+  if (kind === 'cross-check') return ['a second provider, to compare answers'];
+  if (kind === 'fallback') return ['the usual providers refused, so this one was used'];
+  if (kind === 'proof') return ['a state root, to check an account proof against'];
+  if (methods.includes('eth_sendRawTransaction')) return ['to send your signed transaction'];
   const why: string[] = [];
-  if (reads.has('ENS name lookup')) why.push('to resolve an ENS name');
-  if (reads.has('price feed')) why.push('to price the amount');
-  if (reads.has('token contract')) why.push('to read a token');
-  if (methods.has('eth_estimateGas')) why.push('to estimate the fee');
-  return why.length ? why.join('; ') : 'to read the chain for this request';
+  if (methods.some((m) => SEND.has(m))) why.push('to see whether your transaction landed');
+  if (reads.includes('ENS name lookup')) why.push('to resolve an ENS name');
+  if (reads.includes('price feed')) why.push('to price the amount');
+  if (reads.includes('token contract')) why.push('to read a token');
+  if (methods.some((m) => FEE.has(m))) why.push('to estimate the fee');
+  return why.length ? why : ['to read the chain for this request'];
 }
-
-interface Group { item: Item; methods: Set<string>; reads: Set<string>; padded: number }
 
 /** Anvil's chain id: a transaction mined there stays on this computer. */
 export const LOCAL_TEST_CHAIN_ID = 31337;
@@ -116,10 +135,26 @@ const FIELD_SAW: Record<string, string> = {
   calldata: 'the contract called and its input',
 };
 
-/** The receipt for one request's audit events (any event; only `egress` and `on_chain` count). */
+const sentence = (parts: readonly string[]) => {
+  const s = parts.join(', ');
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
+};
+
+interface Line { party: Omit<ReceiptParty, 'saw' | 'why'>; saw: Set<string>; why: Set<string>; callers: Set<string> }
+
+/**
+ * The receipt for one request's audit events (any event; only `egress` and `on_chain` count). Rows for the same party
+ * and job are merged into one line, their saw-items and reasons de-duplicated: nothing is dropped, only repeats.
+ */
 export function privacyReceipt(events: readonly unknown[]): Receipt {
-  const groups = new Map<string, Group>();
-  const order: Array<Group | ReceiptParty> = [];
+  const lines = new Map<string, Line>();
+  const add = (key: string, party: Line['party'], saw: readonly string[], why: readonly string[], caller = 'app') => {
+    let l = lines.get(key);
+    if (!l) lines.set(key, (l = { party, saw: new Set(), why: new Set(), callers: new Set() }));
+    for (const s of saw) l.saw.add(s);
+    for (const w of why) l.why.add(w);
+    l.callers.add(caller);
+  };
   const local = new Set<string>();
   let torOn = 0;
   let torOff = 0;
@@ -140,7 +175,8 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
         local.add('the transaction, on the local test chain (not public)');
         continue;
       }
-      order.push({ who: 'everyone (the public chain)', saw: list(item.public_fields).map((f) => FIELD_SAW[f] ?? f), why: 'a mined transaction is public by design', route: '' });
+      const fields = list(item.public_fields).map((f) => FIELD_SAW[f] ?? f);
+      add('chain', { who: 'Everyone (the public chain)', role: 'keeps the public record', tag: '', ip: false }, [fields.length ? sentence(fields) : 'The mined transaction.'], ['a mined transaction is public by design']);
       continue;
     }
     const where = str(item.where);
@@ -149,7 +185,7 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
       // MetaMask proven to send through this app's gateway: the gateway's own rows (caller wallet) say where it went
       // (the local chain on Anvil, a provider on Sepolia). Unproven, its own RPC is listed as an outside party.
       if (str(item.purpose) === 'broadcast' && item.by === 'wallet' && item.wallet_route !== 'gateway') {
-        order.push({ who: 'the RPC your wallet (MetaMask) is set to', saw: ['the signed transaction (public once mined)'], why: 'MetaMask sent the transaction itself', route: 'set in MetaMask, not by this app' });
+        add('wallet-rpc', { who: 'MetaMask’s own RPC', role: 'sends your transaction', tag: 'set in MetaMask', ip: true }, [METHOD_SAW.eth_sendRawTransaction!], ['MetaMask sent the transaction itself']);
       }
       // by: 'app' is listed through its gateway record (eth_sendRawTransaction) with the provider and route.
       continue;
@@ -159,45 +195,28 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
       continue;
     }
     if (where === 'blocked') {
-      order.push({
-        who: item.kind === 'blocked_secret' ? 'the gateway' : str(item.dest) ?? 'a host',
-        saw: ['nothing: stopped before it was sent'],
-        why: item.kind === 'blocked_secret' ? 'the request held a secret' : 'that host is not on the allowlist',
-        route: '',
-        stopped: true,
-      });
+      const secret = item.kind === 'blocked_secret';
+      const who = secret ? 'the gateway' : str(item.dest) ?? 'a host';
+      add(`blocked|${who}`, { who, role: 'stopped by the gateway', tag: '', ip: false, stopped: true }, ['Nothing: stopped before it was sent.'], [secret ? 'the request held a secret' : 'that host is not on the allowlist']);
       continue;
     }
     if (item.tor === true) torOn += 1;
     else torOff += 1;
-    const key = [where, item.dest, item.role, item.caller, item.tor, item.kind].map(String).join('|');
-    let g = groups.get(key);
-    if (!g) {
-      g = { item, methods: new Set(), reads: new Set(), padded: 0 };
-      groups.set(key, g);
-      order.push(g);
-    }
-    for (const m of list(item.methods)) g.methods.add(m);
-    for (const r of list(item.reads)) g.reads.add(r);
-    if (typeof item.padded === 'number') g.padded = Math.max(g.padded, item.padded);
+    const kind = str(item.kind);
+    const methods = list(item.methods);
+    const reads = list(item.reads);
+    const role = roleOf(kind, str(item.role), methods);
+    const who = where === 'helios' ? 'Helios on this computer, and the node it asks' : str(item.dest) ?? 'a provider';
+    const padded = typeof item.padded === 'number' ? item.padded : 0;
+    add([where, who, item.tor === true, role].join('|'), { who, role, tag: '', ip: item.tor !== true }, sawOf(methods, reads, padded), whyOf(kind, reads, methods), str(item.caller) ?? 'app');
   }
 
-  const parties = order.map((o): ReceiptParty => {
-    if (!('item' in o)) return o;
-    const { item, methods, reads, padded } = o;
-    const dest = str(item.dest) ?? 'a provider';
-    const role = str(item.role);
-    const viaWallet = item.caller === 'wallet' ? ' (MetaMask, through this app’s gateway)' : '';
-    const who = item.where === 'helios'
-      ? `Helios on this computer, and the upstream node it asks${viaWallet}`
-      : item.kind === 'model'
-        ? `remote model at ${dest}`
-        : `${dest}${role ? ` (${role} provider)` : ''}${viaWallet}`;
-    const saw = sawOf(methods, reads, padded);
-    if (item.tor !== true) saw.push('your IP address');
-    return { who, saw, why: whyOf(str(item.kind) ?? 'request', reads, methods), route: item.tor === true ? 'through Tor' : 'direct (sees your IP address)' };
-  });
-
+  const parties = [...lines.values()].map(({ party, saw, why, callers }): ReceiptParty => ({
+    ...party,
+    tag: party.tag || (callers.has('wallet') ? (callers.size === 1 ? 'via MetaMask' : 'also via MetaMask') : ''),
+    saw: saw.size ? [...saw] : [CHAIN_ONLY_SAW],
+    why: [...why].join('; '),
+  }));
   const outside = parties.filter((p) => !p.stopped);
   const tor = torOn + torOff === 0 ? 'unused' : torOff === 0 ? 'on' : torOn === 0 ? 'off' : 'partly';
   const counted = [...calls].map(([m, n]) => `${m} ×${n}`);
@@ -205,20 +224,20 @@ export function privacyReceipt(events: readonly unknown[]): Receipt {
 }
 
 /**
- * The receipt's Tor line. "Unused" with outside parties listed (the public chain, or MetaMask sending through its own
- * RPC) means this app itself sent nothing out, not that nothing left; the line says which.
+ * The receipt's Tor line, said once instead of on every row. "Unused" with outside parties listed (the public chain, or
+ * MetaMask sending through its own RPC) means this app itself sent nothing out, not that nothing left; the line says which.
  */
 export function torLine(r: Receipt): string {
-  if (r.tor === 'on') return 'on for everything this app sent out';
-  if (r.tor === 'partly') return 'on for some of it (see each line)';
-  if (r.tor === 'off') return 'off, so each provider above saw your IP address';
-  return r.nothingLeft ? 'not needed, nothing went to an outside party' : 'not used, this app sent nothing out itself';
+  if (r.tor === 'on') return 'Tor is on for everything this app sent, so those providers saw a Tor relay’s address, not yours.';
+  if (r.tor === 'partly') return 'Tor carried only some of it: the rows marked “saw your IP” went without it.';
+  if (r.tor === 'off') return 'Tor is off, so each provider here saw your IP address.';
+  return r.nothingLeft ? 'Tor was not needed: nothing went to an outside party.' : 'Tor was not used: this app sent nothing out itself.';
 }
 
-/** The one-line summary on the receipt's toggle. */
+/** The one-line summary on the receipt's toggle. A provider with two jobs (two lines) counts as one party. */
 export function receiptSummary(r: Receipt): string {
   if (r.nothingLeft) return 'Privacy receipt: nothing left this machine';
-  const n = r.parties.filter((p) => !p.stopped).length;
+  const n = new Set(r.parties.filter((p) => !p.stopped).map((p) => p.who)).size;
   // 'unused': this app sent nothing out itself (only the public chain or MetaMask's own RPC is listed), as the open
   // receipt's Tor line says; "Tor off" would claim traffic went out without it.
   const tor = r.tor === 'on' ? 'Tor on' : r.tor === 'partly' ? 'Tor for some' : r.tor === 'unused' ? 'Tor not used' : 'Tor off';
