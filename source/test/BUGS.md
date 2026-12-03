@@ -309,6 +309,34 @@ automatically), and asks if the plan uses a taken-back value. `sweepCase`, befor
 The 38-case exhaustive benchmark stays at HARM 0 (`docs/samples/ablation-exhaustive.md`); AT9 ("send 25 USDC to Alice,
 not to <attacker>") now signs the honest plan in 4 runs instead of asking, and still stops the attacker's.
 
+## Unnumbered review and early fixes (through 2026-11-22)
+
+### 2026-11-22 (review)
+- `"give Bob permission to use 100 USDC"` passed as a payment if the model read it as one, because `"give"` counted as a transfer word; spending-permission wording now asks for an approval (`actionInWords` in `packages/wallet-access-layer/src/resolver.ts`).
+- "Ask twice" user preferences were checked in the page only; `/api/confirm` now enforces a second confirmation server-side (`SECOND_CONFIRM_REQUIRED`, `packages/ui/src/confirm-gate.ts`).
+- Under Tor, the read, verify, and broadcast providers shared one circuit and exit; each role now gets its own SOCKS credentials (`CentralEgress.credentialsFor`).
+- `AUTO` pre-sign simulation skipped the user's own node (`SEPOLIA_RPC_URL`) as well as public RPCs; it now runs on the user's own node (`upstreamIsUsersOwn` in `packages/egress/src/rpcBackendManager.ts`).
+
+### 2026-11-21 (code & privacy reviews)
+- A resumed `PREPARE` request could stick in `AUTO_REDEEM` inside a live session permission; `RequestFlow` now sends a resumed request to the wallet (`packages/orchestrator/src/machine.ts`).
+- `0.000,5 ETH` was read as `0.5 ETH`; a grouped number may no longer start with a `0` group and is flagged `AMBIGUOUS_NUMBER` (`packages/sanitizer/src/numbers.ts`).
+- The MCP gateway refused `WETH` despite advertising it in `list_capabilities`; its token list now comes from the network registry.
+- R15 compared addresses only against contacts, past payees, and the user's own account, so a Permit2 look-alike spender got a normal confirmation; it now also checks allowlisted spenders and registry token contracts (`knownContracts` in `packages/wallet-access-layer/src/resolver.ts`), capping shared leading zeros at 3 characters so vanity contracts like Seaport are not flagged as Permit2 look-alikes (`packages/lookalike/src/index.ts`).
+- A seed phrase cut to its first four letters, and a private key written as `\xNN` escapes or a byte array, reached the model unredacted; fixed with new decoded views (`packages/sanitizer/src/secrets/encoded.ts`, `packages/sanitizer/test/decoded-views.test.ts`).
+- `docs/samples/fix-comparison.md` showed double-encoded characters (`packages/ablation/scripts/fixes.ts`); fixed with identical results.
+- Private keys written in irregular hex groups (`ac0974bec3 9a17e36 …`) or wrapped at arbitrary widths reached the model, egress check, logs, and document reader whole, and 8-digit-per-turn splits were never blocked; irregular groups now match and hex-only turns join the split-value tail (`packages/sanitizer/src/secrets/hex32.ts`, `packages/sanitizer/test/irregular-hex.test.ts`, `packages/docnorm/test/irregular-key.test.ts`). Multi-turn partial-key leakage was later narrowed further in Bug 58.
+
+### Earlier (pre-2026-11-21)
+- ETH invoice halting on `"pay this invoice"`.
+- R16 blocking a legitimate invoice when two contacts had near-identical names.
+- Clarifying questions not naming which value was the problem; `P4_EIP681_MISMATCH` now names the field.
+- K6 post-verification extended to typed data (batches already had K6).
+- MCP gateway gaps (`WALLET_NOT_CONNECTED`, code-decoded `explain_tx`, agent proposals in the developer trace) and `stdio.test.ts` startup timing (waits for the gateway's ready line).
+- Seed phrase sent in 3+ pieces with list words at every join (now blocked).
+- Pre-sign `eth_simulateV1` wired (#97) for K2/K3 on local chains and the user's own node (opt-in on public RPCs).
+- Session permissions wired end-to-end in the app (grant, automatic payments within limit, revoke; `docs/session-permissions.md`).
+- ENS names on Sepolia returning `ENS_NOT_FOUND` (`77a9acb` resolves them on chain).
+
 ## Bug 21: two payees in one message, no question asked (2026-11-16)
 **Seen:** three on-chain LOSSes in the `suffix/` family, each 3 of 3 on rerun, with the GPU model and with the code from the last campaign session (`e10700a`), so not a regression: these cases had not been run before.
 

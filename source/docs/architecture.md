@@ -133,7 +133,7 @@ to choose. The choice is not saved: a restart goes back to the configured layer.
 | `NONE` | No backend is active |
 
 `SEPOLIA_RPC_URL` replaces all of this with the user's own node (`USER_NODE`), which then becomes the only upstream. See
-the README, [Run on Sepolia](../README.md#4-run-on-sepolia-the-default).
+the README, [Run on Sepolia](../README.md#run-on-sepolia-the-default).
 
 **Before a broadcast.** The gateway recovers the transaction signer (`recoverTransactionAddress`) and calls `rawTxValidator` (`rawTxValidator` in `packages/egress/src/index.ts`, step 6 of
 the listener, and `RpcBackendManager.dispatch`) for every `eth_sendRawTransaction`; the app passes `BroadcastGate` (`packages/ui/src/broadcast-gate.ts`). A
