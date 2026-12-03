@@ -44,6 +44,8 @@ export interface Session {
   rpc_mode?: string | null;
   /** Settings: MetaMask's own provider (default) or only through this computer's gateway (signing waits for a check). */
   wallet_route?: 'WALLET_DEFAULT' | 'GATEWAY_ONLY';
+  /** Settings, Privacy: OFF (default) keeps no typed text, in the audit log or in this browser's saved conversation. */
+  transcripts?: 'OFF' | 'ON';
   /** Tor SOCKS5 status ('off' | 'connected' | 'unreachable'). */
   tor_status?: 'off' | 'connected' | 'unreachable';
   /** True when multi-provider role split is active for non-local RPCs. */
