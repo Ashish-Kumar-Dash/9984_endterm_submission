@@ -25,7 +25,7 @@ export function AttachButton({ disabled, uploading, onFiles }: { disabled: boole
         disabled={disabled || uploading}
         onClick={() => input.current?.click()}
         className={`grid size-11 shrink-0 place-items-center rounded-xl text-ink-3 transition-colors hover:bg-raised hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 ${uploading ? 'w-auto px-2 disabled:opacity-100' : ''}`}
-        aria-label={uploading ? 'Uploading document' : `Attach a document (PDF, HTML, text, Markdown or CSV, up to ${MAX_DOC_LABEL})`}
+        aria-label={uploading ? 'Uploading document' : `Attach a document (PDF, HTML, text, Markdown, CSV or a QR code image, up to ${MAX_DOC_LABEL})`}
         title="Attach a document"
       >
         {uploading ? <MiniChain scale={0.3} /> : <Paperclip size={18} />}
@@ -40,7 +40,7 @@ export function AttachmentChips({ docs, onRemove }: { docs: StoredDoc[]; onRemov
   return (
     <ul className="flex flex-wrap gap-2 px-1 pt-1 pb-2" aria-label="Attached documents">
       {docs.map((d) => {
-        const badge = d.type === 'text' ? 'TXT' : d.type.toUpperCase();
+        const badge = d.type === 'text' ? 'TXT' : d.type === 'image' ? 'QR' : d.type.toUpperCase();
         return (
           <li
             key={d.id}

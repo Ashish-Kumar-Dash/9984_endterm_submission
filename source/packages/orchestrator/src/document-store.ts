@@ -13,7 +13,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Db } from 'better-sqlite3-multiple-ciphers';
 
 /** The file types [1b] reads. Decided by sniffing the bytes (`sniffType` in @acl/docnorm), never by the file name. */
-export type StoredDocType = 'pdf' | 'html' | 'text';
+export type StoredDocType = 'pdf' | 'html' | 'text' | 'image';
 
 export interface StoredDocument {
   id: string;

@@ -35,7 +35,7 @@ const startsWithBytes = (bytes: Uint8Array, sig: readonly number[], offset = 0) 
  */
 const HTML_MARKUP = /<!doctype\s+html|<!--|<\/?[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?=[\s/>])/i;
 
-export function sniffType(bytes: Uint8Array): DocType | 'image' | 'binary' {
+export function sniffType(bytes: Uint8Array): DocType | 'binary' {
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return 'pdf'; // "%PDF-"
   if (MAGIC.some(([, sig, off]) => startsWithBytes(bytes, sig, off))) return 'image';
   let text: string;

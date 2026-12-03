@@ -12,7 +12,8 @@ import { BlockKind } from './i1.ts';
 
 export const DOC_VERSION = 'DOC.v1' as const;
 
-export const DocType = z.enum(['pdf', 'html', 'text']);
+/** 'image': a PNG/JPEG whose only text is the QR code read from it (docnorm qr.ts). */
+export const DocType = z.enum(['pdf', 'html', 'text', 'image']);
 export type DocType = z.infer<typeof DocType>;
 
 export const DocFlag = z.enum([
