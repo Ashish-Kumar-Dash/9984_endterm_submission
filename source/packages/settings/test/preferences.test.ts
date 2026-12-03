@@ -29,6 +29,12 @@ describe('extractValues: code finds the values, never the model', () => {
     expect(extractValues('never pay shivam 2 any eth', CONTACTS).amounts).toEqual([]);
     expect(extractValues('never pay Shivam 2 more than 0.5 ETH', CONTACTS).amounts).toEqual(['0.5']);
   });
+  it('reads _ in a name as a space, as the sanitiser does: "Shivam 2" names Shivam_2', () => {
+    const contacts = [{ ...CONTACTS[1]!, label: 'Shivam_2' }];
+    expect(extractValues('never pay shivam 2 any eth', contacts).amounts).toEqual([]);
+    expect(extractValues('never pay Shivam_2 more than 0.5 ETH', contacts).amounts).toEqual(['0.5']);
+    expect(namesContact('smith, bob', 'Bob_Smith')).toBe(true);
+  });
   it('removes the longer name first, so "Shivam 22" leaves no 2 behind', () => {
     expect(extractValues('block shivam 22', CONTACTS).amounts).toEqual([]);
   });

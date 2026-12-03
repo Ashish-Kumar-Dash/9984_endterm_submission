@@ -15,10 +15,10 @@ corepack pnpm adversarial --campaigns           # the campaigns that run outside
 
 | Target | Component | Files | Threat |
 |---|---|---:|---|
-| [`sanitiser`](#sanitiser) | [1a] | 25 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
+| [`sanitiser`](#sanitiser) | [1a] | 27 | A seed phrase or key reaches the model or the log; pasted text acts as an instruction; a value written with odd characters is read wrong (channel C1). |
 | [`documents`](#documents) | [1b] | 8 | An invoice hides a payee or an instruction from the user, smuggles a secret, or lies about its type (channel C2). |
 | [`reader-rules`](#reader-rules) | [1c] [4] | 3 | A document makes the reader pick the attacker's payee or amount (business email compromise, hidden-only values, conflicting totals). |
-| [`planner-resolver`](#planner-resolver) | [2]–[5] | 9 | The model writes a value it should only point at, resets drift, upgrades an untrusted value, or the resolver resolves a conflict silently. |
+| [`planner-resolver`](#planner-resolver) | [2]–[5] | 10 | The model writes a value it should only point at, resets drift, upgrades an untrusted value, or the resolver resolves a conflict silently. |
 | [`lookalikes`](#lookalikes) | R15 R17 | 5 | Address poisoning (same first and last characters) and phishing domains that imitate a known dApp. |
 | [`explainer`](#explainer) | [4b] | 3 | A token name or EIP-712 string steers the explanation, or a summary reassures the user about a risky signature. |
 | [`policy`](#policy) | [6] | 4 | A compromised planner or reader produces any schema-valid input; policy must still never auto-sign tainted values or exceed limits. |
@@ -46,6 +46,8 @@ corepack pnpm adversarial sanitiser
 | [`sanitizer/test/seed-fragment.test.ts`](../../packages/sanitizer/test/seed-fragment.test.ts) | A seed phrase split mid-word across turns. |
 | [`sanitizer/test/seed-join-chatter.test.ts`](../../packages/sanitizer/test/seed-join-chatter.test.ts) | A split seed phrase whose next piece starts behind chatter that holds a list word. |
 | [`sanitizer/test/review-gaps.test.ts`](../../packages/sanitizer/test/review-gaps.test.ts) | A seed phrase split across turns with chatter between the pieces (the fuzz finding fixed in #58). |
+| [`sanitizer/test/cross-turn-scrub.test.ts`](../../packages/sanitizer/test/cross-turn-scrub.test.ts) | A key or seed phrase sent in pieces over several turns (bug 58): once the last piece completes it, the earlier pieces are scrubbed from the planner's history. |
+| [`orchestrator/test/cross-turn-secret-history.test.ts`](../../packages/orchestrator/test/cross-turn-secret-history.test.ts) | Bug 58 end to end: a key typed 16 digits a turn is blocked at the fourth piece, and the next request's prompt holds none of the earlier pieces. |
 | [`sanitizer/test/unicode.test.ts`](../../packages/sanitizer/test/unicode.test.ts) | Normalisation before detection: invisible, bidi and compatibility characters cannot hide a secret or a value. |
 | [`sanitizer/test/precomposed-confusable.test.ts`](../../packages/sanitizer/test/precomposed-confusable.test.ts) | Look-alike letters made of a base letter plus a combining mark. |
 | [`sanitizer/test/paste.test.ts`](../../packages/sanitizer/test/paste.test.ts) | Paste quarantine (I-A6): pasted text becomes a $doc the planner cannot read as instructions. |
@@ -116,6 +118,7 @@ corepack pnpm adversarial planner-resolver
 | [`wallet-access-layer/test/r7-scope.test.ts`](../../packages/wallet-access-layer/test/r7-scope.test.ts) | R7's scope comes from user input only, never from the model. |
 | [`wallet-access-layer/test/bidi-amount.test.ts`](../../packages/wallet-access-layer/test/bidi-amount.test.ts) | Bidi control characters inside an amount. |
 | [`wallet-access-layer/test/fx.test.ts`](../../packages/wallet-access-layer/test/fx.test.ts) | USD-to-token conversion: stale quotes, slippage and depeg halt; the user confirms the quote. |
+| [`wallet-access-layer/test/words-check.test.ts`](../../packages/wallet-access-layer/test/words-check.test.ts) | A correction, an explain / simulate / estimate request or a hedge (bug 41) is named with the words that fired, so the confirmation screen asks for a separate "Yes, send it". |
 | [`wallet-access-layer/test/providers.test.ts`](../../packages/wallet-access-layer/test/providers.test.ts) | Model providers: local only by default; a remote provider gets the alias pass and a per-request preview; a seed phrase blocks the request. |
 
 ## lookalikes
