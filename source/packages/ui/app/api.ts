@@ -34,6 +34,7 @@ export type EgressLayer = 'tier1' | 'tier2' | 'tier2-proofs';
 
 export interface Session {
   network: string;
+  server_id?: string;
   chain_id: number;
   explorer_url: string | null;
   /** Gateway RPC endpoint for MetaMask (http://127.0.0.1:8545). */
@@ -124,6 +125,8 @@ export interface View {
   prepared_because: string | null;
   /** R15/R17 blocked: which saved contact or known site this resembles, as fixed sentences (src/lookalike-notes.ts). */
   lookalike: string[];
+  /** Why a CLARIFYING request is ambiguous or conflicting (src/clarification-details.ts). */
+  clarification_details?: string[];
   /** `preferences`: the user's own preferences that fired (R18), with the sentence each came from. */
   verdict: { status: string; reason: string; warnings: string[]; rule_ids: string[]; clarification_question: string | null; preferences: FiredPreference[] } | null;
   pending: {
@@ -175,6 +178,20 @@ export interface View {
   stopped?: { continuable: boolean } | null;
   /** Offered when a normal send mentions a future time (DEFERRED). */
   defer_reminder?: { due_at: string; due_display: string } | null;
+  /** Pending multi-recipient batch awaiting checklist confirmation. */
+  batch_proposal?: BatchProposalView | null;
+  batch_cancelled?: boolean;
+}
+
+export interface BatchProposalView {
+  source: 'chat';
+  steps: Array<{
+    index: number;
+    text: string;
+    amount: string;
+    token: string | null;
+    recipient: string;
+  }>;
 }
 
 export type ReminderStatus = 'PENDING' | 'SNOOZED' | 'TRIGGERED' | 'PAID' | 'DISMISSED';
@@ -411,6 +428,7 @@ export function api(token: string) {
     return (await res.json()) as T;
   };
   return {
+    clearChat: () => post<{ ok: boolean }>('clear', {}),
     session: () => post<Session>('session'),
     switchNetwork: (network: 'anvil' | 'sepolia') => post<{ ok: true }>('network/switch', { network }),
     /** The header's layer menu. Not saved: a restart goes back to the configured layer. */
@@ -437,6 +455,13 @@ export function api(token: string) {
     poll: (request_id: string, after: number) => post<Poll>('poll', { request_id, after }),
     /** Starts the next payment of a typed list once this one (`request_id`) was sent and checked. 409 if it may not. */
     queueNext: (request_id: string) => post<{ request_id: string }>('queue-next', { request_id }),
+    /** Confirms or cancels a multi-recipient batch with the user's checked transaction indices. */
+    confirmBatch: (request_id: string, confirm: boolean, selected_indices?: number[]) =>
+      post<{ request_id: string | null }>('confirm-batch', {
+        request_id,
+        confirm,
+        ...(selected_indices ? { selected_indices } : {}),
+      }),
     proposals: () => post<{ proposals: AgentProposalItem[] }>('proposals'),
     /** `digest`: the one on the screen the user pressed Sign on; `taint_ack`: its "I checked" box. Both checked by the server. */
     confirm: (request_id: string, gas: GasMode, digest: string, taint_ack = false, confirm_twice = false, words_ack = false) => post<{ ok: true }>('confirm', { request_id, gas, digest, taint_ack, confirm_twice, words_ack }),

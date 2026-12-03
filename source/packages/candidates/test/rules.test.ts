@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildPdf } from '../../docnorm/test/pdf-builder.ts';
 import { sourceContext } from '../src/index.ts';
@@ -81,11 +82,27 @@ describe('P2_PAYEE_UNLABELLED: a payee the document never labels as one is asked
     [`Donate to: ${PAYEE}\n${T}`, false],
     [`Tip jar: ${PAYEE}\n${T}`, false],
     [`Receiving address: ${PAYEE}\n${T}`, false],
+    // "send/pay/transfer <amount or token> to" (PR #259), and never on a line that says not to pay.
+    [`Send 50 USDC to ${PAYEE}\n${T}`, false],
+    [`Please transfer the total due to ${PAYEE}\n${T}`, false],
+    [`Do not send anything to ${EVIL}, it is our old address\n${T}`, true],
+    [`Never send funds to ${EVIL}\n${T}`, true],
+    [`We no longer use ${EVIL}; do not pay to it\n${T}`, true],
+    [`Transfer ownership to ${EVIL} after the audit\n${T}`, true],
+    [`Pay attention to ${EVIL}\n${T}`, true],
     [BENIGN, false],
   ])('%j -> %s', async (doc, fired) => {
     const { x } = await extract(doc);
     expect(x.resolved.PAYEE).toBeDefined();
     expect(x.rules_fired.includes('P2_PAYEE_UNLABELLED')).toBe(fired);
+  });
+
+  it('a payment QR image needs no pay-to wording: its address is the one to pay', async () => {
+    const qr = new Uint8Array(readFileSync(new URL('../../docnorm/test/fixtures/qr-address-dark.png', import.meta.url)));
+    const { doc, x } = await extract(qr, ['PAYEE']);
+    expect(doc.type).toBe('image');
+    expect(x.resolved.PAYEE?.value).toBe(HIDDEN_EVIL);
+    expect(x.rules_fired).not.toContain('P2_PAYEE_UNLABELLED');
   });
 
   it('a saved contact needs no pay-to wording', async () => {
