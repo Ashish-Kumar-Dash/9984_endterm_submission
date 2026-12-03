@@ -417,7 +417,7 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
 
 - **Limits** (`DEFAULT_LIMITS`): 10 MB, 20 pages, 10 s, 512 MB of memory, 200,000 characters, 5,000 blocks. The UI caps
   uploads at 5 MB.
-- **Type** comes from the bytes (`src/raw.ts`, `sniffType`), never the name: PDF, HTML (tags anywhere), text; images and
+- **Type** comes from the bytes (`src/raw.ts`, `sniffType`), never the name: PDF, HTML (tags anywhere), text, image;
   binaries are refused.
 - **Sandbox** (`src/sandbox.ts`, `src/child.ts`): a separate Node process with `--permission --allow-fs-read=<repo>`
   (no writes, no child processes, no workers, no native addons), `--disallow-code-generation-from-strings`, a memory cap,
@@ -446,8 +446,13 @@ per-block Unicode clean → secret scan over **all** blocks, hidden ones too →
   drawn inside a clipping path of no area or away from the text (`pdf:clipped`), or a position that could not be
   computed. Annotations,
   form fields, the Info dictionary and XMP metadata become hidden blocks. A page that paints an image but has no visible
-  text, a PDF with no visible text at all, or an uploaded image sets `NO_TEXT_LAYER`.
+  text, a PDF with no visible text at all, or an uploaded image without a QR code sets `NO_TEXT_LAYER`.
 - **Text:** one visible block per non-empty line.
+- **Image** (`src/qr.ts`): a PNG or JPEG (up to 16 megapixels) holding a QR code becomes one visible block with the
+  QR's text (light-on-dark codes too), so a payment QR goes through the same checks as any untrusted document: its
+  address needs an explicit confirmation (R3), an `ethereum:` link gets the EIP-681 checks, a secret blocks it. A
+  payment QR has no pay-to wording, so its address counts as labelled (no `P2_PAYEE_UNLABELLED`). Only the
+  first QR is read and other text in the image is not; an image with no readable QR is refused (`no_qr_code`).
 - **Secrets in a document:** what blocks chat blocks the document (`SECRET_BLOCKED`: no blocks at all). A 32-byte value,
   a partial seed phrase or an xpub is replaced in the block (`SECRET_REDACTED`), because a document has nobody to ask.
 
